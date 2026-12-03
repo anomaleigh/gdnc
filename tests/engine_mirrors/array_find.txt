@@ -1,0 +1,23 @@
+int Array::find(const Variant &p_value, int p_from) const {
+	if (_p->array.is_empty()) {
+		return -1;
+	}
+	Variant tmp;
+	const Variant *value = _p->typed.validate(p_value, tmp, "find");
+	ERR_FAIL_NULL_V(value, -1);
+
+	int ret = -1;
+
+	if (p_from < 0 || size() == 0) {
+		return ret;
+	}
+
+	for (int i = p_from; i < size(); i++) {
+		if (StringLikeVariantComparator::compare(_p->array[i], *value)) {
+			ret = i;
+			break;
+		}
+	}
+
+	return ret;
+}

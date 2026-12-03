@@ -1,0 +1,3 @@
+int64_t VariantUtilityFunctions::wrapi(int64_t p_value, int64_t p_min, int64_t p_max) {
+	return Math::wrapi(p_value, p_min, p_max);
+}

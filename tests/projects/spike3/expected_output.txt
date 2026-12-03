@@ -1,0 +1,13 @@
+wrap -9223372036854775808
+mul -2
+str q"b\n*/ é
+after call error
+after conversion error
+ratio 1.0
+ratio untyped 1.0
+Hi 
+greet 4
+assign 4
+set 0
+name Renamed
+negative

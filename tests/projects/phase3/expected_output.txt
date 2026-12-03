@@ -1,0 +1,27 @@
+GameState ready
+built-in says hi, tally 1, res://main.tscn::GDScript_built_in
+its data: stored, res://main.tscn::GDScript_data
+binary scene says hello, res://binary_part.scn::GDScript_binary
+upper-case scene says hello, res://upper_part.TSCN::GDScript_upper
+main ready, gold 25
+true true false
+count 3 capacity 3 total 29
+capacity clamped to 10
+sword (10 gold), shield (7 gold), bow (12 gold)
+items made 4, inventories 1
+true false true
+true true true
+true
+gem (50 gold) gem
+6
+["score 100", "events 6"] max 100
+["added shield, now 2", "added bow, now 3", "score 40", "lambda 40+5", "score 100", "lambda 100+5"]
+actor says hello false
+orc says grr (hello) true
+["Item:Resource", "Inventory:RefCounted", ":Node"]
+["Actor=res://actor.gd", "Enemy=res://enemy.gd", "Inventory=res://inventory.gd", "Item=res://item.gd", "Marker=res://marker.gd"]
+["call_stack:92", "_ready:65"]
+0 sword (10 gold), shield (7 gold), bow (12 gold) true 7
+1
+after a frame, score 100
+["call_stack:92", "_ready:78"]

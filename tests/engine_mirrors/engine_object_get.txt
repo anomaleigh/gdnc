@@ -1,0 +1,77 @@
+Variant Object::get(const StringName &p_name, bool *r_valid) const {
+	Variant ret;
+
+	if (script_instance) {
+		if (script_instance->get(p_name, ret)) {
+			if (r_valid) {
+				*r_valid = true;
+			}
+			return ret;
+		}
+	}
+	if (_extension && _extension->get) {
+		if (_extension->get(_extension_instance, (GDExtensionConstStringNamePtr)&p_name, (GDExtensionVariantPtr)&ret)) {
+			if (r_valid) {
+				*r_valid = true;
+			}
+			return ret;
+		}
+	}
+
+	// Try built-in getter.
+	if (Variant value; get_native(p_name, value, r_valid)) {
+		return value;
+	}
+
+	if (p_name == CoreStringName(script)) {
+		ret = get_script();
+		if (r_valid) {
+			*r_valid = true;
+		}
+		return ret;
+	}
+
+	if (p_name.string().begins_with("metadata/")) {
+		const StringName meta_key = p_name.string().substr(strlen("metadata/"));
+		const Variant *V = metadata.getptr(meta_key);
+		if (V) {
+			ret = *V;
+			if (r_valid) {
+				*r_valid = true;
+			}
+			return ret;
+		} else {
+			if (r_valid) {
+				*r_valid = false;
+			}
+			return Variant();
+		}
+
+	} else {
+#ifdef TOOLS_ENABLED
+		if (script_instance) {
+			bool valid;
+			ret = script_instance->property_get_fallback(p_name, &valid);
+			if (valid) {
+				if (r_valid) {
+					*r_valid = true;
+				}
+				return ret;
+			}
+		}
+#endif
+		// Something inside the object... :|
+		bool success = _getv(p_name, ret);
+		if (success) {
+			if (r_valid) {
+				*r_valid = true;
+			}
+			return ret;
+		}
+
+		if (r_valid) {
+			*r_valid = false;
+		}
+		return Variant();
+	}
+}

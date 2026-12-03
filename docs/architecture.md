@@ -1,0 +1,164 @@
+# How GDNC works
+
+This is a map of GDNC for contributors: the parts, how a script flows
+through them, and where to look for each. The reasons behind each decision
+are in [requirements.md](../requirements.md); the files themselves open
+with a header comment that goes into more detail.
+
+## The idea in one paragraph
+
+GDNC does not parse GDScript itself. Godot's own GDScript compiler parses
+and analyses the script and then drives a *code generator* with calls like
+"add a local", "write this operator", "call this method". Normally that
+generator writes bytecode. GDNC swaps in a generator that **records** those
+calls as an intermediate representation (IR). An **emitter** turns the IR
+into C++ against [godot-cpp](https://github.com/godotengine/godot-cpp),
+**zig** compiles and links it into a GDExtension library, and a **runtime
+bridge** inside that library presents each compiled class to the engine as
+a Script, so scenes, `preload()` and `set_script()` work unchanged. The
+game runs on stock Godot export templates.
+
+```
+ .gd ──► Godot's parser and analyser ──► GDNCRecordingGenerator ──► IR
+          (unchanged, in gdnc)              (compiler/modules/gdnc)
+                                                                     │
+ game library ◄── zig (compile, link) ◄── C++ ◄── emitter ◄──────────┘
+ (+ runtime bridge, godot-cpp)
+```
+
+Using Godot's own front end means GDNC sees exactly what the interpreter
+sees: the same types, the same errors, and the same constant folding.
+[tools/conformance.py](../tools/conformance.py) holds it to that, by running
+Godot's own GDScript tests both ways and comparing the output.
+
+## The parts
+
+### The compiler: `gdnc` (`compiler/`)
+
+`gdnc` is a headless Godot editor build with one extra module and three
+small engine patches. `tools/build_gdnc.py` builds it from the pinned Godot
+source.
+
+- `compiler/patches/`: hooks the compiler build needs, kept as small as
+  possible. 0001 lets a module replace GDScript's code generator. 0002
+  exposes static variable indices. 0003 switches off the GDScript
+  behaviours that exist only in editor builds, so scripts compile as
+  exported games run them. Games never run patched code.
+- `compiler/modules/gdnc/`:
+  - `gdnc_recorder.*`: the recording code generator. It forwards every call
+    to the real bytecode generator too, so the script still works in the
+    compiler.
+  - `gdnc_ir.*`: the IR: per function, a list of operations on typed slots.
+  - `gdnc_emitter.*`: IR to C++. One translation unit per script, plus a
+    header for what other scripts may call directly. Typed values become
+    plain C++ values; untyped ones stay `Variant`. Calls between compiled
+    scripts are direct C++ calls where the types allow. The work is split
+    by job across `gdnc_emitter_*.cpp` (values, operators, calls, members,
+    flow), around the `ScriptEmitter` class in `gdnc_emitter_internal.h`.
+  - `gdnc_names.*`: which names a release build must keep (anything looked
+    up by name at run time) and which it can strip.
+  - `gdnc_report.*`: the fallback report (`gdnc report`): code that stays
+    on `Variant`, with typing suggestions.
+  - `gdnc_compiler.*`: the `GDNCCompiler` singleton that ties these together
+    for scripts.
+- `compiler/tools/gdnc_cli.gd`: the command line (`dump`, `emit`, `report`,
+  `build`, `symbolize`, ...). `gdnc build` is what an export runs: it emits
+  C++ for every script, compiles it with zig in parallel (caching objects
+  in the project's `.godot/gdnc/`), links against the prebuilt runtime,
+  strips release builds, and writes symbol files.
+
+### The runtime bridge (`bridge/src/`)
+
+The bridge is compiled into every game library, together with godot-cpp.
+It is inert unless the game was exported with GDNC (the `gdnc` feature tag)
+or run with `-- --gdnc` (or `GDNC_RUN_COMPILED=1` in the environment).
+
+- `class_info.h`: the contract between generated code and the bridge. Each
+  script is described by a static `ClassInfo`: its base class, member
+  storage, and properties, methods and signals as function pointers.
+- `gdnc_loader.*`, `gdnc_script.*`, `gdnc_instance.*`, `gdnc_language.*`:
+  a script language whose scripts are compiled. The loader answers for
+  every script path under `res://` (`.gd`, and `.gdc` in exports), so
+  nothing that refers to a script needs to change; scripts from elsewhere
+  (mods in `user://`) stay with GDScript.
+  Built-in scripts are the exception: the export replaces them with
+  stand-ins saved as compiled scripts (`GDNCScript::make_stand_in()`), and
+  Run Compiled loads their files from a pack the compiler writes
+  (`write_builtin_overlay()` in `compiler/modules/gdnc/gdnc_compiler.cpp`).
+- `gdnc_runtime.*`: helpers generated code calls: error reporting the way
+  the interpreter reports errors, cached method binds, packed array access,
+  and so on.
+- `gdnc_coroutine.*` (`await`), `gdnc_callable.*` (lambdas and bound
+  methods), `gdnc_utility.cpp` (GDScript's own utility functions, ported,
+  since extensions cannot call into the GDScript module).
+- `gdnc_debugger.*`: Godot's debugger and profiler on compiled debug
+  builds.
+
+### The editor plugin (also `bridge/src/`)
+
+The same library, loaded in the editor, adds:
+
+- `gdnc_export_plugin.*` and `gdnc_export_build.*`: Godot's Export
+  button compiles the scripts, ships the library and leaves the `.gd` files
+  out;
+- `gdnc_toolchain.*`: finds the toolchain or downloads it (a host pack,
+  then a runtime pack for each target as exports need it);
+- `gdnc_editor_plugin.*`: the **Run Compiled** button.
+
+### The toolchain (`tools/package_toolchain.py`, `tools/zig_build.py`)
+
+Everything an export needs, in one folder: `gdnc`, `gdnc_cli.gd`, zig,
+the runtime headers, link flags per target, and for each target the
+prebuilt runtime (godot-cpp plus the bridge, as a static library).
+`zig_build.py` builds godot-cpp and the bridge with zig for every target,
+from any host, without SCons. That is why one machine can export Windows,
+Linux, macOS and Android games. Android links against the part of the NDK
+a link needs (its sysroot), which the Android runtime packs carry. iOS and
+visionOS are the exception: zig's C++ headers clash with their SDKs, so
+those targets build with Xcode's clang, on a Mac.
+
+Releases publish the folder as packs: a host pack per OS
+(`gdnc-host-<Godot version>-<host>.zip`) and a runtime pack per target
+(`gdnc-runtime-<Godot version>-<target>.zip`). See
+[exporting.md](exporting.md#the-toolchain). Releases also publish the addon
+a project installs (`gdnc-addon-<Godot version>.zip`,
+`tools/package_addon.py`): `addons/gdnc/gdnc.gdextension` and the bridge
+for each editor host, as one library for the editor and one for games it
+runs, picked by Godot's `editor_hint` and `editor_runtime` feature tags.
+Exports write their own `template` libraries beside them.
+
+## Following one script
+
+1. **Export starts.** `compile_scripts()` (in `gdnc_export_build.cpp`)
+   finds the toolchain and runs `gdnc build` for the preset's target and
+   configuration.
+2. **Record.** `gdnc` loads the project and compiles every script with
+   Godot's GDScript compiler. The recorder captures each function as IR.
+3. **Emit.** The emitter writes `script_<n>.cpp` and `.h` for each script
+   (`<n>` is an id from the script's path, so adding a script changes no
+   other script's files). When symbol files are written (every export
+   writes them), `#line` markers map the code back to the `.gd` lines, so
+   debuggers and crash reports show GDScript lines.
+4. **Build.** zig compiles the C++ and links it with the runtime into
+   `libgdnc.<platform>.<config>...`, at the path the project's
+   `.gdextension` names. Some targets are bundles of several builds
+   (`BUNDLES` in `gdnc_cli.gd`): macOS universal joins arm64 and x86-64
+   into one fat Mach-O file, and iOS and visionOS write the device and
+   simulator builds as one `.xcframework`.
+5. **Package.** Godot's own export ships the library. GDNC's export plugin
+   drops the `.gd` files (leaving a `.gd.remap` for each, so a listing of
+   the folder is unchanged), replaces built-in scripts with stand-ins, and
+   adds the `gdnc` feature tag.
+6. **Run.** The game loads the library. The bridge registers each
+   `ClassInfo`, and its loader serves a compiled `GDNCScript` wherever a
+   project script (`res://*.gd`) is loaded.
+
+## Where to start reading
+
+- A GDScript feature compiles wrongly: write a conformance test in
+  `tests/conformance/gdnc/`, then look at `gdnc dump` (the IR) and
+  `gdnc emit` (the C++) for it.
+- Something about scripts as objects (properties, signals, inheritance):
+  `class_info.h`, then `gdnc_instance.cpp`.
+- Exports and the toolchain: `gdnc_export_build.cpp`, then
+  `gdnc_cli.gd`'s `build`.

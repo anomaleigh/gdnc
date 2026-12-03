@@ -1,0 +1,3 @@
+_ALWAYS_INLINE_ double sqrt(double p_x) {
+	return std::sqrt(p_x);
+}

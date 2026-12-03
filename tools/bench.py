@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Benchmark compiled GDScript against the interpreter (requirements.md §6.6).
+
+Measures what players run: tests/bench exported for macOS in release, once
+interpreted (the stock release template, scripts as GDScript) and once
+compiled (the GDNC export plugin). Runs both apps several times, alternating,
+and reports the median time of each benchmark. Every benchmark's result must
+be identical in both builds.
+
+Usage:
+    python3 tools/bench.py [--runs N] [--write docs/benchmarks.md]
+"""
+
+import argparse
+import json
+import datetime
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import godot_version  # noqa: E402
+import zig_build  # noqa: E402
+from package_toolchain import package  # noqa: E402
+from spike1_check import BRIDGE, EXPORTS, GODOT, CheckFailed, app_binary, import_project  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+PROJECT = REPO / "tests" / "bench"
+# Where --write puts the table in docs/benchmarks.md.
+MARKER = "<!-- release results -->"
+
+
+def parse(stdout):
+    """{benchmark: (result, microseconds)} from the lines bench.gd prints."""
+    results = {}
+    for line in stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[-1].isdigit():
+            results[parts[0]] = (" ".join(parts[1:-1]), int(parts[-1]))
+    return results
+
+
+RELEASE_WORK = REPO / "build" / "bench-release"
+RELEASE_PRESETS = """\
+[preset.0]
+
+name="Compiled"
+platform="macOS"
+runnable=true
+export_filter="all_resources"
+include_filter=""
+exclude_filter=""
+export_path=""
+
+[preset.0.options]
+
+binary_format/architecture="arm64"
+application/bundle_identifier="org.gdnc.bench"
+codesign/codesign=1
+notarization/notarization=0
+gdnc/compile_scripts=true
+
+[preset.1]
+
+name="Interpreted"
+platform="macOS"
+runnable=true
+export_filter="all_resources"
+include_filter=""
+exclude_filter=""
+export_path=""
+
+[preset.1.options]
+
+binary_format/architecture="arm64"
+application/bundle_identifier="org.gdnc.bench"
+codesign/codesign=1
+notarization/notarization=0
+gdnc/compile_scripts=false
+"""
+
+
+def run_app(app):
+    """Run an exported benchmark app once; return its parsed results."""
+    result = subprocess.run([str(app_binary(app)), "--headless"], capture_output=True, text=True, timeout=600, cwd=EXPORTS)
+    parsed = parse(result.stdout)
+    if result.returncode != 0 or not parsed:
+        raise CheckFailed(f"{app.name} failed (exit code {result.returncode})\n{result.stdout}\n{result.stderr}")
+    return parsed
+
+
+def release_runs(runs):
+    """Export the benchmarks in release, interpreted and compiled; return the runs of each."""
+    shutil.rmtree(RELEASE_WORK, ignore_errors=True)
+    shutil.copytree(PROJECT, RELEASE_WORK, ignore=shutil.ignore_patterns(".godot", "*.dylib", "*.dSYM", "export_presets.cfg"))
+    (RELEASE_WORK / "export_presets.cfg").write_text(RELEASE_PRESETS)
+    toolchain = package(link_zig=True, targets=["macos-arm64"])
+    env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
+    import_project(RELEASE_WORK)
+    # The editor library, which carries the export plugin.
+    bin_dir = RELEASE_WORK / "bin"
+    built = subprocess.run([str(toolchain / "gdnc"), "--headless", "--path", str(RELEASE_WORK), "--script", str(toolchain / "gdnc_cli.gd"), "--",
+                            "build", "--target", "macos-arm64", "--config", "template_debug", str(bin_dir / zig_build.library_name("macos-arm64", "template_debug"))],
+                           capture_output=True, text=True, timeout=900)
+    if "gdnc: built" not in built.stdout:
+        raise CheckFailed(f"building the editor library failed\n{built.stdout[-3000:]}\n{built.stderr[-3000:]}")
+
+    out = EXPORTS / "bench"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / ".gdignore").touch()
+    apps = {}
+    for preset in ("Compiled", "Interpreted"):
+        if preset == "Interpreted":
+            # The release bridge with no compiled scripts, which the
+            # project's .gdextension names: inert in an interpreted game.
+            bridge = subprocess.run(["scons", "-C", str(BRIDGE), "target=template_release", f"-j{os.cpu_count()}"], capture_output=True, text=True, timeout=3600)
+            if bridge.returncode != 0:
+                raise CheckFailed(f"building the release bridge failed\n{bridge.stdout[-3000:]}\n{bridge.stderr[-3000:]}")
+            shutil.copy2(BRIDGE / "bin" / "libgdnc.macos.template_release.dylib", bin_dir)
+        app = out / f"{preset}.app"
+        shutil.rmtree(app, ignore_errors=True)
+        exported = subprocess.run([GODOT, "--headless", "--path", str(RELEASE_WORK), "--export-release", preset, str(app)], capture_output=True, text=True, timeout=1800, env=env)
+        if exported.returncode != 0 or not app.exists():
+            raise CheckFailed(f"exporting {preset} failed\n{exported.stdout[-3000:]}\n{exported.stderr[-3000:]}")
+        apps[preset] = app
+    return alternate(runs, lambda: run_app(apps["Interpreted"]), lambda: run_app(apps["Compiled"]))
+
+
+def alternate(runs, interpreted, compiled):
+    """``runs`` results of each of the two functions, called in turn, so that
+    the machine's drift (heat, background work) falls on both alike."""
+    results = ([], [])
+    for _ in range(runs):
+        results[0].append(interpreted())
+        results[1].append(compiled())
+    return results
+
+
+def table(interpreted, compiled):
+    """Markdown rows: benchmark, median interpreted ms, median compiled ms, speed-up."""
+    rows = ["| Benchmark | Interpreted | Compiled | Speed-up |", "| --- | ---: | ---: | ---: |"]
+    for name in interpreted[0]:
+        slow = statistics.median(run[name][1] for run in interpreted) / 1000
+        fast = statistics.median(run[name][1] for run in compiled) / 1000
+        if fast < 0.05:  # a loop the C++ compiler reduces to a formula: show the bound, not a ratio of rounding noise
+            row = f"| {name} | {slow:.1f} ms | < 0.1 ms | > {slow / 0.1:.0f}× |"
+        else:
+            row = f"| {name} | {slow:.1f} ms | {fast:.1f} ms | {slow / fast:.2f}× |"
+        rows.append(row)
+    return "\n".join(rows)
+
+
+def slower(interpreted, compiled):
+    """The benchmarks whose median compiled time is above the interpreted one.
+
+    Compiled code must never be slower than the interpreter, on any
+    benchmark: "about the same" is a failure.
+    """
+    return [name for name in interpreted[0]
+            if statistics.median(run[name][1] for run in compiled) > statistics.median(run[name][1] for run in interpreted)]
+
+
+def stamp(document, marker, version, date):
+    """``document`` with the "Godot <version>, measured <date and time>." line just
+    above ``marker`` (the table just written) brought up to date (derived,
+    never typed)."""
+    return re.sub(rf"(?m)^(Machine: .*?\.) Godot \S+, measured [^\n]*?\.(\n\n{re.escape(marker)})", rf"\1 Godot {version}, measured {date}.\2", document)
+
+
+def replace_table(document, marker, table):
+    """``document`` with the Markdown table right after ``marker`` replaced by ``table``; nothing else changes."""
+    before, found, after = document.partition(marker)
+    if not found:
+        raise CheckFailed(f"{marker} not found")
+    lines = after.lstrip("\n").splitlines(keepends=True)
+    while lines and lines[0].startswith("|"):
+        lines.pop(0)
+    return before + marker + "\n\n" + table + "\n" + "".join(lines)
+
+
+def self_test():
+    one = "Machine: M. Godot 0.9, measured d0.\n\n<!-- release results -->\n"
+    stamped = stamp(one, MARKER, "2.0", "d2")
+    assert stamped == one.replace("Godot 0.9, measured d0", "Godot 2.0, measured d2"), stamped
+    timed = stamp(stamped, MARKER, "2.1", "2026-11-29 14:32 GMT")
+    assert timed == one.replace("Godot 0.9, measured d0", "Godot 2.1, measured 2026-11-29 14:32 GMT") and stamp(timed, MARKER, "2.2", "d3").count("measured d3") == 1, timed
+    parsed = parse("Godot Engine v4.8\nready\ntyped_int -33 25534\nvector_math 1.5 6\n")
+    assert parsed == {"typed_int": ("-33", 25534), "vector_math": ("1.5", 6)}, parsed
+    runs = [{"a": ("1", 4000)}, {"a": ("1", 2000)}, {"a": ("1", 3000)}]
+    assert table(runs, [{"a": ("1", 1000)}] * 3).splitlines()[2] == "| a | 3.0 ms | 1.0 ms | 3.00× |"
+    assert table(runs, [{"a": ("1", 0)}] * 3).splitlines()[2] == "| a | 3.0 ms | < 0.1 ms | > 30× |"
+    document = "# T\n\n<!-- m -->\n\n| old |\n| --- |\n\nprose\n\n## Later\n\n<!-- n -->\n"
+    assert replace_table(document, "<!-- m -->", "| new |") == "# T\n\n<!-- m -->\n\n| new |\n\nprose\n\n## Later\n\n<!-- n -->\n"
+    assert slower(runs, [{"a": ("1", 3500)}] * 3) == ["a"] and slower(runs, [{"a": ("1", 3000)}] * 3) == []
+    calls = []
+    assert alternate(2, lambda: calls.append("i") or "i", lambda: calls.append("c") or "c") == (["i", "i"], ["c", "c"]) and calls == ["i", "c", "i", "c"], calls
+    print("PASS self-test")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--write", type=Path, help="also write the table to this Markdown file")
+    parser.add_argument("--raw", type=Path, help="also write every run's microseconds to this JSON file (for A/B comparisons: the table rounds to 0.1 ms)")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        return 0
+    try:
+        try:
+            interpreted, compiled = release_runs(args.runs)
+        finally:
+            # Hundreds of MB, and nothing reuses them.
+            shutil.rmtree(EXPORTS / "bench", ignore_errors=True)
+            shutil.rmtree(RELEASE_WORK, ignore_errors=True)
+        for name, (value, _) in interpreted[0].items():
+            if compiled[0].get(name, (None,))[0] != value:
+                raise CheckFailed(f"{name}: compiled result {compiled[0].get(name)} differs from interpreted {value}")
+    except CheckFailed as failure:
+        print(f"FAIL {failure}")
+        return 1
+    if args.raw:
+        args.raw.write_text(json.dumps({name: {"interpreted": [run[name][1] for run in interpreted], "compiled": [run[name][1] for run in compiled]}
+                                        for name in interpreted[0]}, indent=1))
+    text = table(interpreted, compiled)
+    print(text)
+    if behind := slower(interpreted, compiled):
+        print(f"FAIL compiled code is slower than the interpreter: {', '.join(behind)}")
+        return 1
+    if args.write:
+        document = replace_table(args.write.read_text(), MARKER, text)
+        args.write.write_text(stamp(document, MARKER, godot_version.full_version(), datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

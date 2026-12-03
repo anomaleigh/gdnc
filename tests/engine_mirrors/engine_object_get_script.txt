@@ -1,0 +1,3 @@
+Variant Object::get_script() const {
+	return script_instance ? Variant(Ref<Script>(script_instance->get_script())) : Variant();
+}

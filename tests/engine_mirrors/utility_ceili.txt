@@ -1,0 +1,3 @@
+int64_t VariantUtilityFunctions::ceili(double p_x) {
+	return int64_t(Math::ceil(p_x));
+}

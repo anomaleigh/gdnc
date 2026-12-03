@@ -1,0 +1,19 @@
+String Object::to_string() {
+	// Keep this method in sync with `Node::to_string`.
+	if (script_instance) {
+		bool valid;
+		String ret = script_instance->to_string(&valid);
+		if (valid) {
+			return ret;
+		}
+	}
+	if (_extension && _extension->to_string) {
+		String ret;
+		GDExtensionBool is_valid;
+		_extension->to_string(_extension_instance, &is_valid, &ret);
+		if (is_valid) {
+			return ret;
+		}
+	}
+	return _to_string();
+}

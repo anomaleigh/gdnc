@@ -1,0 +1,3 @@
+int64_t VariantUtilityFunctions::clampi(int64_t p_x, int64_t p_min, int64_t p_max) {
+	return CLAMP(p_x, p_min, p_max);
+}

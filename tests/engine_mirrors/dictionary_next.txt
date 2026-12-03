@@ -1,0 +1,26 @@
+const Variant *Dictionary::next(const Variant *p_key) const {
+	if (p_key == nullptr) {
+		// caller wants to get the first element
+		if (_p->variant_map.begin()) {
+			return &_p->variant_map.begin()->key;
+		}
+		return nullptr;
+	}
+	Variant tmpk;
+	const Variant *key = _p->typed_key.validate(*p_key, tmpk, "next");
+	ERR_FAIL_NULL_V(key, nullptr);
+
+	HashMap<Variant, Variant, HashMapHasherDefault, StringLikeVariantComparator>::Iterator E = _p->variant_map.find(*key);
+
+	if (!E) {
+		return nullptr;
+	}
+
+	++E;
+
+	if (E) {
+		return &E->key;
+	}
+
+	return nullptr;
+}

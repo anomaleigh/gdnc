@@ -1,0 +1,106 @@
+// The library build of a GDNC export. See gdnc_export_build.h.
+
+#include "gdnc_export_build.h"
+
+#include "class_info.h"
+#include "gdnc_toolchain.h"
+
+#include <godot_cpp/classes/dir_access.hpp>
+#include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/project_settings.hpp>
+#include <godot_cpp/classes/time.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+
+using namespace godot;
+
+namespace gdnc {
+
+// Symbol files of an export carry a record of it (export.txt): what was
+// built, and whether it was marked as shipped ("Keep Symbols"). The
+// symbol files of an export not marked are replaced by the next export for
+// the same target and configuration, so they do not pile up while a game is
+// developed; those of a shipped build stay until deleted.
+static const char *const EXPORT_RECORD = "export.txt";
+
+static void write_export_record(const String &p_symbols, const ExportContext &p_context) {
+	const Ref<FileAccess> file = FileAccess::open(p_symbols.path_join(EXPORT_RECORD), FileAccess::WRITE);
+	ERR_FAIL_COND_MSG(file.is_null(), "GDNC: cannot write the export record in " + p_symbols);
+	file->store_string("# The export these GDNC symbol files belong to (docs/debugging.md).\n");
+	file->store_string("# shipped=true keeps them; otherwise the next export for the same target and configuration replaces them.\n");
+	file->store_string(vformat("target=%s\nconfig=%s\npreset=%s\npath=%s\ndate=%s\nshipped=%s\n", String(",").join(p_context.targets), p_context.config, p_context.preset, p_context.path,
+			Time::get_singleton()->get_datetime_string_from_system(false, true), p_context.keep_symbols ? "true" : "false"));
+}
+
+// The keys and values of `p_folder`'s export record, or an empty Dictionary
+// if it has none (symbol files written before records were).
+static Dictionary read_export_record(const String &p_folder) {
+	Dictionary record;
+	const String text = FileAccess::get_file_as_string(p_folder.path_join(EXPORT_RECORD));
+	for (const String &line : text.split("\n", false)) {
+		if (!line.begins_with("#") && line.contains("=")) {
+			record[line.get_slice("=", 0).strip_edges()] = line.get_slice("=", 1).strip_edges();
+		}
+	}
+	return record;
+}
+
+// Deletes the symbol files of earlier exports for this target and
+// configuration that were not marked as shipped. Folders without a record
+// are left alone: whether they shipped is unknown.
+static void remove_unshipped_symbols(const String &p_root, const String &p_current, const ExportContext &p_context) {
+	for (const String &name : DirAccess::get_directories_at(p_root)) {
+		const String folder = p_root.path_join(name);
+		if (folder == p_current) {
+			continue;
+		}
+		const Dictionary record = read_export_record(folder);
+		if (record.get("shipped", "") == "false" && record.get("target", "") == String(",").join(p_context.targets) && record.get("config", "") == p_context.config) {
+			remove_tree(folder);
+		}
+	}
+}
+
+void compile_scripts(ExportContext &p_context) {
+	PackedStringArray libraries;
+	for (const String &target : p_context.targets) {
+		const String library = library_path(target, p_context.config, p_context.error);
+		if (library.is_empty()) {
+			return;
+		}
+		libraries.push_back(ProjectSettings::get_singleton()->globalize_path(library));
+		// Gone before anything can fail, so a failed export never ships a
+		// library from an earlier build.
+		if (!remove_library(libraries[libraries.size() - 1])) {
+			p_context.error = library_folder_error(libraries[libraries.size() - 1]);
+			return;
+		}
+	}
+	const String fingerprint = key_fingerprint(p_context.key);
+	// Symbol files, keyed by the build's fingerprint, stay in the project
+	// (.godot/ is never exported): `gdnc symbolize` reads them to turn this
+	// build's crash backtraces into .gd lines (docs/debugging.md). An export
+	// of several architectures keeps a folder per target in it.
+	const String root = ProjectSettings::get_singleton()->globalize_path("res://.godot/gdnc/symbols");
+	const String symbols = root.path_join(fingerprint);
+	for (int64_t i = 0; i < p_context.targets.size(); i++) {
+		const String &target = p_context.targets[i];
+		const String toolchain = find_toolchain(target, p_context.error);
+		if (toolchain.is_empty()) {
+			return;
+		}
+		UtilityFunctions::print("GDNC: compiling scripts for ", target, " (", p_context.config, "), build key ", fingerprint);
+		const String target_symbols = p_context.targets.size() == 1 ? symbols : symbols.path_join(target);
+		if (!build_library(toolchain, target, p_context.config, p_context.key, target_symbols, p_context.build_options, libraries[i], p_context.error)) {
+			return;
+		}
+	}
+	// None written (macOS without Xcode's command line tools: gdnc build warned).
+	if (!DirAccess::dir_exists_absolute(symbols)) {
+		return;
+	}
+	write_export_record(symbols, p_context);
+	remove_unshipped_symbols(root, symbols, p_context);
+	UtilityFunctions::print("GDNC: symbol files in ", symbols, p_context.keep_symbols ? " (kept: marked as shipped)" : "");
+}
+
+} // namespace gdnc

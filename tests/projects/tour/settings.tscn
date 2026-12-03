@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://settings.gd" id="1"]
+
+[node name="Settings" type="Node"]
+script = ExtResource("1")
+difficulty = 3
+volume_db = -6.5
+
+[node name="Label" type="Label" parent="."]
+text = "Settings"

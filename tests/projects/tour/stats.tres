@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="Stats" format=3]
+
+[ext_resource type="Script" path="res://stats.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+max_health = 30
+armour = 2.5
+tags = Array[String](["brave", "quick"])
+multipliers = Dictionary[String, float]({
+"fire": 2.0,
+"ice": 0.5
+})

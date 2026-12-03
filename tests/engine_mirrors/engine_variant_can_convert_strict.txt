@@ -1,0 +1,4 @@
+bool Variant::can_convert_strict(Variant::Type p_type_from, Variant::Type p_type_to) {
+	if (p_type_from == p_type_to) {
+		return true;
+	}

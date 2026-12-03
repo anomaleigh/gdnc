@@ -1,0 +1,10 @@
+class OperatorEvaluatorNotBool : public CommonEvaluate<OperatorEvaluatorNotBool> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		VariantInternalAccessor<bool>::get(r_ret) = !VariantInternalAccessor<bool>::get(p_left);
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(!PtrToArg<bool>::convert(p_left), r_ret);
+	}
+	using ReturnType = bool;
+};

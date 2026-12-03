@@ -1,0 +1,3 @@
+constexpr const T SIGN(const T p_value) {
+	return p_value > 0 ? +1.0f : (p_value < 0 ? -1.0f : 0.0f);
+}

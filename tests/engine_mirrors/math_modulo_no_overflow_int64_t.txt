@@ -1,0 +1,6 @@
+constexpr int64_t modulo_no_overflow(int64_t p_num, int64_t p_den) {
+	if (unlikely(p_den == -1)) {
+		return 0;
+	}
+	return p_num % p_den;
+}

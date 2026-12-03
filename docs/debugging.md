@@ -1,0 +1,280 @@
+# Debugging compiled builds with a native debugger
+
+Development is interpreted, but players run the compiled build, so GDNC lets
+you debug that build itself (requirements.md §8.7, level 1). A native debugger
+(lldb, gdb, or VS Code and Visual Studio on top of them) breaks on GDScript lines,
+steps through them and shows call stacks with your scripts' function names.
+
+Godot's own debugger and profiler also work on compiled debug builds; see
+the next section.
+
+## Godot's debugger and profiler (debug builds)
+
+A compiled debug build (an export with "Export With Debug", or Run
+Compiled) works with Godot's script debugger the way GDScript does
+(requirements.md §8.7, level 2):
+
+- breakpoints set in the editor stop on the `.gd` line;
+- the Stack Trace panel shows the stack in GDScript terms (script, line,
+  function);
+- the inspector shows the frame's locals and parameters, the instance's
+  member variables with `self`, and the autoload singletons;
+- Step Into, Step Over, Step Out and Continue behave as with GDScript;
+- the Profiler's script functions list compiled functions with call counts
+  and self and total times;
+- the `breakpoint` statement stops as it does in GDScript;
+- `get_stack()`, `print_stack()` and `print_debug()` report the call stack;
+- runtime errors carry the GDScript call stack in the debugger's error list.
+
+How it works: generated code keeps a small frame per running function and
+records the current line (`bridge/src/gdnc_debugger.h`). With no debugger
+attached, a line costs a test of one flag, plus a store on lines that call
+out of the function (so an error or a backtrace from there names the
+line). Release builds compile none of it, unless the project keeps call
+stacks in release (below).
+
+## Call stacks in release builds
+
+Godot's release interpreter keeps the call stack only when the project
+turns on **Always Track Call Stacks**
+(`debug/settings/gdscript/always_track_call_stacks`, off by default), for
+example so that an error reporter can send `Engine.capture_script_backtraces()`
+home. Compiled release builds do the same:
+
+- with the setting off, the export compiles no stack tracking at all, and
+  `get_stack()`, `print_stack()` and `print_debug()` report no frames, as
+  interpreted;
+- with it on (for every build, or through a feature tag such as
+  `always_track_call_stacks.release`), the export compiles a light frame per
+  function, and those functions, `Engine.capture_script_backtraces()` and the
+  GDScript backtrace under engine errors report the stack with its lines.
+  The game reads the setting at start-up, with feature tags applied, as the
+  interpreter does.
+
+Keeping the stack costs a little on every call, most in code that mostly
+calls small functions. Frames name their functions, so a project with the setting on
+keeps its function names in the library even where release builds strip
+them ([exporting.md](exporting.md#names-in-release-builds)). Backtraces in
+release builds list no local variables.
+
+Differences from GDScript:
+
+- The locals view lists every local of the function, including ones whose
+  block has not started or has ended. Compiled locals are function-wide.
+- Evaluating expressions in the debugger is not supported.
+- The remote scene tree's inspector names a compiled script's class
+  `GDNCScript`.
+
+`tools/debugger_check.py` runs the same debugger session on the
+interpreted and the compiled project and checks that they agree.
+
+## Build with a line map and debug info
+
+Every export already does this: `gdnc build --symbols` writes the
+line-mapped debug info of each build to `.godot/gdnc/symbols/<fingerprint>/`
+(see [Release builds](#release-builds-crash-reports-and-symbol-files)
+below), and the debugger examples below work with that folder (or its
+target's subfolder, such as `macos-arm64/`, for a preset that builds
+several). To build by hand from this repository
+instead:
+
+1. **Emit with `--line-map`.** Each generated function's code is then
+   attributed to its `.gd` line with `#line` directives:
+
+   ```sh
+   gdnc --headless --path <project> --script compiler/tools/gdnc_cli.gd -- emit-all --line-map <out_dir>
+   ```
+
+   The directives name your scripts by their absolute path on the build
+   machine. That path ends up only in the debug info, which stays in a
+   separate file (step 2), so builds you ship carry no paths.
+
+2. **Build the library with debug info.** Call `tools/zig_build.py`'s
+   `build(target, config, compiled, out, debug_info=True)`, where `compiled`
+   is step 1's `<out_dir>` and `out` is the library. The generated
+   code and the bridge are compiled with debug info (godot-cpp is not). The
+   debug info then goes into a separate file and the library is stripped:
+
+   | Platform | Debug file |
+   | --- | --- |
+   | macOS | `<library>.dSYM`, next to the library (`dsymutil`) |
+   | Linux | `.build-id/<xx>/<rest>.debug` in the library's directory, found by the library's build ID |
+   | Windows | `<library>.pdb`, with `gdnc build --symbols` (below) |
+
+   Godot exports only resources and skips dot-directories, so these files
+   never ship. Keep them with your release, for crash reports.
+
+`tools/debug_check.py` does both steps for `tests/projects/phase3` and checks
+that the debuggers stop on a `.gd` line.
+
+## Linux: gdb
+
+```sh
+gdb --args ./MyGame.x86_64 --headless
+(gdb) set debug-file-directory /path/to/project/.godot/gdnc/symbols/<fingerprint>
+(gdb) set breakpoint pending on
+(gdb) break item.gd:17
+(gdb) run
+Thread 1 hit Breakpoint 1, gdnc_script_731855530::fn0__init (p_self=..., ...) at tests/projects/phase3/item.gd:17
+(gdb) bt
+#0  gdnc_script_731855530::fn0__init (...) at tests/projects/phase3/item.gd:17
+#1  ... in gdnc_script_731855530::$_0::operator() (...) at script_731855530.cpp:463
+#2  ... in gdnc::create_script_instance (...) at bridge/src/gdnc_instance.cpp:450
+```
+
+- The breakpoint is pending until the game loads the GDNC library.
+- To see the source lines, run gdb where the paths resolve, or map them with
+  `set substitute-path <build path> <your path>`.
+
+## macOS: lldb
+
+The official Godot editor binary uses the hardened runtime and cannot be
+debugged. Debug an exported game instead:
+
+1. In the export preset, enable `codesign/entitlements/debugging` (see the
+   `macOS-gdnc-debuggable` preset in `tests/projects/phase3`).
+2. Allow debugging on the machine: run `sudo DevToolsSecurity -enable` once.
+   Otherwise macOS asks for an administrator password at every attach.
+
+```sh
+lldb -- MyGame.app/Contents/MacOS/MyGame --headless
+(lldb) settings append target.debug-file-search-paths /path/to/project/.godot/gdnc/symbols/<fingerprint>
+(lldb) breakpoint set --file item.gd --line 17
+(lldb) run
+```
+
+VS Code (CodeLLDB) and Xcode use the same settings.
+
+## Reading the generated code in a debugger
+
+- **Functions:** `gdnc_script_<n>::fn<k>_<name>`. `<n>` is the script's
+  id, a number taken from its path (`script_<n>.cpp`, whose first line
+  names the `.gd` file); `<name>` is the GDScript function's name, so
+  `fn0__init` is `_init`.
+- **Locals:** C++ names. `l<slot>_<kind>` are local variables and
+  `t<slot>_<kind>` temporaries, where kind is `i` (int), `f` (float), `b`
+  (bool), `v` (Variant), or a value type's suffix. `p<n>` are parameters.
+  Members are `self->m<index>`.
+- **Comments:** each generated function starts with its GDScript signature,
+  and each source line with its text (`// L17: made += 1`). Opening the
+  generated `.cpp` maps C++ names back to GDScript ones.
+- **Optimisation:** debug builds use `-O2`, so the debugger may say a
+  variable is `<optimized out>`. Stepping by line still follows the `.gd`
+  lines.
+
+## Release builds: crash reports and symbol files
+
+A release library keeps no names: no symbol names its functions, and only
+the entry point is exported. Every export instead writes the build's symbol
+files into `.godot/gdnc/symbols/<fingerprint>/`, where `<fingerprint>` is
+the build key fingerprint the export log prints. They are made by `gdnc
+build --symbols <dir>`, which compiles with a line map and debug info,
+keeps both out of the library, and writes:
+
+- the debug info: a `.dSYM` (macOS, iOS, visionOS), a
+  `.build-id/<xx>/<rest>.debug` file (Linux, Android) or a `.pdb` (Windows);
+- `functions.json`: each compiled function's address range in the library,
+  with its `.gd` file, name and first line, and the library's ID.
+
+A preset that builds several libraries (macOS universal, iOS, visionOS,
+Android) gets a subfolder of these for each, named by target.
+
+Each build's folder holds a record of its export, `export.txt`: the
+targets (platform and architecture, comma-separated for a preset with
+several), configuration, preset, path, date, and
+`shipped=true` if the preset's **Keep Symbols** option was on. Turn that
+on for every build you publish: an export not marked is replaced by the
+next one for the same target and configuration, so the folder of a build you shipped without the option is
+gone once you export again. Setting `shipped=true` in a folder's record by
+hand keeps it too. Folders written by GDNC before records existed are
+never deleted; delete the ones you no longer need. See also
+[profiling.md](profiling.md).
+
+When a release game crashes, Godot prints a backtrace whose GDNC frames
+read `[4] 7f3a2b1c (libgdnc.linux.template_release.x86_64.so+43510) - ???`.
+Save the log and run:
+
+```sh
+gdnc --headless --path <project> --script <toolchain>/gdnc_cli.gd -- symbolize /absolute/path/crash.txt
+[4] res://main.gd:19 in crash_now
+```
+
+(Give the log's absolute path: `--path` makes the project folder the
+working directory.) `symbolize` uses `--symbols <dir>` if given; else the
+build named by the fingerprint in the log (run the game with `--verbose`
+to print it: `GDNC: build key 1a2b3c4d`); else the build of the game's
+library (`--library <path>`, matched by its ID); and with none of those,
+the newest, with a warning. A fingerprint or library that matches no
+folder is an error.
+Exact lines come from `atos` (macOS) or `addr2line` (Linux); without them,
+and for Windows builds, a frame gets its function's first line.
+
+Godot's crash handler cannot be made to print the fingerprint, so a crash
+log from a player names its build only if the game ran with `--verbose`;
+otherwise use `--library` with the copy of the game you shipped.
+
+Runtime errors in release builds (such as calling a method on `null`)
+already name `res://file.gd:line` without any symbol files.
+
+## Release builds after a runtime error
+
+A debug build stops the function at a runtime error, as the interpreter
+does. Godot's release interpreter mostly does not: its checks are
+debug-only, so it reports nothing and goes on with whatever the operation
+gave. A compiled release build does the same, and still prints the error
+with its location:
+
+- an operator gives the engine's result: `1 / 0` is 0 and `1 % 0` is 1,
+  as on ARM (x86 crashes there), and `"%d" % "x"` is the message
+  "a number is required";
+- a failed call, property read, constructor or `GDScript.new()` gives the
+  value the engine left: null, the callee's empty return value, or a
+  message ("Instance base is null.");
+- an assignment to a typed variable stores the value unchecked;
+- a failed set, and a read out of bounds, change nothing.
+
+Where Godot's release interpreter leaves the function (a typed return of
+the wrong type, a typed array or dictionary of the wrong element type, an
+operator with no meaning for its operands, a call through `super`) or
+crashes (an engine method called on `null` or a freed object, an invalid
+cast, a failed iterator), a compiled release build reports the error and leaves the
+function with its return type's empty value.
+
+One difference remains: a compiled variable typed `int` (or `bool`,
+`Vector2`...) only ever holds that type, where the release interpreter can
+leave null or an error message in it after an error.
+
+## Engine messages
+
+Errors the engine itself prints (`ERROR: ...`, as opposed to script
+errors) read the same compiled as interpreted, with two exceptions the
+engine's own text imposes, which no extension can change:
+
+- A message naming a script's class says `GDNCScript` where the
+  interpreter's says `GDScript` (for example "Attempted to push_back an
+  object into a TypedArray of incompatible type 'GDNCScript'"): the engine
+  uses the script object's class, and compiled scripts are GDNC's.
+- A message naming a lambda shows no name where the interpreter's shows
+  `<anonymous lambda>` (for example a signal calling a lambda with the
+  wrong number of arguments): the engine asks the callable for its method,
+  which a callable made by an extension cannot give.
+
+The C++ location after `at:` differs too, where GDNC reports the error
+from its own code.
+
+The engine's report of what was still alive at exit can count more
+objects interpreted, when a game leaks a reference cycle. One such cycle
+is a lambda using `self` connected to its own object's signal. An
+interpreted lambda that does not use `self` keeps its script alive, so the
+script leaks with the cycle, along with an internal object the
+interpreter keeps for the script's native base class. A compiled script
+stays loaded until exit anyway, so its lambdas do not hold it. Holding it
+would change nothing while the game runs, and every lambda would pay for
+it.
+
+## Profiling
+
+Native profilers (Instruments, `perf`, VTune) resolve release builds'
+samples through the same symbol files: see [profiling.md](profiling.md).
+Debug builds keep their symbol names, so profilers show
+`fn<k>_<name>` functions there without them.

@@ -1,0 +1,175 @@
+// GDNC runtime bridge: GDExtension entry points.
+//
+// The bridge lets a stock Godot export run compiled GDScript. It activates in
+// exports that carry the "gdnc" feature tag, which GDNC adds to the export
+// preset, and in a game run given `--gdnc` after `--` (e.g.
+// `godot --path <project> -- --gdnc`), which runs the project compiled
+// without exporting it (tools/run_compiled.py and several checks do this;
+// the editor's Run Compiled button asks for the same with
+// GDNC_RUN_COMPILED=1 in the game's environment). Everywhere else, including the editor and
+// ordinary runs launched from it, the bridge registers nothing, so
+// development stays fully interpreted (requirements.md §2); the editor only
+// gets the export plugin and the "Run Compiled" button (gdnc_editor_plugin.h).
+
+#include "register_types.h"
+
+#include "class_info.h"
+#include "gdnc_coroutine.h"
+#include "gdnc_debugger.h"
+#include "gdnc_editor_plugin.h"
+#include "gdnc_language.h"
+#include "gdnc_loader.h"
+#include "gdnc_runtime.h"
+#include "gdnc_script.h"
+
+#include <gdextension_interface.h>
+#include <godot_cpp/classes/editor_plugin_registration.hpp>
+#include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/engine_debugger.hpp>
+#include <godot_cpp/classes/os.hpp>
+#include <godot_cpp/classes/project_settings.hpp>
+#include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/core/defs.hpp>
+#include <godot_cpp/godot.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+
+using namespace godot;
+
+// Whether this run is a GDNC-compiled export. Decided once at initialisation.
+static bool gdnc_active = false;
+
+static GDNCLanguage *language = nullptr;
+
+static Ref<GDNCLoader> loader;
+
+void initialize_gdnc_module(ModuleInitializationLevel p_level) {
+	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		// The export plugin and the "Run Compiled" button; the runtime stays
+		// inactive in the editor. Internal (unexposed): the editor's
+		// documentation generator creates a throwaway instance of every
+		// exposed class, and the plugin registers its export plugin when
+		// created, which crashed the editor the first time it loaded GDNC.
+		// The editor still creates the plugin
+		// (ClassDB::_instantiate_allow_unexposed, EditorNode).
+		GDREGISTER_INTERNAL_CLASS(GDNCExportPlugin);
+		GDREGISTER_INTERNAL_CLASS(GDNCEditorPlugin);
+		EditorPlugins::add_by_type<GDNCEditorPlugin>();
+		return;
+	}
+	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+		return;
+	}
+
+	// Custom export features are stored in the exported project settings, so
+	// they are already readable when extensions initialise.
+	// `--gdnc` (or GDNC_RUN_COMPILED=1 in the environment, which Run
+	// Compiled uses so the game's own arguments are the ones it was given)
+	// counts only in a game run from source: never in the editor itself, and
+	// never in an export (which has the feature tag, or is not a GDNC export
+	// at all).
+	OS *os = OS::get_singleton();
+	const bool asked = os->get_cmdline_user_args().has("--gdnc") || os->get_environment("GDNC_RUN_COMPILED") == "1";
+	const bool run_compiled = asked && !Engine::get_singleton()->is_editor_hint() && !os->has_feature("template");
+	gdnc_active = os->has_feature("gdnc") || run_compiled;
+	if (!gdnc_active) {
+		if (Engine::get_singleton()->is_editor_hint()) {
+			// For the stand-ins of built-in scripts a GDNC export saves
+			// (GDNCScript::make_stand_in()); internal, so the editor offers
+			// no GDNCScript resource of its own.
+			GDREGISTER_INTERNAL_CLASS(GDNCScript);
+		}
+		UtilityFunctions::print_verbose("GDNC: bridge inactive");
+		return;
+	}
+
+	// Generated code reads simple Variants in place (gdnc_runtime.h).
+	if (!gdnc::check_variant_layout()) {
+		ERR_PRINT("GDNC: this engine's Variant layout is not the one GDNC was built for; compiled scripts are disabled.");
+		gdnc_active = false;
+		return;
+	}
+
+	UtilityFunctions::print_verbose("GDNC: bridge active");
+	UtilityFunctions::print_verbose(gdnc::refcount_offset >= 0 ? vformat("GDNC: native reference counting (RefCounted::refcount at %d)", gdnc::refcount_offset) : String("GDNC: native reference counting off (refcount not found)"));
+	UtilityFunctions::print_verbose(gdnc::container_refcount_native ? "GDNC: native reference counting of Arrays and Dictionaries" : "GDNC: native reference counting of Arrays and Dictionaries off (layout not as expected)");
+	UtilityFunctions::print_verbose(gdnc::name_refcount_native ? "GDNC: native reference counting of StringNames and NodePaths" : "GDNC: native reference counting of StringNames and NodePaths off (layout not as expected)");
+	UtilityFunctions::print_verbose(gdnc::packed_refcount_offset >= 0 ? vformat("GDNC: native reference counting of packed arrays (count at %d)", gdnc::packed_refcount_offset) : String("GDNC: native reference counting of packed arrays off (count not found)"));
+	UtilityFunctions::print_verbose(gdnc::string_refcount_offset != 0 ? vformat("GDNC: native reference counting of Strings (count at %d)", gdnc::string_refcount_offset) : String("GDNC: native reference counting of Strings off (count not found)"));
+	UtilityFunctions::print_verbose(gdnc::array_data_offset >= 0 ? "GDNC: Arrays read natively" : "GDNC: Arrays read through the engine (layout not as expected)");
+	UtilityFunctions::print_verbose(gdnc::internal_inline_native ? "GDNC: native values inside Variants (String, Array, Dictionary...)" : "GDNC: native values inside Variants off (layout not as expected)");
+	UtilityFunctions::print_verbose(gdnc::packed_array_offset >= 0 && gdnc::packed_data_offset >= 0 ? vformat("GDNC: packed arrays read natively (Vector at %d, elements at %d)", gdnc::packed_array_offset, gdnc::packed_data_offset) : String("GDNC: packed arrays read through the engine (layout not as expected)"));
+	UtilityFunctions::print_verbose(gdnc::string_size_native ? "GDNC: native String lengths and comparisons" : "GDNC: String lengths and comparisons through the engine (layout not as expected)");
+	UtilityFunctions::print_verbose(gdnc::array_read_only_offset >= 0 ? vformat("GDNC: native Array writes (read-only at %d, typed at %d)", gdnc::array_read_only_offset, gdnc::array_typed_offset) : String("GDNC: native Array writes off (layout not as expected)"));
+	UtilityFunctions::print_verbose(gdnc::dictionary_layout.native ? vformat("GDNC: native Dictionary reads (map at %d, typed key at %d, name hash at %d)", gdnc::dictionary_layout.map, gdnc::dictionary_layout.typed_key, gdnc::dictionary_layout.name_hash) : String("GDNC: native Dictionary reads off (layout not as expected)"));
+	UtilityFunctions::print_verbose(gdnc::dictionary_layout.typed_value >= 0 ? vformat("GDNC: native Dictionary overwrites (read-only at %d, typed value at %d)", gdnc::dictionary_layout.read_only, gdnc::dictionary_layout.typed_value) : String("GDNC: native Dictionary overwrites off (layout not as expected)"));
+	// The export prints the same fingerprint (gdnc_export_build.cpp), so
+	// a check can tell which build this is without the key being revealed.
+	UtilityFunctions::print_verbose("GDNC: build key ", gdnc::key_fingerprint(gdnc::build_key()));
+
+#ifdef DEBUG_ENABLED
+	// Compiled code checks this at every line (GDNC_LINE, gdnc_debugger.h).
+	gdnc::debugger_active = EngineDebugger::get_singleton()->is_active();
+#else
+	// As GDScriptLanguage's constructor decides whether a release build
+	// tracks call stacks (feature overrides applied, as for any setting).
+	gdnc::reports_call_stack = ProjectSettings::get_singleton()->get_setting_with_override("debug/settings/gdscript/always_track_call_stacks");
+#endif
+
+	GDREGISTER_CLASS(GDNCLanguage);
+	GDREGISTER_CLASS(GDNCScript);
+	GDREGISTER_CLASS(GDNCLoader);
+	GDREGISTER_CLASS(GDNCFunctionState);
+
+	gdnc_register_compiled();
+	gdnc::link_classes();
+	if (run_compiled) {
+		gdnc::overlay_builtin_scripts();
+	}
+
+	language = memnew(GDNCLanguage);
+	Engine::get_singleton()->register_script_language(language);
+
+	// At the front, so this loader is asked before the built-in GDScript
+	// loader for every `.gd` path (see gdnc_loader.h).
+	loader.instantiate();
+	ResourceLoader::get_singleton()->add_resource_format_loader(loader, true);
+}
+
+void uninitialize_gdnc_module(ModuleInitializationLevel p_level) {
+	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		EditorPlugins::remove_by_type<GDNCEditorPlugin>();
+		return;
+	}
+	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE || !gdnc_active) {
+		return;
+	}
+
+	// First, so the resources compiled code holds as constants (scripts
+	// among them) are released while their language and loader still exist.
+	gdnc::clear_constants();
+	gdnc::remove_builtin_overlay();
+	gdnc::release_scripts();
+	gdnc::release_debug_names();
+
+	// Reverse order of initialisation.
+	ResourceLoader::get_singleton()->remove_resource_format_loader(loader);
+	loader.unref();
+
+	Engine::get_singleton()->unregister_script_language(language);
+	memdelete(language);
+	language = nullptr;
+
+	gdnc::clear_registry();
+}
+
+extern "C" {
+
+GDExtensionBool GDE_EXPORT gdnc_library_init(GDExtensionInterfaceGetProcAddress p_get_proc_address, GDExtensionClassLibraryPtr p_library, GDExtensionInitialization *r_initialization) {
+	GDExtensionBinding::InitObject init_obj(p_get_proc_address, p_library, r_initialization);
+	init_obj.register_initializer(initialize_gdnc_module);
+	init_obj.register_terminator(uninitialize_gdnc_module);
+	init_obj.set_minimum_library_initialization_level(MODULE_INITIALIZATION_LEVEL_SCENE);
+	return init_obj.init();
+}
+
+} // extern "C"

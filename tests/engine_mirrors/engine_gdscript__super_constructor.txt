@@ -1,0 +1,12 @@
+GDScriptFunction *GDScript::_super_constructor(GDScript *p_script) {
+	if (likely(p_script->valid) && p_script->initializer) {
+		return p_script->initializer;
+	} else {
+		GDScript *base_src = p_script->base.ptr();
+		if (base_src != nullptr) {
+			return _super_constructor(base_src);
+		} else {
+			return nullptr;
+		}
+	}
+}

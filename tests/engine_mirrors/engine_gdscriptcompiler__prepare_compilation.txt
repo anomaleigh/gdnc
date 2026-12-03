@@ -1,0 +1,1 @@
+				StringName name = vformat("@group_%d_%s", p_script->members.size(), annotation->export_info.name);

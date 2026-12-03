@@ -1,0 +1,29 @@
+	bool _lookup_idx_unchecked(const TKey &p_key, uint32_t p_hash, uint32_t &r_idx) const {
+		const uint32_t capacity = hash_table_size_primes[_capacity_idx];
+		const uint64_t capacity_inv = hash_table_size_primes_inv[_capacity_idx];
+		const uint32_t start_idx = fastmod(p_hash, capacity_inv, capacity);
+		uint32_t idx = start_idx;
+
+		if (_hashes[idx] == EMPTY_HASH) {
+			return false;
+		}
+		if (_hashes[idx] == p_hash && Comparator::compare(_elements[idx]->data.key, p_key)) {
+			r_idx = idx;
+			return true;
+		}
+		while (true) {
+			_increment_mod(idx, capacity);
+			if (_hashes[idx] == EMPTY_HASH) {
+				return false;
+			}
+			if (_hashes[idx] != p_hash) {
+				// Stop search if we probed further than this element.
+				if (_probe_length_cmp(fastmod(_hashes[idx], capacity_inv, capacity), start_idx, idx)) {
+					return false;
+				}
+			} else if (Comparator::compare(_elements[idx]->data.key, p_key)) {
+				r_idx = idx;
+				return true;
+			}
+		}
+	}

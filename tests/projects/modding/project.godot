@@ -1,0 +1,22 @@
+; GDNC modding test project (Phase 6b, docs/modding.md).
+; A compiled game with a ModAPI autoload. Mods are plain .gd files loaded at
+; run time from the folder given with `-- --mods <dir>` (a game would use
+; user://mods); they run on the stock interpreter and reach the game only by
+; name. tools/phase6_check.py runs mods/gold_mod.gd against a stripped
+; release build, with and without "Keep Public Names".
+
+config_version=5
+
+[application]
+
+config/name="GDNC Modding"
+run/main_scene="res://game.tscn"
+
+[autoload]
+
+ModAPI="*res://mod_api.gd"
+
+[rendering]
+
+; Required by Godot to export for Apple Silicon (arm64) macOS.
+textures/vram_compression/import_etc2_astc=true

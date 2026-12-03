@@ -1,0 +1,680 @@
+#!/usr/bin/env python3
+"""Run Godot's GDScript runtime tests interpreted and compiled, and compare them.
+
+GDNC's own regression tests (tests/conformance/gdnc/, same format) run too.
+
+The tests are those of thirdparty/godot/modules/gdscript/tests/scripts/ that
+run code (runtime/, parser/features/, analyzer/features/). Each one is a
+script with a `test()` function. This
+tool copies them into a generated project (build/conformance/project, or
+build/conformance-<target>/project for --target), runs
+each test in two exports of it made with Godot's official template, one
+as is (the interpreter, the reference) and one marked with the `gdnc`
+feature tag (compiled by GDNC; tools/test_targets.py), and compares:
+
+- the lines the test printed, which must be identical;
+- the runtime errors: their source locations (`res://<test>:<line>`), in
+  order, and their messages;
+- the errors the engine itself prints (`ERROR: ...`), in order, without
+  their C++ locations, and with the two texts no extension can change set
+  aside (ENGINE_TEXT_LIMITS);
+- the exit code, and the objects the engine reports leaked at exit;
+- and the compiled run must not crash, refuse a script or report a GDNC bug.
+
+A test GDNC cannot compile is UNSUPPORTED, with the compile error as the
+reason. The results are
+compared with tests/conformance/baseline.txt: a test that passed there must
+still pass. New passes are fine; record them with --update.
+
+With --strip-names the tests are compiled with release name stripping
+forced on (`emit --strip-names --strip-names-aggressively`, see
+compiler/modules/gdnc/gdnc_names.h). Tests whose own code or helpers list or
+compute names at run time (the cases stripping is documented to change) are
+set aside as UNSUPPORTED; every other test must still match the baseline.
+
+With --release both apps are release exports, as a shipped game is:
+compiled in release with names stripped as above (so the same tests are
+set aside), against the interpreter in a release template. Release builds
+leave out the debug checks, on both sides, so this covers the code paths
+debug runs never take, and what a release build does after a runtime
+error. RELEASE_CRASHES, the tests that crash Godot's release interpreter,
+are set aside, and so is RELEASE_DIFFERS. Errors are not compared: Godot's
+release interpreter reports none.
+
+With --target the tests run elsewhere (tools/test_targets.py): in a Linux
+container of another architecture, in the iOS simulator, or on a Windows PC
+(a bundle the first run writes, run there by hand, whose results the second
+run compares). Both runs, the reference included, happen there; the
+results are compared with the same baseline.
+
+Usage:
+    python3 tools/conformance.py [--update] [--only <glob>] [--strip-names] [--release] [--target <target>]
+    python3 tools/conformance.py --self-test
+"""
+
+import argparse
+import difflib
+import fnmatch
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_targets  # noqa: E402
+from spike1_check import CLI, GDNC, GODOT, CheckFailed, game_lines, import_project  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+TESTS = REPO / "thirdparty" / "godot" / "modules" / "gdscript" / "tests" / "scripts"
+HERE = REPO / "tests" / "conformance"
+# Godot's tests that run code and print (GDTEST_OK), not those that check
+# parse or analysis errors and warnings, which compiling cannot change.
+GODOT_TEST_DIRS = ("runtime/features", "runtime/errors", "parser/features", "analyzer/features")
+BASELINE = HERE / "baseline.txt"
+PROJECT = REPO / "build" / "conformance" / "project"
+EMIT_DIR = REPO / "build" / "conformance" / "emit"
+# Interpreted results, reused while Godot and the project's files are unchanged.
+INTERPRETED_CACHE = REPO / "build" / "conformance" / "interpreted"
+# Tests that crash Godot's release interpreter: never run in release (a
+# crash opens macOS's "quit unexpectedly" dialog). Check a new test that
+# raises a runtime error in a debug run before letting --release run it.
+RELEASE_CRASHES = {
+    "res://runtime/features/ctor_as_callable.gd": "Godot's release interpreter crashes printing a constructor Callable",
+    "res://runtime/errors/invalid_cast.gd": "Godot's release interpreter crashes after an invalid cast",
+    "res://runtime/errors/for_loop_iterator_array_size.gd": "Godot's release interpreter crashes after a failed _iter_next",
+    "res://gdnc/engine_ptrcall.gd": "Godot's release interpreter crashes passing a freed object to an engine method",
+}
+# Tests whose release builds differ after a runtime error, for a reason
+# compiled code keeps (docs/debugging.md, "Release builds after a runtime
+# error"): set aside in release; debug runs compare them in full.
+TYPED_SLOT = "after the error Godot's release interpreter leaves a value of another type in a typed variable, which compiled code cannot hold"
+RELEASE_DIFFERS = {
+    "res://runtime/errors/utility_functions.gd": TYPED_SLOT,
+    "res://runtime/errors/untyped_override_return_incompatible_value_coroutine.gd": TYPED_SLOT,
+    "res://gdnc/devirtualized_calls.gd": TYPED_SLOT,
+    "res://gdnc/native_property_direct.gd": TYPED_SLOT,
+    "res://gdnc/script_member_access.gd": TYPED_SLOT,
+    "res://gdnc/is_instance_of_scripts.gd": TYPED_SLOT,
+}
+# Tests set aside on Windows (--target windows-*), never run there.
+WINDOWS_SET_ASIDE = {
+    "res://gdnc/objects_by_pointer.gd": "Godot's Windows build crashes (x86-64) or hangs (x86-32) passing a freed object to add_child(), interpreted too",
+}
+# Tests whose results' bytes Windows does not compare, only their NaN-blind
+# hash (nan_blind.notest.gd): where two NaNs meet in a sum, Godot's Windows
+# build keeps the other one's sign (requirements.md, the sign of a NaN).
+WINDOWS_NAN_BLIND = {"res://gdnc/inline_math.gd", "res://gdnc/inline_methods.gd", "res://gdnc/inline_operators.gd"}
+BYTES_HASH = re.compile(r"(?m)^\d+ bytes, sha256 \w+\n")
+RUNNER = "res://runner.gd"
+# Registered by make_project(), so loaded by every run, compiled or not.
+AUTOLOAD = "res://gdnc/autoload.notest.gd"
+
+ERROR_LOCATION = re.compile(r"(res://[^\s:()]+\.gd):(\d+)")
+
+
+def find_tests(project):
+    """Every test script in ``project`` as a sorted res:// path; helpers (*.notest.gd) and the runner excluded."""
+    tests = []
+    for sub in (*GODOT_TEST_DIRS, "gdnc"):
+        for path in sorted((project / sub).glob("*.gd")):
+            if not path.name.endswith(".notest.gd"):
+                tests.append(f"res://{sub}/{path.name}")
+    return tests
+
+
+def runtime_errors(stderr, test):
+    """The ordered (path, line, message) of the runtime errors in ``stderr`` that point into ``test``.
+
+    Both the interpreter and compiled debug builds report `SCRIPT ERROR:
+    message` with the location on the following `at: function
+    (res://x.gd:5)` line, then a backtrace, which is not compared. Release
+    builds of GDNC report `ERROR: res://x.gd:5: message`.
+    """
+    errors = []
+    lines = stderr.splitlines()
+    for i, line in enumerate(lines):
+        text = line.strip()
+        if text.startswith("SCRIPT ERROR:") and i + 1 < len(lines):
+            found = ERROR_LOCATION.search(lines[i + 1])
+            message = text.removeprefix("SCRIPT ERROR:").strip()
+        elif text.startswith("ERROR: res://"):
+            found = ERROR_LOCATION.search(text)
+            message = text[found.end():].lstrip(": ").strip() if found else ""
+        else:
+            continue
+        if found and found.group(1) == test:
+            errors.append((test, int(found.group(2)), message))
+    return errors
+
+
+# Engine text no extension can make the interpreter's: the engine names a
+# script by its class, which for compiled scripts is GDNC's own GDNCScript
+# (no extension can register a class named GDScript), and a callable by its
+# method, which an extension's callable cannot give (a compiled lambda shows
+# none where the interpreter's shows `<anonymous lambda>`). Documented in
+# docs/debugging.md, "Engine messages".
+ENGINE_TEXT_LIMITS = ((re.compile(r"'GDNCScript'"), "'GDScript'"), (re.compile(r"::<anonymous lambda>'"), "::'"))
+
+
+def engine_errors(stderr):
+    """The ordered messages of the errors the engine itself printed in
+    ``stderr`` (`ERROR: message`, then `at: function (file.cpp:line)`),
+    without their C++ locations, which differ where GDNC reports the same
+    error from its own code, and with ENGINE_TEXT_LIMITS applied. Script
+    errors are runtime_errors()'."""
+    messages = []
+    for line in stderr.splitlines():
+        text = line.strip()
+        if text.startswith("ERROR:") and not text.startswith("ERROR: res://"):
+            message = text.removeprefix("ERROR:").strip()
+            for pattern, replacement in ENGINE_TEXT_LIMITS:
+                message = pattern.sub(replacement, message)
+            messages.append(message)
+    return messages
+
+
+def error_locations(stderr, test):
+    """The ordered (path, line) locations of the runtime errors in ``stderr`` that point into ``test``."""
+    return [(path, line) for path, line, _ in runtime_errors(stderr, test)]
+
+
+# An object as print() writes it, "<Node#123>": its ID differs from run to run.
+OBJECT_ID = re.compile(r"(<[A-Za-z_][\w.]*#)-?\d+>")
+
+
+# runner.gd's line for each engine error, with its code and its message.
+ENGINE_ERROR_LINE = "GDNC: engine error "
+
+
+def printed(stdout):
+    """game_lines() with object IDs masked, and ENGINE_TEXT_LIMITS applied to runner.gd's engine error lines."""
+    lines = []
+    for line in game_lines(stdout):
+        if line.startswith(ENGINE_ERROR_LINE):
+            for pattern, replacement in ENGINE_TEXT_LIMITS:
+                line = pattern.sub(replacement, line)
+        lines.append(OBJECT_ID.sub(r"\1id>", line))
+    return lines
+
+
+def compare(test, interpreted, compiled, release=False):
+    """Return None if the two runs match, else a short reason.
+
+    In ``release`` builds the errors are not compared: Godot's release
+    interpreter reports none of its own, and GDNC's release builds report
+    them with their location (docs/debugging.md).
+    """
+    if compiled is None:
+        return "timed out"
+    if compiled.returncode < 0:
+        return f"crashed (signal {-compiled.returncode})"
+    if compiled.returncode != interpreted.returncode:
+        return f"exit code {compiled.returncode}, interpreted {interpreted.returncode}"
+    # The test or a script it loads was not compiled, so the bridge refused it.
+    if "GDNC: no compiled script" in compiled.stderr:
+        return "a script was not compiled"
+    # gdnc::report_mistyped_variable (bridge/src/gdnc_runtime.cpp).
+    # The engine checks what the bridge's ScriptLanguageExtension returns
+    # (core/object/script_language_extension.h) and says so on failure.
+    if "script_language_extension.h" in compiled.stderr:
+        return "the engine rejected the bridge's script language data"
+    if "this is a GDNC bug" in compiled.stderr:
+        return "GDNC reported a bug"
+    if printed(interpreted.stdout) != printed(compiled.stdout):
+        return "output differs"
+    if not release and error_locations(interpreted.stderr, test) != error_locations(compiled.stderr, test):
+        return "error locations differ"
+    if not release and runtime_errors(interpreted.stderr, test) != runtime_errors(compiled.stderr, test):
+        return "error messages differ"
+    if not release and engine_errors(interpreted.stderr) != engine_errors(compiled.stderr):
+        return "engine errors differ"
+    # What the engine finds still alive at exit: compiled scripts must be
+    # released as interpreted ones are, even from objects a test leaks.
+    if leaks(interpreted.stderr) != leaks(compiled.stderr):
+        return "leaks at exit differ"
+    return None
+
+
+def leaks(stderr):
+    """The engine's reports of objects and resources still alive at exit, sorted."""
+    return sorted(line.strip() for line in stderr.splitlines() if "leaked at exit" in line)
+
+
+def parse_results(text):
+    """{test: status} from a baseline or results text."""
+    results = {}
+    for line in text.splitlines():
+        if line.strip():
+            status, test = line.split(" — ")[0].split(" ", 1)
+            results[test] = status
+    return results
+
+
+def failing_scripts(build_output):
+    """Ids n of the generated script_<n>.cpp files that a build reported errors in, sorted."""
+    return sorted({int(n) for n in re.findall(r"script_(\d+)\.cpp:\d+:\d+: (?:fatal )?error", build_output)})
+
+
+def generated_from(cpp):
+    """The res:// script a generated file is from, named on its first line."""
+    match = re.match(r"// Generated by gdnc from (res://.+?\.gd)\. ", cpp.read_text().split("\n", 1)[0])
+    return match.group(1) if match else None
+
+
+def missing_from_results(old, tests):
+    """Tests that PASS in the baseline ``old`` but were not run at all (renamed, deleted, or not found)."""
+    return sorted(test for test, status in old.items() if status == "PASS" and test not in tests)
+
+
+def missing_from_baseline(old, tests):
+    """Tests that ran but are not in the baseline ``old``: until added
+    (--update), nothing would notice them failing."""
+    return sorted(test for test in tests if test not in old)
+
+
+def baseline_regressions(old, new):
+    """Tests that PASS in ``old`` but not in ``new`` (both {test: status})."""
+    return sorted(test for test, status in old.items() if status == "PASS" and new.get(test) != "PASS")
+
+
+def format_results(results):
+    """Baseline text: `STATUS test[ — reason]`, sorted by test."""
+    lines = []
+    for test in sorted(results):
+        status, reason = results[test]
+        lines.append(f"{status} {test}" + (f" — {reason}" if reason else ""))
+    return "\n".join(lines) + "\n"
+
+
+def make_project(scripts=None):
+    """(Re)create the conformance project from Godot's tests and
+    tests/conformance, or with ``scripts`` ({path under gdnc/: source}) as
+    its only tests (tools/fuzz.py)."""
+    shutil.rmtree(PROJECT, ignore_errors=True)
+    (PROJECT / "bin").mkdir(parents=True)
+    settings = (TESTS / "project.godot").read_text()
+    if "[application]\n" not in settings:
+        raise CheckFailed(f"no [application] section in {TESTS / 'project.godot'}; cannot set the main scene")
+    settings = settings.replace("[application]\n", '[application]\n\nrun/main_scene="res://main.tscn"\n', 1)
+    # For gdnc/autoload_access.gd: Godot's tests have no autoload.
+    settings += f'\n[autoload]\n\nFeatureAutoload="*{AUTOLOAD}"\n'
+    # The targets run exported games, and Apple's arm64 exports need ETC2/ASTC
+    # texture compression.
+    settings += "\n[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n"
+    (PROJECT / "project.godot").write_text(settings)
+    shutil.copy2(REPO / "tests" / "projects" / "spike1" / "bin" / "gdnc.gdextension", PROJECT / "bin")
+    for name in ("main.tscn", "runner.gd"):
+        shutil.copy2(HERE / name, PROJECT / name)
+    if scripts is not None:
+        (PROJECT / "gdnc").mkdir()
+        shutil.copy2(REPO / "tests" / AUTOLOAD.replace("res://", "conformance/"), PROJECT / "gdnc")
+        for name, source in scripts.items():
+            (PROJECT / "gdnc" / name).write_text(source)
+    else:
+        shutil.copy2(TESTS / "utils.notest.gd", PROJECT / "utils.notest.gd")
+        # The same layout as in Godot's tree: tests preload "../../utils.notest.gd".
+        for sub in GODOT_TEST_DIRS:
+            shutil.copytree(TESTS / sub, PROJECT / sub)
+        # GDNC's own regression tests, in the same format.
+        shutil.copytree(HERE / "gdnc", PROJECT / "gdnc")
+    # Importing generates .godot/, including the extension list and the global class cache.
+    import_project(PROJECT)
+
+
+def run_test(target, test, compiled):
+    """Run one test on ``target``; return the CompletedProcess, or None on
+    timeout (after the target's ``timeout_retries``)."""
+    for _ in range(1 + getattr(target, "timeout_retries", 0)):
+        try:
+            return target.run(test, compiled)
+        except subprocess.TimeoutExpired:
+            pass
+    return None
+
+
+def interpreted_key(target):
+    """A digest of what an interpreted run depends on: the target's
+    reference files (the Godot binaries it runs or exports with) and every
+    file of the project (tests, helpers, runner, project.godot).
+
+    The bridge is left out: interpreted runs load it inert, and the other
+    harnesses run interpreted projects with the current bridge.
+    """
+    digest = hashlib.sha256()
+    for reference in target.reference_files():
+        digest.update(Path(reference).read_bytes())
+    for path in sorted(PROJECT.rglob("*")):
+        relative = path.relative_to(PROJECT).as_posix()
+        if path.is_file() and not relative.startswith((".godot/", "bin/")):
+            digest.update(relative.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()
+
+
+def run_interpreted(target, test, cache):
+    """run_test(target, test, compiled=False), from ``cache`` (a folder, or
+    None for no cache) if it ran before."""
+    entry = cache / (hashlib.sha256(test.encode()).hexdigest() + ".json") if cache else None
+    if entry and entry.exists():
+        saved = json.loads(entry.read_text())
+        return subprocess.CompletedProcess([], saved["code"], saved["stdout"], saved["stderr"])
+    result = run_test(target, test, compiled=False)
+    if entry and result is not None:
+        entry.write_text(json.dumps({"code": result.returncode, "stdout": result.stdout, "stderr": result.stderr}))
+    return result
+
+
+def emit(paths, out_dir, flags=(), warnings=None):
+    """`gdnc emit` ``paths`` into ``out_dir`` with ``flags``; return the error text ('' on success).
+
+    The compiler's warnings ("gdnc: warning: ...") are added to ``warnings``, if given.
+    """
+    shutil.rmtree(out_dir, ignore_errors=True)
+    try:
+        result = subprocess.run(
+            [str(GDNC), "--headless", "--path", str(PROJECT), "--script", str(CLI), "--", "emit", *flags, str(out_dir), *paths],
+            capture_output=True, text=True, timeout=300,
+        )
+    except subprocess.TimeoutExpired:
+        return "gdnc emit timed out"
+    if warnings is not None:
+        warnings += [line for line in result.stdout.splitlines() if line.startswith("gdnc: warning: ")]
+    if result.returncode == 0:
+        return ""
+    output = (result.stderr + result.stdout).splitlines()
+    # The compiler's own message names the construct; then a script error
+    # (it names a res:// path); other ERROR lines are usually noise, like the
+    # bridge library not being built yet.
+    errors = ([line for line in output if "gdnc:" in line] or [line for line in output if line.startswith("res://")]
+              or [line for line in output if "res://" in line] or [line for line in output if "ERROR" in line])
+    return (errors or ["emit failed"])[0].strip()
+
+
+def helpers():
+    """Every helper script (*.notest.gd) in the project, as {res:// path: class_name or None}."""
+    found = {}
+    # In any case: Godot loads a script whatever its extension's case.
+    for path in sorted(PROJECT.rglob("*.notest.gd", case_sensitive=False)):
+        match = re.search(r"^class_name\s+(\w+)", path.read_text(), re.MULTILINE)
+        found["res://" + path.relative_to(PROJECT).as_posix()] = match.group(1) if match else None
+    return found
+
+
+def needed_helpers(script):
+    """The helpers ``script`` uses, by class name or by file name, and the
+    helpers those use in turn, which must be compiled with it.
+
+    shortcut: found by text search, not a dependency scan.
+    """
+    found = helpers()
+    needed, pending = [], [script]
+    while pending:
+        source = (PROJECT / pending.pop().removeprefix("res://")).read_text()
+        for path, name in found.items():
+            if path != script and path not in needed and ((name and re.search(rf"\b{name}\b", source)) or path.rsplit("/", 1)[-1] in source):
+                needed.append(path)
+                pending.append(path)
+    return needed
+
+
+def classify(tests):
+    """{test: compile error} for every test GDNC cannot compile.
+
+    A test is compiled with the helpers it uses (see needed_helpers); a test
+    whose helper does not compile is unsupported for that reason.
+    """
+    def one(test):
+        with tempfile.TemporaryDirectory() as tmp:
+            return test, emit([test, *needed_helpers(test)], Path(tmp) / "out")
+    def one_helper(helper):
+        with tempfile.TemporaryDirectory() as tmp:
+            return helper, emit([helper, *needed_helpers(helper)], Path(tmp) / "out")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        helper_errors = {helper: error for helper, error in pool.map(one_helper, helpers()) if error}
+        errors = {test: error for test, error in pool.map(one, tests) if error}
+    for test in tests:
+        broken = [helper for helper in needed_helpers(test) if helper in helper_errors]
+        if broken:
+            errors[test] = f"needs {broken[0]}: {helper_errors[broken[0]]}"
+    return errors
+
+
+def run_all(tests, target, strip_names=False, show_diff=False):
+    """Run ``tests`` on ``target`` (test_targets), with names stripped if
+    ``strip_names``; return {test: (status, reason)}."""
+    if not GDNC.exists():
+        raise CheckFailed(f"{GDNC} not found; run tools/build_gdnc.py")
+    # Emitting every test at once almost always works; only when it fails is
+    # each test compiled alone, to find which ones cannot be.
+    everything = sorted({RUNNER, AUTOLOAD, *tests, *(helper for test in tests for helper in needed_helpers(test))})
+    flags = ["--strip-names", "--strip-names-aggressively"] if strip_names else []
+    unsupported = classify(tests) if emit(everything, EMIT_DIR, flags) else {}
+    supported = [test for test in tests if test not in unsupported]
+    results = {test: ("UNSUPPORTED", reason) for test, reason in unsupported.items()}
+
+    # One build for all tests. A test whose generated C++ does not compile is
+    # a FAIL; the build is retried without it.
+    while True:
+        needed = {helper for test in supported for helper in needed_helpers(test)}
+        paths = sorted([RUNNER, AUTOLOAD, *needed, *supported])
+        warnings = []
+        error = emit(paths, EMIT_DIR, flags, warnings)
+        if error:
+            raise CheckFailed(f"emitting the runner and the supported tests failed: {error}")
+        built, output = target.build(EMIT_DIR)
+        if built:
+            break
+        broken = sorted({generated_from(EMIT_DIR / f"script_{n}.cpp") for n in failing_scripts(output)} - {None})
+        if not broken or RUNNER in broken or AUTOLOAD in broken or any(path in needed for path in broken):
+            raise CheckFailed(f"bridge build failed\n{output[-4000:]}")
+        for test in broken:
+            results[test] = ("FAIL", "generated C++ does not compile")
+            supported.remove(test)
+    if strip_names:
+        # "...: res://runtime/features/member_info.gd:12: get_method_list() ..."
+        dynamic = {match.group(1) for line in warnings if (match := re.search(r"(res://\S+\.gd):\d+:", line))}
+        for test in list(supported):
+            if test in dynamic or any(helper in dynamic for helper in needed_helpers(test)):
+                results[test] = ("UNSUPPORTED", "lists or computes names at run time (set aside with --strip-names)")
+                supported.remove(test)
+
+    # Prove the compiled runs really are compiled: without the bridge, they
+    # would silently run the interpreter and every test would pass.
+    if target.name.startswith("windows-"):
+        for test in [test for test in supported if test in WINDOWS_SET_ASIDE]:
+            results[test] = ("UNSUPPORTED", WINDOWS_SET_ASIDE[test] + " (set aside on Windows)")
+            supported.remove(test)
+    target.tests = supported  # What a Windows bundle runs.
+    target.start()
+    try:
+        if getattr(target, "config", None) == "template_release":
+            set_aside = {**RELEASE_CRASHES, **RELEASE_DIFFERS}
+            for test in [test for test in supported if test in set_aside]:
+                results[test] = ("UNSUPPORTED", set_aside[test] + " (set aside with --release)")
+                supported.remove(test)
+        if supported:
+            probe = target.run(supported[0], True, verbose=True)
+            if "GDNC: bridge active" not in probe.stdout:
+                raise CheckFailed(f"the bridge did not activate in a compiled run\n{probe.stdout[-3000:]}\n{probe.stderr[-3000:]}")
+            # Each native path the runtime checks at start-up reports itself
+            # with --verbose (bridge/src/register_types.cpp); one that fell
+            # back to the engine still passes every test, only slower, so it
+            # fails here (a Godot upgrade moved a layout: docs/UPGRADING.md).
+            fallbacks = [line for line in probe.stdout.splitlines() if line.startswith("GDNC: ") and (" off (" in line or "through the engine (" in line)]
+            if fallbacks:
+                raise CheckFailed("native paths fell back to the engine (see docs/UPGRADING.md, \"Engine memory read natively\")\n" + "\n".join(fallbacks))
+
+        cache = None
+        if target.caches_interpreted:
+            cache = INTERPRETED_CACHE / interpreted_key(target)
+            if not cache.exists():
+                # Only the current key's results are kept.
+                shutil.rmtree(INTERPRETED_CACHE, ignore_errors=True)
+                cache.mkdir(parents=True)
+
+        def one(test):
+            interpreted = run_interpreted(target, test, cache)
+            if interpreted is None:
+                return test, ("FAIL", "interpreted run timed out")
+            compiled = run_test(target, test, compiled=True)
+            if target.name.startswith("windows-") and test in WINDOWS_NAN_BLIND:
+                interpreted, compiled = (run if run is None else subprocess.CompletedProcess(run.args, run.returncode, BYTES_HASH.sub("", run.stdout), run.stderr)
+                                         for run in (interpreted, compiled))
+            reason = compare(test, interpreted, compiled, release=getattr(target, "config", None) == "template_release")
+            if reason is not None and show_diff and compiled is not None:
+                for label, a, b in (("output", game_lines(interpreted.stdout), game_lines(compiled.stdout)),
+                                    ("engine errors", engine_errors(interpreted.stderr), engine_errors(compiled.stderr)),
+                                    ("errors", interpreted.stderr.splitlines(), compiled.stderr.splitlines())):
+                    diff = "\n".join(difflib.unified_diff(a, b, f"interpreted {label}", f"compiled {label}", lineterm=""))
+                    if diff:
+                        print(f"--- {test}\n{diff}", flush=True)
+            return test, ("PASS", None) if reason is None else ("FAIL", reason)
+
+        with ThreadPoolExecutor(max_workers=target.workers) as pool:
+            results.update(pool.map(one, supported))
+    finally:
+        target.stop()
+    return results
+
+
+def utility_coverage():
+    """GDScript utility functions of the pinned Godot that the emitter does not compile.
+
+    Godot registers them in gdscript_utility_functions.cpp; the emitter lists
+    the ported ones in its SUPPORTED array (emit_call_gdscript_utility).
+    """
+    source = (REPO / "thirdparty/godot/modules/gdscript/gdscript_utility_functions.cpp").read_text()
+    registered = re.findall(r"^\s+REGISTER_FUNC\(\s*_?(\w+)\s*,", source, re.MULTILINE)  # Calls, not the #define.
+    emitter = "".join(path.read_text() for path in sorted((REPO / "compiler/modules/gdnc").glob("gdnc_emitter*.cpp")))
+    block = re.search(r"SUPPORTED\[\] = \{([^}]*)\}", emitter)
+    return sorted(set(registered) - set(re.findall(r'"(\w+)"', block.group(1))))
+
+
+def self_test():
+    """Check the parts that need no Godot."""
+    assert BYTES_HASH.sub("", "a\n9066100 bytes, sha256 811f69c7\nNaN-blind sha256 99\n") == "a\nNaN-blind sha256 99\n"
+    missing = utility_coverage()
+    assert not missing, f"new GDScript utility functions to port to bridge/src/gdnc_utility.cpp: {missing}"
+
+    interpreted_err = (
+        "SCRIPT ERROR: Out of bounds get index '4' (on base: 'Array')\n   at: test (res://errors/a.gd:5)\n"
+        "   GDScript backtrace (most recent call first):\n       [0] test (res://errors/a.gd:5)\n       [1] _ready (res://errors/a.gd:9)\n"
+    )
+    gdnc_err = "ERROR: res://errors/a.gd:5: Out of bounds get index '4'\n   at: push_error (core/variant/variant_utility.cpp:1)\n"
+    assert error_locations(interpreted_err, "res://errors/a.gd") == [("res://errors/a.gd", 5)]
+    assert error_locations(gdnc_err, "res://errors/a.gd") == [("res://errors/a.gd", 5)]
+    assert error_locations("ERROR: res://errors/b.gd:3: x", "res://errors/a.gd") == []
+    assert runtime_errors(interpreted_err, "res://errors/a.gd") == [("res://errors/a.gd", 5, "Out of bounds get index '4' (on base: 'Array')")]
+    assert runtime_errors(gdnc_err, "res://errors/a.gd") == [("res://errors/a.gd", 5, "Out of bounds get index '4'")]
+
+    old = {"res://a.gd": "PASS", "res://b.gd": "FAIL", "res://c.gd": "PASS"}
+    new = {"res://a.gd": "PASS", "res://b.gd": "PASS", "res://c.gd": "UNSUPPORTED"}
+    assert baseline_regressions(old, new) == ["res://c.gd"]
+    assert baseline_regressions(old, {**new, "res://c.gd": "PASS"}) == []
+
+    text = format_results({"res://b.gd": ("UNSUPPORTED", "res://b.gd:1: gdnc: unsupported lambda"), "res://a.gd": ("PASS", None)})
+    assert text == "PASS res://a.gd\nUNSUPPORTED res://b.gd — res://b.gd:1: gdnc: unsupported lambda\n", text
+    assert parse_results(text) == {"res://a.gd": "PASS", "res://b.gd": "UNSUPPORTED"}
+
+    build_output = "build/conformance/emit/script_3.cpp:12:5: error: no member named 'x'\nscript_3.cpp:14:1: error: y\n/a/b/script_10.cpp:1:2: error: z\nscript_4.cpp:9:9: warning: w\n"
+    assert failing_scripts(build_output) == [3, 10], failing_scripts(build_output)
+    with tempfile.TemporaryDirectory() as tmp:
+        cpp = Path(tmp) / "script_3.cpp"
+        cpp.write_text("// Generated by gdnc from res://runtime/a b.gd. Do not edit: changes are lost on the next export.\n")
+        assert generated_from(cpp) == "res://runtime/a b.gd", generated_from(cpp)
+
+    ok = subprocess.CompletedProcess([], 0, "out\n", "")
+    assert compare("res://a.gd", ok, subprocess.CompletedProcess([], 0, "out\n", "ERROR: GDNC: no compiled script for res://b.gd\n")) == "a script was not compiled"
+    assert compare("res://a.gd", ok, subprocess.CompletedProcess([], 1, "out\n", "")) == "exit code 1, interpreted 0"
+    assert compare("res://a.gd", ok, ok) is None
+    assert printed("GDNC: engine error code [x] rationale [type 'GDNCScript'.]\n") == ["GDNC: engine error code [x] rationale [type 'GDScript'.]"]
+    assert printed("<RefCounted#-9223372010615208566> <Node#42>\n") == ["<RefCounted#id> <Node#id>"], printed("<RefCounted#-92> <Node#42>\n")
+    reported = subprocess.CompletedProcess([], 0, "out\n", "ERROR: res://a.gd:3: Division by zero error in operator '/'.\n")
+    assert compare("res://a.gd", ok, reported) == "error locations differ"
+    assert compare("res://a.gd", ok, reported, release=True) is None
+
+    assert missing_from_results({"res://a.gd": "PASS", "res://gone.gd": "PASS", "res://u.gd": "UNSUPPORTED"}, {"res://a.gd"}) == ["res://gone.gd"]
+    assert missing_from_baseline({"res://a.gd": "PASS"}, {"res://a.gd", "res://new.gd"}) == ["res://new.gd"]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "runtime" / "features").mkdir(parents=True)
+        (root / "runtime" / "errors").mkdir()
+        for name in ("runtime/features/x.gd", "runtime/features/helper.notest.gd", "runtime/errors/y.gd"):
+            (root / name).touch()
+        assert find_tests(root) == ["res://runtime/features/x.gd", "res://runtime/errors/y.gd"], find_tests(root)
+    print("PASS self-test")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--update", action="store_true", help="write the results to tests/conformance/baseline.txt")
+    parser.add_argument("--only", help="run only tests matching this glob, e.g. 'res://runtime/features/for_*'")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--strip-names", action="store_true", help="compile with release name stripping")
+    parser.add_argument("--release", action="store_true", help="release exports, names stripped (host only)")
+    parser.add_argument("--diff", action="store_true", help="print how each failing test's runs differ")
+    parser.add_argument("--target", choices=test_targets.TARGETS, default="host", help="where the tests run (tools/test_targets.py)")
+    args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        return 0
+    args.strip_names = args.strip_names or args.release
+    if args.target != "host" or args.release:
+        # Its own folders, so targets can run at the same time (tools/regress.py).
+        global PROJECT, EMIT_DIR, INTERPRETED_CACHE
+        work = REPO / "build" / ("conformance-release" if args.release else f"conformance-{args.target}")
+        PROJECT, EMIT_DIR, INTERPRETED_CACHE = work / "project", work / "emit", work / "interpreted"
+    try:
+        make_project()
+        tests = find_tests(PROJECT)
+        if args.only:
+            tests = [test for test in tests if fnmatch.fnmatch(test, args.only)]
+        results = run_all(tests, test_targets.target(args.target, PROJECT, release=args.release), strip_names=args.strip_names, show_diff=args.diff)
+    except CheckFailed as failure:
+        print(f"FAIL {failure}")
+        return 1
+    except test_targets.BundleWritten as written:
+        print(f"{written}: copy build/windows/ to the Windows PC, run `python run_tests.py` in it, "
+              "bring the results-*.json files back to build/windows/, then run this again")
+        return 0
+
+    text = format_results(results)
+    print(text, end="")
+    counts = {status: sum(1 for s, _ in results.values() if s == status) for status in ("PASS", "FAIL", "UNSUPPORTED")}
+    print(f"pass {counts['PASS']} / fail {counts['FAIL']} / unsupported {counts['UNSUPPORTED']} of {len(results)}")
+
+    if args.strip_names or args.target.startswith("windows-"):
+        # Compared with the baseline, without the tests set aside.
+        args.update = False
+        results = {test: result for test, result in results.items() if not (result[1] or "").endswith(("(set aside with --strip-names)", "(set aside with --release)", "(set aside on Windows)"))}
+    if args.update and not args.only:
+        BASELINE.write_text(text)
+        print(f"wrote {BASELINE.relative_to(REPO)}")
+        return 0
+    if args.update:
+        print("note: --update is ignored with --only (the baseline covers every test)")
+    old = parse_results(BASELINE.read_text()) if BASELINE.exists() else {}
+    if not args.only and not args.strip_names:
+        missing = missing_from_results(old, set(results) | (set(WINDOWS_SET_ASIDE) if args.target.startswith("windows-") else set()))
+        if missing:
+            print("FAIL baseline tests that passed were not run:\n  " + "\n  ".join(missing))
+            return 1
+        unlisted = missing_from_baseline(old, results)
+        if unlisted:
+            print("FAIL tests not in the baseline (add them with --update):\n  " + "\n  ".join(unlisted))
+            return 1
+    old = {test: status for test, status in old.items() if test in results}
+    regressions = baseline_regressions(old, {test: status for test, (status, _) in results.items()})
+    if regressions:
+        print("FAIL regressions against the baseline:\n  " + "\n  ".join(regressions))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

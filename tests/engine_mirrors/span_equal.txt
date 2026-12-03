@@ -1,0 +1,3 @@
+bool operator==(const Span<LHS> &p_lhs, const Span<RHS> &p_rhs) {
+	return p_lhs.size() == p_rhs.size() && are_spans_equal(p_lhs.ptr(), p_rhs.ptr(), p_lhs.size());
+}

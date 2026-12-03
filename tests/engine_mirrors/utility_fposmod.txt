@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::fposmod(double p_b, double p_r) {
+	return Math::fposmod(p_b, p_r);
+}

@@ -1,0 +1,18 @@
+; GDNC name-stripping test project (Phase 6b).
+; Engine features that look GDScript names up at run time. No name they use
+; appears as a plain string elsewhere, so only the name analysis
+; (compiler/modules/gdnc/gdnc_names.h) keeps them. tools/phase6_check.py
+; (`stripping`) runs it interpreted and as a stripped release build; the
+; output must be the same.
+
+config_version=5
+
+[application]
+
+config/name="GDNC Stripping"
+run/main_scene="res://main.tscn"
+
+[rendering]
+
+; Required by Godot to export for Apple Silicon (arm64) macOS.
+textures/vram_compression/import_etc2_astc=true

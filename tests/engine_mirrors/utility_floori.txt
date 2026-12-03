@@ -1,0 +1,3 @@
+int64_t VariantUtilityFunctions::floori(double p_x) {
+	return int64_t(Math::floor(p_x));
+}

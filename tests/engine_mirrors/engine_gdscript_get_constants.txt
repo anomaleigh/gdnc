@@ -1,0 +1,7 @@
+void GDScript::get_constants(HashMap<StringName, Variant> *r_constants) {
+	if (r_constants) {
+		for (const KeyValue<StringName, Variant> &E : constants) {
+			(*r_constants)[E.key] = E.value;
+		}
+	}
+}

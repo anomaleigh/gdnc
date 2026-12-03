@@ -1,0 +1,6 @@
+void Object::get_method_list(List<MethodInfo> *p_list) const {
+	ClassDB::get_method_list(get_class_name(), p_list);
+	if (script_instance) {
+		script_instance->get_method_list(p_list);
+	}
+}

@@ -1,0 +1,1 @@
+	virtual ScriptInstance *instance_create(Object *p_this) = 0;

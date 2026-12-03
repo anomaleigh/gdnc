@@ -1,0 +1,8 @@
+; Fixture for tools/spike2_check.py: features.gd uses a wide range of GDScript
+; so the IR recorder is exercised beyond the Spike 1 scripts.
+
+config_version=5
+
+[application]
+
+config/name="GDNC IR feature fixture"

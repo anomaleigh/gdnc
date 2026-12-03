@@ -1,0 +1,3 @@
+_ready 12 1
+Frame 0 - res://main.gd:14 in function '_ready'
+total 8555

@@ -1,0 +1,9 @@
+Error CowData<T>::_copy_on_write() {
+	if (!_ptr || _get_refcount()->get() == 1) {
+		// Nothing to do.
+		return OK;
+	}
+
+	// Fork to become the only reference.
+	return _insert_uninitialized(size(), 0, capacity());
+}

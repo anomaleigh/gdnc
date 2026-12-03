@@ -1,0 +1,2099 @@
+// GDNC C++ emitter. See gdnc_emitter.h for what it produces, and
+// tests/emit/spike1/ for reviewed examples.
+//
+// Naming in the generated code never uses GDScript names as C++ identifiers
+// (they may be C++ keywords or Unicode): members are `m<index>`, functions
+// `fn<index>`, parameters `p<position>`, locals `l<slot>_<kind>` and
+// temporaries `t<slot>_<kind>`. GDScript names appear only in comments and
+// escaped string literals.
+
+#include "gdnc_emitter_internal.h"
+
+namespace gdnc {
+
+namespace emitter_internal {
+
+// The builtin types stored as godot-cpp values: fixed size, no heap data,
+// the same layout in godot-cpp as in the engine.
+// The types a Variant holds without heap storage (the engine's
+// Variant::needs_deinit is false), which gdnc::is_trivial() in
+// bridge/src/gdnc_runtime.h writes in place. Keep the two lists equal.
+bool is_trivial_type(Variant::Type p_type) {
+	switch (p_type) {
+		case Variant::NIL:
+		case Variant::BOOL:
+		case Variant::INT:
+		case Variant::FLOAT:
+		case Variant::VECTOR2:
+		case Variant::VECTOR2I:
+		case Variant::RECT2:
+		case Variant::RECT2I:
+		case Variant::VECTOR3:
+		case Variant::VECTOR3I:
+		case Variant::VECTOR4:
+		case Variant::VECTOR4I:
+		case Variant::PLANE:
+		case Variant::QUATERNION:
+		case Variant::COLOR:
+		case Variant::RID:
+			return true;
+		default:
+			return false;
+	}
+}
+
+static bool is_value_type(Variant::Type p_type) {
+	switch (p_type) {
+		case Variant::VECTOR2:
+		case Variant::VECTOR2I:
+		case Variant::RECT2:
+		case Variant::RECT2I:
+		case Variant::VECTOR3:
+		case Variant::VECTOR3I:
+		case Variant::TRANSFORM2D:
+		case Variant::VECTOR4:
+		case Variant::VECTOR4I:
+		case Variant::PLANE:
+		case Variant::QUATERNION:
+		case Variant::AABB:
+		case Variant::BASIS:
+		case Variant::TRANSFORM3D:
+		case Variant::PROJECTION:
+		case Variant::COLOR:
+			return true;
+		default:
+			return false;
+	}
+}
+
+Kind value_kind(Variant::Type p_type) {
+	return Kind(int(Kind::VALUE) + int(p_type));
+}
+
+bool is_value(Kind p_kind) {
+	return int(p_kind) >= int(Kind::VALUE);
+}
+
+// int, float or bool.
+bool is_scalar(Kind p_kind) {
+	return p_kind == Kind::INT || p_kind == Kind::FLOAT || p_kind == Kind::BOOL;
+}
+
+// Stored as a C++ value rather than a Variant.
+bool is_native(Kind p_kind) {
+	return p_kind != Kind::VARIANT;
+}
+
+// The builtin type a native kind holds.
+Variant::Type builtin_type_of(Kind p_kind) {
+	switch (p_kind) {
+		case Kind::INT:
+			return Variant::INT;
+		case Kind::FLOAT:
+			return Variant::FLOAT;
+		case Kind::BOOL:
+			return Variant::BOOL;
+		case Kind::VARIANT:
+			return Variant::NIL;
+		default:
+			return Variant::Type(int(p_kind) - int(Kind::VALUE));
+	}
+}
+
+Kind kind_of(const GDScriptDataType &p_type) {
+	if (p_type.kind == GDScriptDataType::BUILTIN) {
+		switch (p_type.builtin_type) {
+			case Variant::INT:
+				return Kind::INT;
+			case Variant::FLOAT:
+				return Kind::FLOAT;
+			case Variant::BOOL:
+				return Kind::BOOL;
+			default:
+				if (is_value_type(p_type.builtin_type)) {
+					return value_kind(p_type.builtin_type);
+				}
+				break;
+		}
+	}
+	return Kind::VARIANT;
+}
+
+// The kind holding a value of builtin type `p_type` (e.g. an operator's result).
+Kind kind_of_builtin(Variant::Type p_type) {
+	GDScriptDataType type;
+	type.kind = GDScriptDataType::BUILTIN;
+	type.builtin_type = p_type;
+	return kind_of(type);
+}
+
+String cpp_type(Kind p_kind) {
+	switch (p_kind) {
+		case Kind::INT:
+			return "int64_t";
+		case Kind::FLOAT:
+			return "double";
+		case Kind::BOOL:
+			return "bool";
+		case Kind::VARIANT:
+			return "Variant";
+		default:
+			return Variant::get_type_name(builtin_type_of(p_kind)); // godot-cpp uses the engine's names.
+	}
+}
+
+String kind_suffix(Kind p_kind) {
+	switch (p_kind) {
+		case Kind::INT:
+			return "i";
+		case Kind::FLOAT:
+			return "f";
+		case Kind::BOOL:
+			return "b";
+		case Kind::VARIANT:
+			return "v";
+		default:
+			return Variant::get_type_name(builtin_type_of(p_kind)).to_lower();
+	}
+}
+
+bool is_nil_value(const String &p_value) {
+	return p_value == "Variant()" || p_value == NIL_CONSTANT;
+}
+
+String zero_value(Kind p_kind) {
+	switch (p_kind) {
+		case Kind::INT:
+			return "0";
+		case Kind::FLOAT:
+			return "0.0";
+		case Kind::BOOL:
+			return "false";
+		case Kind::VARIANT:
+			return "Variant()";
+		default:
+			return cpp_type(p_kind) + "()";
+	}
+}
+
+// The godot-cpp Variant::Type enumerator for the native kinds.
+String variant_type_enum(Kind p_kind) {
+	switch (p_kind) {
+		case Kind::INT:
+			return "Variant::INT";
+		case Kind::FLOAT:
+			return "Variant::FLOAT";
+		case Kind::BOOL:
+			return "Variant::BOOL";
+		case Kind::VARIANT:
+			return "Variant::NIL";
+		default:
+			return vformat("Variant::Type(%d)", (int)builtin_type_of(p_kind));
+	}
+}
+
+// The Variant::Operator enumerators, in the engine's order (godot-cpp uses
+// the same order and names).
+const char *const OPERATOR_ENUMS[Variant::OP_MAX] = {
+	"OP_EQUAL", "OP_NOT_EQUAL", "OP_LESS", "OP_LESS_EQUAL", "OP_GREATER", "OP_GREATER_EQUAL",
+	"OP_ADD", "OP_SUBTRACT", "OP_MULTIPLY", "OP_DIVIDE", "OP_NEGATE", "OP_POSITIVE", "OP_MODULE", "OP_POWER",
+	"OP_SHIFT_LEFT", "OP_SHIFT_RIGHT", "OP_BIT_AND", "OP_BIT_OR", "OP_BIT_XOR", "OP_BIT_NEGATE",
+	"OP_AND", "OP_OR", "OP_XOR", "OP_NOT", "OP_IN"
+};
+
+// Maps an operator's IR text (Variant::get_operator_name) back to the enum.
+Variant::Operator operator_from_name(const String &p_name) {
+	for (int i = 0; i < Variant::OP_MAX; i++) {
+		if (Variant::get_operator_name(Variant::Operator(i)) == p_name) {
+			return Variant::Operator(i);
+		}
+	}
+	return Variant::OP_MAX;
+}
+
+// Maps a builtin type's name (Variant::get_type_name) back to the enum.
+Variant::Type variant_type_from_name(const String &p_name) {
+	for (int i = 0; i < Variant::VARIANT_MAX; i++) {
+		if (Variant::get_type_name(Variant::Type(i)) == p_name) {
+			return Variant::Type(i);
+		}
+	}
+	return Variant::NIL;
+}
+
+// A C++ string literal holding `p_text` as UTF-8. Every byte outside
+// printable ASCII, and `"`, `\` and `?` (trigraph-safe), is an octal escape:
+// octal escapes stop after three digits, unlike `\x`, which would swallow
+// following hex digits.
+String c_string(const String &p_text) {
+	const CharString utf8 = p_text.utf8();
+	String literal = "\"";
+	for (int i = 0; i < utf8.length(); i++) {
+		const uint8_t c = utf8[i];
+		if (c >= 0x20 && c < 0x7f && c != '"' && c != '\\' && c != '?') {
+			literal += String::chr(c);
+		} else {
+			literal += vformat("\\%03o", c);
+		}
+	}
+	return literal + "\"";
+}
+
+// godot-cpp renames engine identifiers that are C++ keywords
+// (escape_identifier() in thirdparty/godot-cpp/binding_generator.py).
+String godot_cpp_identifier(const String &p_name) {
+	static const char *const RENAMED[][2] = {
+		{ "class", "_class" }, { "char", "_char" }, { "short", "_short" }, { "bool", "_bool" },
+		{ "int", "_int" }, { "default", "_default" }, { "case", "_case" }, { "switch", "_switch" },
+		{ "export", "_export" }, { "template", "_template" }, { "new", "new_" }, { "operator", "_operator" },
+		{ "typeof", "type_of" }, { "typename", "type_name" }, { "enum", "_enum" }
+	};
+	for (const auto &renamed : RENAMED) {
+		if (p_name == renamed[0]) {
+			return renamed[1];
+		}
+	}
+	return p_name;
+}
+
+bool is_typed_container(const GDScriptDataType &p_type) {
+	return p_type.kind == GDScriptDataType::BUILTIN && (p_type.builtin_type == Variant::ARRAY || p_type.builtin_type == Variant::DICTIONARY) && p_type.has_container_element_types();
+}
+
+// A builtin type as a godot-cpp expression, e.g. "Variant::Type(4) /* String */".
+String type_enum(Variant::Type p_type) {
+	return vformat("Variant::Type(%d) /* %s */", (int)p_type, Variant::get_type_name(p_type));
+}
+
+static bool is_ascii(const String &p_text) {
+	for (int i = 0; i < p_text.length(); i++) {
+		if (p_text[i] > 0x7f) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// An expression building a godot::String from `p_text`. String(const char *)
+// reads Latin-1, so non-ASCII text goes through String::utf8().
+String string_expr(const String &p_text) {
+	return is_ascii(p_text) ? vformat("String(%s)", c_string(p_text)) : vformat("String::utf8(%s)", c_string(p_text));
+}
+
+// Source text for a comment. A control character (a lone CR ends a `//`
+// comment for the C++ compiler) becomes a space, and a trailing backslash,
+// which would continue the comment onto the next C++ line, is dropped.
+String comment_text(const String &p_line) {
+	String text;
+	for (int i = 0; i < p_line.length(); i++) {
+		text += p_line[i] < 0x20 ? char32_t(' ') : p_line[i];
+	}
+	text = text.strip_edges();
+	while (text.ends_with("\\")) {
+		text = text.substr(0, text.length() - 1).strip_edges();
+	}
+	return text;
+}
+
+// XORs `p_data` with the keystream of `p_key` (32 bytes) and `p_nonce`: the
+// same code as protect_keystream() in bridge/src/gdnc_runtime.h, which
+// decodes it; keep the two identical.
+void protect_bytes(Vector<uint8_t> &p_data, const Vector<uint8_t> &p_key, uint64_t p_nonce) {
+	uint64_t state = p_nonce * 0x9E3779B97F4A7C15ULL;
+	for (int i = 0; i < 32; i++) {
+		state = (state ^ p_key[i]) * 0x100000001B3ULL;
+	}
+	uint64_t word = 0;
+	for (int i = 0; i < p_data.size(); i++) {
+		if (i % 8 == 0) {
+			uint64_t z = (state += 0x9E3779B97F4A7C15ULL);
+			z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+			z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+			word = z ^ (z >> 31);
+		}
+		p_data.write[i] ^= static_cast<uint8_t>(word >> (8 * (i % 8)));
+	}
+}
+
+// Emits one script. Holds the state of the function being emitted.
+// Ends a function's #line-mapped code: replaced by resolve_line_markers().
+const char *const GENERATED_LINE_MARKER = "#line __GDNC_GENERATED_LINE__";
+
+// Replaces each GENERATED_LINE_MARKER line of `p_cpp` with a #line directive
+// pointing back at the generated file itself, so code between functions
+// (and compile errors in it) is attributed to `p_file`, not a .gd line.
+// Inside a function, repeats each .gd #line directive before every C++ line
+// that follows it: a directive numbers the lines after it consecutively, so
+// the third C++ line of .gd line 19 would otherwise claim line 21.
+static String resolve_line_markers(const String &p_cpp, const String &p_file) {
+	Vector<String> out;
+	String mapped; // The .gd directive in effect, or empty.
+	for (const String &line : p_cpp.split("\n")) {
+		if (line == GENERATED_LINE_MARKER) {
+			// #line N names the line after the directive; lines count from 1.
+			out.push_back(vformat("#line %d \"%s\"", out.size() + 2, p_file));
+			mapped = String();
+		} else if (line.begins_with("#line ")) {
+			out.push_back(line);
+			mapped = line;
+		} else {
+			if (!mapped.is_empty()) {
+				out.push_back(mapped);
+			}
+			out.push_back(line);
+		}
+	}
+	return String("\n").join(out);
+}
+
+bool ScriptEmitter::fail(int p_line, const String &p_what) {
+	if (error.is_empty()) {
+		error = vformat("%s:%d: gdnc: unsupported %s", ir.script_path, p_line, p_what);
+	}
+	return false;
+}
+
+// A pattern GDNC never compiles (requirements.md §2.3): it needs the
+// interpreter for project code, which a compiled build does not have.
+bool ScriptEmitter::reject(int p_line, const String &p_what, const String &p_workaround) {
+	if (error.is_empty()) {
+		error = vformat("%s:%d: gdnc: rejected %s: compiled builds run no project code through the interpreter (requirements.md section 2.3). %s", ir.script_path, p_line, p_what, p_workaround);
+	}
+	return false;
+}
+
+void ScriptEmitter::line(const String &p_text) {
+	out += String("\t").repeat(depth) + p_text + "\n";
+}
+
+// Stores the function's result `p_value` (held as `p_kind`) in `*r_ret`
+// (MethodFn in class_info.h): in place for plain values.
+String ScriptEmitter::set_result(const String &p_value, Kind p_kind) {
+	switch (p_kind) {
+		case Kind::INT:
+		case Kind::FLOAT:
+		case Kind::BOOL:
+			return vformat("gdnc::assign(*r_ret, static_cast<%s>(%s));", cpp_type(p_kind), p_value);
+		case Kind::VARIANT:
+			return is_nil_value(p_value) ? String("gdnc::clear(*r_ret);") : vformat("gdnc::assign(*r_ret, %s);", p_value);
+		default:
+			if (is_trivial_type(builtin_type_of(p_kind))) {
+				return vformat("gdnc::assign_trivial(*r_ret, %s, %s);", variant_type_enum(p_kind), p_value);
+			}
+			return vformat("*r_ret = %s;", p_value);
+	}
+}
+
+// What a function returns when a runtime error aborts it: the empty value
+// of its return type, as the interpreter's construct_empty_value_for_data_type().
+String ScriptEmitter::set_empty_result() {
+	const GDScriptDataType &type = function->return_type;
+	if (is_native(kind_of(type))) {
+		return set_result(zero_value(kind_of(type)), kind_of(type));
+	}
+	// A typed container's empty value is typed too.
+	if (is_typed_container(type)) {
+		if (type.builtin_type == Variant::ARRAY) {
+			const String element = element_type(type.get_container_element_type(0));
+			return element.is_empty() ? String() : vformat("*r_ret = gdnc::typed_array(Array(), %s);", element);
+		}
+		const String key = element_type(type.get_container_element_type_or_variant(0));
+		const String value = element_type(type.get_container_element_type_or_variant(1));
+		return key.is_empty() || value.is_empty() ? String() : vformat("*r_ret = gdnc::typed_dictionary(Dictionary(), %s, %s);", key, value);
+	}
+	if (type.kind == GDScriptDataType::BUILTIN && type.builtin_type != Variant::NIL) {
+		return vformat("*r_ret = Variant(%s());", Variant::get_type_name(type.builtin_type));
+	}
+	return "gdnc::clear(*r_ret);";
+}
+
+// Reports a runtime error at the current line and aborts the function.
+String ScriptEmitter::fail_runtime(const String &p_message_expr) {
+	return vformat("gdnc::runtime_error(SCRIPT_PATH, %d, %s); %s return;", op_line, p_message_expr, set_empty_result());
+}
+
+// Reports a runtime error at the current line. A debug build aborts the
+// function, as the interpreter does; a release build runs `p_release`
+// and goes on, as Godot's release interpreter does, whose checks are
+// debug-only (gdscript_vm.cpp): the operation's own result stands.
+String ScriptEmitter::fail_runtime_or(const String &p_message_expr, const String &p_release) {
+	const String indent = "\n" + String("\t").repeat(depth);
+	const String release = p_release.is_empty() ? String() : "#else" + indent + p_release + indent;
+	return vformat("gdnc::runtime_error(SCRIPT_PATH, %d, %s);%s#ifdef DEBUG_ENABLED%s%s return;%s%s#endif", op_line, p_message_expr,
+			indent, indent, set_empty_result(), indent, release);
+}
+
+// Emits a check that `p_value` converts to the builtin `p_type`, running
+// `p_on_fail` if not, and returns the converted value as an expression.
+String ScriptEmitter::checked_conversion(const String &p_value, Variant::Type p_type, const String &p_on_fail, bool p_discarded) {
+	line(vformat("if (!gdnc::can_convert_strict(gdnc::as_variant(%s), %s)) {", p_value, type_enum(p_type)));
+	depth++;
+	line(p_on_fail);
+	depth--;
+	line("}");
+	// `p_discarded`: `p_value` is a temporary the next op clears (cleared_next()), so it can move.
+	return p_discarded ? vformat("gdnc::convert_discarded(%s, %s)", p_value, type_enum(p_type)) : vformat("gdnc::convert(gdnc::as_variant(%s), %s)", p_value, type_enum(p_type));
+}
+
+// `p_format` names the value's type: as Variant::get_type_name() for an
+// assignment, as _get_var_type() for a return (its message names an
+// object's class).
+String ScriptEmitter::conversion_error(const char *p_format, const String &p_value, const GDScriptDataType &p_type) {
+	const bool is_return = String(p_format).begins_with("Trying to return");
+	const String value_type = is_return ? vformat("gdnc::debug_type_name(gdnc::as_variant(%s))", p_value) : vformat("Variant::get_type_name(gdnc::as_variant(%s).get_type())", p_value);
+	const String message = vformat("vformat(\"%s\", %s, %s)", p_format, value_type, string_expr(type_to_text(p_type)));
+	// Release: ASSIGN_TYPED_BUILTIN converts unchecked, and the
+	// conversion that follows the check does so; a return stops
+	// (RETURN_TYPED_BUILTIN leaves the function with the empty value).
+	return is_return ? fail_runtime(message) : fail_runtime_or(message, "");
+}
+
+// Whether storing a `p_from` value as `p_to` needs a runtime type check:
+// int, float and bool always convert to each other; anything else only
+// to its own kind without a check.
+bool ScriptEmitter::needs_conversion_check(Kind p_from, Kind p_to) {
+	return p_from != p_to && !(is_scalar(p_from) && is_scalar(p_to));
+}
+
+// `p_value` (held as `p_from`) as an expression C++ converts to `p_to`:
+// between a value type and another native kind it goes through a
+// Variant, so a Vector2i stored as a Vector2 converts with the engine's
+// rules (and code the type check rules out still compiles).
+String ScriptEmitter::through_variant(const String &p_value, Kind p_from, Kind p_to) {
+	if (is_scalar(p_from) && is_scalar(p_to)) {
+		return scalar_conversion(p_value, p_from, p_to);
+	}
+	if (p_from == Kind::VARIANT && p_to != Kind::VARIANT) {
+		// Read in place when it holds the type (gdnc::to_int() and the
+		// others), rather than by godot-cpp's conversion, an engine call.
+		return read_local_variant_expr(p_value, p_to);
+	}
+	const bool direct = p_from == p_to || p_from == Kind::VARIANT;
+	return direct ? p_value : vformat("gdnc::as_variant(%s)", p_value);
+}
+
+// `p_value` (an int, float or bool) as an expression of scalar kind
+// `p_to`: C++'s conversions are the engine's, except a float to an int,
+// undefined in C++ out of int's range (gdnc::float_to_int()).
+String ScriptEmitter::scalar_conversion(const String &p_value, Kind p_from, Kind p_to) {
+	return p_from == Kind::FLOAT && p_to == Kind::INT ? vformat("gdnc::float_to_int(%s)", p_value) : p_value;
+}
+
+// Whether `p_address` is a Variant temporary the next op clears: its
+// value is not read again, so it can move rather than be copied (a
+// copy and a destroy of an object or container are engine calls).
+bool ScriptEmitter::cleared_next(const IRAddress &p_address) {
+	if (p_address.mode != Address::TEMPORARY || kind_of(p_address.type) != Kind::VARIANT || current_op + 1 >= function->ops.size()) {
+		return false;
+	}
+	const IROp &next = function->ops[current_op + 1];
+	if (next.op != StringName("clear_temporaries")) {
+		return false;
+	}
+	for (const IRAddress &cleared : list(next, "addresses")) {
+		if (cleared.mode == Address::TEMPORARY && cleared.slot == p_address.slot) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Mirrors GDScriptByteCodeGenerator::write_assign(): values assigned
+// between different builtin types are converted (ASSIGN_TYPED_BUILTIN).
+bool ScriptEmitter::emit_assign(const IROp &p_op) {
+	const IRAddress &target = address(p_op, "target");
+	const IRAddress &source = address(p_op, "source");
+	const bool move = cleared_next(source) && kind_of(target.type) == Kind::VARIANT;
+	const String value = read(source);
+	const String moved = move ? vformat("std::move(%s)", value) : value;
+	if (is_typed_container(target.type)) {
+		// write_assign(): ASSIGN_TYPED_ARRAY/DICTIONARY, a check, no conversion.
+		if (!typed_container_check(value, target.type)) {
+			return false;
+		}
+		line(store(target, moved));
+		return true;
+	}
+	const bool convert = target.type.kind == GDScriptDataType::BUILTIN && source.type.kind == GDScriptDataType::BUILTIN && target.type.builtin_type != source.type.builtin_type;
+	if (!convert || (is_scalar(kind_of(target.type)) && is_scalar(kind_of(source.type)))) {
+		// int, float and bool convert as C++ does, which matches Variant's
+		// rules; a Variant into a native variable is read in place when
+		// it holds the variable's type (gdnc::to_float() and the rest).
+		const bool from_variant = kind_of(source.type) == Kind::VARIANT && is_native(kind_of(target.type));
+		line(store(target, from_variant ? read_local_variant_expr(value, kind_of(target.type)) : scalar_conversion(moved, kind_of(source.type), kind_of(target.type))));
+		return true;
+	}
+	const char *message = "Trying to assign value of type '%s' to a variable of type '%s'.";
+	if (is_native(kind_of(target.type))) {
+		line(vformat("if (!gdnc::can_convert_strict(gdnc::as_variant(%s), %s)) {", value, variant_type_enum(kind_of(target.type))));
+		depth++;
+		line(conversion_error(message, value, target.type));
+		depth--;
+		line("}");
+		line(store(target, through_variant(value, kind_of(source.type), kind_of(target.type))));
+		return true;
+	}
+	line(store(target, checked_conversion(value, target.type.builtin_type, conversion_error(message, value, target.type), move)));
+	return true;
+}
+
+// Mirrors write_return(): with `conversion`, the value is checked and
+// converted to the function's return type (RETURN_TYPED_BUILTIN).
+bool ScriptEmitter::emit_return(const IROp &p_op) {
+	const IRAddress &value_address = address(p_op, "value");
+	if (value_address.mode == Address::NIL) {
+		line("return;");
+		return true;
+	}
+	const String value = read(value_address);
+	const Kind value_kind = kind_of(value_address.type);
+	const GDScriptDataType &type = function->return_type;
+	// A Variant the function owns (a local, a temporary, a parameter's
+	// copy) is not read after `return`, so it moves to the result: a copy
+	// and a destroy of a String or a container are engine calls each.
+	const bool owned = value_address.mode == Address::LOCAL_VARIABLE || value_address.mode == Address::TEMPORARY || value_address.mode == Address::FUNCTION_PARAMETER;
+	const String result = owned && value_kind == Kind::VARIANT ? vformat("std::move(%s)", value) : value;
+	if (text(p_op, "conversion") != "true" || type.kind == GDScriptDataType::VARIANT) {
+		line(set_result(result, value_kind) + " return;");
+		return true;
+	}
+	if (is_typed_container(type)) {
+		if (!typed_container_check(value, type, true)) {
+			return false;
+		}
+		line(set_result(result, value_kind) + " return;");
+		return true;
+	}
+	if (type.kind == GDScriptDataType::NATIVE || is_script_type(type)) {
+		if (!emit_object_check(value, type, true)) {
+			return false;
+		}
+		line(set_result(result, value_kind) + " return;");
+		return true;
+	}
+	if (type.kind != GDScriptDataType::BUILTIN) {
+		return fail(p_op.line, vformat("return conversion to %s", type_to_text(type)));
+	}
+	const char *message = "Trying to return a value of type \\\"%s\\\" from a function whose return type is \\\"%s\\\".";
+	const Kind kind = kind_of(type);
+	if (is_native(kind)) {
+		if (needs_conversion_check(value_kind, kind)) {
+			line(vformat("if (!gdnc::can_convert_strict(gdnc::as_variant(%s), %s)) {", value, variant_type_enum(kind)));
+			depth++;
+			line(conversion_error(message, value, type));
+			depth--;
+			line("}");
+		}
+		line(set_result(vformat("static_cast<%s>(%s)", cpp_type(kind), through_variant(value, value_kind, kind)), kind) + " return;");
+		return true;
+	}
+	line(set_result(checked_conversion(value, type.builtin_type, conversion_error(message, value, type)), Kind::VARIANT) + " return;");
+	return true;
+}
+
+int ScriptEmitter::param_position(uint32_t p_slot) const {
+	return param_position(*function, p_slot);
+}
+
+int ScriptEmitter::param_position(const IRFunction &p_function, uint32_t p_slot) {
+	for (int i = 0; i < p_function.params.size(); i++) {
+		if (p_function.params[i].slot == p_slot) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+bool ScriptEmitter::emit_op(const IROp &p_op) {
+	const String op = p_op.op;
+	// Code before the first statement (default arguments) runs at the `func` line.
+	op_line = p_op.line > 0 ? p_op.line : function->initial_line;
+	if (op == "start_block" || op == "end_block") {
+		return true; // Scopes come from if/else/endif; locals are function-wide.
+	}
+	line(vformat("// %s", op));
+	if (op == "assign") {
+		return emit_assign(p_op);
+	}
+	if (op == "assign_with_conversion") {
+		return emit_assign_with_conversion(p_op);
+	}
+	if (op == "binary_operator") {
+		return emit_binary_operator(p_op);
+	}
+	if (op == "construct") {
+		return emit_construct(p_op);
+	}
+	if (op == "return") {
+		return emit_return(p_op);
+	}
+	if (op == "if") {
+		line(vformat("if (%s) {", condition(address(p_op, "condition"))));
+		depth++;
+		return true;
+	}
+	if (op == "else") {
+		depth--;
+		line("} else {");
+		depth++;
+		return true;
+	}
+	if (op == "endif") {
+		depth--;
+		line("}");
+		return true;
+	}
+	if (op == "call_method_bind" || op == "call_method_bind_validated") {
+		return emit_reflected(p_op, text(p_op, "method").get_slicec('.', 1), [&] { return emit_method_bind(p_op); });
+	}
+	if (op == "call_utility") {
+		return emit_call_utility(p_op);
+	}
+	if (op == "call_native_static" || op == "call_native_static_validated") {
+		return emit_call_native_static(p_op);
+	}
+	if (op == "call_builtin_type_static") {
+		return emit_call_builtin_type_static(p_op);
+	}
+	if (op == "call") {
+		return emit_reflected(p_op, text(p_op, "function"), [&] { return emit_call(p_op); });
+	}
+	if (op == "call_self" || op == "call_self_async") {
+		// _async: the callee may be a coroutine; the await that follows
+		// handles a function state it returns.
+		return emit_call_self(p_op);
+	}
+	if (op == "call_async") {
+		return emit_call(p_op);
+	}
+	if (op == "await") {
+		return emit_await(p_op);
+	}
+	if (op == "super_call") {
+		return emit_super_call(p_op);
+	}
+	if (op == "lambda") {
+		return emit_lambda(p_op);
+	}
+	if (op == "get_named") {
+		return emit_named(p_op, false);
+	}
+	if (op == "set_named") {
+		return emit_named(p_op, true);
+	}
+	if (op == "store_global" || op == "store_named_global") {
+		return emit_store_global(p_op, op == "store_global");
+	}
+	if (op == "get_static_variable" || op == "set_static_variable") {
+		return emit_static_variable(p_op, op == "set_static_variable");
+	}
+	if (op == "set_member" || op == "get_member") {
+		return emit_member(p_op, op == "set_member");
+	}
+	if (op == "unary_operator") {
+		return emit_unary_operator(p_op);
+	}
+	if (op == "type_test") {
+		return emit_type_test(p_op);
+	}
+	if (op == "call_builtin_type") {
+		return emit_reflected(p_op, text(p_op, "method"), [&] { return emit_call(p_op, "method"); });
+	}
+	if (op == "call_gdscript_utility") {
+		return emit_call_gdscript_utility(p_op);
+	}
+	if (op == "and_left_operand" || op == "and_right_operand" || op == "end_and" || op == "or_left_operand" || op == "or_right_operand" || op == "end_or") {
+		return emit_logic_op(p_op, op);
+	}
+	if (op == "start_ternary" || op == "ternary_condition" || op == "ternary_true_expr" || op == "ternary_false_expr" || op == "end_ternary") {
+		return emit_ternary_op(p_op, op);
+	}
+	if (op == "assign_null" || op == "assign_true" || op == "assign_false") {
+		const IRAddress &target = address(p_op, "target");
+		const bool null = op == "assign_null";
+		line(store(target, null ? String(zero_value(kind_of(target.type))) : String(op == "assign_true" ? "true" : "false")));
+		return true;
+	}
+	if (op == "type_adjust") {
+		const IRAddress &target = address(p_op, "target");
+		if (!is_native(kind_of(target.type))) {
+			line(vformat("gdnc::type_adjust(%s, %s);", write(target), type_enum(variant_type_from_name(text(p_op, "type")))));
+		}
+		return true;
+	}
+	if (op == "clear_address") {
+		return emit_clear_address(address(p_op, "address"));
+	}
+	if (op == "cast") {
+		return emit_cast(p_op);
+	}
+	if (op == "assign_default_parameter") {
+		return emit_assign_default_parameter(p_op);
+	}
+	if (op == "construct_array" || op == "construct_dictionary" || op == "construct_typed_array" || op == "construct_typed_dictionary") {
+		return emit_construct_container(p_op, op);
+	}
+	if (op == "get" || op == "set") {
+		return emit_keyed(p_op, op == "set");
+	}
+	if (op == "assert") {
+		return emit_assert(p_op);
+	}
+	if (op == "breakpoint") {
+		line("GDNC_BREAKPOINT();");
+		return true;
+	}
+	if (op == "jump_if_shared") {
+		// A value written back into its container (`a[0].x = 1`) only when it is a copy.
+		line(vformat("if (!gdnc::is_shared(gdnc::as_variant(%s))) {", read(address(p_op, "value"))));
+		depth++;
+		return true;
+	}
+	if (op == "end_jump_if_shared") {
+		depth--;
+		line("}");
+		return true;
+	}
+	if (op == "clear_temporaries") {
+		// End of a statement: release temporaries that may hold objects.
+		for (const IRAddress &temporary : list(p_op, "addresses")) {
+			line(store(temporary, zero_value(kind_of(temporary.type))));
+		}
+		return true;
+	}
+	if (op == "start_while_condition") {
+		Loop loop;
+		loop.id = next_loop_id++;
+		loops.push_back(loop);
+		line("while (true) {");
+		depth++;
+		return true;
+	}
+	if (op == "start_for" || op == "for_list_assignment" || op == "for_range_assignment" || op == "for" || op == "endfor" || op == "while" || op == "endwhile" || op == "break" || op == "continue") {
+		return emit_loop_op(p_op, op);
+	}
+	return fail(p_op.line, vformat("operation '%s'", op));
+}
+
+// A Variant or String used within one op (a call's result or error),
+// over storage that makes no engine calls while it is empty
+// (gdnc::LocalVariant, gdnc::LocalString).
+void ScriptEmitter::declare_storage(const String &p_type, const String &p_name) {
+	line(vformat("gdnc::Local%s %s_storage;", p_type, p_name));
+	line(vformat("%s &%s = %s_storage.get();", p_type, p_name, p_name));
+}
+
+// Declares variable `p_name` of C++ type `p_type`, set to `p_init`. In a
+// coroutine it is a frame field (bound by reference at the body's start)
+// and this only assigns it, so a resume jump never crosses an
+// initialisation.
+void ScriptEmitter::declare_local(const String &p_type, const String &p_name, const String &p_init) {
+	if (coroutine) {
+		frame_fields.push_back(p_type + " " + p_name);
+		line(vformat("%s = %s;", p_name, p_init));
+	} else {
+		line(vformat("%s %s = %s;", p_type, p_name, p_init));
+	}
+}
+
+// Declares one variable per (slot, kind) used by temporaries and locals.
+// Godot reuses slots across scopes and types, so per (slot, kind) is
+// always valid.
+// shortcut: locals are function-scoped, not block-scoped; GDScript makes
+// every (re)initialisation explicit in the IR. Revisit if a difference shows.
+void ScriptEmitter::declare_variables() {
+	Vector<String> &declared = declared_variables;
+	declared.clear();
+	for (const IROp &op : function->ops) {
+		for (const IRField &field : op.fields) {
+			Vector<IRAddress> addresses = field.list;
+			if (field.kind == IRField::ADDRESS) {
+				addresses.push_back(field.address);
+			}
+			for (const IRAddress &a : addresses) {
+				if (a.mode != Address::LOCAL_VARIABLE && a.mode != Address::TEMPORARY) {
+					continue;
+				}
+				const Kind kind = kind_of(a.type);
+				const String name = vformat("%s%d_%s", a.mode == Address::TEMPORARY ? "t" : "l", a.slot, kind_suffix(kind));
+				if (!declared.has(name)) {
+					declared.push_back(name);
+					if (coroutine) {
+						frame_fields.push_back(cpp_type(kind) + " " + name);
+					} else if (kind == Kind::VARIANT) {
+						// Destroyed without an engine call unless it holds
+						// something to release (godot-cpp's ~Variant always
+						// calls the engine); a Variant to all other code.
+						line(vformat("gdnc::LocalVariant %s_storage;", name));
+						line(vformat("Variant &%s = %s_storage.get();", name, name));
+					} else {
+						line(vformat("%s %s = %s;", cpp_type(kind), name, zero_value(kind)));
+					}
+				}
+			}
+		}
+	}
+}
+
+// The number of leading parameters without a default value: parameters
+// with one get an assign_default_parameter op, and are always last.
+int ScriptEmitter::required_parameters() const {
+	return required_parameters(*function);
+}
+
+int ScriptEmitter::required_parameters(const IRFunction &p_function) {
+	int required = p_function.params.size();
+	for (const IROp &op : p_function.ops) {
+		if (op.op == StringName("assign_default_parameter")) {
+			const IRField *target = find_field(op, "target");
+			if (target != nullptr) {
+				required = MIN(required, param_position(p_function, target->address.slot));
+			}
+		}
+	}
+	return MAX(required, 0);
+}
+
+// Reads argument `p_position` into `p<position>`, checking and converting
+// it to the parameter's type as the interpreter does (GDScriptFunction::call).
+// An optional parameter starts at its type's empty value and is read only
+// when the argument was passed; assign_default_parameter fills it otherwise.
+bool ScriptEmitter::emit_parameter(int p_position, bool p_optional) {
+	const IRVariable &param = function->params[p_position];
+	const GDScriptDataType &type = param.type;
+	const Kind kind = kind_of(type);
+	const String arg = vformat("*p_args[%d]", p_position);
+	const String name = vformat("p%d", p_position);
+	// Fails the call the way the engine does for a bad argument.
+	auto invalid = [&](const String &p_expected) {
+		depth++;
+		line("r_error.error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;");
+		line(vformat("r_error.argument = %d;", p_position));
+		line(vformat("r_error.expected = %s;", p_expected));
+		line(set_empty_result() + " return;");
+		depth--;
+	};
+	// A Variant parameter is declared first, over LocalVariant storage (no
+	// engine calls to create and free it), and assigned with gdnc::assign().
+	// Otherwise a required parameter is declared where it is read; an
+	// optional one is declared first and assigned in `if (p_argc > n)`.
+	const bool variant = kind == Kind::VARIANT;
+	if (variant) {
+		line(vformat("gdnc::LocalVariant %s_storage;", name));
+		line(vformat("Variant &%s = %s_storage.get(); // %s", name, name, param.name));
+	} else if (p_optional) {
+		line(vformat("%s %s = %s; // %s", cpp_type(kind), name, zero_value(kind), param.name));
+	}
+	if (p_optional) {
+		line(vformat("if (p_argc > %d) {", p_position));
+		depth++;
+	}
+	const bool declared = variant || p_optional;
+	const String comment = declared ? String() : vformat(" // %s", param.name);
+	auto store_parameter = [&](const String &p_value) {
+		if (variant) {
+			line(vformat("gdnc::assign(%s, %s);", name, p_value));
+		} else {
+			line(vformat("%s%s = %s;%s", declared ? String() : cpp_type(kind) + " ", name, p_value, comment));
+		}
+	};
+	if (is_typed_container(type)) {
+		String call;
+		if (type.builtin_type == Variant::ARRAY) {
+			const String element = element_type(type.get_container_element_type(0));
+			call = element.is_empty() ? String() : vformat("gdnc::typed_array_argument(%s, %s, %s)", arg, element, name);
+		} else {
+			const String key = element_type(type.get_container_element_type_or_variant(0));
+			const String value = element_type(type.get_container_element_type_or_variant(1));
+			call = key.is_empty() || value.is_empty() ? String() : vformat("gdnc::typed_dictionary_argument(%s, %s, %s, %s)", arg, key, value, name);
+		}
+		if (call.is_empty()) {
+			return false;
+		}
+		line(vformat("if (!%s) {", call));
+		invalid(type_enum(type.builtin_type));
+		line("}");
+	} else if (is_native(kind)) {
+		if (!declared) {
+			line(vformat("%s %s;%s", cpp_type(kind), name, comment));
+		}
+		line(vformat("if (!gdnc::read_argument(%s, %s, %s)) {", arg, variant_type_enum(kind), name));
+		invalid(variant_type_enum(kind));
+		line("}");
+	} else if (type.kind == GDScriptDataType::BUILTIN) {
+		line(vformat("if (!gdnc::can_convert_strict(*p_args[%d], %s)) {", p_position, type_enum(type.builtin_type)));
+		invalid(type_enum(type.builtin_type));
+		line("}");
+		store_parameter(vformat("gdnc::convert(%s, %s)", arg, type_enum(type.builtin_type)));
+	} else if (type.kind == GDScriptDataType::NATIVE) {
+		line(vformat("if (!gdnc::is_native_argument(%s, %s)) {", arg, native_class_name(type.native_type)));
+		invalid("Variant::OBJECT");
+		line("}");
+		store_parameter(arg);
+	} else if (is_script_type(type)) {
+		const String script = script_class(type);
+		if (script.is_empty()) {
+			return false;
+		}
+		line(vformat("if (!gdnc::is_script_argument(%s, %s)) {", arg, script));
+		invalid("Variant::OBJECT");
+		line("}");
+		store_parameter(arg);
+	} else {
+		store_parameter(arg);
+	}
+	if (p_optional) {
+		depth--;
+		line("}");
+	}
+	return true;
+}
+
+// write_assign_default_parameter(): stores the default. The op and the
+// code computing the default sit in `if (p_argc <= n)` (see emit_function).
+bool ScriptEmitter::emit_assign_default_parameter(const IROp &p_op) {
+	const IRAddress &target = address(p_op, "target");
+	const IRAddress &source = address(p_op, "source");
+	String value = read(source);
+	if (text(p_op, "conversion") == "true") {
+		value = converted(value, kind_of(source.type), target.type);
+		if (value.is_empty()) {
+			return false;
+		}
+	}
+	line(store(target, value));
+	return true;
+}
+
+String ScriptEmitter::signature_comment(const IRFunction &p_function) const {
+	Vector<String> params;
+	for (const IRVariable &param : p_function.params) {
+		params.push_back(vformat("%s: %s", param.name, type_to_text(param.type)));
+	}
+	return vformat("// func %s(%s) -> %s", p_function.name, String(", ").join(params), type_to_text(p_function.return_type));
+}
+
+// Whether `p_name` is the setter or getter of a member or static variable
+// (`@x_setter`, `@x_getter` for inline set/get blocks).
+bool ScriptEmitter::is_accessor(const StringName &p_name) const {
+	for (const Vector<IRMember> *variables : { &ir.members, &ir.statics }) {
+		for (const IRMember &variable : *variables) {
+			if (variable.setter == p_name || variable.getter == p_name) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// Whether function `p_function` of `p_class` is a lambda: the function a
+// `lambda` op of the class creates (named lambdas carry their own name,
+// so the name alone does not tell).
+bool ScriptEmitter::is_lambda(const IRClass &p_class, int p_function) {
+	const String id = itos(p_class.functions[p_function].id);
+	for (const IRFunction &f : p_class.functions) {
+		for (const IROp &op : f.ops) {
+			if (op.op == StringName("lambda")) {
+				const IRField *field = find_field(op, "function_id");
+				if (field != nullptr && field->text == id) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+// `await x` (write_await()) in a coroutine: suspends, returning to the
+// caller, until the signal `x` is emitted or the coroutine `x` returned a
+// state for completes (gdnc::await_begin()); anything else is the result
+// at once. The resume label is where emit_coroutine()'s jump table
+// re-enters the function.
+bool ScriptEmitter::emit_await(const IROp &p_op) {
+	const int point = ++resume_points;
+	line("{");
+	depth++;
+	line("gdnc::LocalString await_error;");
+	line(vformat("const bool await_suspended = gdnc::await_begin(frame, gdnc::as_variant(%s), await_error.get());", read(address(p_op, "operand"))));
+	// A freed object, or a signal that cannot be connected to, stops the function.
+	line("if (!await_error.get().is_empty()) {");
+	depth++;
+	line(fail_runtime("await_error.get()"));
+	depth--;
+	line("}");
+	line("if (await_suspended) {");
+	line(vformat("\tframe->resume_point = %d;", point));
+	line(vformat("\tframe->await_line = %d;", op_line));
+	line("\tframe->suspended = true;");
+	line("\treturn;");
+	line("}");
+	depth--;
+	line("}");
+	out += vformat("resume_%d:\n", point);
+	const IRAddress &target = address(p_op, "target");
+	line(store(target, target.mode != Address::NIL && is_variable(target) ? read_local_variant_expr("frame->await_result", kind_of(target.type)) : String("frame->await_result")));
+	return true;
+}
+
+// read_local_variant() for a Variant lvalue expression.
+String ScriptEmitter::read_local_variant_expr(const String &p_variant, Kind p_kind) {
+	switch (p_kind) {
+		case Kind::INT:
+			return vformat("gdnc::to_int(%s)", p_variant);
+		case Kind::FLOAT:
+			return vformat("gdnc::to_float(%s)", p_variant);
+		case Kind::BOOL:
+			return vformat("gdnc::to_bool(%s)", p_variant);
+		default:
+			return is_value(p_kind) ? vformat("gdnc::to_value<%s>(%s)", cpp_type(p_kind), p_variant) : p_variant;
+	}
+}
+
+// `func(x): ...` (write_lambda()): a Callable running the lambda's
+// function with the captured values, on `self` if it uses it.
+bool ScriptEmitter::emit_lambda(const IROp &p_op) {
+	const String id = text(p_op, "function_id");
+	int callee = -1;
+	for (int i = 0; i < ir.functions.size(); i++) {
+		if (itos(ir.functions[i].id) == id) {
+			callee = i;
+		}
+	}
+	if (callee < 0) {
+		return fail(p_op.line, "lambda whose function was not recorded");
+	}
+	const Vector<IRAddress> &captures = list(p_op, "captures");
+	const bool uses_self = text(p_op, "use_self") == "true";
+	line("{");
+	depth++;
+	const String arguments = argument_array(captures);
+	line(store(address(p_op, "target"), vformat("gdnc::make_lambda(%s, &class_info, %s, %s, %s, %d, %d)", function_symbol(index, callee), c_string(ir.functions[callee].name), uses_self ? "self->owner.object()" : "nullptr", arguments, captures.size(), ir.functions[callee].params.size() - captures.size())));
+	depth--;
+	line("}");
+	return true;
+}
+
+// The function's DebugFunction (bridge/src/gdnc_debugger.h), defined
+// before it: the name and place the debugger and profiler show. The
+// place is the first line with code, as GDScript's profiler reports it.
+String ScriptEmitter::debug_function(int p_index) const {
+	int first_line = 0;
+	for (const IROp &op : function->ops) {
+		if (op.line > 0) {
+			first_line = op.line;
+			break;
+		}
+	}
+	const String definition = vformat("static gdnc::DebugFunction debug_%s(%s, SCRIPT_PATH, %d);\n", function_symbol(index, p_index), c_string(function->name), first_line);
+	// A release build that tracks call stacks names its frames too.
+	return project.track_call_stacks ? definition : "#ifdef DEBUG_ENABLED\n" + definition + "#endif\n";
+}
+
+// The parameters and named locals the debugger shows, as
+// (GDScript name, C++ variable); a variable may appear under several
+// names when Godot reused its slot. Call after declare_variables().
+Vector<Pair<String, String>> ScriptEmitter::debug_locals() const {
+	Vector<Pair<String, String>> locals;
+	for (int i = 0; i < function->params.size(); i++) {
+		locals.push_back({ function->params[i].name, vformat("p%d", i) });
+	}
+	for (const IRVariable &local : function->locals) {
+		const String variable = vformat("l%d_%s", local.slot, kind_suffix(kind_of(local.type)));
+		// A local no op uses was never declared.
+		if (declared_variables.has(variable)) {
+			locals.push_back({ local.name, variable });
+		}
+	}
+	return locals;
+}
+
+// The C++ variables of debug_locals(), each once, as ", p0, l4_v".
+String ScriptEmitter::debug_snapshot_arguments() const {
+	Vector<String> variables;
+	for (const Pair<String, String> &local : debug_locals()) {
+		if (!variables.has(local.second)) {
+			variables.push_back(local.second);
+		}
+	}
+	String text;
+	for (const String &variable : variables) {
+		text += ", " + variable;
+	}
+	return text;
+}
+
+// The function's DebugFrame, at the start of its code (after its
+// arguments are checked and its variables declared), and the lambda that
+// copies its parameters and named locals into the frame's snapshot
+// (debug_snapshot()). Debug builds only.
+String ScriptEmitter::debug_frame(int p_index) const {
+	const String indent = String("\t").repeat(depth);
+	// The values come in as copies, never references (see DebugFrame).
+	const String parameters = debug_snapshot_arguments().replace(", ", ", auto ");
+	String text = "#ifdef DEBUG_ENABLED\n" + indent + "const auto gdnc_locals = [](gdnc::DebugLocals &r_locals" + parameters + ") {\n";
+	for (const Pair<String, String> &local : debug_locals()) {
+		text += indent + vformat("\tr_locals.add(%s, %s);\n", c_string(local.first), local.second);
+	}
+	text += indent + "};\n";
+	text += indent + vformat("gdnc::DebugFrame gdnc_frame(debug_%s, &class_info, self, self != nullptr ? self->owner.get() : nullptr);\n", function_symbol(index, p_index));
+	text += indent + "const bool gdnc_debugging = gdnc::debugger_active;\n";
+	if (project.track_call_stacks) {
+		text += "#else\n" + indent + vformat("gdnc::StackFrame gdnc_frame(debug_%s);\n", function_symbol(index, p_index));
+	}
+	return text + "#endif\n";
+}
+
+// The statement GDNC_LINE runs to refresh the frame's locals snapshot.
+String ScriptEmitter::debug_snapshot() const {
+	return "gdnc_locals(gdnc_frame.refresh_locals()" + debug_snapshot_arguments() + ")";
+}
+
+// Whether function `p_function` of script `p_script` also gets a native
+// entry point, `<symbol>_native(p_self, [p_argc,] p0, p1..., r_ret)`,
+// which holds its body; its MethodFn then only checks the arguments
+// and calls it. Compiled callers whose arguments have the parameters'
+// types call it directly (emit_native_call()): ints, floats, bools and
+// the math types (Vector2...) pass as plain values, other parameters as
+// a Variant the callee owns, and a result held natively comes back as a
+// plain value, so a call needs no argument array and no Variant result
+// (requirements.md §6.2). A function with default arguments also takes
+// the argument count (its defaults run when an argument is missing, as
+// in the MethodFn). Coroutines, lambdas, accessors and functions with a
+// rest parameter keep only the MethodFn.
+bool ScriptEmitter::has_native_entry(int p_script, int p_function) const {
+	const IRFunction &f = project.classes[p_script].functions[p_function];
+	if (f.rest_slot >= 0 || String(f.name).begins_with("@") || is_lambda(project.classes[p_script], p_function)) {
+		return false;
+	}
+	for (const IROp &op : f.ops) {
+		if (op.op == StringName("await")) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Whether the native entry point of `p_function` takes the argument count.
+bool ScriptEmitter::takes_argc(const IRFunction &p_function) {
+	return required_parameters(p_function) < p_function.params.size();
+}
+
+// Whether the native entry point returns through a Variant, `Variant *r_ret`,
+// rather than a gdnc::NativeResult.
+bool ScriptEmitter::returns_variant(const IRFunction &p_function) {
+	return !is_void(p_function) && !is_native(kind_of(p_function.return_type));
+}
+
+bool ScriptEmitter::is_void(const IRFunction &p_function) {
+	return p_function.return_type.kind == GDScriptDataType::BUILTIN && p_function.return_type.builtin_type == Variant::NIL;
+}
+
+// The C++ type of a native entry point's result (bool for none: unused).
+String ScriptEmitter::native_result_type(const IRFunction &p_function) {
+	return is_void(p_function) ? String("bool") : cpp_type(kind_of(p_function.return_type));
+}
+
+// The native entry point's declaration (without the trailing `;` or
+// body). A Variant parameter is storage the caller made for the call,
+// which the body reads and writes as its own (as the MethodFn's copy).
+String ScriptEmitter::native_signature(int p_script, int p_function) const {
+	const IRFunction &f = project.classes[p_script].functions[p_function];
+	String params = takes_argc(f) ? "GDExtensionInt p_argc, " : "";
+	for (int i = 0; i < f.params.size(); i++) {
+		const Kind kind = kind_of(f.params[i].type);
+		params += is_native(kind) ? vformat("%s p%d, ", cpp_type(kind), i) : vformat("Variant &p%d, ", i);
+	}
+	const String result = returns_variant(f) ? String("Variant *r_ret") : vformat("gdnc::NativeResult<%s> *r_ret", native_result_type(f));
+	return vformat("void %s_native(void *p_self, %s%s)", function_symbol(p_script, p_function), params, result);
+}
+
+bool ScriptEmitter::emit_function(int p_index) {
+	function = &ir.functions[p_index];
+	loops.clear();
+	self_cache.clear();
+	own_signal_emits.clear();
+	lazy_defaults.clear();
+	paired_property_set = -1;
+	next_loop_id = 0;
+	logic_ops.clear();
+	next_logic_id = 0;
+	ternaries.clear();
+	op_line = function->ops.is_empty() ? 0 : function->ops[0].line;
+	const String name = function->name;
+
+	if (is_lambda(project.classes[index], p_index)) {
+		// A lambda: called through its Callable only (emit_lambda()).
+	} else if (name.begins_with("@") ? name != "@implicit_new" && name != "@implicit_ready" && name != "@static_initializer" && !is_accessor(function->name) : !name.is_valid_ascii_identifier() && !name.is_valid_unicode_identifier()) {
+		return fail(op_line, vformat("function '%s'", name));
+	}
+
+	coroutine = false;
+	for (const IROp &op : function->ops) {
+		coroutine = coroutine || op.op == StringName("await");
+	}
+	frame_fields.clear();
+	resume_points = 0;
+	if (coroutine) {
+		return emit_coroutine(p_index);
+	}
+
+	out += signature_comment(*function) + "\n";
+	out += debug_function(p_index);
+	if (has_native_entry(index, p_index)) {
+		// The body, with plain parameters and result; then the MethodFn,
+		// which reads the arguments and calls it.
+		out += native_signature(index, p_index) + " {\n";
+		depth = 1;
+		line(vformat("%s *self = static_cast<%s *>(p_self);", struct_name(), struct_name()));
+		line("(void)self;");
+		declare_variables();
+		out += debug_frame(p_index);
+		if (!emit_ops()) {
+			return false;
+		}
+		line("return;");
+		out += "}\n";
+		if (project.line_map) {
+			out += String(GENERATED_LINE_MARKER) + "\n";
+		}
+		out += vformat("\nvoid %s(void *p_self, const Variant *const *p_args, GDExtensionInt p_argc, Variant *r_ret, GDExtensionCallError &r_error) {\n", function_symbol(index, p_index));
+		if (!emit_prologue()) {
+			return false;
+		}
+		String arguments = takes_argc(*function) ? "p_argc, " : "";
+		for (int i = 0; i < function->params.size(); i++) {
+			arguments += vformat("p%d, ", i);
+		}
+		if (returns_variant(*function)) {
+			line(vformat("%s_native(p_self, %sr_ret);", function_symbol(index, p_index), arguments));
+		} else {
+			line(vformat("gdnc::NativeResult<%s> result;", native_result_type(*function)));
+			line(vformat("%s_native(p_self, %s&result);", function_symbol(index, p_index), arguments));
+			if (!is_void(*function)) {
+				line(set_result("result.value", kind_of(function->return_type)));
+			}
+		}
+		out += "}\n\n";
+		return error.is_empty();
+	}
+	out += vformat("void %s(void *p_self, const Variant *const *p_args, GDExtensionInt p_argc, Variant *r_ret, GDExtensionCallError &r_error) {\n", function_symbol(index, p_index));
+	depth = 1;
+	if (!emit_prologue()) {
+		return false;
+	}
+	declare_variables();
+	if (rest_used()) {
+		line(vformat("l%d_v = gdnc::rest_arguments(p_args, p_argc, %d); // ...%s", function->rest_slot, function->params.size(), rest_name()));
+	}
+	out += debug_frame(p_index);
+	if (!emit_ops()) {
+		return false;
+	}
+	line("return;");
+	out += "}\n";
+	if (project.line_map) {
+		out += String(GENERATED_LINE_MARKER) + "\n"; // Back to the .cpp file; see resolve_line_markers().
+	}
+	out += "\n";
+	return error.is_empty();
+}
+
+// Whether the function has a rest parameter its code reads (only a
+// variable the code uses is declared; see declare_variables()).
+bool ScriptEmitter::rest_used() const {
+	if (function->rest_slot < 0) {
+		return false;
+	}
+	for (const IROp &op : function->ops) {
+		for (const IRField &field : op.fields) {
+			Vector<IRAddress> addresses = field.list;
+			if (field.kind == IRField::ADDRESS) {
+				addresses.push_back(field.address);
+			}
+			for (const IRAddress &a : addresses) {
+				if (a.mode == Address::LOCAL_VARIABLE && int(a.slot) == function->rest_slot) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+// The rest parameter's name, for comments.
+String ScriptEmitter::rest_name() const {
+	for (const IRVariable &local : function->locals) {
+		if (int(local.slot) == function->rest_slot) {
+			return local.name;
+		}
+	}
+	return String();
+}
+
+// The start of a function's MethodFn: the argument count, `self`, and
+// each parameter read into p<n>.
+bool ScriptEmitter::emit_prologue() {
+	const int required = required_parameters();
+	if (function->rest_slot >= 0) {
+		// A rest parameter takes any number of further arguments.
+		line(vformat("if (!gdnc::check_argc(p_argc, %d, INT32_MAX, r_error)) {", required));
+	} else if (required == function->params.size()) {
+		line(vformat("if (!gdnc::check_argc(p_argc, %d, r_error)) {", function->params.size()));
+	} else {
+		line(vformat("if (!gdnc::check_argc(p_argc, %d, %d, r_error)) {", required, function->params.size()));
+	}
+	// As GDScriptFunction::call() fails a call: the empty value of the return type.
+	line("\t" + set_empty_result() + " return;");
+	line("}");
+	line(vformat("%s *self = static_cast<%s *>(p_self);", struct_name(), struct_name()));
+	line("(void)self;");
+	for (int i = 0; i < function->params.size(); i++) {
+		if (!emit_parameter(i, i >= required)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Marks the ops of each `for` over a value that may be an object (not a
+// range, an int or an Array): its _iter_init() and _iter_get() run at the
+// `for` line, and its _iter_next() after the line last run in the body,
+// which is what their callers' frames then show, as in the interpreter.
+void ScriptEmitter::find_object_loops() {
+	in_object_loop.clear();
+	in_object_loop.resize(function->ops.size());
+	Vector<int> starts;
+	for (int i = 0; i < function->ops.size(); i++) {
+		const IROp &op = function->ops[i];
+		if (op.op == StringName("start_for")) {
+			starts.push_back(i);
+		} else if (op.op == StringName("endfor") && !starts.is_empty()) {
+			const int start = starts[starts.size() - 1];
+			starts.resize(starts.size() - 1);
+			bool object = false;
+			for (int j = start; j <= i; j++) {
+				const IROp &assignment = function->ops[j];
+				if (assignment.op == StringName("for_list_assignment")) {
+					const IRAddress &list = address(assignment, "list");
+					// A builtin value's iteration runs no script code.
+					object = !(list.type.kind == GDScriptDataType::BUILTIN && list.type.builtin_type != Variant::NIL && list.type.builtin_type != Variant::OBJECT);
+					break;
+				}
+			}
+			for (int j = start; object && j <= i; j++) {
+				in_object_loop.write[j] = true;
+			}
+		}
+	}
+}
+
+// Whether the ops of the source line starting at `p_start` may leave the
+// function (a call, a property or index access that may run a script, an
+// await, a line of a loop over an object (find_object_loops())...), so its
+// debug frame must record the line first (GDNC_CALL_LINE in
+// bridge/src/gdnc_debugger.h). Only plain values and control flow stay
+// inside.
+bool ScriptEmitter::line_leaves_function(int p_start) const {
+	if (in_object_loop[p_start]) {
+		return true;
+	}
+	static const char *const INSIDE[] = { "assign", "binary_operator", "operator", "type_adjust", "if", "else", "endif", "start_block", "end_block", "jump", "return", "start_for", "end_for", "for", "endfor", "for_range_assignment", "break", "continue", "line" };
+	const int line_number = function->ops[p_start].line;
+	for (int i = p_start; i < function->ops.size() && function->ops[i].line == line_number; i++) {
+		const String name = function->ops[i].op;
+		bool inside = false;
+		for (const char *prefix : INSIDE) {
+			// The name itself, or the name and "_" (assign_typed_array...).
+			const int length = int(strlen(prefix));
+			if (name.begins_with(prefix) && (name.length() == length || name[length] == '_')) {
+				inside = true;
+				break;
+			}
+		}
+		if (!inside) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The function's ops.
+bool ScriptEmitter::emit_ops() {
+	// Each default argument's code runs only when that argument was not
+	// passed: the interpreter jumps over it (OPCODE_JUMP_TO_DEF_ARGUMENT).
+	// The code for parameter n runs from the previous default's
+	// assign_default_parameter (or the start) up to its own.
+	HashMap<int, int> default_starts; // Op index -> parameter position.
+	int segment_start = 0;
+	for (int i = 0; i < function->ops.size(); i++) {
+		if (function->ops[i].op == StringName("assign_default_parameter")) {
+			const IRField *target = find_field(function->ops[i], "target");
+			default_starts[segment_start] = target != nullptr ? param_position(target->address.slot) : -1;
+			segment_start = i + 1;
+		}
+	}
+
+	find_object_loops();
+	int last_line = -1;
+	for (int op_index = 0; op_index < function->ops.size(); op_index++) {
+		const IROp &op = function->ops[op_index];
+		current_op = op_index;
+		if (const int *position = default_starts.getptr(op_index)) {
+			line(vformat("if (p_argc <= %d) { // Default argument.", *position));
+			depth++;
+		}
+		if (op.line != last_line && op.line > 0 && op.op != StringName("start_block") && op.op != StringName("end_block")) {
+			last_line = op.line;
+			const String source = op.line <= source_lines.size() ? comment_text(source_lines[op.line - 1]) : String();
+			line(vformat("// L%d: %s", op.line, source));
+			if (project.line_map) {
+				out += vformat("#line %d %s\n", op.line, c_string(project.source_files[index]));
+			}
+			line(vformat("%s(%d, %s);", line_leaves_function(op_index) ? (project.track_call_stacks ? "GDNC_TRACKED_CALL_LINE" : "GDNC_CALL_LINE") : "GDNC_LINE", op.line, debug_snapshot()));
+			self_cache.clear();
+		}
+		current_line = op.line;
+		op_keeps_self_cache = false;
+		if (!emit_op(op)) {
+			return false;
+		}
+		for (const KeyValue<uint32_t, LazyDefault> &lazy : lazy_defaults) {
+			if (lazy.value.get_op <= op_index) {
+				return fail(op.line, "use of a deferred empty container (a GDNC bug)");
+			}
+		}
+		// Arithmetic and copies of plain values run no other code.
+		if (op.op == StringName("binary_operator") || op.op == StringName("unary_operator") || op.op == StringName("assign")) {
+			bool plain = true;
+			for (const IRField &field : op.fields) {
+				plain = plain && (field.kind != IRField::ADDRESS || field.address.mode == Address::NIL || (field.address.mode != Address::SELF && is_native(kind_of(field.address.type))));
+			}
+			op_keeps_self_cache = plain;
+		}
+		if (!op_keeps_self_cache) {
+			self_cache.clear();
+		}
+		if (op.op == StringName("assign_default_parameter")) {
+			depth--;
+			line("}");
+		}
+	}
+	return true;
+}
+
+// A coroutine (a function that awaits), as a resumable state machine:
+// - Frame<k>: its parameters, variables and loop state, on the heap, so
+//   they survive a suspension;
+// - fn<k>_<name>_body(): the function's code on that frame, entered at
+//   the start or, through a jump table, at the resume label of the await
+//   it suspended at;
+// - fn<k>_<name>(): the MethodFn, which checks the arguments, fills a new
+//   frame and starts it (gdnc::run_coroutine()). A caller then gets the
+//   result, or a function state if the coroutine suspended, as GDScript
+//   returns a GDScriptFunctionState.
+bool ScriptEmitter::emit_coroutine(int p_index) {
+	const String symbol = function_symbol(index, p_index);
+	const String frame_type = vformat("Frame%d", p_index);
+	const String saved = out;
+
+	// The body first: it decides the frame's fields.
+	out = String();
+	depth = 1;
+	declare_variables();
+	if (!emit_ops()) {
+		out = saved;
+		return false;
+	}
+	line("return;");
+	const String body = out;
+
+	out = String();
+	depth = 1;
+	if (!emit_prologue()) {
+		out = saved;
+		return false;
+	}
+	line(vformat("%s *frame = memnew(%s);", frame_type, frame_type));
+	line("frame->self = self;");
+	line("frame->argc = p_argc;");
+	for (int i = 0; i < function->params.size(); i++) {
+		line(vformat("frame->p%d = p%d;", i, i));
+	}
+	if (rest_used()) {
+		line(vformat("frame->l%d_v = gdnc::rest_arguments(p_args, p_argc, %d); // ...%s", function->rest_slot, function->params.size(), rest_name()));
+	}
+	line("frame->owner_id = self != nullptr ? uint64_t(gdextension_interface::object_get_instance_id(self->owner.object())) : 0;");
+	line("frame->instance = self;");
+	line(vformat("frame->resume = &%s_body;", symbol));
+	line(vformat("frame->function_name = %s;", c_string(kept(function->name) ? String(function->name) : String())));
+	line("frame->script_path = SCRIPT_PATH;");
+	line("gdnc::run_coroutine(frame, r_ret);");
+	const String wrapper = out;
+
+	out = saved;
+	out += signature_comment(*function) + " (a coroutine)\n";
+	out += debug_function(p_index);
+	out += vformat("struct %s : gdnc::CoroutineFrame {\n\t%s *self = nullptr;\n", frame_type, struct_name());
+	for (int i = 0; i < function->params.size(); i++) {
+		out += vformat("\t%s p%d{};\n", cpp_type(kind_of(function->params[i].type)), i);
+	}
+	for (const String &field : frame_fields) {
+		out += "\t" + field + "{};\n";
+	}
+	out += "};\n\n";
+	out += vformat("void %s_body(gdnc::CoroutineFrame *p_frame) {\n", symbol);
+	out += vformat("\t%s *frame = static_cast<%s *>(p_frame);\n", frame_type, frame_type);
+	out += vformat("\t%s *self = frame->self;\n\t(void)self;\n\tvoid *p_self = self;\n\t(void)p_self;\n", struct_name());
+	out += "\tGDExtensionInt &p_argc = frame->argc;\n\t(void)p_argc;\n\tVariant *r_ret = &frame->result;\n";
+	for (int i = 0; i < function->params.size(); i++) {
+		out += vformat("\t%s &p%d = frame->p%d;\n", cpp_type(kind_of(function->params[i].type)), i, i);
+	}
+	for (const String &field : frame_fields) {
+		const String name = field.get_slicec(' ', field.get_slice_count(" ") - 1);
+		out += vformat("\t%s &%s = frame->%s;\n\t(void)%s;\n", field.substr(0, field.length() - name.length() - 1), name, name, name);
+	}
+	// The frame is re-created on every resume, before the jump table, so
+	// no jump crosses its construction.
+	depth = 1;
+	out += debug_frame(p_index);
+	out += "\tswitch (frame->resume_point) {\n";
+	for (int point = 1; point <= resume_points; point++) {
+		out += vformat("\t\tcase %d:\n\t\t\tgoto resume_%d;\n", point, point);
+	}
+	out += "\t\tdefault:\n\t\t\tbreak;\n\t}\n";
+	out += body + "}\n\n";
+	out += vformat("void %s(void *p_self, const Variant *const *p_args, GDExtensionInt p_argc, Variant *r_ret, GDExtensionCallError &r_error) {\n", symbol);
+	out += wrapper + "}\n";
+	if (project.line_map) {
+		out += String(GENERATED_LINE_MARKER) + "\n";
+	}
+	out += "\n";
+	coroutine = false;
+	return error.is_empty();
+}
+
+String ScriptEmitter::member_storage(const IRMember &p_member) const {
+	const Kind kind = kind_of(p_member.type);
+	if (kind == Kind::VARIANT) {
+		// Created and freed with every instance: no engine calls while nil.
+		return vformat("\tgdnc::LocalVariant m%d; // %s: %s\n", p_member.index, p_member.name, type_to_text(p_member.type));
+	}
+	return vformat("\t%s m%d = %s; // %s: %s\n", cpp_type(kind), p_member.index, zero_value(kind), p_member.name, type_to_text(p_member.type));
+}
+
+// The index of this script's function `p_name`, or -1.
+int ScriptEmitter::function_index(const StringName &p_name) const {
+	for (int i = 0; i < ir.functions.size(); i++) {
+		if (ir.functions[i].name == p_name) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// The body of a member's (or static variable's) engine-side setter, as
+// GDScriptInstance::set() and GDScript::_set(): converts the value to the
+// variable's type with its constructor, then calls the variable's setter
+// function if it has one, on `p_self`, or stores it in `p_field`.
+// Returns whether the value was accepted.
+// `p_from`: the class whose functions the accessors are looked up from
+// (this one by default; a static variable's own class).
+// `p_through_setter`: call the variable's setter if it has one (any
+// assignment from outside the class); otherwise store directly.
+String ScriptEmitter::member_set_body(const IRMember &p_member, const String &p_field, const String &p_self, int p_from, bool p_through_setter) {
+	const GDScriptDataType &type = p_member.type;
+	const Kind kind = kind_of(type);
+	String check;
+	String value = "p_value";
+	// The stored value: `value` read as the variable's kind, written in
+	// place (no godot-cpp Variant to create, assign and destroy).
+	String store = kind == Kind::VARIANT ? vformat("gdnc::assign(%s, p_value);", p_field) : String();
+	if (is_script_type(type)) {
+		const String script = script_class(type);
+		if (script.is_empty()) {
+			return String();
+		}
+		check = vformat("String error; if (!gdnc::check_script(p_value, %s, error)) { return false; }", script);
+	} else if (is_typed_container(type)) {
+		const String test = typed_container_test("p_value", type);
+		if (test.is_empty()) {
+			return String();
+		}
+		check = vformat("if (!%s) { return false; }", test);
+	} else if (type.kind == GDScriptDataType::BUILTIN) {
+		// As GDScriptInstance::set(): a value of another type is converted
+		// by the type's constructor (gdnc::construct() keeps one that
+		// has the type as it is).
+		check = vformat("gdnc::LocalVariant value; if (!gdnc::construct(%s, p_value, value.get())) { return false; }", type_enum(type.builtin_type));
+		value = "value.get()";
+		store = kind == Kind::VARIANT ? vformat("gdnc::assign(%s, std::move(value.get()));", p_field) : vformat("%s = %s;", p_field, read_local_variant("value", kind));
+	} else if (type.kind == GDScriptDataType::NATIVE) {
+		check = vformat("if (!gdnc::is_native_argument(p_value, %s)) { return false; }", native_class_name(type.native_type));
+	}
+	if (!check.is_empty()) {
+		check += " ";
+	}
+	if (p_through_setter && p_member.setter != StringName()) {
+		int setter = -1;
+		const int owner = find_function(p_from >= 0 ? p_from : index, p_member.setter, setter);
+		if (owner < 0) {
+			fail(1, vformat("setter '%s' of '%s', which is not a function of this script", p_member.setter, p_member.name));
+			return String();
+		}
+		if (owner != index && !extra_includes.has(owner)) {
+			extra_includes.push_back(owner);
+		}
+		return check + vformat("GDExtensionCallError call_error = {}; const Variant *args[] = { &%s }; gdnc::LocalVariant ret; %s(%s, args, 1, &ret.get(), call_error); return call_error.error == GDEXTENSION_CALL_OK;", value, qualified_symbol(owner, setter), p_self);
+	}
+	if (store.is_empty()) {
+		store = vformat("%s = %s;", p_field, value);
+	}
+	return check + store + " return true;";
+}
+
+// The expression reading a member or static variable from outside the
+// class: through its getter function, on `p_self`, if it has one.
+// The body of a PropertyDesc::get: writes variable `p_member`, stored in
+// `p_field`, to `*r_ret` in place (through its getter, if it has one).
+String ScriptEmitter::member_get_body(const IRMember &p_member, const String &p_field, const String &p_self, int p_from) {
+	if (p_member.getter == StringName()) {
+		return set_result(p_field, kind_of(p_member.type));
+	}
+	int getter = -1;
+	const int owner = find_function(p_from >= 0 ? p_from : index, p_member.getter, getter);
+	if (owner < 0) {
+		fail(1, vformat("getter '%s' of '%s', which is not a function of this script", p_member.getter, p_member.name));
+		return String();
+	}
+	if (owner != index && !extra_includes.has(owner)) {
+		extra_includes.push_back(owner);
+	}
+	return vformat("GDExtensionCallError call_error = {}; %s(%s, nullptr, 0, r_ret, call_error);", qualified_symbol(owner, getter), p_self);
+}
+
+String ScriptEmitter::property_desc(const IRMember &p_member) {
+	const PropertyInfo &info = p_member.info;
+	const String hints = vformat("%d, %s, %s", (int)info.hint, c_string(info.hint_string), c_string(info.class_name));
+	if (info.usage & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP)) {
+		// An @export_group/category/subgroup: listed under its own name
+		// (the member's is "@group_<n>_<name>"), not a property.
+		return vformat("\t\t{ %s, Variant::NIL, %d, nullptr, nullptr, nullptr, %s },\n", c_string(info.name), (int64_t)info.usage, hints);
+	}
+	// As Godot's compiler made it: exactly what the interpreter reports.
+	const uint32_t usage = p_member.info.usage;
+	String default_value = "Variant()";
+	if (p_member.has_default) {
+		default_value = constant_expr(p_member.default_value);
+		if (default_value.is_empty()) {
+			fail(1, vformat("default value of member '%s'", p_member.name));
+		}
+	}
+	const String field = member_field(vformat("static_cast<%s *>(p_self)", struct_name()), p_member);
+	const String get = member_get_body(p_member, field, "p_self");
+	const String set = member_set_body(p_member, field, "p_self");
+	// The stored value directly, for a variable with a getter or setter.
+	String stored;
+	if (p_member.getter != StringName() || p_member.setter != StringName()) {
+		stored = vformat(", [](void *p_self, Variant *r_ret) { %s }, [](void *p_self, const Variant &p_value) -> bool { %s }", set_result(field, kind_of(p_member.type)), member_set_body(p_member, field, "p_self", -1, false));
+	}
+	return vformat("\t\t{ %s, Variant::Type(%d) /* %s */, %d, [](void *p_self, Variant *r_ret) { %s }, [](void *p_self, const Variant &p_value) -> bool { %s }, []() -> Variant { return %s; }, %s%s },\n",
+			c_string(p_member.name), (int)p_member.info.type, Variant::get_type_name(p_member.info.type), (int64_t)usage, get, set, default_value, hints, stored);
+}
+
+// Collects `dependencies`: every other project script a constant or a
+// static type of this script's code refers to. Godot loads (and so
+// statically initialises) such a script before the one referring to it.
+void ScriptEmitter::collect_dependencies() {
+	const auto add_script = [&](int p_script) {
+		if (p_script >= 0 && p_script != index && !dependencies.has(p_script)) {
+			dependencies.push_back(p_script);
+		}
+	};
+	const auto add_type = [&](const GDScriptDataType &p_type) {
+		add_script(script_type_index(p_type));
+	};
+	const auto add = [&](const IRAddress &p_address) {
+		add_script(script_index(p_address));
+		add_type(p_address.type);
+	};
+	// Values the class emits outside its code: named constants and
+	// member defaults, which may hold another class (`const A = Other.Inner`).
+	const auto add_value = [&](const Variant &p_value) {
+		if (const Script *script = Object::cast_to<Script>(p_value.get_validated_object())) {
+			const int *found = project.index_of_path.getptr(script_name(script));
+			add_script(found != nullptr ? *found : -1);
+		}
+	};
+	// The base class loads, and so statically initialises, first.
+	add_script(base_script(index));
+	for (const IRConstant &constant : ir.constants) {
+		add_value(constant.value);
+	}
+	for (const IRMember &member : ir.members) {
+		add_type(member.type);
+		add_value(member.default_value);
+	}
+	for (const IRMember &variable : ir.statics) {
+		add_type(variable.type);
+	}
+	for (const IRFunction &f : ir.functions) {
+		add_type(f.return_type);
+		for (const IRVariable &variable : f.params) {
+			add_type(variable.type);
+		}
+		for (const IRVariable &variable : f.locals) {
+			add_type(variable.type);
+		}
+		for (const IROp &op : f.ops) {
+			for (const IRField &field : op.fields) {
+				add_type(field.type);
+				if (field.kind == IRField::ADDRESS) {
+					add(field.address);
+				} else if (field.kind == IRField::ADDRESS_LIST) {
+					for (const IRAddress &address : field.list) {
+						add(address);
+					}
+				}
+			}
+		}
+	}
+	dependencies.sort();
+}
+
+// The header: what other scripts may use of this one.
+String ScriptEmitter::header() const {
+	const String ns = vformat("gdnc_script_%d", project.ids[index]);
+	String h;
+	h += vformat("// Generated by gdnc from %s. Do not edit: changes are lost on the next export.\n", ir.script_path);
+	h += "//\n// What other compiled scripts may use of this one: its functions, called\n// directly, and its static variables, read and written in place.\n\n";
+	h += "#pragma once\n\n#include \"class_info.h\"\n#include \"gdnc_runtime.h\"\n";
+	const int base = base_script(index);
+	if (base >= 0) {
+		h += vformat("\n#include \"script_%d.h\" // extends %s\n", project.ids[base], project.classes[base].path);
+	}
+	h += vformat("\nnamespace %s {\n\nusing namespace godot;\n\n", ns);
+	h += "extern const gdnc::ClassInfo class_info;\n\n";
+	// Instance storage. A derived class's extends its base's, whose code
+	// then works on it unchanged: GDScript numbers members across the
+	// hierarchy, so the m<index> names never clash.
+	if (base >= 0) {
+		h += vformat("// extends %s\nstruct Instance : gdnc_script_%d::Instance {\n", ir.base, project.ids[base]);
+	} else {
+		h += vformat("// extends %s\nstruct Instance {\n\tgdnc::Owner owner;\n\t// The project index of the instance's own class, for calls that\n\t// dispatch to overrides.\n\tint32_t gdnc_class = -1;\n", ir.base);
+	}
+	for (int i = first_own_member(index); i < ir.members.size(); i++) {
+		h += member_storage(ir.members[i]);
+	}
+	h += "};\n\n";
+	h += "// Static variables. Allocated at registration (ClassInfo::static_create),\n// initialised when the script is first loaded (ClassInfo::static_init).\n";
+	h += "struct Statics {\n";
+	for (const IRMember &variable : ir.statics) {
+		const Kind kind = kind_of(variable.type);
+		h += vformat("\t%s s%d = %s; // %s: %s\n", cpp_type(kind), variable.index, zero_value(kind), variable.name, type_to_text(variable.type));
+	}
+	h += "};\nextern Statics *statics;\n\n";
+	for (const IRMember &variable : ir.statics) {
+		h += vformat("// Sets static variable %s from outside the script, converting the value as\n// GDScript::_set() does; returns false (and changes nothing) if it cannot.\n", variable.name);
+		h += vformat("bool set_static_%d(const Variant &p_value);\n", variable.index);
+	}
+	h += "\n";
+	for (int i = 0; i < ir.functions.size(); i++) {
+		h += signature_comment(ir.functions[i]) + "\n";
+		h += vformat("void %s(void *p_self, const Variant *const *p_args, GDExtensionInt p_argc, Variant *r_ret, GDExtensionCallError &r_error);\n", function_symbol(index, i));
+		if (has_native_entry(index, i)) {
+			h += native_signature(index, i) + ";\n";
+		}
+	}
+	h += vformat("\n} // namespace %s\n", ns);
+	return h;
+}
+
+Error ScriptEmitter::emit(String &r_cpp, String &r_header, String &r_error) {
+	collect_dependencies();
+
+	String functions;
+	for (int i = 0; error.is_empty() && i < ir.functions.size(); i++) {
+		out = String();
+		if (!emit_function(i)) {
+			break;
+		}
+		functions += out;
+	}
+	const int static_initializer = function_index("@static_initializer");
+	// The classes of the hierarchy, this one first, then its bases.
+	Vector<int> chain;
+	for (int level = index; level >= 0; level = base_script(level)) {
+		chain.push_back(level);
+	}
+
+	// Its own members first, then each base's, as
+	// GDScriptInstance::get_property_list() lists them.
+	String properties;
+	for (int level : chain) {
+		for (int i = first_own_member(level); i < project.classes[level].members.size(); i++) {
+			if (kept(ir.members[i].name)) {
+				properties += property_desc(ir.members[i]);
+			}
+		}
+	}
+	String static_setters;
+	String static_properties;
+	for (const IRMember &variable : ir.statics) {
+		const String body = member_set_body(variable, static_variable(index, variable.index), "nullptr");
+		static_setters += vformat("bool set_static_%d(const Variant &p_value) {\n\t%s\n}\n\n", variable.index, body);
+	}
+	// The static variables an instance answers by name, the bases' first
+	// (each in its own class's storage), the order GDScript lists them in
+	// the script's property list.
+	Vector<StringName> listed_statics;
+	for (int i = chain.size() - 1; i >= 0; i--) {
+		const int level = chain[i];
+		for (const IRMember &variable : project.classes[level].statics) {
+			if (listed_statics.has(variable.name) || !kept(variable.name)) {
+				continue;
+			}
+			listed_statics.push_back(variable.name);
+			const PropertyInfo &info = variable.info;
+			static_properties += vformat("\t\t{ %s, Variant::Type(%d) /* %s */, %d, [](void *, Variant *r_ret) { %s }, [](void *, const Variant &p_value) -> bool { return gdnc_script_%d::set_static_%d(p_value); }, nullptr, %d, %s, %s },\n",
+					c_string(variable.name), (int)info.type, Variant::get_type_name(info.type), (int64_t)info.usage, member_get_body(variable, static_variable(level, variable.index), "nullptr", level), project.ids[level], variable.index, (int)info.hint, c_string(info.hint_string), c_string(info.class_name));
+		}
+	}
+	// shortcut: a constant whose value cannot be generated (a Callable,
+	// an object without a file) is left out, so reading it by name from
+	// an instance fails; code naming it directly still compiles, since
+	// Godot's compiler folds such reads to the value.
+	String constants;
+	Vector<StringName> listed_constants;
+	for (int level : chain) {
+		for (const IRConstant &constant : project.classes[level].constants) {
+			if (listed_constants.has(constant.name) || !kept(constant.name)) {
+				continue;
+			}
+			listed_constants.push_back(constant.name);
+			const String value = constant_expr(constant.value);
+			if (!value.is_empty()) {
+				constants += vformat("\t\t{ %s, []() -> Variant { return %s; } },\n", c_string(constant.name), value);
+			}
+		}
+	}
+
+	// Member initialisers and @implicit_ready of every level, base first
+	// (GDScript::_super_implicit_constructor(),
+	// GDScriptInstance::_call_implicit_ready_recursively()); _init() the
+	// nearest one up the chain (GDScript::_super_constructor()).
+	Vector<String> implicit_news;
+	Vector<String> implicit_readies;
+	Vector<String> notifications;
+	for (int i = chain.size() - 1; i >= 0; i--) {
+		const int level = chain[i];
+		for (int f = 0; f < project.classes[level].functions.size(); f++) {
+			const StringName &name = project.classes[level].functions[f].name;
+			if (name == StringName("@implicit_new")) {
+				implicit_news.push_back(qualified_symbol(level, f));
+			} else if (name == StringName("@implicit_ready")) {
+				implicit_readies.push_back(qualified_symbol(level, f));
+			} else if (name == StringName("_notification")) {
+				notifications.push_back(qualified_symbol(level, f));
+			}
+		}
+		if (level != index && !extra_includes.has(level)) {
+			extra_includes.push_back(level);
+		}
+	}
+	// Its own methods, then each base's, overridden ones included, as
+	// GDScriptInstance::get_method_list() lists them; a call by name finds
+	// the first, the most derived (gdnc::register_class()). Built before
+	// the file is assembled: default values may intern constants.
+	String methods;
+	for (int level : chain) {
+		for (int i = 0; i < project.classes[level].functions.size(); i++) {
+			const IRFunction &f = project.classes[level].functions[i];
+			if (!String(f.name).begins_with("@") && !is_lambda(project.classes[level], i) && kept(f.name)) {
+				methods += vformat("\t\t{ %s, %d, %s, %s },\n", c_string(f.name), f.params.size(), qualified_symbol(level, i), method_signature(project.classes[level].method_info.getptr(f.name)));
+			}
+		}
+	}
+
+	int initializer_function = -1;
+	const int initializer_owner = find_function(index, StringName("_init"), initializer_function);
+	String implicit_ready_fn = "nullptr";
+	if (implicit_readies.size() == 1) {
+		implicit_ready_fn = implicit_readies[0];
+	} else if (implicit_readies.size() > 1) {
+		implicit_ready_fn = "implicit_ready_chain";
+	}
+	if (!error.is_empty()) {
+		r_error = error;
+		return ERR_UNAVAILABLE;
+	}
+
+	String cpp;
+	cpp += vformat("// Generated by gdnc from %s. Do not edit: changes are lost on the next export.\n", ir.script_path);
+	cpp += "//\n// Each function is preceded by its GDScript signature, each source line by\n// its text, and each operation by the name of the IR op it implements\n// (see compiler/modules/gdnc/gdnc_emitter.h).\n\n";
+	cpp += vformat("#include \"script_%d.h\"\n", project.ids[index]);
+	// The referenced classes' headers, and their inner classes', which
+	// code can reach by name (`Outer.Inner.new()`).
+	Vector<int> includes = dependencies;
+	for (int include : extra_includes) {
+		if (!includes.has(include)) {
+			includes.push_back(include);
+		}
+	}
+	const auto add_inner_classes = [&](const IRClass &p_class) {
+		for (const String &inner : p_class.inner_classes) {
+			const int *found = project.index_of_path.getptr(inner);
+			if (found != nullptr && *found != index && !includes.has(*found)) {
+				includes.push_back(*found);
+			}
+		}
+	};
+	add_inner_classes(ir);
+	for (int i = 0; i < includes.size(); i++) { // Grows while it runs: nested inner classes.
+		add_inner_classes(project.classes[includes[i]]);
+	}
+	includes.sort();
+	for (int include : includes) {
+		cpp += vformat("#include \"script_%d.h\" // %s\n", project.ids[include], class_key(include));
+	}
+	cpp += "\n#include <godot_cpp/variant/utility_functions.hpp>\n\n";
+	cpp += vformat("namespace gdnc_script_%d {\n\nnamespace {\n\n", project.ids[index]);
+	cpp += vformat("const char *const SCRIPT_PATH = %s;\n\n", c_string(ir.script_path));
+	// Embedded like any constant (before the constants are written out);
+	// its method names are kept by name stripping (note_constant()), as
+	// remote peers call them by name.
+	const String rpc_config = Dictionary(ir.rpc_config).is_empty() ? String() : constant_expr(ir.rpc_config);
+	for (const String &data : constant_data) {
+		cpp += data + "\n";
+	}
+	for (const String &accessor : interned) {
+		cpp += accessor + "\n";
+	}
+	cpp += "} // namespace\n\n";
+	cpp += "Statics *statics = nullptr;\n\n";
+	cpp += static_setters;
+	cpp += functions;
+	if (implicit_readies.size() > 1) {
+		cpp += "// Every level's @onready initialisers, base first.\nvoid implicit_ready_chain(void *p_self, const Variant *const *p_args, GDExtensionInt p_argc, Variant *r_ret, GDExtensionCallError &r_error) {\n";
+		for (const String &ready : implicit_readies) {
+			cpp += vformat("\t%s(p_self, p_args, p_argc, r_ret, r_error);\n", ready);
+		}
+		cpp += "}\n\n";
+	}
+
+	cpp += "extern const gdnc::ClassInfo class_info = {\n";
+	cpp += vformat("\t%s,\n", c_string(class_key(index)));
+	cpp += vformat("\t%s,\n", ir.uid.is_empty() ? String("nullptr") : c_string(ir.uid));
+	cpp += vformat("\t%s,\n", c_string(ir.native_base));
+	cpp += base_script(index) >= 0 ? vformat("\t/* base_script */ %s,\n", c_string(class_key(base_script(index)))) : String("\t/* base_script */ nullptr,\n");
+	cpp += vformat("\t/* global_name */ %s,\n", c_string(ir.global_name));
+	cpp += vformat("\t/* is_abstract */ %s,\n", ir.is_abstract ? "true" : "false");
+	cpp += vformat("\t/* create */ [](GDExtensionObjectPtr p_owner) -> void * {\n\t\t%s *self = memnew(%s);\n\t\tself->owner = p_owner;\n\t\tself->gdnc_class = %d;\n\t\treturn self;\n\t},\n", struct_name(), struct_name(), project.ids[index]);
+	cpp += vformat("\t/* destroy */ [](void *p_self) { memdelete(static_cast<%s *>(p_self)); },\n", struct_name());
+	if (implicit_news.is_empty()) {
+		cpp += "\t/* construct */ nullptr,\n";
+	} else {
+		// As GDScript::_super_implicit_constructor(): base first, and an
+		// error stops it.
+		cpp += "\t/* construct */ [](void *p_self, const Variant *const *, GDExtensionInt, Variant *r_ret, GDExtensionCallError &r_error) {\n";
+		for (int i = 0; i < implicit_news.size(); i++) {
+			cpp += vformat("\t\t%s(p_self, nullptr, 0, r_ret, r_error);\n", implicit_news[i]);
+			if (i + 1 < implicit_news.size()) {
+				cpp += "\t\tif (r_error.error != GDEXTENSION_CALL_OK) {\n\t\t\treturn;\n\t\t}\n";
+			}
+		}
+		cpp += "\t},\n";
+	}
+	cpp += initializer_owner >= 0 ? vformat("\t/* initializer */ %s,\n", qualified_symbol(initializer_owner, initializer_function)) : String("\t/* initializer */ nullptr,\n");
+	cpp += "\t/* properties */ {\n" + properties + "\t},\n";
+	cpp += "\t/* methods */ {\n" + methods + "\t},\n";
+	cpp += vformat("\t/* implicit_ready */ %s,\n", implicit_ready_fn);
+	if (ir.statics.is_empty()) {
+		cpp += "\t/* static_create */ nullptr,\n\t/* static_free */ nullptr,\n";
+	} else {
+		cpp += "\t/* static_create */ []() { statics = memnew(Statics); },\n";
+		cpp += "\t/* static_free */ []() { memdelete(statics); statics = nullptr; },\n";
+	}
+	if (static_initializer >= 0) {
+		cpp += vformat("\t/* static_init */ []() {\n\t\tGDExtensionCallError error = {};\n\t\tgdnc::LocalVariant ignored;\n\t\t%s(nullptr, nullptr, 0, &ignored.get(), error); // Static variables' initial values, then _static_init().\n\t},\n", function_symbol(index, static_initializer));
+	} else {
+		cpp += "\t/* static_init */ nullptr,\n";
+	}
+	Vector<String> static_dependencies;
+	for (int dependency : dependencies) {
+		if (!is_own_inner_class(dependency)) {
+			static_dependencies.push_back(c_string(class_key(dependency)));
+		}
+	}
+	cpp += static_dependencies.is_empty() ? String("\t/* dependencies */ {},\n") : vformat("\t/* dependencies */ { %s },\n", String(", ").join(static_dependencies));
+	cpp += "\t/* static_properties */ {\n" + static_properties + "\t},\n";
+	cpp += "\t/* constants */ {\n" + constants + "\t},\n";
+	Vector<String> inner_names;
+	for (const String &inner : ir.inner_classes) {
+		inner_names.push_back(c_string(inner));
+	}
+	cpp += inner_names.is_empty() ? String("\t/* inner_classes */ {},\n") : vformat("\t/* inner_classes */ { %s },\n", String(", ").join(inner_names));
+	cpp += "\t/* notifications */ {";
+	cpp += notifications.is_empty() ? String("},\n") : vformat(" %s },\n", String(", ").join(notifications));
+	cpp += "\t/* signals */ {\n";
+	for (const MethodInfo &signal : ir.signals) {
+		cpp += vformat("\t\t{ %s, {", c_string(signal.name));
+		for (int i = 0; i < signal.arguments.size(); i++) {
+			const PropertyInfo &arg = signal.arguments[i];
+			cpp += vformat("%s { %s, Variant::Type(%d), %s, %d, %s, %d }", i > 0 ? "," : "", c_string(project.strip_names ? String() : arg.name), (int)arg.type, c_string(arg.class_name), (int)arg.hint, c_string(arg.hint_string), (int64_t)arg.usage);
+		}
+		cpp += signal.arguments.is_empty() ? "} },\n" : " } },\n";
+	}
+	cpp += "\t},\n";
+	cpp += rpc_config.is_empty() ? String("\t/* rpc_config */ nullptr,\n") : vformat("\t/* rpc_config */ []() -> const Variant & { return %s; },\n", rpc_config);
+	if (!ir.load_errors.is_empty()) {
+		Vector<String> load_errors;
+		for (const String &message : ir.load_errors) {
+			load_errors.push_back(c_string(message));
+		}
+		cpp += vformat("\t/* load_errors */ { %s },\n", String(", ").join(load_errors));
+	}
+	cpp += "};\n\n";
+	cpp += vformat("} // namespace gdnc_script_%d\n", project.ids[index]);
+	r_cpp = project.line_map ? resolve_line_markers(cpp, vformat("script_%d.cpp", project.ids[index])) : cpp;
+	r_header = header();
+	return OK;
+}
+
+} // namespace emitter_internal
+
+Error Emitter::emit_script(const Project &p_project, int p_index, const String &p_source, String &r_cpp, String &r_header, String &r_error, HashMap<String, String> *r_used_names) {
+	emitter_internal::ScriptEmitter emitter(p_project, p_index, p_source);
+	emitter.used_names = r_used_names;
+	return emitter.emit(r_cpp, r_header, r_error);
+}
+
+String Emitter::emit_register(const Project &p_project) {
+	String cpp = "// Generated by gdnc: registers every compiled script of this build.\n\n#include \"class_info.h\"\n\n";
+	for (const int64_t id : p_project.ids) {
+		cpp += vformat("namespace gdnc_script_%d {\nextern const gdnc::ClassInfo class_info;\n}\n", id);
+	}
+	cpp += "\nvoid gdnc_register_compiled() {\n";
+	for (const int64_t id : p_project.ids) {
+		cpp += vformat("\tgdnc::register_class(&gdnc_script_%d::class_info);\n", id);
+	}
+	cpp += "}\n";
+	return cpp;
+}
+
+void assign_class_ids(Project &r_project) {
+	HashSet<int64_t> taken;
+	r_project.ids.clear();
+	for (const IRClass &ir_class : r_project.classes) {
+		// SHA-256 rather than String::hash(), which may change between engine
+		// releases; a clash (rare) moves the later class in path order on.
+		int64_t id = 0;
+		for (int attempt = 0; id == 0 || taken.has(id); attempt++) {
+			const String hash = (attempt == 0 ? ir_class.path : vformat("%s#%d", ir_class.path, attempt)).sha256_text();
+			id = hash.substr(0, 8).hex_to_int() & 0x7fffffff;
+		}
+		taken.insert(id);
+		r_project.ids.push_back(id);
+	}
+}
+
+} // namespace gdnc

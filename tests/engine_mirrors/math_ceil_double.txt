@@ -1,0 +1,3 @@
+_ALWAYS_INLINE_ double ceil(double p_x) {
+	return std::ceil(p_x);
+}

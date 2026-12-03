@@ -1,0 +1,17 @@
+void Object::get_signal_list(List<MethodInfo> *p_signals) const {
+	ObjectSignalLock signal_lock(this);
+
+	if (script_instance) {
+		script_instance->get_script()->get_script_signal_list(p_signals);
+	}
+
+	ClassDB::get_signal_list(get_class_name(), p_signals);
+	//find maybe usersignals?
+
+	for (const KeyValue<StringName, SignalData> &E : signal_map) {
+		if (!E.value.user.name.is_empty()) {
+			//user signal
+			p_signals->push_back(E.value.user);
+		}
+	}
+}

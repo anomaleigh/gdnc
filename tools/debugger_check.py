@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""End-to-end check for GDNC Phase 5c: Godot's debugger and profiler on compiled code.
+
+Runs tests/projects/debugger twice, interpreted and compiled (a debug
+build, `-- --gdnc`), each time attached to a stand-in for the editor's
+debugger (tools/remote_debugger.py), and runs the same session:
+
+1. stop where _ready() gives a Node a script for Sprite2D (refused, as
+   GDScript::instance_create() refuses it: a stop that cannot continue,
+   whose stack is the script's file at line 1), read it and continue;
+2. stop at the `breakpoint` statement after it, read it and continue;
+3. stop at a breakpoint in add_up() (adder.gd:18, main.gd's base, running
+   for main.gd's object), then read the stack and the variables of the
+   innermost frame, and inspect `self` as the editor's remote scene tree
+   does (scene:inspect_objects);
+4. step into square(), then step over, reading the stack each time;
+5. clear the breakpoint, start the script profiler and continue to the
+   end, collecting the functions the profiler reports.
+
+Compiled must match interpreted:
+- the refused script's and the breakpoint statement's stops (whether they
+  can continue, their errors, their stacks);
+- the stacks (source, line, function per level);
+- every local the interpreter shows, with the same value, and the same
+  members in the same order (group entries included). Object IDs are not
+  compared, nor the interpreter's hidden loop variables ("@counter_pos");
+  compiled code may list more locals (shortcut in
+  GDNCLanguage::_debug_get_stack_level_locals());
+- the inspected object's properties ("Members/..." and "Constants/..."
+  per class among them), but for class categories: the editor binary the
+  check runs adds one per script class for GDScript and one for an
+  extension's script, a tools-only difference (exported games have none),
+  and the script's class (GDNCScript), a known difference;
+- the profiled functions' signatures;
+- the printed output: expected_output.txt, which includes get_stack() and
+  print_stack().
+
+Usage:
+    python3 tools/debugger_check.py
+"""
+
+import difflib
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from package_toolchain import package  # noqa: E402
+from remote_debugger import DebuggerServer, ObjectID  # noqa: E402
+from spike1_check import GODOT, CheckFailed, expect_output, remove_exports, run, import_project  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+PROJECT = REPO / "tests" / "projects" / "debugger"
+SOURCE = "res://adder.gd"
+BREAKPOINT = 18  # sum += square(i)
+TIMEOUT = 60
+PROPERTY_USAGE_CATEGORY = 128
+
+
+def build(toolchain):
+    """The project's debug library, built with `gdnc build`."""
+    library = PROJECT / "bin" / "libgdnc.macos.template_debug.dylib"
+    # gdnc opens the project, so it must not load an old, possibly broken, library.
+    library.unlink(missing_ok=True)
+    import_project(PROJECT)
+    result = run([str(toolchain / "gdnc"), "--headless", "--path", str(PROJECT), "--script", str(toolchain / "gdnc_cli.gd"), "--",
+                  "build", "--target", "macos-arm64", "--config", "template_debug", str(library)], timeout=600)
+    if "gdnc: built" not in result.stdout:
+        raise CheckFailed(f"build failed\n{result.stdout}\n{result.stderr}")
+
+
+def stack(server):
+    """The stopped thread's stack, as (source, line, function) per level."""
+    server.send("get_stack_dump")
+    dump = server.wait_for("stack_dump", TIMEOUT)
+    return [tuple(dump[i:i + 3]) for i in range(1, len(dump), 3)]
+
+
+def variables(server):
+    """The innermost frame's variables, in order: [(kind, name, value)], kind 0 local, 1 member, 2 global."""
+    server.send("get_stack_frame_vars", [0])
+    (count,) = server.wait_for("stack_frame_vars", TIMEOUT)
+    result = []
+    for _ in range(count):
+        name, kind, _, value, _ = server.wait_for("stack_frame_var", TIMEOUT)
+        result.append((kind, name, value))
+    return result
+
+
+def comparable(value):
+    """``value`` with object IDs, which differ between runs, made equal."""
+    if isinstance(value, ObjectID):
+        return "<object>"
+    if isinstance(value, list):
+        return [comparable(item) for item in value]
+    return value
+
+
+def inspect(server, object_id):
+    """The properties the editor's remote scene tree shows for ``object_id``,
+    as (name, type, hint, hint string, usage, value), class categories left out."""
+    server.send("scene:inspect_objects", [[object_id], False])
+    (inspected,) = server.wait_for("scene:inspect_objects", TIMEOUT)
+    properties = [[comparable(field) for field in prop] for prop in inspected[2] if not prop[4] & PROPERTY_USAGE_CATEGORY]
+    for prop in properties:
+        if prop[0] == "script" and prop[3] == "GDNCScript":
+            prop[3] = "GDScript"  # The engine's own get_class() of a script, a known difference (README.md).
+    return [tuple(prop) for prop in properties]
+
+
+def resume(server, command):
+    """Send a step command; wait until the game stops again."""
+    server.send(command)
+    if server.wait_for("debug_enter", TIMEOUT) is None:
+        raise CheckFailed(f"the game did not stop after '{command}'")
+
+
+def session(label, compiled):
+    """Run the debugger session; return what it saw and the game's output."""
+    server = DebuggerServer()
+    command = [GODOT, "--headless", "--path", str(PROJECT), "--remote-debug", f"tcp://127.0.0.1:{server.port}",
+               "--breakpoints", f"{SOURCE}:{BREAKPOINT}"] + (["--", "--gdnc"] if compiled else [])
+    game = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    seen = {}
+    try:
+        server.accept(TIMEOUT)
+        refused = server.wait_for("debug_enter", TIMEOUT)
+        if refused is None:
+            raise CheckFailed(f"{label}: no stop for the refused script")
+        seen["refused"] = (refused[0], refused[1], stack(server))
+        server.send("continue")
+        statement = server.wait_for("debug_enter", TIMEOUT)
+        if statement is None:
+            raise CheckFailed(f"{label}: no stop at the breakpoint statement")
+        seen["statement"] = (statement[0], statement[1], stack(server))
+        server.send("continue")
+        if server.wait_for("debug_enter", TIMEOUT) is None:
+            raise CheckFailed(f"{label}: the breakpoint at {SOURCE}:{BREAKPOINT} was never hit")
+        seen["breakpoint"] = stack(server)
+        seen["variables"] = variables(server)
+        seen["inspected"] = inspect(server, next(value for kind, name, value in seen["variables"] if (kind, name) == (1, "self")))
+        resume(server, "step")
+        seen["step"] = stack(server)
+        resume(server, "next")
+        seen["next"] = stack(server)
+        server.send("breakpoint", [SOURCE, BREAKPOINT, False])
+        server.send("profiler:servers", [True])
+        server.send("continue")
+        signatures = set()
+        while (message := server.receive(TIMEOUT)) is not None:
+            if message[0] == "servers:function_signature":
+                signatures.add(message[1][0])
+        seen["profiled"] = signatures
+        stdout, stderr = game.communicate(timeout=TIMEOUT)
+    finally:
+        # Never leave a game waiting in the debugger.
+        game.kill()
+        server.close()
+    expect_output(label, subprocess.CompletedProcess(command, game.returncode, stdout, stderr), project=PROJECT)
+    return seen
+
+
+def compare(interpreted, compiled):
+    """Compiled code must show the debugger what interpreted code does."""
+    for key in ("refused", "statement"):
+        if interpreted[key] != compiled[key]:
+            raise CheckFailed(f"{key}: stops differ\n  interpreted {interpreted[key]}\n  compiled    {compiled[key]}")
+    for key in ("breakpoint", "step", "next"):
+        if interpreted[key] != compiled[key]:
+            raise CheckFailed(f"{key}: stacks differ\n  interpreted {interpreted[key]}\n  compiled    {compiled[key]}")
+    compiled_locals = {name: value for kind, name, value in compiled["variables"] if kind == 0}
+    for kind, name, value in interpreted["variables"]:
+        if kind != 0 or name.startswith("@"):
+            # Members are compared below; globals: the interpreter lists its own, e.g. native classes.
+            # "@" names: the interpreter's hidden loop variables (@counter_pos...).
+            continue
+        if name not in compiled_locals:
+            raise CheckFailed(f"variables: compiled code lacks local '{name}'\n  {compiled['variables']}")
+        if comparable(compiled_locals[name]) != comparable(value):
+            raise CheckFailed(f"variables: '{name}' is {compiled_locals[name]!r} compiled, {value!r} interpreted")
+    members = {label: [(name, comparable(value)) for kind, name, value in seen["variables"] if kind == 1] for label, seen in (("interpreted", interpreted), ("compiled", compiled))}
+    if members["interpreted"] != members["compiled"]:
+        raise CheckFailed(f"variables: members differ\n  interpreted {members['interpreted']}\n  compiled    {members['compiled']}")
+    if interpreted["inspected"] != compiled["inspected"]:
+        diff = "\n".join(difflib.unified_diff([repr(p) for p in interpreted["inspected"]], [repr(p) for p in compiled["inspected"]], "interpreted", "compiled", lineterm=""))
+        raise CheckFailed(f"inspected self: properties differ\n{diff}")
+    if interpreted["profiled"] != compiled["profiled"]:
+        raise CheckFailed(f"profiler: functions differ\n  interpreted {sorted(interpreted['profiled'])}\n  compiled    {sorted(compiled['profiled'])}")
+
+
+def main():
+    try:
+        build(package(link_zig=True, targets=["macos-arm64"]))
+        interpreted = session("interpreted", compiled=False)
+        compiled = session("compiled", compiled=True)
+        compare(interpreted, compiled)
+        print(f"PASS debugger (stopped at {compiled['breakpoint'][0]}, stepped to {compiled['step'][0]} and {compiled['next'][0]}; "
+              f"{len(compiled['variables'])} variables; profiled {len(compiled['profiled'])} functions)")
+    except CheckFailed as failure:
+        print(f"FAIL {failure}")
+        return 1
+    finally:
+        remove_exports()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

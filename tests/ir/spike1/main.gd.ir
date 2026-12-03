@@ -1,0 +1,41 @@
+class res://main.gd extends Node
+member[0] speed: int exported
+member[1] frames: int
+member[2] counter: Variant
+func _ready() -> void
+  L0 start_block
+  L16 call_method_bind target=temp[0]:res://counter.gd base=const[0]=Resource("uid://ditr88b04ps6m", "res://counter.gd"):GDScript method=GDScript.new args=[]
+  L16 assign target=member[2]:Variant source=temp[0]:res://counter.gd
+  L16 clear_temporaries addresses=[temp[0]:res://counter.gd]
+  L17 call_method_bind_validated target=temp[0]:Node base=self:Variant method=Node.get_node args=[const[1]=NodePath("Label"):NodePath]
+  L17 binary_operator target=temp[1]:String operator=% left=const[2]="speed=%d":String right=member[0]:int
+  L17 set_named target=temp[0]:Node name=text source=temp[1]:String
+  L17 clear_temporaries addresses=[temp[0]:Node]
+  L18 call_method_bind_validated target=temp[2]:Node base=self:Variant method=Node.get_node args=[const[1]=NodePath("Label"):NodePath]
+  L18 get_named target=temp[0]:Variant name=text source=temp[2]:Node
+  L18 call_utility target=nil:Variant function=print args=[const[3]="ready ":String, temp[0]:Variant]
+  L18 clear_temporaries addresses=[temp[2]:Node, temp[0]:Variant]
+  L18 end_block
+func _process(_delta: float) -> void
+  local[4] total: int
+  L0 start_block
+  L22 binary_operator target=temp[0]:int operator=+ left=member[1]:int right=const[0]=1:int
+  L22 assign target=member[1]:int source=temp[0]:int
+  L23 call target=temp[1]:Variant base=member[2]:Variant function=add args=[member[0]:int]
+  L23 assign_with_conversion target=local[4]:int source=temp[1]:Variant
+  L23 clear_temporaries addresses=[temp[1]:Variant]
+  L24 binary_operator target=temp[2]:bool operator=== left=member[1]:int right=const[1]=3:int
+  L24 if condition=temp[2]:bool
+  L24 start_block
+  L25 call_utility target=nil:Variant function=print args=[const[2]="frames=":String, member[1]:int, const[3]=" total=":String, local[4]:int]
+  L26 call_method_bind_validated target=temp[1]:SceneTree base=self:Variant method=Node.get_tree args=[]
+  L26 call_method_bind target=nil:Variant base=temp[1]:SceneTree method=SceneTree.quit args=[]
+  L26 clear_temporaries addresses=[temp[1]:SceneTree]
+  L26 end_block
+  L26 endif
+  L26 end_block
+func @implicit_new() -> void
+  L9 construct target=member[0]:int type=int args=[]
+  L11 construct target=member[1]:int type=int args=[]
+  L9 assign target=member[0]:int source=const[0]=3:int
+  L11 assign target=member[1]:int source=const[1]=0:int

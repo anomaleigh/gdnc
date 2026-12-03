@@ -1,0 +1,6 @@
+	virtual bool refcount_decremented() override {
+		if (native_info->refcount_decremented_func) {
+			return native_info->refcount_decremented_func(instance);
+		}
+		return false;
+	}

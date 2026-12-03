@@ -1,0 +1,3 @@
+	bool _lookup_idx(const TKey &p_key, uint32_t &r_idx) const {
+		return _elements != nullptr && _size > 0 && _lookup_idx_unchecked(p_key, _hash(p_key), r_idx);
+	}

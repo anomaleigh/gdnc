@@ -1,0 +1,39 @@
+bool GDScript::_set(const StringName &p_name, const Variant &p_value) {
+	if (p_name == GDScriptLanguage::get_singleton()->strings._script_source) {
+		set_source_code(p_value);
+		reload(true);
+		return true;
+	}
+
+	GDScript *top = this;
+	while (top) {
+		HashMap<StringName, MemberInfo>::ConstIterator E = top->static_variables_indices.find(p_name);
+		if (E) {
+			const MemberInfo *member = &E->value;
+			Variant tmp;
+			const Variant *value = &p_value;
+			if (!member->data_type.is_type(p_value)) {
+				const Variant *args = &p_value;
+				Callable::CallError err;
+				Variant::construct(member->data_type.builtin_type, tmp, &args, 1, err);
+				if (err.error != Callable::CallError::CALL_OK || !member->data_type.is_type(tmp)) {
+					return false;
+				}
+				value = &tmp;
+			}
+			if (likely(top->valid) && member->setter) {
+				const Variant *args = value;
+				Callable::CallError err;
+				callp(member->setter, &args, 1, err);
+				return err.error == Callable::CallError::CALL_OK;
+			} else {
+				top->static_variables.write[member->index] = *value;
+				return true;
+			}
+		}
+
+		top = top->base.ptr();
+	}
+
+	return false;
+}

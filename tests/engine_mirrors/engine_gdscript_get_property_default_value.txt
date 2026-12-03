@@ -1,0 +1,15 @@
+bool GDScript::get_property_default_value(const StringName &p_property, Variant &r_value) const {
+#ifdef TOOLS_ENABLED
+
+	HashMap<StringName, Variant>::ConstIterator E = member_default_values_cache.find(p_property);
+	if (E) {
+		r_value = E->value;
+		return true;
+	}
+
+	if (base_cache.is_valid()) {
+		return base_cache->get_property_default_value(p_property, r_value);
+	}
+#endif
+	return false;
+}

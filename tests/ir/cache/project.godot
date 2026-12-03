@@ -1,0 +1,8 @@
+; Fixture for tools/spike2_check.py: dumping one script must not change how a
+; later script that depends on it is compiled in the same process.
+
+config_version=5
+
+[application]
+
+config/name="GDNC IR cache fixture"

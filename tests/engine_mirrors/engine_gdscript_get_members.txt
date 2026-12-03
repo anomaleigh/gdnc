@@ -1,0 +1,7 @@
+void GDScript::get_members(HashSet<StringName> *r_members) {
+	if (r_members) {
+		for (const StringName &E : members) {
+			r_members->insert(E);
+		}
+	}
+}

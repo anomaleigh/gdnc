@@ -1,0 +1,252 @@
+Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state) {
+	GodotProfileZoneScript(this, source, name, name, _initial_line);
+
+	OPCODES_TABLE;
+
+	if (!_code_ptr) {
+		return GDScriptHelper::construct_empty_value_for_data_type(return_type);
+	}
+
+	r_err.error = Callable::CallError::CALL_OK;
+
+	static thread_local int call_depth = 0;
+	if (unlikely(++call_depth > MAX_CALL_DEPTH)) {
+		call_depth--;
+#ifdef DEBUG_ENABLED
+		String err_file = source;
+		if (err_file.is_empty()) {
+			err_file = "<built-in>";
+		}
+		String err_func = name;
+		if (!_script->local_name.is_empty()) {
+			err_func = _script->local_name.string() + "." + err_func;
+		}
+		int err_line = _initial_line;
+		const char *err_text = "Stack overflow. Check for infinite recursion in your script.";
+		_err_print_error(err_func.utf8().get_data(), err_file.utf8().get_data(), err_line, err_text, false, ERR_HANDLER_SCRIPT);
+		GDScriptLanguage::get_singleton()->debug_break(err_text, false);
+#endif
+		return GDScriptHelper::construct_empty_value_for_data_type(return_type);
+	}
+
+	Variant retvalue;
+	Variant *stack = nullptr;
+	Variant **instruction_args = nullptr;
+	int defarg = 0;
+
+	uint32_t alloca_size = 0;
+	GDScript *script;
+	int ip = 0;
+	int line = _initial_line;
+
+	if (p_state) {
+		// Use existing (supplied) state (awaited).
+		stack = (Variant *)p_state->stack.ptr();
+		instruction_args = (Variant **)&p_state->stack.ptr()[sizeof(Variant) * p_state->stack_size]; // `ptr()` to avoid bounds check.
+		line = p_state->line;
+		ip = p_state->ip;
+		alloca_size = p_state->stack.size();
+		script = p_state->script;
+		p_instance = p_state->instance;
+		defarg = p_state->defarg;
+
+		// Responsibility for the stack is moved from `GDScriptFunctionState` to this method. So, we reset `p_state->stack_size`
+		// to prevent `GDScriptFunctionState::_clear_stack()` from clearing the stack again.
+		// NOTE: Strictly speaking, ownership doesn't move. However, we can be sure that `p_state->stack` won't be cleared
+		// before the current call completes, and that `p_state` won't be resumed again.
+		p_state->stack_size = 0;
+	} else {
+		if (p_argcount != _argument_count) {
+			if (p_argcount > _argument_count) {
+				if (!is_vararg()) {
+					r_err.error = Callable::CallError::CALL_ERROR_TOO_MANY_ARGUMENTS;
+					r_err.expected = _argument_count;
+					call_depth--;
+					return GDScriptHelper::construct_empty_value_for_data_type(return_type);
+				}
+			} else if (p_argcount < _argument_count - _default_arg_count) {
+				r_err.error = Callable::CallError::CALL_ERROR_TOO_FEW_ARGUMENTS;
+				r_err.expected = _argument_count - _default_arg_count;
+				call_depth--;
+				return GDScriptHelper::construct_empty_value_for_data_type(return_type);
+			} else {
+				defarg = _argument_count - p_argcount;
+			}
+		}
+
+		alloca_size = sizeof(Variant *) * FIXED_ADDRESSES_MAX + sizeof(Variant *) * _instruction_args_size + sizeof(Variant) * _stack_size;
+
+		uint8_t *aptr = (uint8_t *)alloca(alloca_size);
+		stack = (Variant *)aptr;
+
+		const int non_vararg_arg_count = MIN(p_argcount, _argument_count);
+		for (int i = 0; i < non_vararg_arg_count; i++) {
+			if (!argument_types[i].has_type()) {
+				memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(*p_args[i]));
+				continue;
+			}
+			// If types already match, don't call Variant::construct(). Constructors of some types
+			// (e.g. packed arrays) do copies, whereas they pass by reference when inside a Variant.
+			if (argument_types[i].is_type(*p_args[i], false)) {
+				memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(*p_args[i]));
+				continue;
+			}
+			if (!argument_types[i].is_type(*p_args[i], true)) {
+				r_err.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
+				r_err.argument = i;
+				r_err.expected = argument_types[i].builtin_type;
+				call_depth--;
+				return GDScriptHelper::construct_empty_value_for_data_type(return_type);
+			}
+			if (argument_types[i].kind == GDScriptDataType::BUILTIN) {
+				if (argument_types[i].builtin_type == Variant::DICTIONARY && argument_types[i].has_container_element_types()) {
+					const GDScriptDataType &arg_key_type = argument_types[i].get_container_element_type_or_variant(0);
+					const GDScriptDataType &arg_value_type = argument_types[i].get_container_element_type_or_variant(1);
+					Dictionary dict(p_args[i]->operator Dictionary(), arg_key_type.builtin_type, arg_key_type.native_type, arg_key_type.script_type, arg_value_type.builtin_type, arg_value_type.native_type, arg_value_type.script_type);
+					memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(dict));
+				} else if (argument_types[i].builtin_type == Variant::ARRAY && argument_types[i].has_container_element_type(0)) {
+					const GDScriptDataType &arg_type = argument_types[i].container_element_types[0];
+					Array array(p_args[i]->operator Array(), arg_type.builtin_type, arg_type.native_type, arg_type.script_type);
+					memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(array));
+				} else {
+					Variant variant;
+					Variant::construct(argument_types[i].builtin_type, variant, &p_args[i], 1, r_err);
+					if (unlikely(r_err.error)) {
+						r_err.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
+						r_err.argument = i;
+						r_err.expected = argument_types[i].builtin_type;
+						call_depth--;
+						return GDScriptHelper::construct_empty_value_for_data_type(return_type);
+					}
+					memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(variant));
+				}
+			} else {
+				memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(*p_args[i]));
+			}
+		}
+		for (int i = non_vararg_arg_count + FIXED_ADDRESSES_MAX; i < _stack_size; i++) {
+			memnew_placement(&stack[i], Variant);
+		}
+
+		if (is_vararg()) {
+			Array vararg;
+			stack[_vararg_index] = vararg;
+			if (p_argcount > _argument_count) {
+				vararg.resize(p_argcount - _argument_count);
+				for (int i = 0; i < p_argcount - _argument_count; i++) {
+					vararg[i] = *p_args[i + _argument_count];
+				}
+			}
+		}
+
+		if (_instruction_args_size) {
+			instruction_args = (Variant **)&aptr[sizeof(Variant) * _stack_size];
+		} else {
+			instruction_args = nullptr;
+		}
+
+		for (const Pair<int, Variant::Type> &E : temporary_slots) {
+			type_init_function_table[E.second](&stack[E.first]);
+		}
+	}
+
+	if (p_instance) {
+		memnew_placement(&stack[ADDR_STACK_SELF], Variant(p_instance->owner));
+		script = p_instance->script.ptr();
+	} else {
+		memnew_placement(&stack[ADDR_STACK_SELF], Variant);
+		script = _script;
+	}
+
+	// We must call a `Variant` constructor here, as accessing an object without doing so is undefined behavior.
+	memnew_placement(&stack[ADDR_STACK_CLASS], Variant);
+	VariantInternal::object_assign_without_ref_unsafe(&stack[ADDR_STACK_CLASS], script);
+
+	memnew_placement(&stack[ADDR_STACK_NIL], Variant);
+
+#ifdef DEBUG_ENABLED
+	String err_text;
+#endif
+
+	GDScriptLanguage::CallLevel call_level;
+	GDScriptLanguage::get_singleton()->enter_function(&call_level, p_instance, this, stack, &ip, &line);
+
+#ifdef DEBUG_ENABLED
+#define GD_ERR_BREAK(m_cond) \
+	{ \
+		if (unlikely(m_cond)) { \
+			_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "Condition ' " _STR(m_cond) " ' is true. Breaking..:"); \
+			OPCODE_BREAK; \
+		} \
+	}
+
+#define CHECK_SPACE(m_space) \
+	GD_ERR_BREAK((ip + m_space) > _code_size)
+
+#define GET_VARIANT_PTR(m_v, m_code_ofs) \
+	Variant *m_v; \
+	{ \
+		int address = _code_ptr[ip + 1 + (m_code_ofs)]; \
+		int address_type = (address & ADDR_TYPE_MASK) >> ADDR_BITS; \
+		if (unlikely(address_type < 0 || address_type >= ADDR_TYPE_MAX)) { \
+			err_text = "Bad address type."; \
+			OPCODE_BREAK; \
+		} \
+		int address_index = address & ADDR_MASK; \
+		if (unlikely(address_index < 0 || address_index >= variant_address_limits[address_type])) { \
+			if (address_type == ADDR_TYPE_MEMBER && !p_instance) { \
+				err_text = "Cannot access member without instance."; \
+			} else { \
+				err_text = "Bad address index."; \
+			} \
+			OPCODE_BREAK; \
+		} \
+		m_v = &variant_addresses[address_type][address_index]; \
+		if (unlikely(!m_v)) \
+			OPCODE_BREAK; \
+	}
+
+#else // !DEBUG_ENABLED
+#define GD_ERR_BREAK(m_cond)
+#define CHECK_SPACE(m_space)
+
+#define GET_VARIANT_PTR(m_v, m_code_ofs) \
+	Variant *m_v; \
+	{ \
+		int address = _code_ptr[ip + 1 + (m_code_ofs)]; \
+		m_v = &variant_addresses[(address & ADDR_TYPE_MASK) >> ADDR_BITS][address & ADDR_MASK]; \
+		if (unlikely(!m_v)) \
+			OPCODE_BREAK; \
+	}
+
+#endif // DEBUG_ENABLED
+
+#define LOAD_INSTRUCTION_ARGS \
+	int instr_arg_count = _code_ptr[ip + 1]; \
+	for (int i = 0; i < instr_arg_count; i++) { \
+		GET_VARIANT_PTR(v, i + 1); \
+		instruction_args[i] = v; \
+	} \
+	ip += 1; // Offset to skip instruction argcount.
+
+#define GET_INSTRUCTION_ARG(m_v, m_idx) \
+	Variant *m_v = instruction_args[m_idx]
+
+#ifdef DEBUG_ENABLED
+	uint64_t function_start_time = 0;
+	uint64_t function_call_time = 0;
+
+	if (GDScriptLanguage::get_singleton()->profiling) {
+		function_start_time = OS::get_singleton()->get_ticks_usec();
+		function_call_time = 0;
+		profile.call_count.increment();
+		profile.frame_call_count.increment();
+	}
+	bool exit_ok = false;
+	int variant_address_limits[ADDR_TYPE_MAX] = { _stack_size, _constant_count, p_instance ? (int)p_instance->members.size() : 0 };
+#endif
+
+	bool awaited = false;
+	Variant *variant_addresses[ADDR_TYPE_MAX] = { stack, _constants_ptr, p_instance ? p_instance->members.ptr() : nullptr };
+
+#ifdef DEBUG_ENABLED

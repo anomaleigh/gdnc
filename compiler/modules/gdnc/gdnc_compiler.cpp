@@ -1,0 +1,693 @@
+// GDNCCompiler implementation. See gdnc_compiler.h.
+
+#include "gdnc_compiler.h"
+
+#include "gdnc_emitter.h"
+#include "gdnc_ir.h"
+#include "gdnc_names.h"
+#include "gdnc_recorder.h"
+#include "gdnc_report.h"
+
+#include "core/config/project_settings.h"
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/pck_packer.h"
+#include "core/io/resource.h"
+#include "core/io/resource_loader.h"
+#include "core/io/resource_saver.h"
+#include "core/object/class_db.h"
+#include "core/string/print_string.h"
+#include "core/version.h"
+
+#include "modules/gdscript/gdscript.h"
+#include "modules/gdscript/gdscript_analyzer.h"
+#include "modules/gdscript/gdscript_cache.h"
+#include "modules/gdscript/gdscript_compiler.h"
+#include "modules/gdscript/gdscript_parser.h"
+
+#include <algorithm>
+
+namespace {
+
+// Installs the recording generator for the lifetime of the scope and always
+// removes it again, including on error paths, so a failed compile can never
+// leave the engine recording.
+class RecordingScope {
+public:
+	explicit RecordingScope(gdnc::IRSession *p_session) {
+		gdnc::GDNCRecordingGenerator::session = p_session;
+		GDScriptCompiler::generator_factory = &gdnc::GDNCRecordingGenerator::create;
+	}
+	~RecordingScope() {
+		GDScriptCompiler::generator_factory = nullptr;
+		gdnc::GDNCRecordingGenerator::session = nullptr;
+	}
+};
+
+String format_error(const String &p_path, int p_line, const String &p_message) {
+	return vformat("%s:%d: %s", p_path, p_line, p_message);
+}
+
+// The first parser or analyzer error, as Godot's own GDScript::reload() reports it.
+String format_parser_error(const String &p_path, const GDScriptParser &p_parser) {
+	const GDScriptParser::ParserError &error = p_parser.get_errors().front()->get();
+	return format_error(p_path, error.start_line, error.message);
+}
+
+// Fills `r_members` from a GDScript member table (instance or static
+// variables), sorted by index. `MemberTable` is a HashMap of GDScript's
+// private MemberInfo type, whose fields are readable.
+template <typename MemberTable>
+void describe_members(const GDScript &p_script, const MemberTable &p_table, Vector<gdnc::IRMember> &r_members) {
+	r_members.resize(p_table.size());
+	for (const auto &member : p_table) {
+		gdnc::IRMember &ir_member = r_members.write[member.value.index];
+		ir_member.name = member.key;
+		ir_member.index = member.value.index;
+		ir_member.type = member.value.data_type;
+		ir_member.info = member.value.property_info;
+		ir_member.exported = member.value.property_info.usage & PROPERTY_USAGE_EDITOR;
+		ir_member.has_accessors = member.value.setter != StringName() || member.value.getter != StringName();
+		ir_member.setter = member.value.setter;
+		ir_member.getter = member.value.getter;
+		ir_member.has_default = p_script.get_property_default_value(member.key, ir_member.default_value);
+	}
+}
+
+// The class header: base type and member variables, sorted by index so the
+// text never depends on hash map ordering.
+gdnc::IRClass describe_class(const GDScript &p_script) {
+	gdnc::IRClass ir_class;
+	ir_class.path = p_script.get_fully_qualified_name();
+	ir_class.script_path = p_script.get_script_path();
+	Ref<Script> base_script = p_script.get_base_script();
+	ir_class.base_is_script = base_script.is_valid();
+	ir_class.base = ir_class.base_is_script ? gdnc::script_name(base_script.ptr()) : String(p_script.get_instance_base_type());
+	ir_class.global_name = p_script.get_global_name();
+	ir_class.native_base = p_script.get_instance_base_type();
+	ir_class.is_abstract = p_script.is_abstract();
+	const ResourceUID::ID uid = p_script.get_path().is_empty() ? ResourceUID::INVALID_ID : ResourceLoader::get_resource_uid(p_script.get_path());
+	if (uid != ResourceUID::INVALID_ID) {
+		ir_class.uid = ResourceUID::get_singleton()->id_to_text(uid);
+	}
+
+	describe_members(p_script, p_script.debug_get_member_indices(), ir_class.members);
+	// debug_get_static_variable_indices() is added by compiler/patches/0002.
+	describe_members(p_script, p_script.debug_get_static_variable_indices(), ir_class.statics);
+
+	// get_constants() only reads, but is not declared const. In declaration
+	// order (HashMap keeps insertion order), which get_script_constant_map()
+	// shows.
+	HashMap<StringName, Variant> constants;
+	const_cast<GDScript &>(p_script).get_constants(&constants);
+	for (const KeyValue<StringName, Variant> &constant : constants) {
+		ir_class.constants.push_back({ constant.key, constant.value });
+	}
+
+	for (const KeyValue<StringName, GDScriptFunction *> &function : p_script.get_member_functions()) {
+		ir_class.method_info[function.key] = function.value->get_method_info();
+	}
+
+	List<MethodInfo> signals;
+	p_script.get_script_signal_list(&signals);
+	for (const MethodInfo &signal : signals) {
+		ir_class.signals.push_back(signal);
+	}
+	ir_class.rpc_config = p_script.get_rpc_config();
+	return ir_class;
+}
+
+// Appends the IR of `p_script` and then of its inner classes (recursively,
+// sorted by name so the order never depends on hash map iteration).
+// Functions are matched to classes by fully qualified name; functions of
+// other scripts, compiled as dependencies, are recorded too and skipped here.
+void append_class_text(const GDScript &p_script, const gdnc::IRSession &p_session, String &r_text) {
+	gdnc::IRClass ir_class = describe_class(p_script);
+	for (const gdnc::IRFunction &function : p_session.functions) {
+		if (function.class_name == ir_class.path) {
+			ir_class.functions.push_back(function);
+		}
+	}
+	r_text += gdnc::to_text(ir_class);
+
+	Vector<StringName> names;
+	for (const KeyValue<StringName, Ref<GDScript>> &subclass : p_script.get_subclasses()) {
+		names.push_back(subclass.key);
+	}
+	names.sort_custom<StringName::AlphCompare>();
+	for (const StringName &name : names) {
+		append_class_text(*p_script.get_subclasses()[name].ptr(), p_session, r_text);
+	}
+}
+
+// The built-in scripts compiled so far ("res://a.tscn::GDScript_x1", a
+// GDScript sub-resource of a scene or resource), kept loaded so their source
+// stays at hand (script_source()).
+HashMap<String, Ref<GDScript>> builtin_scripts;
+
+// Releases them at the end of each GDNCCompiler call, while the engine that
+// frees them still runs.
+struct BuiltinScriptsScope {
+	~BuiltinScriptsScope() { builtin_scripts.clear(); }
+};
+
+// A script's source: its .gd file's, or a built-in script's.
+String script_source(const String &p_path) {
+	const Ref<GDScript> *builtin = builtin_scripts.getptr(p_path);
+	return builtin != nullptr ? (*builtin)->get_source_code() : FileAccess::get_file_as_string(p_path);
+}
+
+// Compiles a built-in script as its file loads it, recording into
+// `r_session`. On failure, sets r_error and returns a null reference.
+Ref<GDScript> compile_builtin_script(const String &p_path, gdnc::IRSession &r_session, String &r_error) {
+	const String file = p_path.get_slice("::", 0);
+	const Ref<Resource> owner = ResourceLoader::load(file);
+	Ref<GDScript> script = ResourceCache::get_ref(p_path);
+	if (owner.is_null() || script.is_null()) {
+		r_error = format_error(p_path, 0, "cannot load the built-in script");
+		return Ref<GDScript>();
+	}
+	builtin_scripts[p_path] = script;
+	Error err;
+	{
+		RecordingScope recording(&r_session);
+		err = script->reload(true);
+	}
+	if (err != OK) {
+		GDScriptParser parser;
+		GDScriptAnalyzer analyzer(&parser);
+		if (parser.parse(script->get_source_code(), p_path, false) != OK || analyzer.analyze() != OK) {
+			r_error = format_parser_error(p_path, parser);
+		} else {
+			r_error = format_error(p_path, 0, vformat("compile failed (%s)", error_names[err]));
+		}
+		return Ref<GDScript>();
+	}
+	return script;
+}
+
+// Compiles the script with recording into `r_session`. On failure, sets
+// r_error to "path:line: message" and returns a null reference.
+Ref<GDScript> compile_script(const String &p_path, gdnc::IRSession &r_session, String &r_error) {
+	if (p_path.contains("::")) {
+		return compile_builtin_script(p_path, r_session, r_error);
+	}
+	Error err;
+	const String source = FileAccess::get_file_as_string(p_path, &err);
+	if (err != OK) {
+		r_error = format_error(p_path, 0, "cannot read file");
+		return Ref<GDScript>();
+	}
+
+	// Compile through GDScriptCache, exactly as the engine loads a script, so
+	// the cache ends up in the same state as after a normal load and later
+	// scripts that depend on this one compile as they would in Godot.
+	// (Compiling a separate uncached copy left a null or uncompiled entry
+	// marked as "full" in the cache, which broke later dependents.)
+	// `p_update_from_disk` forces a fresh compile even if the script is
+	// already cached, so its code generation is always recorded.
+	Ref<GDScript> script;
+	{
+		RecordingScope recording(&r_session);
+		script = GDScriptCache::get_full_script(p_path, err, String(), true);
+	}
+	if (script.is_null() || err != OK) {
+		// Parse and analyse again, only to report the first error as
+		// "path:line: message" (the same way GDScript::reload() does).
+		GDScriptParser parser;
+		if (parser.parse(source, p_path, false) != OK) {
+			r_error = format_parser_error(p_path, parser);
+			return Ref<GDScript>();
+		}
+		GDScriptAnalyzer analyzer(&parser);
+		if (analyzer.analyze() != OK) {
+			r_error = format_parser_error(p_path, parser);
+			return Ref<GDScript>();
+		}
+		r_error = format_error(p_path, 0, vformat("compile failed (%s)", error_names[err]));
+		return Ref<GDScript>();
+	}
+	return script;
+}
+
+// Compiles the script with recording and returns its IR text. On failure,
+// sets r_error to "path:line: message" and returns an empty string.
+String compile_and_record(const String &p_path, String &r_error) {
+	gdnc::IRSession session;
+	Ref<GDScript> script = compile_script(p_path, session, r_error);
+	if (script.is_null()) {
+		return String();
+	}
+	String text;
+	append_class_text(*script.ptr(), session, text);
+	return text;
+}
+
+// Describes `p_script` (with its functions from `p_session`), then its inner
+// classes, recursively, appending each to `r_classes`. Returns false, with
+// r_error set, on a construct the emitter cannot take.
+bool describe_for_emit(const GDScript &p_script, const gdnc::IRSession &p_session, Vector<gdnc::IRClass> &r_classes, String &r_error) {
+	gdnc::IRClass ir_class = describe_class(p_script);
+	ir_class.is_inner = !r_classes.is_empty();
+	for (const gdnc::IRFunction &function : p_session.functions) {
+		if (function.class_name == ir_class.path) {
+			ir_class.functions.push_back(function);
+		}
+	}
+	// GDScript keeps inner classes in declaration order, the order
+	// GDScript::_static_init() initialises them in.
+	for (const KeyValue<StringName, Ref<GDScript>> &inner : p_script.get_subclasses()) {
+		ir_class.inner_classes.push_back(inner.value->get_fully_qualified_name());
+	}
+	r_classes.push_back(ir_class);
+	for (const KeyValue<StringName, Ref<GDScript>> &inner : p_script.get_subclasses()) {
+		if (!describe_for_emit(*inner.value.ptr(), p_session, r_classes, r_error)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Compiles the script and describes it, then its inner classes, for the
+// emitter (gdnc_emitter.h): pass 1 of emit_cpp(). On failure, sets r_error to
+// "path:line: message" and returns false.
+bool compile_for_emit(const String &p_path, Vector<gdnc::IRClass> &r_classes, String &r_error) {
+	gdnc::IRSession session;
+	Ref<GDScript> script = compile_script(p_path, session, r_error);
+	if (script.is_null()) {
+		return false;
+	}
+	// A rest parameter (`...args`) is not a parameter in the IR but the
+	// function's first local, which the compiler adds before the body's
+	// (GDScriptCompiler::_parse_function()). Whether there is one is only
+	// known from the compiled function, for methods and lambdas alike.
+	for (const KeyValue<const void *, int> &compiled : session.function_ids) {
+		gdnc::IRFunction &function = session.functions.write[compiled.value];
+		if (static_cast<const GDScriptFunction *>(compiled.key)->is_vararg()) {
+			if (function.locals.is_empty()) {
+				r_error = format_error(p_path, function.initial_line, vformat("gdnc: unsupported rest parameter in function '%s' (its local was not recorded)", function.name));
+				return false;
+			}
+			function.rest_slot = function.locals[0].slot;
+		}
+	}
+	return describe_for_emit(*script.ptr(), session, r_classes, r_error);
+}
+
+} // namespace
+
+void GDNCCompiler::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("version"), &GDNCCompiler::version);
+	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("find_builtin_scripts", "file"), &GDNCCompiler::find_builtin_scripts);
+	ClassDB::bind_method(D_METHOD("dump_ir", "path"), &GDNCCompiler::dump_ir);
+	ClassDB::bind_method(D_METHOD("get_last_error"), &GDNCCompiler::get_last_error);
+	ClassDB::bind_method(D_METHOD("emit_cpp", "paths", "out_dir", "line_map", "strict", "strip_names"), &GDNCCompiler::emit_cpp, DEFVAL(false), DEFVAL(false), DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("names_report", "paths", "options"), &GDNCCompiler::names_report, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("report", "paths"), &GDNCCompiler::report);
+}
+
+PackedStringArray GDNCCompiler::find_builtin_scripts(const String &p_file) {
+	PackedStringArray paths;
+	const Vector<uint8_t> data = FileAccess::get_file_as_bytes(p_file);
+	// In any case, as Godot's loaders read extensions.
+	const String extension = p_file.get_extension().to_lower();
+	if (extension == "tscn" || extension == "tres") {
+		// Headers as the text saver writes them, each starting a line.
+		const String text = String::utf8((const char *)data.ptr(), data.size());
+		const String header = "[sub_resource type=\"GDScript\" id=\"";
+		for (int at = text.find(header); at >= 0; at = text.find(header, at + 1)) {
+			const int id_end = text.find("\"", at + header.length());
+			if ((at == 0 || text[at - 1] == '\n') && id_end >= 0) {
+				paths.push_back(p_file + "::" + text.substr(at + header.length(), id_end - at - header.length()));
+			}
+		}
+	} else {
+		// A binary file stores its property names, GDScript's "script/source"
+		// among them: only a file that has it is loaded, to find its scripts.
+		static const char NAME[] = "script/source";
+		const uint8_t *end = data.ptr() + data.size();
+		if (std::search(data.ptr(), end, NAME, NAME + sizeof(NAME) - 1) != end) {
+			const Ref<Resource> owner = ResourceLoader::load(p_file);
+			List<Ref<Resource>> cached;
+			ResourceCache::get_cached_resources(&cached);
+			for (const Ref<Resource> &resource : cached) {
+				if (resource->get_path().begins_with(p_file + "::") && Object::cast_to<GDScript>(resource.ptr()) != nullptr) {
+					paths.push_back(resource->get_path());
+				}
+			}
+			paths.sort();
+		}
+	}
+	return paths;
+}
+
+String GDNCCompiler::version() const {
+	return vformat("gdnc (Godot %s)", GODOT_VERSION_NUMBER "." GODOT_VERSION_STATUS);
+}
+
+String GDNCCompiler::dump_ir(const String &p_path) {
+	const BuiltinScriptsScope builtin_scope;
+	last_error = String();
+	String ir = compile_and_record(p_path, last_error);
+	if (!last_error.is_empty()) {
+		print_error(last_error);
+	}
+	return ir;
+}
+
+String GDNCCompiler::report(const PackedStringArray &p_paths) {
+	const BuiltinScriptsScope builtin_scope;
+	PackedStringArray paths = p_paths;
+	paths.sort();
+	String text;
+	String summary;
+	int total = 0;
+	for (const String &path : paths) {
+		Vector<gdnc::IRClass> classes;
+		String error;
+		if (!compile_for_emit(path, classes, error)) {
+			text += error + "\n";
+			continue;
+		}
+		int count = 0;
+		for (const gdnc::IRClass &ir_class : classes) {
+			const Vector<gdnc::ReportFinding> findings = gdnc::dynamic_code(ir_class);
+			text += gdnc::format_findings(ir_class, findings);
+			count += findings.size();
+		}
+		total += count;
+		summary += vformat("%s: %d %s\n", path, count, count == 1 ? "place with untyped code" : "places with untyped code");
+	}
+	return text + (text.is_empty() ? "" : "\n") + summary + vformat("total: %d\n", total);
+}
+
+namespace {
+
+// What the engine prints analysing the script `p_path` (load_errors in
+// gdnc_ir.h): its errors and warnings, as "E" or "W", the error's code, a
+// unit separator and its message. The scripts it depends on are compiled
+// already, so only its own print.
+Vector<String> load_errors(const String &p_path) {
+	Vector<String> messages;
+	ErrorHandlerList handler;
+	handler.userdata = &messages;
+	handler.errfunc = [](void *p_userdata, const char *, const char *, int, const char *p_error, const char *p_message, bool, ErrorHandlerType p_type) {
+		if (p_type == ERR_HANDLER_ERROR || p_type == ERR_HANDLER_WARNING) {
+			// Both parts, as a game's Logger gets them (a log prints the message, or the code without one).
+			const String text = String::utf8(p_error) + "\x1f" + String::utf8(p_message != nullptr ? p_message : "");
+			static_cast<Vector<String> *>(p_userdata)->push_back(String(p_type == ERR_HANDLER_ERROR ? "E" : "W") + text);
+		}
+	};
+	GDScriptParser parser;
+	add_error_handler(&handler);
+	if (parser.parse(script_source(p_path), p_path, false) == OK) {
+		GDScriptAnalyzer analyzer(&parser);
+		analyzer.analyze();
+	}
+	remove_error_handler(&handler);
+	return messages;
+}
+
+// Pass 1 of emit_cpp() and names_report(): compiles every script of the
+// sorted `p_paths` into `r_project`, so that pass 2 knows all of them when a
+// script refers to another (gdnc::Project). Scripts are numbered in path
+// order, then their inner classes after all of them. `r_errors` gets one
+// entry per script, so every failing one is reported, in path order.
+void compile_project(const PackedStringArray &p_paths, bool p_strict, gdnc::Project &r_project, Vector<String> &r_errors) {
+	r_errors.resize(p_paths.size());
+	Vector<gdnc::IRClass> inner_classes;
+	for (int i = 0; i < p_paths.size(); i++) {
+		Vector<gdnc::IRClass> classes;
+		if (compile_for_emit(p_paths[i], classes, r_errors.write[i])) {
+			inner_classes.append_array(classes.slice(1));
+		}
+		r_project.index_of_path[p_paths[i]] = i;
+		r_project.classes.push_back(classes.is_empty() ? gdnc::IRClass() : classes[0]);
+	}
+	for (int i = 0; i < p_paths.size(); i++) {
+		if (r_errors[i].is_empty()) {
+			r_project.classes.write[i].load_errors = load_errors(p_paths[i]);
+		}
+	}
+	for (const gdnc::IRClass &inner : inner_classes) {
+		r_project.index_of_path[inner.path] = r_project.classes.size();
+		r_project.classes.push_back(inner);
+	}
+	for (const gdnc::IRClass &ir_class : r_project.classes) {
+		r_project.source_files.push_back(ProjectSettings::get_singleton()->globalize_path(ir_class.script_path));
+	}
+	gdnc::assign_class_ids(r_project);
+	// Strict mode: untyped code is an error, reported with the others.
+	if (p_strict) {
+		for (int i = 0; i < r_project.classes.size(); i++) {
+			const int *file = r_project.index_of_path.getptr(r_project.classes[i].script_path);
+			const int slot = file != nullptr ? *file : MIN(i, p_paths.size() - 1);
+			if (slot < 0 || !r_errors[slot].is_empty()) {
+				continue;
+			}
+			const String findings = gdnc::format_findings(r_project.classes[i], gdnc::dynamic_code(r_project.classes[i])).strip_edges();
+			if (!findings.is_empty()) {
+				r_errors.write[slot] = findings.replace("\n", " [strict]\n") + " [strict]";
+			}
+		}
+	}
+}
+
+// Decides which names a stripped build of `p_project` keeps
+// (gdnc_names.h), from what its generated code uses: every script is
+// emitted once, its output discarded.
+gdnc::NameAnalysis analyse_project_names(const gdnc::Project &p_project, const Dictionary &p_options) {
+	HashMap<String, String> used;
+	for (int i = 0; i < p_project.classes.size(); i++) {
+		String cpp, header, error;
+		gdnc::Emitter::emit_script(p_project, i, script_source(p_project.classes[i].script_path), cpp, header, error, &used);
+	}
+	gdnc::NameOptions options;
+	options.keep_public = p_options.get("keep_public", false);
+	options.aggressive = p_options.get("aggressive", false);
+	return gdnc::analyse_names(p_project, used, options);
+}
+
+// The text scene or resource `p_text` (the file `p_path`) with each built-in
+// GDScript turned into a GDNCScript of the same ID whose "script/compiled"
+// property names its compiled class (GDNCScript::_set() in
+// bridge/src/gdnc_script.cpp), without its source. Each is changed in place,
+// so whatever refers to it (a node, a resource's script) is unchanged.
+String rewrite_builtin_scripts(const String &p_text, const String &p_path) {
+	const String header = "[sub_resource type=\"GDScript\" id=\"";
+	const String source = "script/source = \"";
+	const int length = p_text.length();
+	String out;
+	int from = 0;
+	for (int at = p_text.find(header); at >= 0; at = p_text.find(header, at + 1)) {
+		const int id_end = p_text.find("\"", at + header.length());
+		const int line_end = p_text.find("\n", at);
+		// A header starts a line, and is not inside a source already left out.
+		if (at < from || (at > 0 && p_text[at - 1] != '\n') || id_end < 0 || line_end < id_end) {
+			continue;
+		}
+		const String id = p_text.substr(at + header.length(), id_end - at - header.length());
+		out += p_text.substr(from, at - from) + "[sub_resource type=\"GDNCScript\" id=\"" + id + "\"]\nscript/compiled = \"" + (p_path + "::" + id).c_escape_multiline() + "\"\n";
+		// The section's other properties, up to the next section.
+		int pos = line_end + 1;
+		while (pos < length && p_text[pos] != '[') {
+			int end = pos;
+			const bool is_source = p_text.substr(pos, source.length()) == source;
+			if (is_source) {
+				// A string, up to its closing quote (\" and \\ are escaped).
+				for (end += source.length(); end < length && p_text[end] != '"'; end += p_text[end] == '\\' ? 2 : 1) {
+				}
+			}
+			end = end < length ? p_text.find("\n", end) : -1;
+			const int next = end < 0 ? length : end + 1;
+			if (!is_source) {
+				out += p_text.substr(pos, next - pos);
+			}
+			pos = next;
+		}
+		from = pos;
+	}
+	return from == 0 ? p_text : out + p_text.substr(from);
+}
+
+// Writes the pack Run Compiled loads over the project
+// (gdnc::overlay_builtin_scripts() in bridge/src/gdnc_loader.cpp): each file
+// with built-in scripts among `p_paths`, rewritten (rewrite_builtin_scripts()).
+// A binary file is saved as text first, and the pack remaps its path to
+// that copy, as Godot's export remaps the files it converts. Replaces the
+// earlier pack, or deletes it when there are none. Returns an error
+// message, or an empty string.
+String write_builtin_overlay(const PackedStringArray &p_paths) {
+	const String pack = ProjectSettings::get_singleton()->globalize_path("res://.godot/gdnc/builtin_scripts.pck");
+	Vector<String> files;
+	for (const String &path : p_paths) {
+		const String file = path.get_slice("::", 0);
+		if (path.contains("::") && !files.has(file)) {
+			files.push_back(file);
+		}
+	}
+	if (files.is_empty()) {
+		DirAccess::remove_absolute(pack);
+		return String();
+	}
+	PCKPacker packer;
+	if (packer.pck_start(pack + ".part") != OK) {
+		return vformat("gdnc: cannot write %s", pack);
+	}
+	for (int i = 0; i < files.size(); i++) {
+		const String extension = files[i].get_extension().to_lower();
+		if (extension == "tscn" || extension == "tres") {
+			packer.add_file_from_buffer(files[i], rewrite_builtin_scripts(FileAccess::get_file_as_string(files[i]), files[i]).to_utf8_buffer());
+			continue;
+		}
+		// A copy of its own, so the one compiling loaded stays as it was.
+		const Ref<Resource> resource = ResourceLoader::load(files[i], "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+		const String copy = vformat("res://.godot/gdnc/builtin/%d.%s", i, extension == "scn" ? "tscn" : "tres");
+		DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(copy.get_base_dir()));
+		if (resource.is_null() || ResourceSaver::save(resource, copy) != OK) {
+			return vformat("gdnc: cannot save %s as text (%s)", files[i], copy);
+		}
+		const String text = FileAccess::get_file_as_string(copy);
+		DirAccess::remove_absolute(ProjectSettings::get_singleton()->globalize_path(copy));
+		packer.add_file_from_buffer(copy, rewrite_builtin_scripts(text, files[i]).to_utf8_buffer());
+		packer.add_file_from_buffer(files[i] + ".remap", vformat("[remap]\n\npath=\"%s\"\n", copy).to_utf8_buffer());
+	}
+	packer.flush();
+	Ref<DirAccess> dir = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+	if (dir->rename(pack + ".part", pack) != OK) {
+		return vformat("gdnc: cannot write %s", pack);
+	}
+	return String();
+}
+
+} // namespace
+
+// Whether the project turns on always_track_call_stacks, on its own or with
+// a feature tag ("...always_track_call_stacks.windows"): the compiled code
+// then keeps the call stack, and the game decides at start-up whether to
+// report it (gdnc::reports_call_stack). A project that never turns it on
+// pays nothing.
+static bool tracks_call_stacks() {
+	static const String setting = "debug/settings/gdscript/always_track_call_stacks";
+	List<PropertyInfo> properties;
+	ProjectSettings::get_singleton()->get_property_list(&properties);
+	for (const PropertyInfo &property : properties) {
+		if ((property.name == setting || property.name.begins_with(setting + ".")) && bool(ProjectSettings::get_singleton()->get_setting(property.name))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+String GDNCCompiler::names_report(const PackedStringArray &p_paths, const Dictionary &p_options) {
+	const BuiltinScriptsScope builtin_scope;
+	PackedStringArray paths = p_paths;
+	paths.sort();
+	gdnc::Project project;
+	project.track_call_stacks = tracks_call_stacks(); // Its frames name every function.
+	Vector<String> errors;
+	compile_project(paths, false, project, errors);
+	PackedStringArray reported;
+	for (const String &error : errors) {
+		if (!error.is_empty()) {
+			reported.push_back(error);
+		}
+	}
+	if (!reported.is_empty()) {
+		return String("\n").join(reported);
+	}
+	return gdnc::format_names(analyse_project_names(project, p_options));
+}
+
+String GDNCCompiler::emit_cpp(const PackedStringArray &p_paths, const String &p_out_dir, bool p_line_map, bool p_strict, const Dictionary &p_strip_names) {
+	const BuiltinScriptsScope builtin_scope;
+	PackedStringArray paths = p_paths;
+	paths.sort();
+	gdnc::Project project;
+	project.line_map = p_line_map;
+	project.track_call_stacks = tracks_call_stacks();
+	Vector<String> errors;
+	compile_project(paths, p_strict, project, errors);
+
+	bool failed = false;
+	for (const String &error : errors) {
+		failed = failed || !error.is_empty();
+	}
+	const PackedByteArray protect_key = String(p_strip_names.get("protect_key", "")).hex_decode();
+	if (!protect_key.is_empty()) {
+		ERR_FAIL_COND_V_MSG(protect_key.size() != 32, "gdnc: protect_key must be 32 bytes", "gdnc: protect_key must be 64 hex digits");
+		project.protect_key.resize(32);
+		memcpy(project.protect_key.ptrw(), protect_key.ptr(), 32);
+	}
+	if (bool(p_strip_names.get("strip", false)) && !failed) {
+		const gdnc::NameAnalysis names = analyse_project_names(project, p_strip_names);
+		if (!names.dynamic.is_empty() && !bool(p_strip_names.get("aggressive", false))) {
+			print_line(vformat("gdnc: names: every name is kept, because %s (and %d more places; see `gdnc report --names`)", names.dynamic[0], names.dynamic.size() - 1));
+		} else {
+			project.strip_names = true;
+			for (const String &name : names.stripped) {
+				project.stripped_names.insert(name);
+			}
+			print_line(vformat("gdnc: names: %d kept, %d stripped (`gdnc report --names` lists them)", names.kept.size(), names.stripped.size()));
+			for (const String &reason : names.dynamic) {
+				print_line("gdnc: warning: " + reason);
+			}
+		}
+	}
+
+	// Pass 2: emit everything in memory first, so a failure writes nothing.
+	// Each class gives a .cpp and a .h (what other scripts may use of it).
+	Vector<String> files;
+	Vector<String> contents;
+	for (int i = 0; i < project.classes.size(); i++) {
+		if (i < paths.size() && !errors[i].is_empty()) {
+			continue;
+		}
+		String cpp;
+		String header;
+		String error;
+		if (gdnc::Emitter::emit_script(project, i, script_source(project.classes[i].script_path), cpp, header, error) != OK) {
+			// An inner class's error belongs to its file, reported once.
+			const int *file = project.index_of_path.getptr(project.classes[i].script_path);
+			String &slot = errors.write[file != nullptr ? *file : 0];
+			if (slot.is_empty()) {
+				slot = error;
+			}
+			continue;
+		}
+		files.push_back(vformat("script_%d.cpp", project.ids[i]));
+		contents.push_back(cpp);
+		files.push_back(vformat("script_%d.h", project.ids[i]));
+		contents.push_back(header);
+	}
+	PackedStringArray reported;
+	for (const String &error : errors) {
+		if (!error.is_empty()) {
+			reported.push_back(error);
+		}
+	}
+	if (!reported.is_empty()) {
+		return String("\n").join(reported);
+	}
+	files.push_back("register.cpp");
+	contents.push_back(gdnc::Emitter::emit_register(project));
+
+	if (DirAccess::make_dir_recursive_absolute(p_out_dir) != OK) {
+		return vformat("gdnc: cannot create %s", p_out_dir);
+	}
+	// Remove files from an earlier emit, which a build would otherwise compile.
+	for (const String &file : DirAccess::get_files_at(p_out_dir)) {
+		if (file.ends_with(".cpp") || file.ends_with(".h")) {
+			DirAccess::remove_absolute(p_out_dir.path_join(file));
+		}
+	}
+	for (int i = 0; i < files.size(); i++) {
+		const String file = p_out_dir.path_join(files[i]);
+		Ref<FileAccess> out = FileAccess::open(file, FileAccess::WRITE);
+		if (out.is_null()) {
+			return vformat("gdnc: cannot write %s", file);
+		}
+		out->store_string(contents[i]);
+	}
+	return write_builtin_overlay(paths);
+}

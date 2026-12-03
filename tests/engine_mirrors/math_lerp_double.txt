@@ -1,0 +1,3 @@
+constexpr double lerp(double p_from, double p_to, double p_weight) {
+	return p_from + (p_to - p_from) * p_weight;
+}

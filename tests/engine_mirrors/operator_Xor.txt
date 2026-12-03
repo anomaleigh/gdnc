@@ -1,0 +1,13 @@
+class OperatorEvaluatorXor : public CommonEvaluate<OperatorEvaluatorXor<A, B>> {
+public:
+	_FORCE_INLINE_ static bool xor_op(const A &p_left, const B &p_right) {
+		return ((p_left) || (p_right)) && !((p_left) && (p_right));
+	}
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		VariantInternalAccessor<bool>::get(r_ret) = xor_op(VariantInternalAccessor<A>::get(p_left), VariantInternalAccessor<B>::get(p_right));
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(xor_op(PtrToArg<A>::convert(p_left), PtrToArg<B>::convert(p_right)), r_ret);
+	}
+	using ReturnType = bool;
+};

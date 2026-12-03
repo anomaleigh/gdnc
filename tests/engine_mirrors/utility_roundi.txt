@@ -1,0 +1,3 @@
+int64_t VariantUtilityFunctions::roundi(double p_x) {
+	return int64_t(Math::round(p_x));
+}

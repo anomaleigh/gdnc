@@ -1,0 +1,8 @@
+; Fixture for tools/spike3_check.py: scripts that `gdnc emit` must reject
+; (unsupported features) or must handle (names that are not C++ identifiers).
+
+config_version=5
+
+[application]
+
+config/name="GDNC emit fixture"

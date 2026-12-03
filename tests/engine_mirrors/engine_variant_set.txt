@@ -1,0 +1,49 @@
+void Variant::set(const Variant &p_index, const Variant &p_value, bool *r_valid, VariantSetError *r_err_code) {
+	if (r_err_code) {
+		*r_err_code = VariantSetError::SET_OK;
+	}
+	if (type == DICTIONARY || type == OBJECT) {
+		bool valid;
+		set_keyed(p_index, p_value, valid);
+		if (r_valid) {
+			*r_valid = valid;
+			if (!valid && r_err_code) {
+				*r_err_code = VariantSetError::SET_KEYED_ERR;
+			}
+		}
+	} else {
+		bool valid = false;
+		if (p_index.get_type() == STRING_NAME) {
+			set_named(VariantInternalAccessor<StringName>::get(&p_index), p_value, valid);
+			if (!valid && r_err_code) {
+				*r_err_code = VariantSetError::SET_NAMED_ERR;
+			}
+		} else if (p_index.get_type() == INT) {
+			bool obb;
+			set_indexed(VariantInternalAccessor<int64_t>::get(&p_index), p_value, valid, obb);
+			if (obb) {
+				valid = false;
+				if (r_err_code) {
+					*r_err_code = VariantSetError::SET_INDEXED_ERR;
+				}
+			}
+		} else if (p_index.get_type() == STRING) { // less efficient version of named
+			set_named(VariantInternalAccessor<String>::get(&p_index), p_value, valid);
+			if (!valid && r_err_code) {
+				*r_err_code = VariantSetError::SET_NAMED_ERR;
+			}
+		} else if (p_index.get_type() == FLOAT) { // less efficient version of indexed
+			bool obb;
+			set_indexed(VariantInternalAccessor<double>::get(&p_index), p_value, valid, obb);
+			if (obb) {
+				valid = false;
+				if (r_err_code) {
+					*r_err_code = VariantSetError::SET_INDEXED_ERR;
+				}
+			}
+		}
+		if (r_valid) {
+			*r_valid = valid;
+		}
+	}
+}

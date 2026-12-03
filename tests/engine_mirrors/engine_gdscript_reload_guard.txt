@@ -1,0 +1,20 @@
+Error GDScript::reload(bool p_keep_state) {
+	if (reloading) {
+		return OK;
+	}
+	reloading = true;
+
+	bool has_instances;
+	{
+		MutexLock lock(GDScriptLanguage::singleton->mutex);
+
+		has_instances = instances.first() != nullptr;
+	}
+
+	// Check condition but reset flag before early return
+	if (!p_keep_state && has_instances) {
+		reloading = false; // Reset flag before returning
+
+		ERR_FAIL_V_MSG(ERR_ALREADY_IN_USE, "Cannot reload script while instances exist.");
+	}
+

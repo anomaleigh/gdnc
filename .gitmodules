@@ -1,0 +1,8 @@
+[submodule "thirdparty/godot"]
+	path = thirdparty/godot
+	url = https://github.com/godotengine/godot.git
+	shallow = true
+[submodule "thirdparty/godot-cpp"]
+	path = thirdparty/godot-cpp
+	url = https://github.com/godotengine/godot-cpp.git
+	shallow = true

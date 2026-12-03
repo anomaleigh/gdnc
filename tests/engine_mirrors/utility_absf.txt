@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::absf(double p_x) {
+	return Math::abs(p_x);
+}

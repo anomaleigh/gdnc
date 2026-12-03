@@ -1,0 +1,7 @@
+	struct ProfilingInfo {
+		StringName signature;
+		uint64_t call_count;
+		uint64_t total_time;
+		uint64_t self_time;
+		uint64_t internal_time;
+	};

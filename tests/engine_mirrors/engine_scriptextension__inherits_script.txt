@@ -1,0 +1,1 @@
+	EXBIND1RC(bool, inherits_script, const Ref<Script> &)

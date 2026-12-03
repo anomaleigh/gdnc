@@ -1,0 +1,3 @@
+_ALWAYS_INLINE_ double round(double p_val) {
+	return std::round(p_val);
+}

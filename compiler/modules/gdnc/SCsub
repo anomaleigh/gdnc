@@ -1,0 +1,8 @@
+#!/usr/bin/env python
+"""Build script for the gdnc Godot module."""
+
+Import("env")
+Import("env_modules")
+
+env_gdnc = env_modules.Clone()
+env_gdnc.add_source_files(env.modules_sources, "*.cpp")

@@ -1,0 +1,7 @@
+	HashMapElement<TKey, TValue> **_elements = nullptr;
+	uint32_t *_hashes = nullptr;
+	HashMapElement<TKey, TValue> *_head_element = nullptr;
+	HashMapElement<TKey, TValue> *_tail_element = nullptr;
+
+	uint32_t _capacity_idx = 0;
+	uint32_t _size = 0;
