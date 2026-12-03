@@ -1,0 +1,3 @@
+_ALWAYS_INLINE_ double floor(double p_x) {
+	return std::floor(p_x);
+}

@@ -1,0 +1,9 @@
+bool ClassDB::has_property(const StringName &p_class, const StringName &p_property, bool p_no_inheritance) {
+	ClassInfo *class_info = classes.getptr(p_class);
+	if (class_info) {
+		const GDType::Member *member = class_info->gdtype->members(p_no_inheritance).getptr(p_property);
+		return member ? member->type == GDType::Member::Type::PROPERTY : false;
+	}
+
+	return false;
+}

@@ -1,0 +1,3 @@
+int64_t VariantUtilityFunctions::maxi(int64_t p_x, int64_t p_y) {
+	return MAX(p_x, p_y);
+}

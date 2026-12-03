@@ -1,0 +1,366 @@
+# Upgrading GDNC to a new Godot release
+
+GDNC targets one pinned Godot release at a time (requirements.md §4.4). Moving to a new release, whether a newer beta, an RC, stable, a patch release or the next minor version, should be a routine change. These are the steps, and the checks that make the work visible.
+
+The pin is the `thirdparty/godot` submodule commit. All version strings are derived from it by `tools/godot_version.py`: Godot's `version.py` gives the number, and the synced `godot-cpp` API header gives the release status (`beta2`, `rc1`, `stable`, ...).
+
+Code, comments and tests never name a release: they derive it, or describe the format. The README names the target release for people, and is updated in step 10.
+
+## Steps
+
+1. **Bump Godot.** Find the release commit: the `godot-builds` release notes name it, and the official editor prints it in its version string (`<version>.official.<short commit>`). Pre-releases are not tagged in the main repository; fetch recent `master` history and resolve the short commit.
+
+   ```
+   git -C thirdparty/godot fetch --depth 1 origin <full-commit>
+   git -C thirdparty/godot checkout <full-commit>
+   ```
+
+2. **Bump godot-cpp** to the commit whose message says it is synced with that Godot commit (`gdextension: Sync with upstream commit <commit> (<version>)`).
+
+   If godot-cpp has no sync for the release yet, and the release did not change the extension API (common for release candidates and patch releases), keep godot-cpp on its last sync and write the release status (for example `rc1`) to `godot_release.txt` at the repository root. Step 4's build then proves the API unchanged: it dumps the compiler's extension API and refuses to finish if it differs from godot-cpp's. Delete the file once godot-cpp syncs.
+
+   ```
+   git -C thirdparty/godot-cpp fetch --depth 50 origin master
+   git -C thirdparty/godot-cpp log --oneline origin/master | grep <short-commit>
+   git -C thirdparty/godot-cpp checkout <that commit>
+   ```
+
+3. **Check that the pins agree.** This must print the new version and exit 0. `tools/build_gdnc.py` refuses to build if they disagree.
+
+   ```
+   python3 tools/godot_version.py --check
+   ```
+
+4. **Rebuild the compiler.** The build moves its worktree (`build/godot-src`) to the new pin by itself, then re-applies `compiler/patches/*.patch`. A patch that no longer applies stops the build. Update the patch against the new source, keep it as small as before, and refresh its header comment.
+
+   ```
+   python3 tools/build_gdnc.py
+   ```
+
+5. **Fix the recorder if it no longer compiles.** Every method of Godot's `GDScriptCodeGenerator` is pure virtual, so a new or changed method is a compile error in `compiler/modules/gdnc/gdnc_recorder.*`. Mirror the change: forward it to `inner`, and record it if it carries meaning.
+
+   **Port new GDScript utility functions.** Engine utility functions (`print`, `lerp`, ...) come from godot-cpp's generated bindings and need nothing. GDScript's own (`range`, `len`, `char`, ...) live in the GDScript module, which extensions cannot call, so `bridge/src/gdnc_utility.cpp` ports them from `modules/gdscript/gdscript_utility_functions.cpp`. `python3 tools/conformance.py --self-test` fails naming any function the new release registers that the emitter does not list (`SUPPORTED` in `emit_call_gdscript_utility`). Port it, and diff the existing ports against the new file. `mirror_check.py` also flags any change to that file (`file_gdscript_utility_functions`).
+
+6. **Check the zig build flags.** `tools/zig_build.py` compiles godot-cpp without SCons, so its defines and flags (`compile_flags()`) must match `thirdparty/godot-cpp/tools/godotcpp.py` (the CPPDEFINES block after "Configuration of build targets") and `tools/common_compiler_flags.py`. Compare them, and update `compile_flags()` if godot-cpp changed. The bindings in `build/zig/gen` are regenerated automatically when the API files change.
+
+7. **Install the new export templates:** extract `templates/macos.zip` and `templates/version.txt` into `~/Library/Application Support/Godot/export_templates/<version>/`. Extract `templates/ios.zip`, `templates/visionos.zip`, `templates/linux_debug.x86_32`, `templates/linux_debug.arm32` and `templates/windows_debug_{x86_64,x86_32}{,_console}.exe` into the repository's `build/templates/` for `phase7_check.py` and `conformance.py --target ios-simulator` or `windows-<arch>`, then run `python3 tools/build_ios_simulator_template.py` (the official simulator library is x86-64 only).
+
+8. **Run every check** in [CONTRIBUTING.md's table](../CONTRIBUTING.md#checks), as before any merge, and every tool's self-test. Start with the ones an upgrade breaks first:
+
+   ```
+   python3 tools/godot_version.py --self-test
+   python3 tools/zig_build.py --self-test
+   python3 tools/conformance.py --self-test   # also: GDScript utility functions not ported
+   python3 tools/mirror_check.py              # engine code GDNC copies: what changed, and where to port it
+   python3 tools/hotpath_check.py             # the runtime's inline fast paths: review any change, then --update
+   python3 tools/spike2_check.py --skip-build
+   python3 tools/spike3_check.py --skip-build
+   python3 tools/conformance.py               # Godot's own tests, from the new pin; see below
+   python3 tools/conformance.py --strip-names
+   python3 tools/feature_map.py               # every feature of the new release has a test
+   ```
+
+   Then the rest of the table, ending with `bench.py` and `real_projects_check.py`: compiled code must still be faster than the interpreter everywhere. The self-tests are those of `bench.py`, `build_gdnc.py`, `compare_output.py`, `conformance.py`, `diff_run.py`, `feature_map.py`, `fuzz.py`, `godot_version.py`, `hotpath_check.py`, `mirror_check.py`, `remote_debugger.py`, `test_targets.py`, `typing_audit.py` and `zig_build.py`.
+
+   Also do the checks in [Code that mirrors the engine](#code-that-mirrors-the-engine) below.
+
+   The conformance tests come from the new pin (`modules/gdscript/tests/scripts/`: `runtime/`, `parser/features/`, `analyzer/features/`), so a new release may add or change tests. `feature_map.py` names any feature the release adds (a keyword, annotation, code generator op, ...) that no test exercises yet: add one to `tests/conformance/gdnc/`. A test that no longer passes is a regression unless the test itself changed; check `git -C thirdparty/godot log` for it. Record new passes with `--update`.
+
+9. **Review the golden IR and C++ diffs** (`tests/ir/**/*.ir`, `tests/emit/**/*.cpp` and `*.h`). A difference means Godot's compiler now generates different code for the same source. For each difference, check that the new IR still matches the source. If it does, update the golden file from the output the check prints (there is no `--update`) and commit it; if not, fix the recorder or the emitter. The diff is the most direct record of what changed in Godot's compiler.
+
+10. **Update the record:** the target release in the README (its opening line and the platform table's date line), requirements.md §4.4's support policy where it names versions, and any notes that name the target version.
+
+11. **Release** for the new Godot version: the steps in [CONTRIBUTING.md](../CONTRIBUTING.md#releases). Before moving `main` to a new minor version, branch `godot-<previous minor>` from it for maintenance (requirements.md §4.4). Releases for the current and the previous minor version stay published, so games built with them are unaffected.
+
+## When a check reports a breaking change
+
+An upgrade breaks GDNC in a few known ways, and each is reported by a check
+that names what to fix. GDNC is maintained with Claude Code: hand it the
+report and the new pin, and it ports the change and reruns the checks. The
+same steps work by hand.
+
+| Report | From | What it means |
+| --- | --- | --- |
+| `CHANGED <name>: <engine file>` with a diff, or `MISSING <name>` | `mirror_check.py` | Engine code GDNC copies changed (or moved). The report names GDNC's copy to bring in line. |
+| `native paths fell back to the engine` with `GDNC: ... off` lines | `conformance.py` | A layout the runtime reads natively moved. Compiled games still work, only slower. |
+| A conformance test fails | `conformance.py` | Compiled code now behaves differently from the interpreter. |
+| A patch no longer applies, or the recorder does not compile | `build_gdnc.py` | Steps 4 and 5 above. |
+| A golden file differs | `spike2_check.py`, `spike3_check.py` | Godot's compiler generates different code (step 9). |
+
+To hand a report over, start Claude Code in the repository and give it:
+
+1. the new pin (the Godot commit, and godot-cpp's if it changed);
+2. the failing check's output, as printed (the diff from `mirror_check.py`,
+   the fallback lines, or the failing tests with their output);
+3. the request: port the change, keep compiled code identical to the
+   interpreter, and rerun the quick regression
+   (`python3 tools/regress.py`).
+
+When the fix is in, `mirror_check.py --update <name>` records each ported
+snippet as reviewed, and every check must pass again before the upgrade is
+merged (step 8).
+
+## Places that still name a version on purpose
+
+These are descriptive text, not configuration. Update them during step 10:
+
+- `README.md`: the target release.
+- `requirements.md`: §4.4's support policy, where it names versions.
+
+## Editor-only GDScript behaviour
+
+GDNC compiles scripts as exported games run them, not as the editor does
+(requirements.md, Phase 7: editor-only GDScript semantics). Engine patch
+`compiler/patches/0003-gdscript-export-semantics.patch` switches off the
+GDScript behaviours that exist only in editor builds. On every upgrade:
+
+- check that each block the patch touches is still editor-only (`#ifdef
+  TOOLS_ENABLED` in `modules/gdscript/gdscript_analyzer.cpp`,
+  `gdscript_parser.cpp`, `gdscript_compiler.cpp`). If Godot has moved one
+  out (for example, made untyped overrides inherit the parent's return type
+  in exported games too), drop that part of the patch;
+- look for new editor-only blocks that change how code runs: `grep -n
+  TOOLS_ENABLED` in those three files and compare with the previous release.
+  Documentation, completion, placeholders and hot-reload do not matter;
+  anything that changes a type, a value, an error or a lookup does;
+- `conformance.py` compares against exported games, so a difference shows
+  up as a failing test either way.
+
+## Code that mirrors the engine
+
+For speed, and to behave exactly as the interpreter does, GDNC does some
+things itself that the engine would otherwise do, copying the engine's own
+code or reading its memory. A new release can change either, so check them
+on every upgrade (step 8 runs the tests named here).
+
+`tools/mirror_check.py` automates the first half: it keeps a reviewed copy
+of every engine snippet listed below (`tests/engine_mirrors/`) and, on a
+new pin, prints each one that changed with the engine's diff and the GDNC
+code to bring in line. Port each change, then record it with
+`python3 tools/mirror_check.py --update <name>`. Mirroring anything new
+means adding it to the list in `mirror_check.py`; the check fails on any
+engine function or interpreter opcode GDNC's code names that is not
+watched (`vm_*` entries watch the interpreter's opcodes, `engine_*` the
+functions named), unless `NOT_COPIES` says why it is not a copy. The second half, the
+layouts read from memory, is checked by the library itself when it loads,
+and `conformance.py` fails if any native path reports that it fell back.
+
+**Vector, transform and colour maths.** Some operators and methods of
+vectors (float and integer), Transform3D, Basis, Rect2, AABB and Color use
+godot-cpp's inline code instead of the engine's (`inline_operator()` and
+`emit_value_method()` in `compiler/modules/gdnc/gdnc_emitter_operators.cpp`),
+because the two are the same source. `mirror_check.py` flags any change to
+the engine's files (`core/math/vector*.h`, `transform_3d.*`, `basis.*`,
+`rect2.*`, `aabb.*`, `color.*`) and to the `Math::` functions they call
+(`sqrt`, `is_finite`, `is_equal_approx`, `is_zero_approx`); compare the
+changed functions with godot-cpp's copies in
+`thirdparty/godot-cpp/include/godot_cpp/variant/`, `src/variant/` and
+`include/godot_cpp/core/math.hpp`.
+Integer vectors' `+`, `-`, `*`, negation and `abs()` are the exception:
+`gdnc::wrap_vector_*()` (`bridge/src/gdnc_runtime.h`) compute them per
+`int32_t` component through `uint32_t`, because inline C++ may assume
+the overflow the engine's evaluators wrap never happens. If the engine's
+integer vectors change their component type or these operations, change
+them to match (`res://gdnc/int_vector_overflow.gd`).
+The tests `res://gdnc/inline_math.gd`, `inline_operators.gd` and
+`inline_methods.gd` hash the results of every inlined operation for random and special inputs,
+interpreted and compiled, on the host and on linux-x86_32 and linux-arm32
+(the full regression runs all three). If a check fails, remove the
+operation from the inline set: the engine's arm32 build computes the
+vectors' cross() and Vector4.clamp() differently from the same source, so
+they stay out. Methods that can print an engine error (`slide`, `reflect`,
+`bounce`, AABB `has_point`) stay out of it: the message would name
+godot-cpp's file instead of the engine's.
+
+**Copied engine routines.** `bridge/src/gdnc_runtime.h` and `.cpp` copy
+small engine routines: the simplest utility functions (`namespace
+utility`, from `core/variant/variant_utility.cpp`, `core/math/math_funcs.h`
+and `core/typedefs.h`), number operators (`core/variant/variant_op.cpp`),
+the truth of a value in conditions and `not` (`Variant::booleanize()` and
+`is_zero()`, the `OP_NOT` evaluators: `booleanize()`, `evaluate_not()`),
+`x == null` and `x != null` (the evaluators of every type against nil,
+which never fail: `is_null()`), indexed get and set
+(`core/variant/variant_setget.cpp`), `Variant::is_type_shared()` and the
+utility functions' argument checks. Each comment names its engine file:
+diff those files between the old and new pin (`git -C thirdparty/godot
+diff <old> <new> -- <file>`) and port any change. The tests
+`inline_utilities.gd`, `untyped_numbers.gd`, `builtin_operands.gd`,
+`builtin_variant_parameters.gd`, `conditions.gd` and `null_comparisons.gd`
+cover them.
+
+**Untyped operators.** The interpreter evaluates operands whose types are
+not both built-in (`write_binary_operator()` in
+`modules/gdscript/gdscript_byte_codegen.cpp`, and every unary operator but
+those on known types) with `OPCODE_OPERATOR`, which keeps, per place, the
+operand types of its first run and their validated evaluator: while the
+types stay the same it uses that evaluator (a debug build never for
+division and modulo), otherwise `Variant::evaluate()`. Invalid operands on
+the first run stop the function; later, a debug build stops on any failure
+of `Variant::evaluate()`, while a release build goes on with its value. The
+two evaluators differ where `evaluate()` checks more: int shifts with a
+negative operand, int and int vector division and modulo by zero (the
+validated evaluator divides in C++: ARM's result), an int vector divided by
+a float zero (infinities), `%` formatting errors (an engine error and the
+format string) and `in` of a String or StringName in a freed object (an
+engine error and false). Compiled code keeps the same record per place
+(`evaluate_at()` in `gdnc_runtime.h`, `evaluate_at_place()` and
+`validated_result()` in `gdnc_runtime.cpp`). `mirror_check.py` watches
+`vm_operator`, `codegen_binary_operator` and the evaluators
+(`operator_Shift*`, `operator_DivNZ*`, `operator_ModNZ_int`,
+`operator_StringFormat`, `operator_ObjectHasProperty*`);
+`untyped_shift_negative.gd`, `in_freed_object.gd`,
+`string_format_errors.gd`, `vector_float_division_zero.gd` and
+`operator_place_types.gd` cover them.
+
+**Script instances answering by name.** A compiled script instance answers
+the engine's `get()`, `set()`, `get_property_list()`,
+`property_can_revert()`, `property_get_revert()` and `validate_property()`
+as `GDScriptInstance`
+does (`modules/gdscript/gdscript.cpp`): member variables, then each level of
+the script chain in turn, the script's own first, with that level's own
+constants, static variables, signals, methods and inner classes and then its
+own hook (`_get()`, `_set()`...); `_validate_property()` gets each property
+in `PropertyInfo`'s Dictionary form (`property_info_*`). `bridge/src/gdnc_instance.cpp` has the
+callbacks; `describe_level()` and `link_classes()` in `class_info.cpp` find
+each level's names. `mirror_check.py` watches the six functions
+(`script_instance_*`); `script_hooks_per_level.gd` and
+`validate_property.gd` cover them.
+
+**Script hooks, construction and load-time messages.** `GDNCScript`
+answers the script hooks as `GDScript` does in an exported game:
+`has_static_method()`, `instance_create()` (an object of another engine
+class refused, with the stop in the debugger of
+`GDScriptLanguage::debug_break_parse()`), `_get()` and `_set()` of a
+script value (`script/source`, constants, static variables, static
+functions as Callables of their class), `get_constants()` and
+`get_members()` (the script's own; group entries named as
+`GDScriptCompiler::_prepare_compilation()` names them, `member_name()`,
+which the debugger's member list also uses), `new()` by name
+(`call_new()`: after `_new()` finds no method, `GDScript::callp()`'s
+turn to the native class's `new()`), `reload()` (refused while instances exist unless
+state is kept; otherwise static variables initialised afresh,
+`reload_statics()` in `class_info.cpp`), and the defaults of
+`get_member_line()` and the editor-only hooks. Typed Array and Dictionary
+literals are built as `OPCODE_CONSTRUCT_TYPED_ARRAY` and `_DICTIONARY` build
+them (`typed_array()`, `typed_dictionary()`), a failed `_init()` is reported
+with `Variant::get_call_error_text()`'s text (`engine_call_error_text()`),
+and the engine errors Godot prints while compiling a script at load (a
+folded constant call such as `posmod(5, 0)`) are recorded by the compiler
+(`load_errors()` in `gdnc_compiler.cpp`) and printed when the compiled
+script loads, and again at each `reload()` (`print_load_errors()`). `mirror_check.py` watches each (`engine_gdscript_*`,
+`vm_construct_typed_*`, `engine_variant_get_call_error_text`); the
+conformance tool compares the engine's own error messages, which shows a
+change.
+
+**Built-in scripts.** The compiler finds GDScript sub-resources of `.tscn`
+and `.tres` files by their headers, and those of binary files by loading
+the files that name `script/source` (`find_builtin_scripts()` in
+`compiler/modules/gdnc/gdnc_compiler.cpp`). For Run Compiled it rewrites
+the files in text form (`rewrite_builtin_scripts()`, binary ones saved as
+text first) into a pack the game loads, remapping binary paths with
+`.remap` entries as Godot's export does. Both read Godot's text format: the `[sub_resource type="..." id="..."]` header
+line, strings escaped as `c_escape_multiline()` does, and GDScript's
+`script/source` property. `mirror_check.py` watches these
+(`text_sub_resource_header`, `text_string_escape`, `c_escape_multiline`,
+`gdscript_source_property`). The export instead swaps each built-in script
+for a stand-in while Godot customizes the file
+(`GDNCExportPlugin::_customize_scene()`), keeping the values a scene sets
+through a placeholder instance (`GDNCScript::make_stand_in()`); that relies
+on `EditorExportPlatform::_export_customize()`, `SceneState::_parse_node()`
+and `PlaceHolderScriptInstance` working as they do now. `tools/phase3_check.py`
+covers both: text and binary scenes whose built-in scripts have values set
+in the scene, run from source and exported (where they must arrive
+converted to binary).
+
+**Engine memory read natively.** Reference counts, Array storage, packed
+array elements, String lengths, the values inside Variants (String, Array,
+Dictionary...), Dictionary entries with int, StringName and String keys, and an
+object's script instance are read straight from the engine's memory. Each
+layout is found and checked against the engine's own answers when the
+library loads; if a release changes it, that path turns itself off and the
+engine's slower path is used instead. Nothing breaks, but the speed is lost
+silently, so check after an upgrade: build a project's library with
+`python3 tools/run_compiled.py tests/projects/phase3 --headless`, then run
+it with `--verbose` (`godot --headless --verbose --path tests/projects/phase3
+-- --gdnc`). Every `GDNC: native ...` and `GDNC: Arrays read natively` line
+must be there, and none may say `off` or `through the engine`. If one does,
+find the new layout in the engine file its code comment names.
+
+Some native paths also copy the engine's rules for the data they read,
+which a layout check cannot see. Diff these on every upgrade and port any
+change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
+
+- **Packed arrays** (`packed_get()`, `packed_set()` in `gdnc_runtime.h`):
+  elements are read in place and written in place only while the array
+  alone holds them. Check `core/templates/cowdata.h` (the header, and when
+  a write copies), `Variant::PackedArrayRef` in `core/variant/variant.h`,
+  and the packed arrays' indexed setters in `core/variant/variant_setget.cpp`
+  (a new check there, such as read-only packed arrays, must be added).
+- **Typed String + String** (`string_in()`; `string_concatenation.gd`):
+  the engine's operator writes into the target's String, and a target
+  holding anything else is first made an empty String in place, a null
+  data pointer (`CowData` in `core/templates/cowdata.h`, as `String()`).
+- **String and StringName `==`** (`same_string()`, `same_name()`): a
+  String compares its length and then its characters
+  (`String::operator==` in `core/string/ustring.cpp`), a StringName its
+  data pointer (`core/string/string_name.h`).
+- **Dictionary reads** (`dictionary_element()` and its callers in
+  `gdnc_runtime.h`; `native_dictionary_reads.gd`,
+  `native_dictionary_string_keys.gd`): `[]`, `.name`, `get()`, `has()` and
+  `for` with int, StringName and String keys find the entry as
+  `Dictionary::getptr()` does: the typed key check, the key's hash
+  (`hash_one_uint64()` of an int, a StringName's stored hash,
+  `String::hash()` of a String: `string_hash()`), the HashMap's robin-hood
+  probe, and the key comparison (`StringLikeVariantComparator`). Any case
+  it cannot settle (another key type, a typed key of another type, a
+  String and a StringName that may be equal) goes to the engine. `mirror_check.py` lists every engine
+  function involved (`dictionary_*`); port a change there before
+  updating its snapshot, and keep `check_dictionary_layout()`'s checks
+  covering it.
+- **Dictionary overwrites** (`dictionary_overwrite()` in
+  `gdnc_runtime.cpp`, from `set_keyed()`; `dictionary_overwrites.gd`):
+  `d[key] = value` on a key the Dictionary holds stores the value in place
+  where `Dictionary::set()` would only store it: not read-only
+  (`DictionaryPrivate::read_only`), the key found as above, and the value
+  of the typed value type exactly or the Dictionary untyped, so that
+  `ContainerTypeValidate::validate()` passes it through (objects aside).
+  `check_dictionary_writes()` finds the read-only pointer and the typed
+  value type and compares native writes with the engine's.
+  `mirror_check.py` lists `dictionary_private` and `dictionary_set`.
+- **Array writes** (`set_indexed()` in `gdnc_runtime.h`;
+  `native_array_writes.gd`): `a[i] = value` writes the element in place
+  where `VariantIndexedSetGet_Array::set()` and `Array::set()` would: not
+  read-only, the index in bounds (negative from the end), the value of the
+  typed element type exactly (objects go to the engine) or the Array
+  untyped, and the elements not shared with a copy (CowData's count 1, as
+  in `packed_set()`). Anything else goes to the engine.
+  `check_array_writes()` finds `ArrayPrivate`'s `read_only` and `typed`
+  and compares native writes with the engine's. `mirror_check.py` lists
+  `array_private`, `array_set` and `array_indexed_set`.
+- **`x in array`** (`array_has()`; `array_in_integers.gd`): ints, bools
+  and integer vectors and rects are compared by type and bytes, as
+  `Array::find()` does through `Variant::hash_compare()`, in an untyped
+  Array or one typed with the value's type; anything else goes to the
+  engine. `mirror_check.py` lists `array_find` and `operator_InArrayFind`.
+- **Typed Arrays of script objects** (`inherits_script_virtual()` in
+  `gdnc_script.cpp`; `typed_array_scripts.gd`): `_inherits_script` is
+  bound by hand with godot-cpp's hash for it (in
+  `gen/include/godot_cpp/classes/script_extension.hpp`); after updating
+  godot-cpp, check the hash is unchanged. It reads a GDNCScript from the
+  engine object (`Object::_extension` and the instance pointer after it,
+  the layout `find_callback_layout()` checks) and falls back to godot-cpp's
+  lookup before that layout is known.
+
+Two layouts have no slower path:
+
+- **Variant:** generated code reads simple Variants in place (the type,
+  then the value at offset 8; `gdnc_runtime.h`). `check_variant_layout()`
+  tests it when the library loads; if it fails, every compiled script is
+  disabled with an error, and GDNC must be fixed before release.
+- **Profiling counters:** `EngineProfilingInfo` in
+  `bridge/src/gdnc_language.cpp` copies `ScriptLanguage::ProfilingInfo`
+  (`core/object/script_language.h`), because the extension API describes
+  it without its last field. Nothing checks it at run time, and a mismatch
+  corrupts the engine's memory while Godot's profiler runs: diff the
+  struct on every upgrade (`mirror_check.py` flags a change as
+  `profiling_info`).

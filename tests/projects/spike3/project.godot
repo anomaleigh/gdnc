@@ -1,0 +1,17 @@
+; GDNC Spike 3 semantics fixture.
+; Behaviour where generated C++ could easily differ from the interpreter:
+; int overflow, runtime errors that abort one function, a failed typed
+; conversion and string escaping. tools/spike3_check.py runs it interpreted
+; and compiled and compares the output.
+
+config_version=5
+
+[application]
+
+config/name="GDNC Spike 3 semantics"
+run/main_scene="res://main.tscn"
+
+[rendering]
+
+; Required by Godot to export for Apple Silicon (arm64) macOS.
+textures/vram_compression/import_etc2_astc=true

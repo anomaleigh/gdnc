@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::remap(double p_value, double p_istart, double p_istop, double p_ostart, double p_ostop) {
+	return Math::remap(p_value, p_istart, p_istop, p_ostart, p_ostop);
+}

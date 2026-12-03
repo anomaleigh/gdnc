@@ -1,0 +1,9 @@
+bool GDScriptDataType::is_type_exact(const ContainerType &p_container_type) const {
+	if (p_container_type.script.is_valid()) {
+		return (kind == SCRIPT || kind == GDSCRIPT) && script_type == p_container_type.script.ptr();
+	} else if (p_container_type.class_name != StringName()) {
+		return kind == NATIVE && native_type == p_container_type.class_name;
+	} else {
+		return kind == BUILTIN && builtin_type == p_container_type.variant_type;
+	}
+}

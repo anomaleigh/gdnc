@@ -1,0 +1,14 @@
+; Fixture for tools/spike2_check.py: a script whose preloaded dependency uses
+; an autoload singleton. In `--script` mode Godot does not register autoload
+; globals, yet such dependencies must still compile. (Stock Godot's
+; --check-only fails on this project; gdnc dump must not.)
+
+config_version=5
+
+[application]
+
+config/name="GDNC IR autoload fixture"
+
+[autoload]
+
+Settings="*res://settings.gd"

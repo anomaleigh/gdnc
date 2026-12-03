@@ -1,0 +1,77 @@
+#define INDEXED_SETGET_STRUCT_TYPED_NUMERIC(m_base_type, m_elem_type, m_assign_type) \
+	struct VariantIndexedSetGet_##m_base_type { \
+		static void get(const Variant *p_base, int64_t p_index, Variant *r_value, bool *r_oob) { \
+			int64_t size = VariantInternalAccessor<m_base_type>::get(p_base).size(); \
+			if (p_index < 0) { \
+				p_index += size; \
+			} \
+			if (p_index < 0 || p_index >= size) { \
+				*r_oob = true; \
+				return; \
+			} \
+			VariantTypeAdjust<m_elem_type>::adjust(r_value); \
+			VariantInternalAccessor<m_elem_type>::get(r_value) = (VariantInternalAccessor<m_base_type>::get(p_base))[p_index]; \
+			*r_oob = false; \
+		} \
+		static void ptr_get(const void *p_base, int64_t p_index, void *member) { \
+			/* avoid ptrconvert for performance*/ \
+			const m_base_type &v = *reinterpret_cast<const m_base_type *>(p_base); \
+			if (p_index < 0) \
+				p_index += v.size(); \
+			OOB_TEST(p_index, v.size()); \
+			PtrToArg<m_elem_type>::encode(v[p_index], member); \
+		} \
+		static void set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_valid, bool *r_oob) { \
+			int64_t size = VariantInternalAccessor<m_base_type>::get(r_base).size(); \
+			if (p_index < 0) { \
+				p_index += size; \
+			} \
+			if (p_index < 0 || p_index >= size) { \
+				*r_oob = true; \
+				*r_valid = false; \
+				return; \
+			} \
+			m_assign_type num; \
+			if (p_value->get_type() == Variant::INT) { \
+				num = (m_assign_type) * &VariantInternalAccessor<int64_t>::get(p_value); \
+			} else if (p_value->get_type() == Variant::FLOAT) { \
+				num = (m_assign_type) * &VariantInternalAccessor<double>::get(p_value); \
+			} else { \
+				*r_oob = false; \
+				*r_valid = false; \
+				return; \
+			} \
+			(VariantInternalAccessor<m_base_type>::get(r_base)).write[p_index] = num; \
+			*r_oob = false; \
+			*r_valid = true; \
+		} \
+		static void validated_set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_oob) { \
+			int64_t size = VariantInternalAccessor<m_base_type>::get(r_base).size(); \
+			if (p_index < 0) { \
+				p_index += size; \
+			} \
+			if (p_index < 0 || p_index >= size) { \
+				*r_oob = true; \
+				return; \
+			} \
+			(VariantInternalAccessor<m_base_type>::get(r_base)).write[p_index] = VariantInternalAccessor<m_elem_type>::get(p_value); \
+			*r_oob = false; \
+		} \
+		static void ptr_set(void *r_base, int64_t p_index, const void *member) { \
+			/* avoid ptrconvert for performance*/ \
+			m_base_type &v = *reinterpret_cast<m_base_type *>(r_base); \
+			if (p_index < 0) \
+				p_index += v.size(); \
+			OOB_TEST(p_index, v.size()); \
+			v.write[p_index] = PtrToArg<m_elem_type>::convert(member); \
+		} \
+		static Variant::Type get_index_type() { \
+			return GetTypeInfo<m_elem_type>::VARIANT_TYPE; \
+		} \
+		static uint32_t get_index_usage() { \
+			return GetTypeInfo<m_elem_type>::get_class_info().usage; \
+		} \
+		static uint64_t get_indexed_size(const Variant *p_base) { \
+			return VariantInternalAccessor<m_base_type>::get(p_base).size(); \
+		} \
+	};

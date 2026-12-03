@@ -1,0 +1,195 @@
+// GDNCExportPlugin implementation. See gdnc_export_plugin.h.
+
+#include "gdnc_export_plugin.h"
+
+#include "gdnc_script.h"
+#include "gdnc_toolchain.h"
+
+#include <godot_cpp/classes/crypto.hpp>
+#include <godot_cpp/classes/node.hpp>
+#include <godot_cpp/classes/script.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+
+using namespace godot;
+
+static const char *const OPTION = "gdnc/compile_scripts";
+// Marks an export as a build that ships: its symbol files are kept, where
+// other exports' replace each other (gdnc_export_build.cpp).
+static const char *const KEEP_SYMBOLS = "gdnc/keep_symbols";
+// Release builds' name stripping and string protection (requirements.md §7,
+// §7.1; docs/exporting.md), each passed to `gdnc build` as its flag.
+static const struct {
+	const char *option;
+	const char *flag;
+} BUILD_OPTIONS[] = {
+	{ "gdnc/keep_public_names", "--keep-public-names" },
+	{ "gdnc/strip_names_aggressively", "--strip-names-aggressively" },
+	{ "gdnc/protect_strings", "--protect-strings" },
+};
+
+bool GDNCExportPlugin::any_export_failed = false;
+
+bool GDNCExportPlugin::compiling() const {
+	// get_option() needs an export in progress (a preset).
+	return get_export_preset().is_valid() && bool(get_option(OPTION));
+}
+
+bool GDNCExportPlugin::_supports_platform(const Ref<EditorExportPlatform> &p_platform) const {
+	const String os = p_platform->get_os_name();
+	return os == "macOS" || os == "Linux" || os == "Windows" || os == "iOS" || os == "visionOS" || os == "Android";
+}
+
+TypedArray<Dictionary> GDNCExportPlugin::_get_export_options(const Ref<EditorExportPlatform> &p_platform) const {
+	TypedArray<Dictionary> options;
+	const auto add = [&](const char *p_name, bool p_default) {
+		Dictionary property;
+		property["name"] = p_name;
+		property["type"] = Variant::BOOL;
+		Dictionary option;
+		option["option"] = property;
+		option["default_value"] = p_default;
+		options.push_back(option);
+	};
+	add(OPTION, true);
+	for (const auto &build_option : BUILD_OPTIONS) {
+		add(build_option.option, false);
+	}
+	add(KEEP_SYMBOLS, false);
+	return options;
+}
+
+PackedStringArray GDNCExportPlugin::_get_export_features(const Ref<EditorExportPlatform> &p_platform, bool p_debug) const {
+	return compiling() ? PackedStringArray({ "gdnc" }) : PackedStringArray();
+}
+
+void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p_is_debug, const String &p_path, uint32_t p_flags) {
+	if (!compiling()) {
+		return;
+	}
+	context = gdnc::ExportContext();
+	context.platform = get_export_platform();
+	// The preset's architectures, as feature tags: one, except that a
+	// universal macOS export has "universal" and both of its own, and an
+	// Android export one per enabled ABI, each built separately.
+	const String os = context.platform->get_os_name();
+	PackedStringArray archs;
+	for (const char *candidate : { "universal", "arm64", "x86_64", "x86_32", "arm32" }) {
+		if (p_features.has(candidate) && (archs.is_empty() || os == "Android")) {
+			archs.push_back(candidate);
+		}
+	}
+	for (const String &arch : archs) {
+		const String target = gdnc::target_for(os, arch);
+		if (target.is_empty()) {
+			context.error = "GDNC cannot build for " + os + " " + arch + " (supported: macOS universal, arm64 and x86_64; Linux x86_64, x86_32, arm64 and arm32; Windows x86_64, x86_32 and arm64; Android arm64, arm32, x86_64 and x86_32; iOS and visionOS arm64).";
+			break;
+		}
+		context.targets.push_back(target);
+	}
+	if (archs.is_empty()) {
+		context.error = "GDNC found no architecture in the " + os + " export's features.";
+	}
+	context.config = p_is_debug ? "template_debug" : "template_release";
+	Ref<Crypto> crypto;
+	crypto.instantiate();
+	context.key = crypto->generate_random_bytes(32);
+	for (const auto &build_option : BUILD_OPTIONS) {
+		if (bool(get_option(build_option.option))) {
+			context.build_options.push_back(build_option.flag);
+		}
+	}
+	context.keep_symbols = bool(get_option(KEEP_SYMBOLS));
+	context.preset = get_export_preset()->get_preset_name();
+	context.path = p_path;
+	if (context.error.is_empty()) {
+		gdnc::compile_scripts(context);
+	}
+	if (!context.error.is_empty()) {
+		// The editor's export dialog shows the message; the command line
+		// (CI) sees the printed error and the exit code (see the header).
+		any_export_failed = true;
+		context.platform->add_message(EditorExportPlatform::EXPORT_MESSAGE_ERROR, "GDNC", context.error);
+		UtilityFunctions::printerr("GDNC: export failed: ", context.error);
+	}
+}
+
+void GDNCExportPlugin::_export_file(const String &p_path, const String &p_type, const PackedStringArray &p_features) {
+	if (!compiling()) {
+		return;
+	}
+	if (p_path.get_extension().to_lower() == "gd") { // Every script compile_project() found, in any case.
+		// Left out; where GDScript's export leaves `x.gdc` and `x.gd.remap`
+		// (EditorExportPlugin::add_file() with remap), a remap back to
+		// the script's own path, which this library's loader serves:
+		// a game listing its scripts with DirAccess (test runners,
+		// mod loaders) finds the same `.gd.remap` names.
+		skip();
+		add_file(p_path + String(".remap"), vformat("[remap]\n\npath=\"%s\"\n", p_path.c_escape()).to_utf8_buffer(), false);
+	}
+}
+
+Ref<Resource> GDNCExportPlugin::stand_in(const Ref<Resource> &p_resource) {
+	if (p_resource.is_null() || !p_resource->is_class("GDScript") || !p_resource->get_path().begins_with(customizing + String("::"))) {
+		return Ref<Resource>();
+	}
+	if (const Ref<Resource> *made = stand_ins.getptr(p_resource->get_instance_id())) {
+		return *made;
+	}
+	Ref<GDNCScript> script;
+	script.instantiate();
+	script->make_stand_in(p_resource->get_path(), p_resource);
+	stand_ins.insert(p_resource->get_instance_id(), script);
+	return script;
+}
+
+bool GDNCExportPlugin::replace_builtin_script(Object *p_object) {
+	const Ref<Script> original = p_object->get_script();
+	const Ref<Resource> script = stand_in(original);
+	if (script.is_null()) {
+		return false;
+	}
+	// The values the object's placeholder instance holds, which a new
+	// script drops; the stand-in's placeholder takes them back.
+	Dictionary values;
+	for (const Variant &property : original->get_script_property_list()) {
+		const StringName name = Dictionary(property)["name"];
+		values[name] = p_object->get(name);
+	}
+	p_object->set_script(script);
+	for (const Variant &name : values.keys()) {
+		p_object->set(name, values[name]);
+	}
+	return true;
+}
+
+Node *GDNCExportPlugin::_customize_scene(Node *p_scene, const String &p_path) {
+	customizing = p_path;
+	stand_ins.clear();
+	// The nodes this scene saves (as the export's resource customizing
+	// picks them); nodes of scenes it instances keep their own files'.
+	bool changed = false;
+	TypedArray<Node> nodes = p_scene->find_children("*", "", true, false);
+	nodes.push_front(p_scene);
+	for (const Variant &node : nodes) {
+		Node *each = Object::cast_to<Node>(node);
+		if (each == p_scene || each->get_owner() == p_scene) {
+			changed = replace_builtin_script(each) || changed;
+		}
+	}
+	return changed ? p_scene : nullptr;
+}
+
+Ref<Resource> GDNCExportPlugin::_customize_resource(const Ref<Resource> &p_resource, const String &p_path) {
+	if (!p_path.is_empty()) {
+		// A resource file, rather than one inside the file being customized.
+		customizing = p_path;
+		stand_ins.clear();
+	}
+	// A built-in script held as a value (an exported Script variable).
+	const Ref<Resource> script = stand_in(p_resource);
+	if (script.is_valid()) {
+		return script;
+	}
+	// A resource whose script is a built-in one.
+	return p_resource.is_valid() && replace_builtin_script(p_resource.ptr()) ? p_resource : Ref<Resource>();
+}

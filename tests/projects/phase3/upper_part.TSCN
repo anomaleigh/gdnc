@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[sub_resource type="GDScript" id="GDScript_upper"]
+script/source = "# A built-in script in a scene whose extension is in capitals: Godot loads
+# it as any text scene, and GDNC compiles it as any built-in script.
+extends Node
+
+
+func _ready() -> void:
+	print(\"upper-case scene says hello, \", get_script().resource_path)
+"
+
+[node name="UpperPart" type="Node"]
+script = SubResource("GDScript_upper")

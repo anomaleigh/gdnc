@@ -1,0 +1,3 @@
+constexpr auto MIN(const T p_left, const T2 p_right) {
+	return p_left < p_right ? p_left : p_right;
+}

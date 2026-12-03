@@ -1,0 +1,40 @@
+; Loads the GDNC runtime bridge. The harnesses (tools/spike1_check.py,
+; tools/spike3_check.py) build the library and copy it here; tools/zig_build.py
+; also builds the Linux and Windows libraries listed below. The bridge stays inert unless the export has the "gdnc"
+; feature tag or the game is run with `-- --gdnc`.
+
+[configuration]
+
+entry_symbol = "gdnc_library_init"
+compatibility_minimum = "4.8"
+
+[libraries]
+
+macos.debug = "res://bin/libgdnc.macos.template_debug.dylib"
+macos.release = "res://bin/libgdnc.macos.template_release.dylib"
+linux.debug.x86_64 = "res://bin/libgdnc.linux.template_debug.x86_64.so"
+linux.release.x86_64 = "res://bin/libgdnc.linux.template_release.x86_64.so"
+linux.debug.arm64 = "res://bin/libgdnc.linux.template_debug.arm64.so"
+linux.release.arm64 = "res://bin/libgdnc.linux.template_release.arm64.so"
+windows.debug.x86_64 = "res://bin/libgdnc.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "res://bin/libgdnc.windows.template_release.x86_64.dll"
+linux.debug.x86_32 = "res://bin/libgdnc.linux.template_debug.x86_32.so"
+linux.release.x86_32 = "res://bin/libgdnc.linux.template_release.x86_32.so"
+linux.debug.arm32 = "res://bin/libgdnc.linux.template_debug.arm32.so"
+linux.release.arm32 = "res://bin/libgdnc.linux.template_release.arm32.so"
+windows.debug.arm64 = "res://bin/libgdnc.windows.template_debug.arm64.dll"
+windows.release.arm64 = "res://bin/libgdnc.windows.template_release.arm64.dll"
+windows.debug.x86_32 = "res://bin/libgdnc.windows.template_debug.x86_32.dll"
+windows.release.x86_32 = "res://bin/libgdnc.windows.template_release.x86_32.dll"
+android.debug.arm64 = "res://bin/libgdnc.android.template_debug.arm64.so"
+android.release.arm64 = "res://bin/libgdnc.android.template_release.arm64.so"
+android.debug.arm32 = "res://bin/libgdnc.android.template_debug.arm32.so"
+android.release.arm32 = "res://bin/libgdnc.android.template_release.arm32.so"
+android.debug.x86_64 = "res://bin/libgdnc.android.template_debug.x86_64.so"
+android.release.x86_64 = "res://bin/libgdnc.android.template_release.x86_64.so"
+android.debug.x86_32 = "res://bin/libgdnc.android.template_debug.x86_32.so"
+android.release.x86_32 = "res://bin/libgdnc.android.template_release.x86_32.so"
+ios.debug = "res://bin/libgdnc.ios.template_debug.xcframework"
+ios.release = "res://bin/libgdnc.ios.template_release.xcframework"
+visionos.debug = "res://bin/libgdnc.visionos.template_debug.xcframework"
+visionos.release = "res://bin/libgdnc.visionos.template_release.xcframework"

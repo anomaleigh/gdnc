@@ -1,0 +1,3 @@
+_ALWAYS_INLINE_ float sqrt(float p_x) {
+	return std::sqrt(p_x);
+}

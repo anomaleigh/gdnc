@@ -1,0 +1,35 @@
+struct VariantKeyedSetGetDictionary {
+	static void get(const Variant *p_base, const Variant *p_key, Variant *r_value, bool *r_valid) {
+		const Variant *ptr = VariantInternalAccessor<Dictionary>::get(p_base).getptr(*p_key);
+		if (!ptr) {
+			*r_valid = false;
+			return;
+		}
+		*r_value = *ptr;
+		*r_valid = true;
+	}
+	static void ptr_get(const void *p_base, const void *p_key, void *r_value) {
+		/* avoid ptrconvert for performance*/
+		const Dictionary &v = *reinterpret_cast<const Dictionary *>(p_base);
+		const Variant *ptr = v.getptr(PtrToArg<Variant>::convert(p_key));
+		NULL_TEST(ptr);
+		PtrToArg<Variant>::encode(*ptr, r_value);
+	}
+	static void set(Variant *r_base, const Variant *p_key, const Variant *p_value, bool *r_valid) {
+		*r_valid = VariantInternalAccessor<Dictionary>::get(r_base).set(*p_key, *p_value);
+	}
+	static void ptr_set(void *r_base, const void *p_key, const void *p_value) {
+		Dictionary &v = *reinterpret_cast<Dictionary *>(r_base);
+		v.set(PtrToArg<Variant>::convert(p_key), PtrToArg<Variant>::convert(p_value));
+	}
+
+	static bool has(const Variant *p_base, const Variant *p_key, bool *r_valid) {
+		*r_valid = true;
+		return VariantInternalAccessor<Dictionary>::get(p_base).has(*p_key);
+	}
+	static uint32_t ptr_has(const void *p_base, const void *p_key) {
+		/* avoid ptrconvert for performance*/
+		const Dictionary &v = *reinterpret_cast<const Dictionary *>(p_base);
+		return v.has(PtrToArg<Variant>::convert(p_key));
+	}
+};

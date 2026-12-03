@@ -1,0 +1,7 @@
+	_FORCE_INLINE_ uint32_t hash() const {
+		if (_data) {
+			return _data->hash;
+		} else {
+			return get_empty_hash();
+		}
+	}

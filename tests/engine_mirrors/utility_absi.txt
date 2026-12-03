@@ -1,0 +1,3 @@
+int64_t VariantUtilityFunctions::absi(int64_t p_x) {
+	return Math::abs(p_x);
+}

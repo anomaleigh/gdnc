@@ -1,0 +1,14 @@
+uint32_t String::hash() const {
+	/* simple djb2 hashing */
+
+	const char32_t *chr = get_data();
+	uint32_t hashv = 5381;
+	uint32_t c = *chr++;
+
+	while (c) {
+		hashv = ((hashv << 5) + hashv) + c; /* hash * 33 + c */
+		c = *chr++;
+	}
+
+	return hashv;
+}

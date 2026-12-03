@@ -1,0 +1,3 @@
+int64_t VariantUtilityFunctions::posmod(int64_t p_b, int64_t p_r) {
+	return Math::posmod(p_b, p_r);
+}

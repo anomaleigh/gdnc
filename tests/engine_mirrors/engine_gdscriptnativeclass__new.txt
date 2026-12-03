@@ -1,0 +1,11 @@
+Variant GDScriptNativeClass::_new() {
+	Object *o = instantiate();
+	ERR_FAIL_NULL_V_MSG(o, Variant(), "Class type: '" + String(name) + "' is not instantiable.");
+
+	RefCounted *rc = Object::cast_to<RefCounted>(o);
+	if (rc) {
+		return Ref<RefCounted>(rc);
+	} else {
+		return o;
+	}
+}

@@ -1,0 +1,1 @@
+	_FORCE_INLINE_ String get_class() const { return get_class_name(); }

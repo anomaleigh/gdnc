@@ -1,0 +1,70 @@
+struct VariantIndexedSetGet_Array {
+	static void get(const Variant *p_base, int64_t p_index, Variant *r_value, bool *r_oob) {
+		int64_t size = VariantInternalAccessor<Array>::get(p_base).size();
+		if (p_index < 0) {
+			p_index += size;
+		}
+		if (p_index < 0 || p_index >= size) {
+			*r_oob = true;
+			return;
+		}
+		*r_value = (VariantInternalAccessor<Array>::get(p_base))[p_index];
+		*r_oob = false;
+	}
+	static void ptr_get(const void *p_base, int64_t p_index, void *p_member) {
+		/* avoid ptrconvert for performance*/
+		const Array &v = *reinterpret_cast<const Array *>(p_base);
+		if (p_index < 0) {
+			p_index += v.size();
+		}
+		OOB_TEST(p_index, v.size());
+		PtrToArg<Variant>::encode(v[p_index], p_member);
+	}
+	static void set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_valid, bool *r_oob) {
+		if (VariantInternalAccessor<Array>::get(r_base).is_read_only()) {
+			*r_valid = false;
+			*r_oob = true;
+			return;
+		}
+		int64_t size = VariantInternalAccessor<Array>::get(r_base).size();
+		if (p_index < 0) {
+			p_index += size;
+		}
+		if (p_index < 0 || p_index >= size) {
+			*r_oob = true;
+			*r_valid = false;
+			return;
+		}
+		VariantInternalAccessor<Array>::get(r_base).set(p_index, *p_value);
+		*r_oob = false;
+		*r_valid = true;
+	}
+	static void validated_set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_oob) {
+		if (VariantInternalAccessor<Array>::get(r_base).is_read_only()) {
+			*r_oob = true;
+			return;
+		}
+		int64_t size = VariantInternalAccessor<Array>::get(r_base).size();
+		if (p_index < 0) {
+			p_index += size;
+		}
+		if (p_index < 0 || p_index >= size) {
+			*r_oob = true;
+			return;
+		}
+		VariantInternalAccessor<Array>::get(r_base).set(p_index, *p_value);
+		*r_oob = false;
+	}
+	static void ptr_set(void *r_base, int64_t p_index, const void *p_member) {
+		/* avoid ptrconvert for performance*/
+		Array &v = *reinterpret_cast<Array *>(r_base);
+		if (p_index < 0) {
+			p_index += v.size();
+		}
+		OOB_TEST(p_index, v.size());
+		v.set(p_index, PtrToArg<Variant>::convert(p_member));
+	}
+	static Variant::Type get_index_type() { return Variant::NIL; }
+	static uint32_t get_index_usage() { return PROPERTY_USAGE_NIL_IS_VARIANT; }
+	static uint64_t get_indexed_size(const Variant *p_base) { return 0; }
+};

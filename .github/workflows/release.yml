@@ -1,0 +1,262 @@
+# Builds and publishes a GDNC release (requirements.md §8.1, §8.6).
+#
+# On a version tag (v*), this builds:
+#   - the gdnc compiler on each supported host, packed with zig and the
+#     runtime headers as gdnc-host-<Godot version>-<host>.zip;
+#   - the prebuilt runtime for every target, once, as
+#     gdnc-runtime-<Godot version>-<target>.zip (the same for every host):
+#     on Linux, except iOS and visionOS, which need Xcode and so a Mac;
+#   - the GDNC addon a project installs, as gdnc-addon-<Godot version>.zip;
+# checks each host pack, then publishes every pack with its .sha256 to the
+# tag's release and to the rolling release godot-<Godot version>, which is
+# where the editor plugin downloads from (bridge/src/gdnc_toolchain.cpp).
+# A release candidate's tag (v1.0.0-rc1) makes a pre-release; its packs
+# still go to the rolling release, so that the editor tests the candidate.
+#
+# The macOS host pack is signed and notarised when the signing secrets are
+# set (tools/sign_macos.py); without them it is signed ad hoc, and
+# docs/exporting.md says how to clear quarantine.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# One release at a time: two tags for the same Godot version must not
+# interleave their uploads to the rolling release.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  ZIG_VERSION: 0.17.1
+
+jobs:
+  # Releases come only from the public repository, where runners cost no
+  # minutes; a tag in the private development repository does nothing. The
+  # other jobs need these two, so they are skipped with them.
+  runtime:
+    name: runtime packs
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Check the Godot and godot-cpp pins agree
+        run: python tools/godot_version.py --check
+      - name: Read the Godot version
+        id: version
+        run: echo "version=$(python -c "import sys; sys.path.insert(0, 'tools'); import godot_version; print(godot_version.full_version())")" >> "$GITHUB_OUTPUT"
+      - name: Build the runtime packs (all but iOS and visionOS)
+        run: |
+          targets=$(python -c "import sys; sys.path.insert(0, 'tools'); import zig_build; print(','.join(t for t in zig_build.TARGETS if t not in zig_build.SDKS))")
+          python tools/package_toolchain.py --runtime-only --zip --targets "$targets"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-packs
+          path: build/toolchain/gdnc-runtime-*.zip*
+          if-no-files-found: error
+
+  apple-runtime:
+    name: runtime packs (iOS, visionOS)
+    if: github.event.repository.private == false
+    # Xcode with the visionOS 26 SDK (zig_build.TARGETS' minimum).
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Build the runtime packs
+        run: |
+          targets=$(python -c "import sys; sys.path.insert(0, 'tools'); import zig_build; print(','.join(zig_build.SDKS))")
+          python tools/package_toolchain.py --runtime-only --zip --targets "$targets"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apple-runtime-packs
+          path: build/toolchain/gdnc-runtime-*.zip*
+          if-no-files-found: error
+
+  host:
+    name: host pack (${{ matrix.host }})
+    needs: runtime
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: macos-arm64
+            runner: macos-15
+          - host: macos-x86_64
+            runner: macos-15-intel
+          - host: linux-x86_64
+            runner: ubuntu-24.04
+          - host: linux-arm64
+            runner: ubuntu-24.04-arm
+          - host: windows-x86_64
+            runner: windows-2022
+          - host: windows-arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Install SCons
+        run: python -m pip install scons
+      - name: Check the Godot and godot-cpp pins agree
+        run: python tools/godot_version.py --check
+      - name: Build gdnc
+        run: python tools/build_gdnc.py
+      - name: Pack the host's tools
+        # No runtimes here: they come from the runtime job.
+        run: python tools/package_toolchain.py --targets= --zip
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-packs
+          path: build/packs
+      - name: Check the host pack compiles a project
+        # The packs as a user's editor installs them: the host pack, plus the
+        # host target's runtime pack in runtime/<target>/.
+        run: |
+          set -euo pipefail
+          version=${{ needs.runtime.outputs.version }}
+          toolchain="$RUNNER_TEMP/toolchain"
+          python -m zipfile -e "build/toolchain/gdnc-host-$version-${{ matrix.host }}.zip" "$toolchain"
+          python -m zipfile -e "build/packs/gdnc-runtime-$version-${{ matrix.host }}.zip" "$toolchain/runtime/${{ matrix.host }}"
+          gdnc="$toolchain/gdnc"
+          if [ "$RUNNER_OS" = Windows ]; then
+            gdnc="$toolchain/gdnc.exe"
+          else
+            chmod +x "$gdnc" "$toolchain/zig/zig"
+          fi
+          "$gdnc" --headless --version
+          "$gdnc" --headless --path tests/projects/spike1 --import
+          "$gdnc" --headless --path tests/projects/spike1 --script "$toolchain/gdnc_cli.gd" -- \
+            build --toolchain "$toolchain" --target ${{ matrix.host }} --config template_release "$RUNNER_TEMP/library" | tee build.log
+          grep -q "gdnc: built" build.log
+      - name: Record Godot's code generation (spike 2)
+        if: matrix.host == 'linux-x86_64'
+        run: python tools/spike2_check.py --skip-build
+      # After the checks, so a broken pack costs no notarisation round trip.
+      - name: Sign and notarise (macOS)
+        if: runner.os == 'macOS'
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          if [ -z "$DEVELOPER_ID_P12" ]; then
+            echo "::notice::No Developer ID secrets: the macOS host pack is signed ad hoc and not notarised."
+            python tools/sign_macos.py
+            exit 0
+          fi
+          # A throwaway keychain holding only the Developer ID certificate.
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          security create-keychain -p "" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "" "$keychain"
+          echo "$DEVELOPER_ID_P12" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security import "$RUNNER_TEMP/id.p12" -k "$keychain" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          xcrun notarytool store-credentials gdnc-notary --apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" --password "$NOTARY_PASSWORD" --keychain "$keychain"
+          GDNC_SIGN_IDENTITY="Developer ID Application" GDNC_NOTARY_PROFILE=gdnc-notary GDNC_NOTARY_KEYCHAIN="$keychain" \
+            python tools/sign_macos.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-${{ matrix.host }}
+          path: build/toolchain/gdnc-host-*.zip*
+          if-no-files-found: error
+
+  addon:
+    name: addon
+    needs: [runtime, host]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-packs
+          path: build/packs
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-linux-x86_64
+          path: build/packs
+      - name: Build the addon
+        # Its bridge libraries are built by the Linux host pack, with the
+        # runtimes of every editor host (tools/package_addon.py).
+        run: |
+          set -euo pipefail
+          version=${{ needs.runtime.outputs.version }}
+          toolchain="$RUNNER_TEMP/toolchain"
+          python -m zipfile -e "build/packs/gdnc-host-$version-linux-x86_64.zip" "$toolchain"
+          for target in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64 windows-x86_64 windows-arm64; do
+            python -m zipfile -e "build/packs/gdnc-runtime-$version-$target.zip" "$toolchain/runtime/$target"
+          done
+          chmod +x "$toolchain/gdnc" "$toolchain/zig/zig"
+          python tools/package_addon.py --toolchain "$toolchain" --zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addon
+          path: build/addon/gdnc-addon-*.zip*
+          if-no-files-found: error
+
+  publish:
+    needs: [runtime, apple-runtime, host, addon]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: packs
+          merge-multiple: true
+      - name: Publish to the tag's release and to godot-<Godot version>
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=${{ needs.runtime.outputs.version }}
+          prerelease=false
+          case "$GITHUB_REF_NAME" in *-rc*) prerelease=true ;; esac
+          gh release create "$GITHUB_REF_NAME" packs/* --prerelease="$prerelease" --title "GDNC $GITHUB_REF_NAME (Godot $version)" --notes "Toolchain packs for Godot $version."
+          # The rolling release the editor plugin downloads from: the newest
+          # GDNC for this Godot version.
+          rolling="godot-$version"
+          gh release view "$rolling" > /dev/null 2>&1 || gh release create "$rolling" --target "$GITHUB_SHA" --latest=false --title "GDNC for Godot $version" --notes "The newest GDNC toolchain packs for Godot $version."
+          gh release upload "$rolling" packs/* --clobber

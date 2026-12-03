@@ -1,0 +1,33 @@
+struct VariantIndexedSetGet_Dictionary {
+	static void get(const Variant *p_base, int64_t p_index, Variant *r_value, bool *r_oob) {
+		const Variant *ptr = VariantInternalAccessor<Dictionary>::get(p_base).getptr(p_index);
+		if (!ptr) {
+			*r_oob = true;
+			return;
+		}
+		*r_value = *ptr;
+		*r_oob = false;
+	}
+	static void ptr_get(const void *p_base, int64_t p_index, void *p_member) {
+		// Avoid ptrconvert for performance.
+		const Dictionary &v = *reinterpret_cast<const Dictionary *>(p_base);
+		const Variant *ptr = v.getptr(p_index);
+		NULL_TEST(ptr);
+		PtrToArg<Variant>::encode(*ptr, p_member);
+	}
+	static void set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_valid, bool *r_oob) {
+		*r_valid = VariantInternalAccessor<Dictionary>::get(r_base).set(p_index, *p_value);
+		*r_oob = VariantInternalAccessor<Dictionary>::get(r_base).is_read_only();
+	}
+	static void validated_set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_oob) {
+		VariantInternalAccessor<Dictionary>::get(r_base).set(p_index, *p_value);
+		*r_oob = VariantInternalAccessor<Dictionary>::get(r_base).is_read_only();
+	}
+	static void ptr_set(void *r_base, int64_t p_index, const void *p_member) {
+		Dictionary &v = *reinterpret_cast<Dictionary *>(r_base);
+		v.set(p_index, PtrToArg<Variant>::convert(p_member));
+	}
+	static Variant::Type get_index_type() { return Variant::NIL; }
+	static uint32_t get_index_usage() { return PROPERTY_USAGE_DEFAULT; }
+	static uint64_t get_indexed_size(const Variant *r_base) { return VariantInternalAccessor<Dictionary>::get(r_base).size(); }
+};

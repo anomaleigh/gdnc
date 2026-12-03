@@ -1,0 +1,6 @@
+	_FORCE_INLINE_ static constexpr bool _probe_length_cmp(const uint32_t p_a, const uint32_t p_b, const uint32_t p_idx) {
+		if (unlikely(p_idx < p_b)) {
+			return likely(p_idx >= p_a) || p_b < p_a;
+		}
+		return p_b < p_a && likely(p_idx >= p_a);
+	}

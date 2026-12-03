@@ -1,0 +1,61 @@
+GDNC engine patch 0003: compile scripts as exported games run them.
+
+Why: a few GDScript behaviours exist only in editor builds (#ifdef
+TOOLS_ENABLED), so an interpreted game behaves one way in the editor and
+another once exported. GDNC's compiler is an editor build, and compiled
+code must match the exported game (requirements.md, Phase 7: editor-only
+GDScript semantics). This switches off, in GDNC's compiler only:
+
+- an untyped override taking its parent method's return type (the
+  analyzer's signature check block, where commit 058a46f154 put it; the
+  checks themselves stay, as the editor reports them to the developer);
+- @export_tool_button (an editor-only annotation; exported games treat
+  the variable as an ordinary one);
+- the editor's named globals in identifier lookup.
+
+Applied only to GDNC's compiler build (tools/build_gdnc.py), never to the
+engine games run on. On each Godot upgrade, check whether these blocks are
+still editor-only (docs/UPGRADING.md).
+
+--- a/modules/gdscript/gdscript_analyzer.cpp	2026-11-29 00:35:04
++++ b/modules/gdscript/gdscript_analyzer.cpp	2026-11-29 00:35:20
+@@ -1887,6 +1887,9 @@
+ 			bool valid = p_function->is_static == method_flags.has_flag(METHOD_FLAG_STATIC);
+ 
+ 			if (p_function->return_type == nullptr) {
++				// GDNC patch 0003: exported games keep an untyped override's return type
++				// Variant (this block is editor-only), so compiled code does too.
++#if 0
+ 				// GH-118877. We decided to make an exception to maintain compatibility, since the problem can only be detected at runtime.
+ #ifdef DISABLE_DEPRECATED
+ 				p_function->return_type_constraint = parent_return_type;
+@@ -1902,6 +1905,7 @@
+ 					p_function->return_type_constraint = parent_return_type;
+ 				}
+ #endif // DISABLE_DEPRECATED
++#endif // GDNC patch 0003
+ 			} else {
+ 				// Check return type covariance.
+ 				GDScriptParser::DataType return_type = p_function->return_type_constraint;
+--- a/modules/gdscript/gdscript_compiler.cpp	2026-11-29 00:35:04
++++ b/modules/gdscript/gdscript_compiler.cpp	2026-11-29 00:35:20
+@@ -471,7 +471,7 @@
+ 						return codegen.add_constant(res);
+ 					}
+ 
+-#ifdef TOOLS_ENABLED
++#if 0 // GDNC patch 0003: the editor's named globals do not exist in exported games.
+ 					if (GDScriptLanguage::get_singleton()->get_named_globals_map().has(identifier)) {
+ 						GDScriptCodeGenerator::Address global = codegen.add_temporary(); // TODO: Get type.
+ 						gen->write_store_named_global(global, identifier);
+--- a/modules/gdscript/gdscript_parser.cpp	2026-11-29 00:35:04
++++ b/modules/gdscript/gdscript_parser.cpp	2026-11-29 00:35:20
+@@ -5057,7 +5057,7 @@
+ }
+ 
+ bool GDScriptParser::export_tool_button_annotation(AnnotationNode *p_annotation, Node *p_target, ClassNode *p_class) {
+-#ifdef TOOLS_ENABLED
++#if 0 // GDNC patch 0003: editor-only; exported games ignore the annotation.
+ 	ERR_FAIL_COND_V_MSG(p_target->type != Node::VARIABLE, false, vformat(R"("%s" annotation can only be applied to variables.)", p_annotation->name));
+ 	ERR_FAIL_COND_V(p_annotation->resolved_arguments.is_empty(), false);
+ 

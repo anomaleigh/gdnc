@@ -1,0 +1,3 @@
+			String id = res->get_scene_unique_id();
+			line += "type=\"" + _resource_get_class(res) + "\" id=\"" + id;
+			f->store_line(line + "\"]");

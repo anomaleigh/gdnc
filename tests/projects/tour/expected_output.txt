@@ -1,0 +1,46 @@
+player: ready as Hero, speed 42.5, facing UP, weights [3, 1, 4]
+player: stats max_health=30 armour=2.5 tags=["brave", "quick"] multipliers={ "fire": 2.0, "ice": 0.5 }
+main: ready; settings: difficulty 3, volume -6.5 dB, label 'Settings'
+main: marker 'start'
+main: player target Spawner, by path Marker
+spawner: 4 enemies, 4 in group
+enemy grunt: alert 2
+enemy grunt: alert 2
+enemy grunt: alert 2
+enemy boss: alert 2
+events: grunt scored 10 (total 10)
+events: grunt scored 20 (total 30)
+events: grunt scored 30 (total 60)
+events: boss scored 100 (total 160)
+main: defeated ["grunt", "grunt", "grunt", "boss"], left in group 0
+main: explosion 3 (+10)
+main: explosion 4 (+10)
+main: connected to exploded: 1
+player: health 5 -> 5
+main: health changed once, 5 -> 5
+player: health 5 -> 8
+player: beat 1
+player: health 8 -> 3
+player: beat 2
+main: animation at 1.00, health 3
+player: health 3 -> 5
+player: health 5 -> 7
+player: health 7 -> 9
+player: health 9 -> 11
+main: tween method 0.50
+main: tween method 1.00
+player: beat 9
+main: tween done, health 11, running false
+main: thread sum 500500, squares [0, 1, 4, 9, 16, 25, 36, 49]
+player: ping 1 from peer 1
+player: ping 2 from peer 1
+player: ping 3 from peer 1
+main: save OK
+main: loaded max_health=99 armour=2.5 tags=["brave", "quick", "saved"] multipliers={ "fire": 2.0, "ice": 0.5 }, is Stats true
+main: original after a shallow duplicate: max_health=30 armour=2.5 tags=["brave", "quick", "saved"] multipliers={ "fire": 2.0, "ice": 0.5 }
+main: json { "beats": [1.0, 2.0, 9.0], "nickname": "Hero" }
+main: average 2.50
+main: awaited 42
+main: timer done
+main: total score 160, explosions [13, 14], beats [1, 2, 9]
+tour: done

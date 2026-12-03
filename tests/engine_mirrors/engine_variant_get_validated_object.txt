@@ -1,0 +1,7 @@
+Object *Variant::get_validated_object() const {
+	if (type == OBJECT) {
+		return ObjectDB::get_instance(_get_obj().id);
+	} else {
+		return nullptr;
+	}
+}

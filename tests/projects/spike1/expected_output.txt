@@ -1,0 +1,2 @@
+ready speed=5
+frames=3 total=15

@@ -1,0 +1,6 @@
+bool Dictionary::has(const Variant &p_key) const {
+	Variant tmpk;
+	const Variant *key = _p->typed_key.validate(p_key, tmpk, "use 'has'");
+	ERR_FAIL_NULL_V(key, false);
+	return _p->variant_map.has(*key);
+}

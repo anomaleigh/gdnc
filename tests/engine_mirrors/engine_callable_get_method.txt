@@ -1,0 +1,6 @@
+StringName Callable::get_method() const {
+	if (is_custom()) {
+		return get_custom()->get_method();
+	}
+	return method;
+}

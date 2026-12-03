@@ -1,0 +1,64 @@
+void Object::get_property_list(List<PropertyInfo> *p_list, bool p_reversed) const {
+	if (script_instance && p_reversed) {
+		script_instance->get_property_list(p_list);
+	}
+
+	if (_extension) {
+		const ObjectGDExtension *current_extension = _extension;
+		while (current_extension) {
+			p_list->push_back(PropertyInfo(Variant::NIL, current_extension->class_name, PROPERTY_HINT_NONE, current_extension->class_name, PROPERTY_USAGE_CATEGORY));
+
+			ClassDB::get_property_list(current_extension->class_name, p_list, true, this);
+
+			if (current_extension->get_property_list) {
+#ifdef TOOLS_ENABLED
+				// If this is a placeholder, we can't call into the GDExtension on the parent class,
+				// because we don't have a real instance of the class to give it.
+				if (likely(!_extension->is_placeholder)) {
+#endif
+					uint32_t pcount;
+					const GDExtensionPropertyInfo *pinfo = current_extension->get_property_list(_extension_instance, &pcount);
+					for (uint32_t i = 0; i < pcount; i++) {
+						p_list->push_back(PropertyInfo(pinfo[i]));
+					}
+					if (current_extension->free_property_list2) {
+						current_extension->free_property_list2(_extension_instance, pinfo, pcount);
+					}
+#ifndef DISABLE_DEPRECATED
+					else if (current_extension->free_property_list) {
+						current_extension->free_property_list(_extension_instance, pinfo);
+					}
+#endif // DISABLE_DEPRECATED
+#ifdef TOOLS_ENABLED
+				}
+#endif
+			}
+
+			current_extension = current_extension->parent;
+		}
+	}
+
+	_get_property_listv(p_list, p_reversed);
+
+	const uint32_t base_script_usage = is_class(Script::get_class_static()) ? PROPERTY_USAGE_NO_EDITOR : PROPERTY_USAGE_DEFAULT;
+	p_list->push_back(PropertyInfo(Variant::OBJECT, "script", PROPERTY_HINT_RESOURCE_TYPE, Script::get_class_static(), base_script_usage | PROPERTY_USAGE_INTERNAL | PROPERTY_USAGE_NEVER_DUPLICATE));
+
+	if (script_instance && !p_reversed) {
+		script_instance->get_property_list(p_list);
+	}
+
+	for (const KeyValue<StringName, Variant> &K : metadata) {
+		PropertyInfo pi = PropertyInfo(K.value.get_type(), "metadata/" + K.key.string());
+		if (K.value.get_type() == Variant::OBJECT) {
+			pi.hint = PROPERTY_HINT_RESOURCE_TYPE;
+			Object *obj = K.value;
+			if (Object::cast_to<Script>(obj)) {
+				pi.hint_string = Script::get_class_static();
+				pi.usage |= PROPERTY_USAGE_NEVER_DUPLICATE;
+			} else {
+				pi.hint_string = Resource::get_class_static();
+			}
+		}
+		p_list->push_back(pi);
+	}
+}

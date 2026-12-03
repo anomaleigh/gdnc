@@ -1,0 +1,8 @@
+void Array::set(int p_idx, const Variant &p_value) {
+	ERR_FAIL_COND_MSG(_p->read_only, "Array is in read-only state.");
+	Variant tmp;
+	const Variant *value = _p->typed.validate(p_value, tmp, "set");
+	ERR_FAIL_NULL(value);
+
+	_p->array.write[p_idx] = *value;
+}

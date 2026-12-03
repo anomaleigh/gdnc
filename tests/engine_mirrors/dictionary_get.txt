@@ -1,0 +1,12 @@
+Variant Dictionary::get(const Variant &p_key, const Variant &p_default) const {
+	Variant tmpk;
+	const Variant *key = _p->typed_key.validate(p_key, tmpk, "get");
+	ERR_FAIL_NULL_V(key, p_default);
+
+	const Variant *result = _p->variant_map.getptr(*key);
+	if (!result) {
+		return p_default;
+	}
+
+	return *result;
+}

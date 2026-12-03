@@ -1,0 +1,3 @@
+bool String::operator==(const String &p_str) const {
+	return span() == p_str.span();
+}

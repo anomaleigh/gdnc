@@ -1,0 +1,5 @@
+	_FORCE_INLINE_ T *ptrw() _LIFETIME_BOUND_ {
+		// If forking fails, we can only crash.
+		CRASH_COND(_copy_on_write());
+		return _ptr;
+	}

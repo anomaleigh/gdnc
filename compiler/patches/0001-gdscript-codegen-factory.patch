@@ -1,0 +1,60 @@
+GDNC engine patch 0001: code-generator factory hook.
+
+Why: GDScriptCompiler always creates a GDScriptByteCodeGenerator (in
+_parse_function and _make_static_initializer), so there is no way to observe
+or replace code generation without touching these two lines. The hook adds a
+static factory pointer; when it is null (always, except while the gdnc
+module is recording) the engine behaves exactly as stock Godot.
+
+Applied only to GDNC's compiler build (tools/build_gdnc.py), never to the
+engine games run on. Candidate for upstreaming to Godot (requirements.md §4.4).
+
+diff --git a/modules/gdscript/gdscript_compiler.cpp b/modules/gdscript/gdscript_compiler.cpp
+index 4fd867f903..c93e506492 100644
+--- a/modules/gdscript/gdscript_compiler.cpp
++++ b/modules/gdscript/gdscript_compiler.cpp
+@@ -41,6 +41,9 @@
+ #include "core/io/resource_loader.h"
+ #include "core/object/class_db.h"
+ 
++// GDNC patch: see GDScriptCompiler::generator_factory.
++GDScriptCompiler::GeneratorFactory GDScriptCompiler::generator_factory = nullptr;
++
+ bool GDScriptCompiler::_is_class_member_property(CodeGen &codegen, const StringName &p_name) {
+ 	if (codegen.function_node && codegen.function_node->is_static) {
+ 		return false;
+@@ -2288,7 +2291,7 @@ Error GDScriptCompiler::_parse_block(CodeGen &codegen, const GDScriptParser::Sui
+ GDScriptFunction *GDScriptCompiler::_parse_function(Error &r_error, GDScript *p_script, const GDScriptParser::ClassNode *p_class, const GDScriptParser::FunctionNode *p_func, bool p_for_ready, bool p_for_lambda) {
+ 	r_error = OK;
+ 	CodeGen codegen;
+-	codegen.generator = memnew(GDScriptByteCodeGenerator);
++	codegen.generator = generator_factory ? generator_factory() : memnew(GDScriptByteCodeGenerator);
+ 
+ 	codegen.class_node = p_class;
+ 	codegen.script = p_script;
+@@ -2548,7 +2551,7 @@ GDScriptFunction *GDScriptCompiler::_parse_function(Error &r_error, GDScript *p_
+ GDScriptFunction *GDScriptCompiler::_make_static_initializer(Error &r_error, GDScript *p_script, const GDScriptParser::ClassNode *p_class) {
+ 	r_error = OK;
+ 	CodeGen codegen;
+-	codegen.generator = memnew(GDScriptByteCodeGenerator);
++	codegen.generator = generator_factory ? generator_factory() : memnew(GDScriptByteCodeGenerator);
+ 
+ 	codegen.class_node = p_class;
+ 	codegen.script = p_script;
+diff --git a/modules/gdscript/gdscript_compiler.h b/modules/gdscript/gdscript_compiler.h
+index ce832f249d..aafdac6917 100644
+--- a/modules/gdscript/gdscript_compiler.h
++++ b/modules/gdscript/gdscript_compiler.h
+@@ -174,6 +174,12 @@ class GDScriptCompiler {
+ 	bool has_static_data = false;
+ 
+ public:
++	// GDNC patch: lets the GDNC compiler (a separate Godot build used only to
++	// compile games) substitute a recording code generator. Null, the default,
++	// means the normal bytecode generator, so the engine behaves as stock.
++	using GeneratorFactory = GDScriptCodeGenerator *(*)();
++	static GeneratorFactory generator_factory;
++
+ 	static void convert_to_initializer_type(Variant &p_variant, const GDScriptParser::VariableNode *p_node);
+ 	static void make_scripts(GDScript *p_script, const GDScriptParser::ClassNode *p_class, bool p_keep_state);
+ 	Error compile(const GDScriptParser *p_parser, GDScript *p_script, bool p_keep_state = false);

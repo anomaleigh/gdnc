@@ -1,0 +1,56 @@
+// The runtime's hot paths, one small function each, compiled in release
+// against bridge/src as generated code compiles them. tools/hotpath_check.py
+// compares their machine code with the reviewed copy in hotpaths.s: a timing
+// A/B cannot see a few instructions more per operation (code placement moves
+// a benchmark 3-5 %), the disassembly does. Each is what one generated
+// operation compiles to, with the slow paths out of line as there.
+// Add one for every new inline path that generated loops take.
+
+#include "gdnc_runtime.h"
+
+#include <godot_cpp/variant/packed_float64_array.hpp>
+
+using namespace godot;
+
+#define HOT extern "C" __attribute__((visibility("default")))
+
+// Untyped operators (OPCODE_OPERATOR): each place keeps its record.
+#define UNTYPED(m_name, m_op)                                                              \
+	HOT bool hot_untyped_##m_name(const Variant &p_a, const Variant &p_b, Variant &r_ret) { \
+		static std::atomic<uint32_t> place{ 0 };                                           \
+		return gdnc::evaluate_at(Variant::m_op, p_a, p_b, r_ret, place);                   \
+	}
+UNTYPED(add, OP_ADD)
+UNTYPED(subtract, OP_SUBTRACT)
+UNTYPED(multiply, OP_MULTIPLY)
+UNTYPED(less, OP_LESS)
+UNTYPED(equal, OP_EQUAL)
+UNTYPED(divide, OP_DIVIDE)
+UNTYPED(modulo, OP_MODULE)
+UNTYPED(shift_left, OP_SHIFT_LEFT)
+
+// Typed int arithmetic.
+HOT int64_t hot_int_add(int64_t p_a, int64_t p_b) { return gdnc::wrap_add(p_a, p_b); }
+HOT int64_t hot_int_multiply(int64_t p_a, int64_t p_b) { return gdnc::wrap_mul(p_a, p_b); }
+HOT int64_t hot_int_divide(int64_t p_a, int64_t p_b) { return gdnc::int_div(p_a, p_b); }
+HOT int64_t hot_int_modulo(int64_t p_a, int64_t p_b) { return gdnc::int_mod(p_a, p_b); }
+
+// Untyped values: stores, conversions and tests.
+HOT void hot_assign_variant(Variant &r_target, const Variant &p_value) { gdnc::assign(r_target, p_value); }
+HOT void hot_assign_int(Variant &r_target, int64_t p_value) { gdnc::assign(r_target, p_value); }
+HOT void hot_assign_float(Variant &r_target, double p_value) { gdnc::assign(r_target, p_value); }
+HOT void hot_clear(Variant &r_target) { gdnc::clear(r_target); }
+HOT int64_t hot_to_int(const Variant &p_value) { return gdnc::to_int(p_value); }
+HOT bool hot_to_bool(const Variant &p_value) { return gdnc::to_bool(p_value); }
+HOT bool hot_booleanize(const Variant &p_value) { return gdnc::booleanize(p_value); }
+HOT bool hot_is_null(const Variant &p_value) { return gdnc::is_null(p_value); }
+HOT bool hot_is_int(const Variant &p_value) { return gdnc::can_convert_strict(p_value, Variant::INT); }
+HOT GDExtensionObjectPtr hot_validated_object(const Variant &p_value) { return gdnc::validated_object(p_value); }
+
+// Containers: Array and packed array elements, sizes, Dictionary reads.
+HOT bool hot_array_get(const Variant &p_array, int64_t p_index, Variant &r_ret) { return gdnc::get_indexed(p_array, p_index, r_ret); }
+HOT bool hot_array_set(Variant &r_array, int64_t p_index, const Variant &p_value) { return gdnc::set_indexed(r_array, p_index, p_value); }
+HOT int64_t hot_array_size(const Variant &p_array) { return gdnc::array_size(p_array); }
+HOT bool hot_packed_float64_get(const Variant &p_array, int64_t p_index, double &r_value) { return gdnc::packed_get<PackedFloat64Array>(p_array, p_index, r_value); }
+HOT bool hot_packed_float64_set(Variant &r_array, int64_t p_index, double p_value) { return gdnc::packed_set<PackedFloat64Array>(r_array, p_index, p_value); }
+HOT bool hot_dictionary_get(const Variant &p_dictionary, const Variant &p_key, const Variant &p_default, Variant &r_value) { return gdnc::dictionary_get(p_dictionary, p_key, p_default, r_value); }

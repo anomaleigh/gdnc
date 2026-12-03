@@ -1,0 +1,11 @@
+class res://counter.gd extends RefCounted
+member[0] total: int
+func add(n: int) -> int
+  L0 start_block
+  L9 binary_operator target=temp[0]:int operator=+ left=member[0]:int right=param[3]:int
+  L9 assign target=member[0]:int source=temp[0]:int
+  L10 return value=member[0]:int conversion=false
+  L10 end_block
+func @implicit_new() -> void
+  L5 construct target=member[0]:int type=int args=[]
+  L5 assign target=member[0]:int source=const[0]=0:int

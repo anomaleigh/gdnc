@@ -1,0 +1,30 @@
+; GDNC feature tour: a small game-shaped project that uses the engine the way
+; games do, rather than GDScript features one at a time (those are the
+; conformance suite's, tools/conformance.py): scenes and inherited scenes,
+; exported values set in the inspector, signals connected in the editor,
+; animations and tweens driving setters, autoloads (a script and a scene),
+; resources, threads, RPCs, groups, an addon, awaits and file I/O.
+; tools/tour_check.py runs it interpreted, compiled, and as debug and release
+; exports (the release one with name stripping); every run must print what
+; the interpreter prints.
+
+config_version=5
+
+[application]
+
+config/name="GDNC Tour"
+run/main_scene="res://main.tscn"
+
+[autoload]
+
+Events="*res://events.gd"
+Settings="*res://settings.tscn"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/tour_tools/plugin.cfg")
+
+[rendering]
+
+; Required by Godot to export for Apple Silicon (arm64) macOS.
+textures/vram_compression/import_etc2_astc=true

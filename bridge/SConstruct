@@ -1,0 +1,42 @@
+#!/usr/bin/env python
+"""Build script for the GDNC runtime bridge GDExtension.
+
+Usage (from the repository root):
+    scons -C bridge target=template_debug compiled=<dir>
+
+`compiled` is the directory `gdnc emit` wrote the project's generated C++ to
+(an absolute path). Without it the bridge registers no scripts.
+
+Produces bin/libgdnc.<platform>.<target>.dylib. All godot-cpp options
+(platform, target, arch, ...) are accepted, because this script builds on top
+of godot-cpp's own SConstruct.
+"""
+
+import sys
+
+# Target the API of the pinned Godot release. godot-cpp ships one JSON per
+# minor version; the version comes from the pin itself (requirements.md §4.4).
+sys.path.insert(0, Dir("#../tools").abspath)
+import godot_version  # noqa: E402
+
+env = SConscript("../thirdparty/godot-cpp/SConstruct", {"api_version": godot_version.api_version()})
+
+env.Append(CPPPATH=["src/"])
+
+# Round every float operation separately, as Godot's own builds do
+# (thirdparty/godot/platform/*/detect.py), so compiled scripts compute the
+# same floats as the interpreter. (MSVC does not contract by default.)
+if not env.get("is_msvc", False):
+    env.Append(CCFLAGS=["-ffp-contract=off"])
+
+# The bridge itself, plus the project's generated script code.
+compiled = ARGUMENTS.get("compiled")
+sources = Glob("src/*.cpp") + (Glob(compiled + "/*.cpp") if compiled else Glob("src/no_compiled/*.cpp"))
+
+library = env.SharedLibrary(
+    "bin/libgdnc.{}.{}{}".format(env["platform"], env["target"], env["SHLIBSUFFIX"]),
+    source=sources,
+)
+
+env.NoCache(library)
+Default(library)

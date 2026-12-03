@@ -1,0 +1,1 @@
+	strings._script_source = StringName("script/source");

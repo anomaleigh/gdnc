@@ -1,0 +1,17 @@
+; GDNC crash test project (Phase 6a).
+; Its compiled code fails on purpose: with `-- --null-call` it calls a method
+; on null, which must report res://main.gd and the line even in a release
+; build; otherwise it crashes the engine with OS.crash(). tools/phase6_check.py
+; turns that crash's backtrace back into main.gd lines with `gdnc symbolize`.
+
+config_version=5
+
+[application]
+
+config/name="GDNC Crash"
+run/main_scene="res://main.tscn"
+
+[rendering]
+
+; Required by Godot to export for Apple Silicon (arm64) macOS.
+textures/vram_compression/import_etc2_astc=true

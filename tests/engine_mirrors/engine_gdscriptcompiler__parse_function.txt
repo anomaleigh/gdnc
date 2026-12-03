@@ -1,0 +1,3 @@
+		if (p_func->is_vararg()) {
+			vararg_addr = codegen.add_local(p_func->rest_parameter->identifier->name, _gdtype_from_datatype(p_func->rest_parameter->type_constraint, codegen.script));
+			method_info.flags |= METHOD_FLAG_VARARG;

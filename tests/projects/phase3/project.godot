@@ -1,0 +1,34 @@
+; GDNC Phase 3 test project.
+; Scripts talking to each other the way a real game's do: class_name
+; references, static variables and functions, signals across scripts,
+; setters and getters, an autoload, script-typed variables, `is`/`as`,
+; `new()` with arguments and the engine hooks. tools/phase3_check.py runs it
+; interpreted, compiled (`-- --gdnc`) and as debug and release exports, and
+; compares the output with expected_output.txt.
+
+config_version=5
+
+[application]
+
+config/name="GDNC Phase 3"
+run/main_scene="res://main.tscn"
+
+[autoload]
+
+GameState="*res://game_state.gd"
+
+[debug]
+
+; Release exports keep the call stack (main.gd prints it). Set for the
+; "release" feature tag only, so the compiler must read overrides too.
+settings/gdscript/always_track_call_stacks.release=true
+
+[editor_plugins]
+
+; addons/export_witness: an export plugin of the project's own (tools/phase3_check.py).
+enabled=PackedStringArray("res://addons/export_witness/plugin.cfg")
+
+[rendering]
+
+; Required by Godot to export for Apple Silicon (arm64) macOS.
+textures/vram_compression/import_etc2_astc=true

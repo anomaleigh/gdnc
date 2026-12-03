@@ -1,0 +1,981 @@
+#!/usr/bin/env python3
+"""Differential fuzzing: random GDScript, interpreted and compiled, compared.
+
+Each script is generated from a seed: random but valid code (the Godot
+analyzer accepts it) that gives the same output on every run, printing
+every value it assigns. The scripts run as conformance tests
+(tools/conformance.py: exported games, interpreted and compiled, output,
+script errors, engine errors and leaks compared), in debug, then in
+release with names stripped. Release runs only take the scripts whose
+debug run raised no error, since Godot's release interpreter can crash
+after one (and a crash opens macOS's "quit unexpectedly" dialog).
+
+A script that differs is shrunk: statements, blocks, functions and parts
+of expressions are taken out while the same difference remains, and the
+smallest version is written to build/fuzz/failures/, ready to become a
+conformance test with its fix.
+
+The generator covers values: int and float edges (overflow, shifts,
+division, conversions), bool, String and StringName, Vector2 and
+Vector2i, Arrays and Dictionaries typed and untyped, typed and untyped
+variables, members, helper functions, lambdas, if/elif/else, for, while
+and match; and objects: inner classes (members, methods, _init, static
+variables and functions) used typed, untyped and by name (get(), call(),
+`is`), Node2D objects, signals (emitted, connected to lambdas and to
+methods, one-shot, disconnected), coroutines started and awaited, and
+static variables and functions of the script.
+
+The full regression runs a fixed set (--seed 1 --count 200), so it always
+checks the same scripts; --minutes runs new seeds until the time is up.
+
+Usage:
+    python3 tools/fuzz.py [--seed N] [--count N] [--only I] [--no-release] [--keep]
+    python3 tools/fuzz.py --minutes 60
+    python3 tools/fuzz.py --print SEED I     (the script, without running it)
+    python3 tools/fuzz.py --self-test
+"""
+
+import argparse
+import copy
+import hashlib
+import json
+import random
+import shutil
+import sys
+import time
+from collections import namedtuple
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import conformance  # noqa: E402
+import test_targets  # noqa: E402
+from spike1_check import CheckFailed  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+WORK = REPO / "build" / "fuzz"
+FAILURES = WORK / "failures"
+SHRINK_ROUNDS = 30
+SHRINK_CANDIDATES = 200  # scripts per shrinking round: one build and one export
+
+
+# The program tree. Kept as a tree, not text, so the shrinker can take
+# parts out and the result is still well formed.
+
+class E:
+    """An expression: ``form`` with a {} per kid. ``type`` is its value's
+    type at run time; ``static`` whether the analyzer knows it is that
+    type (untyped variables and by-name results are Variant to it);
+    ``const`` whether it is made of literals only, which the analyzer
+    folds, rejecting what would fail (a negative shift, a division by
+    zero)."""
+
+    def __init__(self, type_, form, kids=(), static=True, const=None):
+        self.type, self.form, self.kids, self.static = type_, form, list(kids), static
+        self.const = all(kid.const for kid in self.kids) if const is None else const
+
+    def text(self):
+        return self.form.format(*(kid.text() for kid in self.kids))
+
+
+class S:
+    """A statement: clauses of [head form, expressions, body or None]
+    (if/elif/else has several). ``fixed`` ones are never taken out (a
+    while loop's counter step)."""
+
+    def __init__(self, clauses, fixed=False):
+        self.clauses, self.fixed = clauses, fixed
+
+
+def simple(head, *exprs, fixed=False):
+    return S([[head, list(exprs), None]], fixed)
+
+
+class Program:
+    def __init__(self, header):
+        self.header, self.members, self.funcs, self.test = header, [], [], []  # funcs: [head, body]
+        self.end = []  # test()'s last lines, which the shrinker leaves alone.
+
+    def text(self):
+        out = [self.header]
+        out += [line for member in self.members for line in lines([member], "")]
+        for head, body in self.funcs:
+            out += ["", "", head, *lines(body, "\t")]
+        out += ["", "", "func test():", *lines(self.test, "\t"), *("\t" + line for line in self.end)]
+        return "\n".join(out) + "\n"
+
+
+def lines(stmts, indent):
+    """The statements' source lines. A match's patterns are clauses whose
+    head starts with a tab (one level in from `match`), so their bodies go
+    two levels in."""
+    if not stmts:
+        yield indent + "pass"
+    for stmt in stmts:
+        for head, exprs, body in stmt.clauses:
+            yield indent + head.format(*(expr.text() for expr in exprs))
+            if body is not None:
+                yield from lines(body, indent + "\t" * (1 + head.startswith("\t")))
+
+
+INT_LITERALS = ["0", "1", "-1", "2", "3", "7", "10", "255", "-128", "2147483647", "-2147483648", "4294967296",
+                "9223372036854775807", "(-9223372036854775807 - 1)", "-9223372036854775807"]
+FLOAT_LITERALS = ["0.0", "-0.0", "0.5", "1.5", "-2.25", "0.1", "1e10", "1e300", "-1e-300", "3.14159", "100.0", "INF", "-INF", "NAN"]
+STRING_LITERALS = ['""', '"a"', '"ab"', '"Hello"', '"ünï"', '"12"', '"-3"', '"  x "', '"a,b,c"', '"1.5"']
+KEYS = ['"a"', '"b"', '"c"', '"ab"']
+SCALARS = ["int", "float", "bool", "String"]
+TYPES = SCALARS + ["StringName", "Vector2i", "Vector2", "Array", "Array[int]", "Dictionary", "Dictionary[String, int]"]
+ARRAYS = ("Array", "Array[int]")
+DICTS = ("Dictionary", "Dictionary[String, int]")
+SIMPLE_LITERAL = {"int": "1", "float": "1.0", "bool": "true", "String": '"a"', "StringName": '&"a"',
+                  "Vector2i": "Vector2i(1, 2)", "Vector2": "Vector2(1.5, 2.0)", "Array": "[1]", "Array[int]": "[1]",
+                  "Dictionary": '{{"a": 1}}', "Dictionary[String, int]": '{{"a": 1}}'}  # format strings: {{ is {
+
+
+class Var:
+    def __init__(self, name, type_, typed, signature=None, static=False):
+        self.name, self.type, self.typed, self.signature, self.static = name, type_, typed, signature, static
+
+
+# A function: ``type`` is its return type, ``typed`` whether it is declared.
+Func = namedtuple("Func", "name params type typed static")
+
+
+class Klass:
+    """An inner class: members ({name: Var}, the first not static), methods
+    (Func) and _init's parameters. Its name is the type of its objects."""
+
+    def __init__(self, name):
+        self.name, self.members, self.methods, self.init = name, {}, [], []
+
+
+class Generator:
+    def __init__(self, seed, index):
+        self.rng = random.Random(f"{seed}-{index}")
+        self.count = 0
+        # What the code being generated may call: inside a static function
+        # only static ones, inside an inner class only its own.
+        self.helpers = []  # Func
+        self.classes = []  # Klass
+        self.signals = []  # (name, [argument types])
+        self.coroutines = []  # Func whose first parameter is `wait: bool`
+        self.in_test = False  # signals are emitted and coroutines started from test() only
+
+    def klass(self, type_):
+        return next((klass for klass in self.classes if klass.name == type_), None)
+
+    def name(self, prefix):
+        self.count += 1
+        return f"{prefix}{self.count}"
+
+    # Expressions.
+
+    def pick(self, scope, type_, assignable=False):
+        found = [var for frame in scope for var in frame.values() if var.type == type_ and not (assignable and var.name.startswith(("i", "e")))]
+        return self.rng.choice(found) if found else None
+
+    def literal(self, type_):
+        rng = self.rng
+        if type_ == "int":
+            return E("int", rng.choice(INT_LITERALS) if rng.random() < 0.6 else str(rng.randint(-1000, 1000)))
+        if type_ == "float":
+            return E("float", rng.choice(FLOAT_LITERALS) if rng.random() < 0.6 else repr(round(rng.uniform(-100, 100), rng.randint(0, 4))))
+        if type_ == "bool":
+            return E("bool", rng.choice(["true", "false"]))
+        if type_ == "String":
+            return E("String", rng.choice(STRING_LITERALS))
+        if type_ == "StringName":
+            return E("StringName", "&" + rng.choice(STRING_LITERALS[1:5]))
+        return E(type_, SIMPLE_LITERAL[type_])
+
+    def container_literal(self, type_, scope, depth):
+        count = self.rng.randint(0, 4)
+        if type_ in ARRAYS:
+            kids = [self.expr(scope, "int", depth) for _ in range(count)]
+            return E(type_, "[" + ", ".join(["{}"] * count) + "]", kids, all(kid.static for kid in kids))
+        keys = self.rng.sample(KEYS, min(count, len(KEYS)))
+        kids = [self.expr(scope, "int", depth) for _ in keys]
+        return E(type_, "{{" + ", ".join(f"{key}: {{}}" for key in keys) + "}}", kids, all(kid.static for kid in kids))
+
+    def leaf(self, scope, type_):
+        var = self.pick(scope, type_)
+        if var and self.rng.random() < 0.7:
+            return E(type_, var.name, static=var.typed, const=False)
+        if type_ in ARRAYS or type_ in DICTS:
+            return self.container_literal(type_, scope, 0)
+        if self.klass(type_):
+            return self.new_object(scope, self.klass(type_), 0)
+        return self.literal(type_)
+
+    def new_object(self, scope, klass, depth):
+        kids = [self.expr(scope, param.type, depth) for param in klass.init]
+        return E(klass.name, klass.name + ".new(" + ", ".join(["{}"] * len(kids)) + ")", kids, const=False)
+
+    def object_read(self, scope, type_, depth):
+        """A member read or method call of an inner class, through an
+        object or the class (static), or by name (Variant to the analyzer)."""
+        rng = self.rng
+        if type_ == "bool" and rng.random() < 0.2:
+            klass = rng.choice(self.classes)
+            return E("bool", "({} is " + klass.name + ")", [self.leaf(scope, klass.name)], const=False)
+        items = [(klass, item) for klass in self.classes for item in (*klass.members.values(), *klass.methods) if item.type == type_]
+        if not items:
+            return None
+        klass, item = rng.choice(items)
+        method = isinstance(item, Func)
+        kids = [self.expr(scope, param.type, depth) for param in item.params] if method else []
+        args = f"({', '.join(['{}'] * len(kids))})" if method else ""
+        if item.static:
+            return E(type_, f"{klass.name}.{item.name}{args}", kids, item.typed, const=False)
+        target = self.leaf(scope, klass.name)
+        if rng.random() < 0.2:
+            form = f'{{}}.call("{item.name}"' + "".join(", {}" for _ in kids) + ")" if method else f'{{}}.get("{item.name}")'
+            return E(type_, form, [target, *kids], False, const=False)
+        return E(type_, f"{{}}.{item.name}{args}", [target, *kids], target.static and item.typed, const=False)
+
+    def nonzero(self):
+        return E("int", self.rng.choice(["1", "-1", "2", "3", "7", "-7", "16", "255", "4294967296", "(-9223372036854775807 - 1)"]))
+
+    def expr(self, scope, type_, depth=3):
+        if depth <= 0 or type_ not in TYPES or self.rng.random() < 0.25:
+            return self.leaf(scope, type_)
+        for _ in range(10):
+            built = self.composite(scope, type_, depth - 1)
+            if built is not None:
+                return built
+        return self.leaf(scope, type_)
+
+    def composite(self, scope, type_, depth):
+        rng = self.rng
+
+        def op(form, *types, static=None):
+            kids = [self.expr(scope, t, depth) if isinstance(t, str) else t() for t in types]
+            return E(type_, form, kids, all(kid.static for kid in kids) if static is None else static)
+
+        def element(container):
+            # A guarded read: posmod() keeps the index in range.
+            base = self.expr(scope, container, depth)
+            index = self.expr(scope, "int", depth)
+            static = base.static and container == "Array[int]"
+            return E("int", "({0}[posmod({1}, {0}.size())] if not {0}.is_empty() else 0)", [base, index], static) if base.form.isidentifier() else None
+
+        if type_ in SCALARS and self.classes and rng.random() < 0.1:
+            built = self.object_read(scope, type_, depth)
+            if built is not None:
+                return built
+        if type_ == "int":
+            choice = rng.randrange(30)
+            if choice < 6:
+                return op("({} " + rng.choice(["+", "-", "*", "&", "|", "^"]) + " {})", "int", "int")
+            if choice < 8:
+                return op("({} " + rng.choice(["/", "%"]) + " {})", "int", self.nonzero)
+            if choice == 8 and rng.random() < 0.3:
+                built = op("({} " + rng.choice(["/", "%"]) + " {})", "int", "int")  # may divide by zero: a runtime error
+                if built.const:
+                    built.kids[1] = self.nonzero()
+                return built
+            if choice < 11:
+                count = rng.choice([lambda: E("int", str(rng.randint(0, 70))), lambda: op("({} & 63)", "int"), lambda: self.expr(scope, "int", depth)])
+                built = op("({} " + rng.choice(["<<", ">>"]) + " {})", "int", count)
+                if built.const:  # folded by the analyzer, which rejects negative operands
+                    built.kids = [E("int", str(rng.randint(0, 1000))), E("int", str(rng.randint(0, 63)))]
+                return built
+            if choice == 11:
+                return op(rng.choice(["(-({}))", "(~({}))", "absi({})", "signi({})"]), "int")
+            if choice == 12:
+                return op(rng.choice(["mini({}, {})", "maxi({}, {})"]), "int", "int")
+            if choice == 13:
+                return op(rng.choice(["clampi({}, {}, {})", "wrapi({}, {}, {})"]), "int", "int", "int")
+            if choice == 14:
+                return op("posmod({}, {})", "int", self.nonzero)
+            if choice < 17:
+                return op(rng.choice(["int({})", "floori({})", "ceili({})", "roundi({})"]), "float")
+            if choice == 17:
+                return op(rng.choice(["{}.length()", "{}.to_int()", "len({})", '{}.count("a")']), "String")
+            if choice == 18:
+                container = rng.choice(ARRAYS + DICTS)
+                return op("{}.size()", container)
+            if choice == 19:
+                return element(rng.choice(ARRAYS))
+            if choice == 20:
+                return op("{}.get(" + rng.choice(KEYS) + ", {})", rng.choice(DICTS), "int", static=False)
+            if choice == 21:
+                return op(rng.choice(["{}.x", "{}.y"]), "Vector2i")
+            if choice == 22:
+                return op("({} if {} else {})", "int", "bool", "int")
+            if choice == 23:
+                return op("int({})", "bool")
+            if choice == 24:
+                return self.call_helper(scope, "int", depth)
+            if choice == 25:
+                lambdas = [var for frame in scope for var in frame.values() if var.signature]
+                if lambdas:
+                    return E("int", "{}.call({})", [E("Callable", rng.choice(lambdas).name, const=False), self.expr(scope, "int", depth)], False)
+                return None
+            if choice == 26:
+                return op(rng.choice(["{}.find({})", "{}.count({})"]), rng.choice(ARRAYS), "int")
+            return op(rng.choice(["({} + {})", "({} * {})", "({} - {})"]), "int", "int")
+        if type_ == "float":
+            choice = rng.randrange(16)
+            if choice < 4:
+                return op("({} " + rng.choice(["+", "-", "*", "/"]) + " {})", "float", "float")
+            if choice == 4:
+                return op("({} " + rng.choice(["+", "-", "*", "/"]) + " {})", *rng.sample(["float", "int"], 2))
+            if choice == 5:
+                return op("float({})", "int")
+            if choice == 6:
+                return op(rng.choice(["absf({})", "signf({})", "floorf({})", "ceilf({})", "roundf({})", "(-({}))", "sqrt(absf({}))", "sin({})", "cos({})"]), "float")
+            if choice == 7:
+                return op(rng.choice(["minf({}, {})", "maxf({}, {})", "fmod({}, {})", "fposmod({}, {})", "snappedf({}, {})", "pow({}, {})"]), "float", "float")
+            if choice == 8:
+                return op(rng.choice(["clampf({}, {}, {})", "lerpf({}, {}, {})"]), "float", "float", "float")
+            if choice == 9:
+                return op(rng.choice(["{}.x", "{}.y", "{}.length()"]), "Vector2")
+            if choice == 10:
+                return op("{}.to_float()", "String")
+            if choice == 11:
+                return op("({} if {} else {})", "float", "bool", "float")
+            if choice == 12:
+                return self.call_helper(scope, "float", depth)
+            return op("({} " + rng.choice(["+", "*"]) + " {})", "float", "float")
+        if type_ == "bool":
+            choice = rng.randrange(14)
+            if choice < 3:
+                return op("({} " + rng.choice(["<", "<=", ">", ">=", "==", "!="]) + " {})", "int", "int")
+            if choice == 3:
+                return op("({} " + rng.choice(["<", "==", "!="]) + " {})", "float", "float")
+            if choice == 4:
+                return op("({} " + rng.choice(["<", "==", "!="]) + " {})", "String", "String")
+            if choice == 5:
+                return op("(not {})", "bool")
+            if choice == 6:
+                return op("({} " + rng.choice(["and", "or"]) + " {})", "bool", "bool")
+            if choice == 7:
+                return op("({} in {})", "int", rng.choice(ARRAYS))
+            if choice == 8:
+                return op(rng.choice(["(" + rng.choice(KEYS) + " in {})", "{}.has(" + rng.choice(KEYS) + ")"]), rng.choice(DICTS))
+            if choice == 9:
+                return op("{}.is_empty()", rng.choice(["String", *ARRAYS, *DICTS]))
+            if choice == 10:
+                return op(rng.choice(["is_equal_approx({}, {})", "is_nan({} + {})"]), "float", "float")
+            if choice == 11:
+                compared = rng.choice(["StringName", "Vector2i", "Vector2"])
+                return op(rng.choice(["({} == {})", "({} != {})"]), compared, compared)
+            if choice == 12:
+                return op("bool({})", "int")
+            return self.call_helper(scope, "bool", depth)
+        if type_ == "String":
+            choice = rng.randrange(14)
+            if choice < 2:
+                return op("({} + {})", "String", lambda: self.literal("String"))
+            if choice < 4:
+                return op("str({})", rng.choice([*SCALARS, "Vector2i", "Vector2", *ARRAYS, *DICTS, "StringName"]))
+            if choice == 4:
+                return op(rng.choice(["{}.left({})", "{}.right({})"]), "String", lambda: E("int", str(rng.randint(-3, 6))))
+            if choice == 5:
+                return op(rng.choice(["{}.to_upper()", "{}.to_lower()", "{}.strip_edges()", "{}.reverse()", "{}.capitalize()"]), "String")
+            if choice == 6:
+                return op("{}.repeat(({} & 3))", lambda: self.literal("String"), "int")
+            if choice == 7:
+                return op("{}.replace(" + rng.choice(STRING_LITERALS[1:]) + ", " + rng.choice(STRING_LITERALS) + ")", "String")
+            if choice == 8:
+                return op(rng.choice(["String.num_int64({})", "str({})"]), "int")
+            if choice == 9:
+                return op("String.num({})", "float")
+            if choice == 10:
+                return op('("%d|%s" % [{}, {}])', "int", "String")
+            if choice == 11:
+                return op("{}.get_slice(\",\", " + str(rng.randint(0, 3)) + ")", "String")
+            if choice == 12:
+                return op("String({})", "StringName")
+            return self.call_helper(scope, "String", depth)
+        if type_ == "StringName":
+            return op("StringName({})", "String")
+        if type_ == "Vector2i":
+            choice = rng.randrange(5)
+            if choice == 0:
+                return op("Vector2i({}, {})", "int", "int")
+            if choice == 1:
+                return op("({} " + rng.choice(["+", "-"]) + " {})", "Vector2i", "Vector2i")
+            if choice == 2:
+                return op("({} * {})", "Vector2i", "int")
+            if choice == 3:
+                return op(rng.choice(["{}.abs()", "{}.sign()"]), "Vector2i")
+            return op("Vector2i({})", "Vector2")
+        if type_ == "Vector2":
+            choice = rng.randrange(5)
+            if choice == 0:
+                return op("Vector2({}, {})", "float", "float")
+            if choice == 1:
+                return op("({} " + rng.choice(["+", "-"]) + " {})", "Vector2", "Vector2")
+            if choice == 2:
+                return op("({} * {})", "Vector2", "float")
+            if choice == 3:
+                return op(rng.choice(["{}.abs()", "{}.normalized()", "{}.rotated(0.5)"]), "Vector2")
+            return op("Vector2({})", "Vector2i")
+        if type_ == "Array":
+            choice = rng.randrange(3)
+            if choice == 0:
+                return self.container_literal(type_, scope, depth)
+            if choice == 1:
+                return op("({} + {})", "Array", "Array")
+            return op(rng.choice(["{}.duplicate()", "{}.slice(1)"]), "Array")
+        if type_ == "Dictionary":
+            return op("{}.duplicate()", "Dictionary") if rng.random() < 0.3 else self.container_literal(type_, scope, depth)
+        return self.container_literal(type_, scope, depth)
+
+    def call_helper(self, scope, type_, depth):
+        found = [helper for helper in self.helpers if helper.type == type_]
+        if not found:
+            return None
+        helper = self.rng.choice(found)
+        kids = [self.expr(scope, param.type, depth) for param in helper.params]
+        return E(type_, helper.name + "(" + ", ".join(["{}"] * len(kids)) + ")", kids, helper.typed, const=False)
+
+    # Statements.
+
+    def declare(self, scope, type_=None):
+        rng = self.rng
+        type_ = type_ or rng.choice(TYPES)
+        name = self.name("v")
+        if type_ in ("Array[int]", "Dictionary[String, int]"):
+            value, typed = self.container_literal(type_, scope, 2), True
+            head = f"var {name}: {type_} = {{}}"
+        else:
+            value = self.expr(scope, type_)
+            style = rng.choice(["typed", "inferred", "untyped"])
+            if style == "inferred" and not value.static:
+                style = "typed"
+            typed = style != "untyped"
+            head = f"var {name}: {type_} = {{}}" if style == "typed" else f"var {name} := {{}}" if style == "inferred" else f"var {name} = {{}}"
+        klass = self.klass(type_)
+        shown = f"{name}.{next(iter(klass.members))}" if klass else name  # an object prints its id, which differs
+        stmts = [simple(head, value), simple(f"print({shown})")]
+        scope[-1][name] = Var(name, type_, typed)
+        return stmts
+
+    def object_statement(self, scope):
+        rng = self.rng
+        klass = rng.choice(self.classes)
+        var = self.pick(scope, klass.name)
+        if var is None or rng.random() < 0.3:
+            return self.declare(scope, klass.name)
+        member = rng.choice(list(klass.members.values()))
+        target = f"{klass.name if member.static else var.name}.{member.name}"
+        value = self.expr(scope, member.type)
+        if not member.static and rng.random() < 0.2:
+            return [simple(f'{var.name}.set("{member.name}", {{}})', value), simple(f"print({target})")]
+        op = "+=" if member.type in ("int", "float", "String") and rng.random() < 0.3 else "="
+        return [simple(f"{target} {op} {{}}", value), simple(f"print({target})")]
+
+    def signal_statement(self, scope):
+        rng = self.rng
+        name, types = rng.choice(self.signals)
+        choice = rng.randrange(6)
+        if choice < 3:
+            return [simple(f"{name}.emit(" + ", ".join(["{}"] * len(types)) + ")", *(self.expr(scope, type_) for type_ in types))]
+        if choice == 3:
+            params = {self.name("x"): type_ for type_ in types}
+            inner = scope + [{param: Var(param, type_, True) for param, type_ in params.items()}]
+            signature = ", ".join(f"{param}: {type_}" for param, type_ in params.items())
+            flags = ", CONNECT_ONE_SHOT" if rng.random() < 0.3 else ""
+            return [simple(f'{name}.connect(func({signature}): print("{name} ", {{}}){flags})', self.expr(inner, rng.choice(SCALARS), 2))]
+        if choice == 4:
+            return [S([[f"if not {name}.is_connected(on_{name}):", [], [simple(f"{name}.connect(on_{name})")]]])]
+        return [S([[f"if {name}.is_connected(on_{name}):", [], [simple(f"{name}.disconnect(on_{name})")]]])]
+
+    def coroutine_statement(self, scope):
+        """A coroutine started (it waits for a signal) or awaited (it does
+        not wait: test() would stop there), or a plain function awaited."""
+        rng = self.rng
+        choice = rng.randrange(4)
+        func = rng.choice(self.helpers if choice == 3 and self.helpers else self.coroutines)
+        kids = [self.expr(scope, param.type) for param in func.params]
+        if func in self.coroutines:
+            kids[0] = E("bool", "true" if choice < 2 else "false")
+        call = f"{func.name}(" + ", ".join(["{}"] * len(kids)) + ")"
+        if choice < 2:
+            return [simple(call if choice == 0 else call.replace("(", ".call(", 1), *kids)]
+        name = self.name("a")
+        typed = func.typed and rng.random() < 0.5
+        scope[-1][name] = Var(name, func.type, typed)
+        return [simple(f"var {name}{': ' + func.type if typed else ''} = await {call}", *kids), simple(f"print({name})")]
+
+    def node_statement(self, scope):
+        name = self.name("n")
+        return [simple(f"var {name}{': Node2D' if self.rng.random() < 0.6 else ''} = Node2D.new()"),
+                simple(f"{name}.name = {{}}", self.expr(scope, "String")),
+                simple(f"{name}.position = {{}}", self.expr(scope, "Vector2")),
+                simple(f'{name}.set_meta("k", {{}})', self.expr(scope, "int")),
+                simple(f"{name}.add_child(Node.new())"),
+                simple(f'print({name}.name, " ", {name}.position, " ", {name}.get_meta("k"), " ", {name}.get_child_count())'),
+                simple(f"{name}.free()", fixed=True)]
+
+    def statement(self, scope, depth, frozen):
+        rng = self.rng
+        choice = rng.randrange(29)
+        if choice < 5 or not any(scope[-1]):
+            return self.declare(scope)
+        if choice < 9:
+            type_ = rng.choice(SCALARS + ["Vector2i", "Vector2", "StringName"])
+            var = self.pick(scope, type_, assignable=True)
+            if var is None:
+                return self.declare(scope, type_)
+            if type_ in ("int", "float") and rng.random() < 0.5:
+                head = f"{var.name} {rng.choice(['+=', '-=', '*='])} {{}}"
+            elif type_ == "String" and rng.random() < 0.5:
+                return [simple(f"{var.name} += {{}}", self.leaf(scope, "String")), simple(f"print({var.name})")]
+            else:
+                head = f"{var.name} = {{}}"
+            return [simple(head, self.expr(scope, type_)), simple(f"print({var.name})")]
+        if choice == 9:
+            return [simple("print({})", self.expr(scope, rng.choice(TYPES)))]
+        if choice == 10:
+            container = rng.choice(ARRAYS)
+            var = self.pick(scope, container)
+            if var is None or var.name in frozen:
+                return self.declare(scope, container)
+            action = rng.randrange(4)
+            if action == 0:
+                return [simple(f"{var.name}.append({{}})", self.expr(scope, "int")), simple(f"print({var.name})")]
+            if action == 1:
+                return [S([[f"if not {var.name}.is_empty():", [], [simple(f"{var.name}[posmod({{}}, {var.name}.size())] = {{}}", self.expr(scope, "int"), self.expr(scope, "int"))]]]),
+                        simple(f"print({var.name})")]
+            if action == 2:
+                return [simple(f"{var.name}.{rng.choice(['sort()', 'reverse()', 'clear()'])}"), simple(f"print({var.name})")]
+            return [simple(f"print({var.name}.pop_back())"), simple(f"print({var.name})")]
+        if choice == 11:
+            container = rng.choice(DICTS)
+            var = self.pick(scope, container)
+            if var is None or var.name in frozen:
+                return self.declare(scope, container)
+            if rng.random() < 0.7:
+                return [simple(f"{var.name}[{rng.choice(KEYS)}] = {{}}", self.expr(scope, "int")), simple(f"print({var.name})")]
+            return [simple(f"{var.name}.erase({rng.choice(KEYS)})"), simple(f"print({var.name})")]
+        if choice in (19, 20) and self.classes:
+            return self.object_statement(scope)
+        if 21 <= choice <= 24 and self.in_test and self.signals:
+            return self.signal_statement(scope)
+        if choice in (25, 26) and self.in_test and self.coroutines:
+            return self.coroutine_statement(scope)
+        if choice == 27:
+            return self.node_statement(scope)
+        if depth <= 0:
+            return [simple("print({})", self.expr(scope, rng.choice(SCALARS)))]
+        if choice == 12:
+            clauses = [["if {}:", [self.expr(scope, "bool")], self.block(scope, depth - 1, frozen)]]
+            for _ in range(rng.randint(0, 2)):
+                clauses.append(["elif {}:", [self.expr(scope, "bool")], self.block(scope, depth - 1, frozen)])
+            if rng.random() < 0.5:
+                clauses.append(["else:", [], self.block(scope, depth - 1, frozen)])
+            return [S(clauses)]
+        if choice == 13:
+            loop = self.name("i")
+            head = f"for {loop} in range({rng.randint(0, 4)}):" if rng.random() < 0.6 else f"for {loop} in ({{}} & 3):"
+            exprs = [] if "{}" not in head else [self.expr(scope, "int")]
+            body = self.block(scope, depth - 1, frozen, {loop: Var(loop, "int", not exprs or exprs[0].static)})  # `for i in v & 3`: Variant if v is
+            return [S([[head, exprs, body]])]
+        if choice == 14:
+            container = rng.choice(ARRAYS)
+            var = self.pick(scope, container)
+            if var is None:
+                return self.declare(scope, container)
+            loop = self.name("e")
+            body = self.block(scope, depth - 1, frozen | {var.name}, {loop: Var(loop, "int", container == "Array[int]")})
+            return [S([[f"for {loop} in {var.name}:", [], body]])]
+        if choice == 15:
+            counter = self.name("w")
+            body = [simple(f"{counter} += 1", fixed=True), *self.block(scope, depth - 1, frozen)]
+            return [simple(f"var {counter} := 0"), S([[f"while {counter} < {rng.randint(1, 3)}:", [], body]])]
+        if choice == 16:
+            clauses = [["match {}:", [self.expr(scope, "int")], None]]
+            patterns = rng.sample(["0", "1", "-1", "2", "7", "255"], rng.randint(1, 3))
+            for pattern in patterns:
+                clauses.append(["\t" + pattern + ":", [], self.block(scope, depth - 1, frozen)])
+            if rng.random() < 0.6:
+                clauses.append(["\t_:", [], self.block(scope, depth - 1, frozen)])
+            return [S(clauses)]
+        if choice == 17:
+            name = self.name("f")
+            param = self.name("x")
+            body = self.expr(scope + [{param: Var(param, "int", True)}], "int", 2)
+            scope[-1][name] = Var(name, "Callable", True, signature=("int", "int"))
+            return [simple(f"var {name} := func({param}: int) -> int: return {{}}", body)]
+        if choice == 18:
+            type_ = rng.choice(SCALARS)
+            call = self.call_helper(scope, type_, 2)
+            return [simple("print({})", call)] if call else self.declare(scope, type_)
+        return [simple("prints({}, {})", self.expr(scope, rng.choice(TYPES)), self.expr(scope, rng.choice(TYPES)))]
+
+    def block(self, scope, depth, frozen, locals_=None):
+        inner = scope + [dict(locals_ or {})]
+        body = []
+        for _ in range(self.rng.randint(1, 4)):
+            body += self.statement(inner, depth, frozen)
+        return body
+
+    def function(self, members, static, returns, wait=False):
+        """(head, body, Func) of a function over ``members`` (a scope frame).
+        With ``wait`` it is a coroutine: it awaits signals when its first
+        parameter, wait, is true."""
+        rng = self.rng
+        name = self.name("c" if wait else "h")
+        params = [Var(self.name("p"), rng.choice(SCALARS), rng.random() < 0.7) for _ in range(rng.randint(0, 3))]
+        typed = rng.random() < 0.7
+        scope = [members, {param.name: param for param in params}]  # not `wait`: assigning it would hang test()
+        body = self.block(scope, 1, frozenset())
+        if wait:
+            body += [S([["if wait:", [], self.awaits()]]), *self.block(scope, 1, frozenset())]
+        body.append(S([["return {}", [self.expr(scope, returns)], None]], fixed=True))
+        params = [Var("wait", "bool", True)] * wait + params
+        signature = ", ".join(param.name + (": " + param.type if param.typed else "") for param in params)
+        head = f"{'static ' * static}func {name}({signature})" + (f" -> {returns}:" if typed else ":")
+        return head, body, Func(name, params, returns, typed, static)
+
+    def awaits(self):
+        stmts = []
+        for _ in range(self.rng.randint(1, 2)):
+            name, types = self.rng.choice(self.signals)
+            if types:
+                got = self.name("a")
+                stmts += [simple(f"var {got} = await {name}"), simple(f"print({got})")]
+            else:
+                stmts += [simple(f"await {name}"), simple(f'print("resumed after {name}")')]
+        return stmts
+
+    def helper(self, members, static, returns, wait=False):
+        """A function that may call the helpers before it (static ones only
+        if it is static), added to them."""
+        visible = self.helpers
+        if static:
+            self.helpers = [helper for helper in visible if helper.static]
+        head, body, func = self.function(members, static, returns, wait)
+        self.helpers = visible + [func] * (not wait)
+        return head, body, func
+
+    def inner_class(self):
+        rng = self.rng
+        klass = Klass(self.name("K"))
+        body = []
+        for i in range(rng.randint(1, 3)):
+            type_, name, typed, static = rng.choice(SCALARS), self.name("m"), rng.random() < 0.7, i > 0 and rng.random() < 0.3
+            body.append(simple(f"{'static ' * static}var {name}{': ' + type_ if typed else ''} = {{}}", self.literal(type_)))
+            klass.members[name] = Var(name, type_, typed, static=static)
+        statics = {name: var for name, var in klass.members.items() if var.static}
+        outer = self.helpers, self.classes
+        self.helpers, self.classes = [], []
+        for _ in range(rng.randint(1, 3)):
+            static = rng.random() < 0.3
+            head, method, func = self.helper(statics if static else klass.members, static, rng.choice(SCALARS))
+            body.append(S([[head, [], method]]))
+            klass.methods.append(func)
+        if rng.random() < 0.5:
+            klass.init = [Var(self.name("p"), rng.choice(SCALARS), True)]
+            scope = [klass.members, {param.name: param for param in klass.init}]
+            body.append(S([[f"func _init({klass.init[0].name}: {klass.init[0].type}):", [], self.block(scope, 1, frozenset())]]))
+        self.helpers, self.classes = outer
+        self.classes.append(klass)
+        return S([[f"class {klass.name}:", [], body]])
+
+    def program(self, seed, index):
+        rng = self.rng
+        prog = Program(f"# tools/fuzz.py --print {seed} {index}")
+        for _ in range(rng.randint(0, 2)):
+            name = self.name("s")
+            types = [rng.choice(["int", "String"]) for _ in range(rng.randint(0, 2))]
+            params = ", ".join(f"{self.name('x')}: {type_}" for type_ in types)
+            prog.members.append(simple(f"signal {name}" + (f"({params})" if types else "")))
+            self.signals.append((name, types))
+        members = {}
+        for _ in range(rng.randint(0, 3)):
+            type_ = rng.choice(SCALARS)
+            name = self.name("m")
+            typed, static = rng.random() < 0.6, rng.random() < 0.3
+            prog.members.append(simple(f"{'static ' * static}var {name}{': ' + type_ if typed else ''} = {{}}", self.literal(type_)))
+            members[name] = Var(name, type_, typed, static=static)
+        statics = {name: var for name, var in members.items() if var.static}
+        for _ in range(rng.randint(0, 2)):
+            prog.members.append(self.inner_class())
+        for _ in range(rng.randint(0, 3)):
+            static = rng.random() < 0.3
+            head, body, _ = self.helper(statics if static else members, static, rng.choice(SCALARS))
+            prog.funcs.append([head, body])
+        for name, types in self.signals:
+            params = {self.name("p"): type_ for type_ in types}
+            scope = [members, {param: Var(param, type_, True) for param, type_ in params.items()}]
+            body = [simple(f'print("on_{name}"' + "".join(f", {param}" for param in params) + ")"), *self.block(scope, 1, frozenset())]
+            prog.funcs.append([f"func on_{name}(" + ", ".join(f"{param}: {type_}" for param, type_ in params.items()) + "):", body])
+        for _ in range(rng.randint(0, 2) if self.signals else 0):
+            head, body, func = self.helper(members, False, rng.choice(SCALARS), wait=True)
+            prog.funcs.append([head, body])
+            self.coroutines.append(func)
+        self.in_test = True
+        prog.test = self.block([members], 2, frozenset()) + self.block([members], 2, frozenset())
+        # A lambda using `self` connected to the script's own signal makes a
+        # cycle the test would leak, and with it the script its other lambdas
+        # hold interpreted, which compiled lambdas do not (docs/debugging.md).
+        for name, _ in self.signals:
+            prog.end += [f"for c: Dictionary in {name}.get_connections():", f'\t{name}.disconnect(c["callable"])']
+        return prog
+
+
+def generate(seed, index):
+    return Generator(seed, index).program(seed, index)
+
+
+# Shrinking.
+
+def walk(program):
+    """The places a mutation can change, in a fixed order: blocks (lists of
+    statements), compound statements (block, index), expression holders
+    (list, index) and functions."""
+    blocks, compounds, holders = [], [], []
+
+    def block(stmts):
+        blocks.append(stmts)
+        for index, stmt in enumerate(stmts):
+            for clause in stmt.clauses:
+                for i in range(len(clause[1])):
+                    expression(clause[1], i)
+                if clause[2] is not None:
+                    block(clause[2])
+            if any(clause[2] for clause in stmt.clauses):
+                compounds.append((stmts, index))
+
+    def expression(holder, index):
+        holders.append((holder, index))
+        for i in range(len(holder[index].kids)):
+            expression(holder[index].kids, i)
+
+    block(program.members)
+    for _, body in program.funcs:
+        block(body)
+    block(program.test)
+    return blocks, compounds, holders
+
+
+def mutations(program):
+    """Each change the shrinker can try, biggest first."""
+    blocks, compounds, holders = walk(program)
+    found = []
+    for b, stmts in enumerate(blocks):
+        size = len(stmts)
+        while size >= 1:
+            for start in range(0, len(stmts), size):
+                if any(not stmt.fixed for stmt in stmts[start:start + size]):
+                    found.append((size, ("chunk", b, start, size)))
+            size //= 2
+    found += [(len(program.funcs[f][1]) + 1, ("func", f)) for f in range(len(program.funcs))]
+    found += [(1, ("unwrap", c)) for c in range(len(compounds))]
+    for h, (holder, index) in enumerate(holders):
+        node = holder[index]
+        found += [(0, ("kid", h, k)) for k, kid in enumerate(node.kids) if kid.type == node.type]
+        if node.kids and node.type in SIMPLE_LITERAL:
+            found.append((0, ("literal", h)))
+    found.sort(key=lambda item: -item[0])
+    return [mutation for _, mutation in found]
+
+
+def apply(program, mutation):
+    program = copy.deepcopy(program)
+    blocks, compounds, holders = walk(program)
+    kind = mutation[0]
+    if kind == "chunk":
+        _, b, start, size = mutation
+        stmts = blocks[b]
+        stmts[start:start + size] = [stmt for stmt in stmts[start:start + size] if stmt.fixed]
+    elif kind == "func":
+        del program.funcs[mutation[1]]
+    elif kind == "unwrap":
+        stmts, index = compounds[mutation[1]]
+        stmts[index:index + 1] = [inner for clause in stmts[index].clauses if clause[2] for inner in clause[2] if not inner.fixed]
+    elif kind == "kid":
+        holder, index = holders[mutation[1]]
+        holder[index] = holder[index].kids[mutation[2]]
+    else:
+        holder, index = holders[mutation[1]]
+        holder[index] = E(holder[index].type, SIMPLE_LITERAL[holder[index].type])
+    return program
+
+
+def shrink(program, reason, run, log=print):
+    """The smallest program ``run`` still fails with ``reason``: each round
+    tries every mutation of the current one at once (``run`` takes a list
+    of texts and returns a (status, reason) for each) and keeps the
+    shortest that still fails the same way."""
+    current, text = program, program.text()
+    for round_ in range(SHRINK_ROUNDS):
+        candidates, seen = [], {text}
+        for mutation in mutations(current):
+            candidate = apply(current, mutation)
+            candidate_text = candidate.text()
+            if candidate_text not in seen and len(candidate_text) < len(text):
+                seen.add(candidate_text)
+                candidates.append((candidate, candidate_text))
+            if len(candidates) >= SHRINK_CANDIDATES:
+                break
+        if not candidates:
+            break
+        results = run([candidate_text for _, candidate_text in candidates])
+        failing = [(candidate, candidate_text) for (candidate, candidate_text), result in zip(candidates, results) if result == ("FAIL", reason)]
+        if not failing:
+            break
+        current, text = min(failing, key=lambda item: len(item[1]))
+        log(f"  shrink round {round_ + 1}: {len(text.splitlines())} lines")
+    return current
+
+
+# Running.
+
+def interpreted_clean(names):
+    """The names whose interpreted (debug) run printed no error, read from
+    the interpreted results conformance.run_all() cached."""
+    clean = set()
+    for name in names:
+        entry = hashlib.sha256(f"res://gdnc/{name}".encode()).hexdigest() + ".json"
+        for path in conformance.INTERPRETED_CACHE.glob(f"*/{entry}"):
+            stderr = json.loads(path.read_text())["stderr"]
+            if "SCRIPT ERROR" not in stderr and "ERROR:" not in stderr:
+                clean.add(name)
+    return clean
+
+
+def run_scripts(scripts, release, show_diff=False):
+    """Run ``scripts`` ({file name: source}) as conformance tests; return
+    ({name: (status, reason)}, names whose interpreted run had no error)."""
+    mode = "release" if release else "debug"
+    conformance.PROJECT, conformance.EMIT_DIR = WORK / "project", WORK / "emit"
+    conformance.INTERPRETED_CACHE = WORK / f"interpreted-{mode}"
+    conformance.make_project(scripts)
+    tests = [f"res://gdnc/{name}" for name in scripts]
+    results = conformance.run_all(tests, test_targets.target("host", conformance.PROJECT, release=release), strip_names=release, show_diff=show_diff)
+    return {test.removeprefix("res://gdnc/"): result for test, result in results.items()}, interpreted_clean(scripts) if not release else set(scripts)
+
+
+def run_texts(texts, release):
+    """(status, reason) for each text; in release only those whose debug
+    interpreted run raised no error run (the others are SKIP)."""
+    scripts = {f"shrink_{i}.gd": text for i, text in enumerate(texts)}
+    results, clean = run_scripts(scripts, release=False)
+    if release:
+        released, _ = run_scripts({name: scripts[name] for name in scripts if name in clean}, release=True)
+        results = {name: released.get(name, ("SKIP", None)) for name in scripts}
+    return [results[name] for name in scripts]
+
+
+def refused(reason):
+    """An UNSUPPORTED reason that is GDNC refusing valid code (its own
+    "gdnc:" message), not the analyzer rejecting a generated script."""
+    return reason is not None and "gdnc:" in reason
+
+
+def fuzz(seed, count, only, release, shrink_limit):
+    """Generate, run and compare one batch; return the failures as (name, mode, reason)."""
+    indices = [only] if only is not None else range(count)
+    programs = {f"fuzz_{seed}_{i}.gd": generate(seed, i) for i in indices}
+    scripts = {name: program.text() for name, program in programs.items()}
+    failures = []
+    results, clean = run_scripts(scripts, release=False, show_diff=True)
+    modes = [("debug", results)]
+    if release and clean:
+        released, _ = run_scripts({name: scripts[name] for name in sorted(clean)}, release=True, show_diff=True)
+        modes.append(("release", released))
+    for mode, found in modes:
+        counts = {status: sum(1 for s, _ in found.values() if s == status) for status in ("PASS", "FAIL", "UNSUPPORTED")}
+        print(f"seed {seed} {mode}: pass {counts['PASS']} / fail {counts['FAIL']} / not compiled {counts['UNSUPPORTED']} of {len(found)}", flush=True)
+        rejected = sorted({reason for status, reason in found.values() if status == "UNSUPPORTED" and not refused(reason)})
+        for reason in rejected[:5]:
+            print(f"  rejected by the analyzer: {reason}", flush=True)
+        for name, (status, reason) in sorted(found.items()):
+            if status == "FAIL" or (status == "UNSUPPORTED" and refused(reason)):
+                failures.append((name, mode, reason))
+                print(f"FAIL {name} ({mode}): {reason}", flush=True)
+    if failures:
+        FAILURES.mkdir(parents=True, exist_ok=True)
+    for shrunk, (name, mode, reason) in enumerate(failures):
+        program = programs[name]
+        if shrunk < shrink_limit and not reason.startswith("UNSUPPORTED"):
+            print(f"shrinking {name} ({mode}: {reason})", flush=True)
+            program = shrink(program, reason, lambda texts: run_texts(texts, mode == "release"))
+        out = FAILURES / f"{name.removesuffix('.gd')}_{mode}.gd"
+        out.write_text(f"# {mode}: {reason}\n" + program.text())
+        print(f"wrote {out.relative_to(REPO)}", flush=True)
+    return failures
+
+
+def clean_up(keep):
+    if not keep:
+        for name in ("project", "emit", "interpreted-debug", "interpreted-release"):
+            shutil.rmtree(WORK / name, ignore_errors=True)
+
+
+def self_test():
+    """Check the parts that need no Godot."""
+    first = generate(7, 3).text()
+    assert first == generate(7, 3).text(), "the same seed must give the same script"
+    assert first != generate(7, 4).text()
+    for i in range(300):
+        program = generate(1, i)
+        text = program.text()
+        assert "func test():" in text and "\t\t\t\t\t\t\t" not in text, text
+        assert text.count("(") == text.count(")"), text
+        for mutation in mutations(program)[:50]:
+            apply(program, mutation).text()
+    texts = "".join(generate(1, i).text() for i in range(300))
+    for feature in ("\nclass K", "\nsignal s", "static func", "static var", ".connect(", ".emit(", "= await c", "\t\tawait s", "Node2D.new()", ".call(\"", ".get(\"", " is K"):
+        assert feature in texts, feature
+
+    # match patterns one tab in, their bodies two.
+    match = S([["match {}:", [E("int", "x")], None], ["\t1:", [], [simple("print(1)")]]])
+    assert list(lines([match], "\t")) == ["\tmatch x:", "\t\t1:", "\t\t\tprint(1)"], list(lines([match], "\t"))
+
+    # Shrinking with a stand-in runner: "fails" while the marker is printed.
+    program = Program("# test")
+    program.test = [simple("print(1)"), S([["if {}:", [E("bool", "true")], [simple("print(2)"), simple("print({})", E("int", "({} + {})", [E("int", "40"), E("int", "BAD")]))]]]), simple("print(3)")]
+    runner = lambda texts: [("FAIL", "output differs") if "BAD" in text else ("PASS", None) for text in texts]  # noqa: E731
+    small = shrink(program, "output differs", runner, log=lambda _: None).text()
+    assert small.splitlines()[-1] == "\tprint(BAD)", small
+
+    assert refused("res://gdnc/a.gd:3: gdnc: unsupported thing") and not refused("res://gdnc/a.gd:3: Parse Error: x") and not refused(None)
+    print("PASS self-test")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--count", type=int, default=100, help="scripts per batch")
+    parser.add_argument("--only", type=int, help="run only this script of the batch")
+    parser.add_argument("--minutes", type=float, help="run batches with new seeds until this much time has passed")
+    parser.add_argument("--no-release", action="store_true", help="debug runs only")
+    parser.add_argument("--shrink", type=int, default=3, help="failures to shrink per batch (each takes a few minutes)")
+    parser.add_argument("--keep", action="store_true", help="keep build/fuzz/project for a look")
+    parser.add_argument("--print", nargs=2, type=int, metavar=("SEED", "I"), help="print one generated script")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        return 0
+    if args.print:
+        print(generate(*args.print).text(), end="")
+        return 0
+    failures = []
+    try:
+        if args.minutes:
+            deadline = time.monotonic() + args.minutes * 60
+            while time.monotonic() < deadline:
+                failures += fuzz(random.randrange(2, 10**9), args.count, None, not args.no_release, args.shrink)
+        else:
+            failures = fuzz(args.seed, args.count, args.only, not args.no_release, args.shrink)
+    except CheckFailed as failure:
+        print(f"FAIL {failure}")
+        return 1
+    finally:
+        clean_up(args.keep)
+    if failures:
+        print(f"FAIL {len(failures)} scripts differ; the shrunk versions are in {FAILURES.relative_to(REPO)}/")
+        return 1
+    print("PASS no differences")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

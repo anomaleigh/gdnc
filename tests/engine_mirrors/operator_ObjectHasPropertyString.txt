@@ -1,0 +1,36 @@
+class OperatorEvaluatorObjectHasPropertyString {
+public:
+	static void evaluate(const Variant &p_left, const Variant &p_right, Variant *r_ret, bool &r_valid) {
+		Object *b = p_right.get_validated_object();
+		if (!b) {
+			*r_ret = "Invalid base object for 'in'";
+			r_valid = false;
+			return;
+		}
+
+		const String &a = VariantInternalAccessor<String>::get(&p_left);
+
+		bool exist;
+		b->get(a, &exist);
+		*r_ret = exist;
+		r_valid = true;
+	}
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		Object *l = p_right->get_validated_object();
+		if (unlikely(!l)) {
+			VariantInternalAccessor<bool>::get(r_ret) = false;
+			ERR_FAIL_MSG("Invalid base object for 'in'.");
+		}
+		const String &a = VariantInternalAccessor<String>::get(p_left);
+
+		bool valid;
+		l->get(a, &valid);
+		VariantInternalAccessor<bool>::get(r_ret) = valid;
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		bool valid;
+		PtrToArg<Object *>::convert(p_right)->get(PtrToArg<String>::convert(p_left), &valid);
+		PtrToArg<bool>::encode(valid, r_ret);
+	}
+	static Variant::Type get_return_type() { return Variant::BOOL; }
+};

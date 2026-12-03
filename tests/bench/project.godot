@@ -1,0 +1,13 @@
+; GDNC benchmark project: tools/bench.py runs it interpreted and compiled.
+
+config_version=5
+
+[application]
+
+config/name="GDNC benchmarks"
+run/main_scene="res://main.tscn"
+
+[rendering]
+
+; Required by Godot to export for Apple Silicon (arm64) macOS (tools/bench.py).
+textures/vram_compression/import_etc2_astc=true

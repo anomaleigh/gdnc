@@ -1,0 +1,20 @@
+; GDNC Spike 1 test project.
+; The smallest project that covers the Phase 1 deliverable (requirements.md §9):
+; an exported int, _ready/_process, a call into an engine object and a call into
+; another script. tools/spike1_check.py runs it interpreted and compiled and
+; compares the output.
+
+config_version=5
+
+[application]
+
+config/name="GDNC Spike 1"
+run/main_scene="res://main.tscn"
+; Used by the "macOS-gdnc-uncompiled" preset only, to run the uncompiled-script
+; check. Stock templates do not accept a scene path on the command line.
+run/main_scene.gdnc_uncompiled_check="res://uncompiled.tscn"
+
+[rendering]
+
+; Required by Godot to export for Apple Silicon (arm64) macOS.
+textures/vram_compression/import_etc2_astc=true

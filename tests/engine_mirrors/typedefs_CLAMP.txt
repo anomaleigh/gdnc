@@ -1,0 +1,3 @@
+constexpr auto CLAMP(const T p_value, const T2 p_min, const T3 p_max) {
+	return p_value < p_min ? p_min : (p_value > p_max ? p_max : p_value);
+}

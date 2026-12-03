@@ -1,0 +1,40 @@
+// The library build of a GDNC export.
+//
+// When an export starts, GDNCExportPlugin fills an ExportContext from the
+// preset and calls compile_scripts(), which builds the game's GDNC library
+// and its symbol files; the plugin itself then leaves every .gd file out.
+// The context carries the per-build key (requirements.md §7): 32 random
+// bytes per export, compiled into the library.
+
+#pragma once
+
+#include <godot_cpp/classes/editor_export_platform.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/string.hpp>
+
+namespace gdnc {
+
+struct ExportContext {
+	godot::Ref<godot::EditorExportPlatform> platform;
+	// `gdnc build` targets, e.g. linux-x86_64: one, or one per architecture
+	// of an Android export, which can hold several.
+	godot::PackedStringArray targets;
+	godot::String config; // template_debug or template_release.
+	godot::PackedByteArray key;
+	// `gdnc build` flags from the preset's options (gdnc_export_plugin.cpp).
+	godot::PackedStringArray build_options;
+	// The preset's "Keep Symbols" option: this export is a build that ships,
+	// so its symbol files are kept (compile_scripts()).
+	bool keep_symbols = false;
+	godot::String preset; // For the symbol files' export record.
+	godot::String path; // Where the export goes.
+	// Set by compile_scripts() when it fails; the export then fails with it.
+	godot::String error;
+};
+
+// Builds the game's library for every target of `p_context`, into the path
+// the project's GDNC .gdextension names, and its symbol files; sets
+// `p_context.error` on failure.
+void compile_scripts(ExportContext &p_context);
+
+} // namespace gdnc

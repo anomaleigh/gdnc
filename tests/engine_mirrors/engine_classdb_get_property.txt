@@ -1,0 +1,5 @@
+bool ClassDB::get_property(Object *p_object, const StringName &p_property, Variant &r_value) {
+	ERR_FAIL_NULL_V(p_object, false);
+
+	return p_object->get_native(p_property, r_value);
+}

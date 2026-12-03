@@ -1,0 +1,3 @@
+bool Variant::is_shared() const {
+	return is_type_shared(type);
+}

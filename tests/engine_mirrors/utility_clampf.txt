@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::clampf(double p_x, double p_min, double p_max) {
+	return CLAMP(p_x, p_min, p_max);
+}

@@ -1,0 +1,7 @@
+const Variant *Dictionary::getptr(const Variant &p_key) const {
+	Variant tmpk;
+	const Variant *key = _p->typed_key.validate(p_key, tmpk, "getptr");
+	ERR_FAIL_NULL_V(key, nullptr);
+
+	return _p->variant_map.getptr(*key);
+}

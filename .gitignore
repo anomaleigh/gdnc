@@ -1,0 +1,85 @@
+# Prerequisites
+*.d
+
+# Compiled Object files
+*.slo
+*.lo
+*.o
+*.obj
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Linker files
+*.ilk
+
+# Debugger Files
+*.pdb
+
+# Compiled Dynamic libraries
+*.so
+*.dylib
+*.dll
+*.so.*
+
+# Fortran module files
+*.mod
+*.smod
+
+# Compiled Static libraries
+*.lai
+*.la
+*.a
+*.lib
+
+# Executables
+*.exe
+*.out
+*.app
+
+# Build directories
+[Bb]uild/
+[Bb]uild-*/
+cmake-build-*/
+
+# CMake generated files
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+install_manifest.txt
+compile_commands.json
+
+# Temporary files
+*.tmp
+*.log
+*.bak
+*.swp
+
+# vcpkg
+vcpkg_installed/
+
+# debug information files
+*.dwo
+
+# test output & cache
+Testing/
+.cache/
+
+# GDNC build outputs
+bridge/bin/
+tests/projects/*/bin/*.dylib
+# Separate debug info (tools/zig_build.py debug_info=True, docs/debugging.md).
+*.dSYM/
+.build-id/
+tests/projects/*/.godot/
+tests/bench/.godot/
+tests/ir/cache/.godot/editor/
+tests/projects/*/build/
+*.os
+.sconsign.dblite
+__pycache__/
+
+# GDNC compiler build (Godot worktree, binaries, audit output)
+/build/

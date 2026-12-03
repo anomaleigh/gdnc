@@ -1,0 +1,12 @@
+constexpr bool is_equal_approx(double p_left, double p_right) {
+	// Check for exact equality first, required to handle "infinity" values.
+	if (p_left == p_right) {
+		return true;
+	}
+	// Then check for approximate equality.
+	double tolerance = CMP_EPSILON * abs(p_left);
+	if (tolerance < CMP_EPSILON) {
+		tolerance = CMP_EPSILON;
+	}
+	return abs(p_left - p_right) < tolerance;
+}

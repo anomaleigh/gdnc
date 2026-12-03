@@ -1,0 +1,51 @@
+bool GDScript::_get(const StringName &p_name, Variant &r_ret) const {
+	if (p_name == GDScriptLanguage::get_singleton()->strings._script_source) {
+		r_ret = get_source_code();
+		return true;
+	}
+
+	const GDScript *top = this;
+	while (top) {
+		{
+			HashMap<StringName, Variant>::ConstIterator E = top->constants.find(p_name);
+			if (E) {
+				r_ret = E->value;
+				return true;
+			}
+		}
+
+		{
+			HashMap<StringName, MemberInfo>::ConstIterator E = top->static_variables_indices.find(p_name);
+			if (E) {
+				if (likely(top->valid) && E->value.getter) {
+					Callable::CallError ce;
+					const Variant ret = const_cast<GDScript *>(this)->callp(E->value.getter, nullptr, 0, ce);
+					r_ret = (ce.error == Callable::CallError::CALL_OK) ? ret : Variant();
+					return true;
+				}
+				r_ret = top->static_variables[E->value.index];
+				return true;
+			}
+		}
+
+		if (likely(top->valid)) {
+			HashMap<StringName, GDScriptFunction *>::ConstIterator E = top->member_functions.find(p_name);
+			if (E && E->value->is_static()) {
+				r_ret = Callable(const_cast<GDScript *>(top), E->key);
+				return true;
+			}
+		}
+
+		{
+			HashMap<StringName, Ref<GDScript>>::ConstIterator E = top->subclasses.find(p_name);
+			if (E) {
+				r_ret = E->value;
+				return true;
+			}
+		}
+
+		top = top->base.ptr();
+	}
+
+	return false;
+}

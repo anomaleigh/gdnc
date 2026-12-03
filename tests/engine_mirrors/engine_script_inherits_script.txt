@@ -1,0 +1,1 @@
+	virtual bool inherits_script(const Ref<Script> &p_script) const = 0;

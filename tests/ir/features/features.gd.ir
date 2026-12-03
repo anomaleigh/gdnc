@@ -1,0 +1,171 @@
+class res://features.gd extends res://features_base.gd
+member[0] health: int
+func @health_setter(value: int) -> Variant
+  L0 start_block
+  L15 call_utility target=temp[0]:int function=clampi args=[param[3]:int, const[0]=0:int, const[1]=100:int]
+  L15 assign target=member[0]:int source=temp[0]:int
+  L15 end_block
+func @health_getter() -> int
+  L0 start_block
+  L17 return value=member[0]:int conversion=false
+  L17 end_block
+func describe() -> String
+  L0 start_block
+  L22 super_call target=temp[1]:String function=describe args=[]
+  L22 binary_operator target=temp[0]:String operator=+ left=temp[1]:String right=const[0]=" (features)":String
+  L22 return value=temp[0]:String conversion=false
+  L22 end_block
+func <anonymous lambda>(x: int) -> int
+  L0 start_block
+  L47 binary_operator target=temp[0]:int operator=* left=param[3]:int right=const[0]=2:int
+  L47 return value=temp[0]:int conversion=false
+  L47 end_block
+func run() -> void
+  local[3] numbers: Array[int]
+  local[4] scores: Dictionary[String, int]
+  local[5] total: int
+  local[6] k: int
+  local[7] doubler: Callable
+  local[8] node: Node
+  local[9] size: String
+  local[10] other: Variant
+  local[11] i: int
+  local[11] n: int
+  local[11] as_2d: Node2D
+  local[11] @match_value: String
+  local[12] @match_type: int
+  L0 start_block
+  L27 construct_typed_array target=temp[0]:Array[int] element=int args=[const[0]=1:int, const[1]=2:int, const[2]=3:int]
+  L27 assign target=local[3]:Array[int] source=temp[0]:Array[int]
+  L28 construct_typed_dictionary target=temp[0]:Dictionary[String, int] key=String value=int args=[const[4]="a":String, const[0]=1:int]
+  L28 assign target=local[4]:Dictionary[String, int] source=temp[0]:Dictionary[String, int]
+  L29 get target=temp[1]:int index=const[4]="a":String source=local[4]:Dictionary[String, int]
+  L29 assign target=local[5]:int source=temp[1]:int
+  L32 start_block
+  L32 start_for iterator=int list=Array range=true
+  L32 for_range_assignment from=const[5]=0:int to=const[2]=3:int step=const[0]=1:int
+  L32 for variable=local[11]:int conversion=false range=true
+  L32 start_block
+  L33 binary_operator target=temp[1]:int operator=+ left=local[5]:int right=local[11]:int
+  L33 assign target=local[5]:int source=temp[1]:int
+  L33 end_block
+  L33 endfor range=true
+  L33 end_block
+  L34 start_block
+  L34 start_for iterator=int list=Array[int] range=false
+  L34 for_list_assignment list=local[3]:Array[int]
+  L34 for variable=local[11]:int conversion=false range=false
+  L34 start_block
+  L35 binary_operator target=temp[1]:int operator=+ left=local[5]:int right=local[11]:int
+  L35 assign target=local[5]:int source=temp[1]:int
+  L35 end_block
+  L35 endfor range=false
+  L35 end_block
+  L38 assign target=local[6]:int source=const[5]=0:int
+  L39 start_block
+  L39 start_while_condition
+  L39 while condition=const[6]=true:bool
+  L39 start_block
+  L40 binary_operator target=temp[1]:int operator=+ left=local[6]:int right=const[0]=1:int
+  L40 assign target=local[6]:int source=temp[1]:int
+  L41 binary_operator target=temp[2]:bool operator=< left=local[6]:int right=const[1]=2:int
+  L41 if condition=temp[2]:bool
+  L41 start_block
+  L42 continue
+  L42 end_block
+  L42 endif
+  L43 binary_operator target=temp[2]:bool operator=> left=local[6]:int right=const[7]=4:int
+  L43 if condition=temp[2]:bool
+  L43 start_block
+  L44 break
+  L44 end_block
+  L44 endif
+  L44 end_block
+  L44 endwhile
+  L44 end_block
+  L47 lambda target=temp[3]:Callable function=<anonymous lambda> function_id=3 captures=[] use_self=false
+  L47 assign target=local[7]:Callable source=temp[3]:Callable
+  L48 call_builtin_type target=temp[0]:Variant base=local[7]:Callable type=Callable method=call args=[local[5]:int]
+  L48 assign_with_conversion target=local[5]:int source=temp[0]:Variant
+  L48 clear_temporaries addresses=[temp[0]:Variant]
+  L51 assign target=local[8]:Node source=self:Variant
+  L52 type_test target=temp[5]:bool source=local[8]:Node type=Node2D
+  L52 and_left_operand operand=temp[5]:bool
+  L52 binary_operator target=temp[6]:bool operator=> left=local[5]:int right=const[5]=0:int
+  L52 and_right_operand operand=temp[6]:bool
+  L52 end_and target=temp[4]:bool
+  L52 or_left_operand operand=temp[4]:bool
+  L52 binary_operator target=temp[6]:bool operator=== left=local[6]:int right=const[5]=0:int
+  L52 or_right_operand operand=temp[6]:bool
+  L52 end_or target=temp[2]:bool
+  L52 if condition=temp[2]:bool
+  L52 start_block
+  L53 cast target=temp[0]:Node2D source=local[8]:Node type=Node2D
+  L53 assign target=local[11]:Node2D source=temp[0]:Node2D
+  L53 clear_temporaries addresses=[temp[0]:Node2D]
+  L54 set_named target=local[11]:Node2D name=position source=const[9]=Vector2(0, 0):Vector2
+  L54 clear_address address=local[11]:Node2D
+  L54 end_block
+  L54 endif
+  L57 start_ternary target=temp[7]:String
+  L57 binary_operator target=temp[5]:bool operator=> left=local[5]:int right=const[10]=10:int
+  L57 ternary_condition condition=temp[5]:bool
+  L57 ternary_true_expr value=const[11]="big":String
+  L57 ternary_false_expr value=const[12]="small":String
+  L57 end_ternary
+  L57 assign target=local[9]:String source=temp[7]:String
+  L58 start_block
+  L58 assign target=local[11]:String source=local[9]:String
+  L58 call_utility target=local[12]:int function=typeof args=[local[11]:String]
+  L58 start_block
+  L59 binary_operator target=temp[6]:bool operator=== left=local[12]:int right=const[7]=4:int
+  L59 binary_operator target=temp[4]:bool operator=== left=local[12]:int right=const[13]=21:int
+  L59 binary_operator target=temp[6]:bool operator=or left=temp[6]:bool right=temp[4]:bool
+  L59 and_left_operand operand=temp[6]:bool
+  L59 binary_operator target=temp[2]:bool operator=== left=local[11]:String right=const[11]="big":String
+  L59 and_right_operand operand=temp[2]:bool
+  L59 end_and target=temp[6]:bool
+  L59 assign target=temp[0]:Variant source=temp[6]:bool
+  L59 if condition=temp[0]:Variant
+  L59 clear_temporaries addresses=[temp[0]:Variant]
+  L59 start_block
+  L60 binary_operator target=temp[1]:int operator=+ left=local[5]:int right=const[0]=1:int
+  L60 assign target=local[5]:int source=temp[1]:int
+  L60 end_block
+  L60 end_block
+  L60 else
+  L60 start_block
+  L61 assign_true target=temp[0]:Variant
+  L61 if condition=temp[0]:Variant
+  L61 clear_temporaries addresses=[temp[0]:Variant]
+  L61 start_block
+  L62 binary_operator target=temp[1]:int operator=- left=local[5]:int right=const[0]=1:int
+  L62 assign target=local[5]:int source=temp[1]:int
+  L62 end_block
+  L62 end_block
+  L62 endif
+  L62 endif
+  L62 end_block
+  L65 get_named target=temp[8]:Variant name=finished source=self:Variant
+  L65 await target=temp[0]:Variant operand=temp[8]:Variant
+  L65 clear_temporaries addresses=[temp[8]:Variant, temp[0]:Variant]
+  L66 assign target=local[10]:Variant source=self:Variant
+  L67 call_async target=temp[0]:Variant base=local[10]:Variant function=run args=[]
+  L67 await target=temp[8]:void operand=temp[0]:Variant
+  L67 clear_temporaries addresses=[temp[0]:Variant, temp[8]:void]
+  L69 get_static_variable target=temp[9]:int class=const[14]=Resource("res://features.gd"):GDScript index=0
+  L69 binary_operator target=temp[1]:int operator=+ left=temp[9]:int right=const[0]=1:int
+  L69 assign target=temp[9]:int source=temp[1]:int
+  L69 set_static_variable class=const[14]=Resource("res://features.gd"):GDScript index=0 value=temp[9]:int
+  L70 get_named target=temp[0]:Variant name=finished source=self:Variant
+  L70 call target=nil:Variant base=temp[0]:Variant function=emit args=[local[5]:int]
+  L70 clear_temporaries addresses=[temp[0]:Variant]
+  L70 end_block
+func @implicit_new() -> void
+  L13 construct target=member[0]:int type=int args=[]
+  L13 assign target=member[0]:int source=const[0]=10:int
+func @static_initializer() -> void static
+  L10 construct target=temp[0]:int type=int args=[]
+  L10 set_static_variable class=class:Variant index=0 value=temp[0]:int
+  L10 assign target=temp[0]:int source=const[0]=0:int
+  L10 set_static_variable class=class:Variant index=0 value=temp[0]:int

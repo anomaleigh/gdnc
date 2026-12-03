@@ -1,0 +1,23 @@
+GDNC engine patch 0002: read access to a script's static variables.
+
+Why: GDNC compiles static variables to native storage and needs each one's
+index and declared type. GDScript keeps them in a private map
+(static_variables_indices); member variables already have a public debug
+accessor (debug_get_member_indices), and this adds the same for statics.
+Read-only, so the engine behaves exactly as stock Godot.
+
+Applied only to GDNC's compiler build (tools/build_gdnc.py), never to the
+engine games run on. Candidate for upstreaming to Godot (requirements.md §4.4).
+
+diff --git a/modules/gdscript/gdscript.h b/modules/gdscript/gdscript.h
+index 330120b237..03c55bb725 100644
+--- a/modules/gdscript/gdscript.h
++++ b/modules/gdscript/gdscript.h
+@@ -264,6 +264,7 @@ public:
+ 	Ref<GDScript> get_base() const;
+ 
+ 	const HashMap<StringName, MemberInfo> &debug_get_member_indices() const { return member_indices; }
++	const HashMap<StringName, MemberInfo> &debug_get_static_variable_indices() const { return static_variables_indices; } // GDNC patch 0002.
+ 	const HashMap<StringName, GDScriptFunction *> &debug_get_member_functions() const; //this is debug only
+ 	StringName debug_get_member_by_index(int p_idx) const;
+ 	StringName debug_get_static_var_by_index(int p_idx) const;

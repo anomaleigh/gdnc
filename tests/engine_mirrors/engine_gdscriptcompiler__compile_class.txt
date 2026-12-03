@@ -1,0 +1,1 @@
+	p_script->_static_default_init();

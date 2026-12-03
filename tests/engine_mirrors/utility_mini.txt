@@ -1,0 +1,3 @@
+int64_t VariantUtilityFunctions::mini(int64_t p_x, int64_t p_y) {
+	return MIN(p_x, p_y);
+}

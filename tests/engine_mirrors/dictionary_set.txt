@@ -1,0 +1,12 @@
+bool Dictionary::set(const Variant &p_key, const Variant &p_value) {
+	ERR_FAIL_COND_V_MSG(_p->read_only, false, "Dictionary is in read-only state.");
+	Variant tmpk;
+	const Variant *key = _p->typed_key.validate(p_key, tmpk, "set");
+	ERR_FAIL_NULL_V(key, false);
+	Variant tmpv;
+	const Variant *value = _p->typed_value.validate(p_value, tmpv, "set");
+	ERR_FAIL_NULL_V(value, false);
+
+	_p->variant_map[*key] = *value;
+	return true;
+}

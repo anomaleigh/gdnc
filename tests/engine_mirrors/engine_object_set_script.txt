@@ -1,0 +1,29 @@
+void Object::set_script(const Variant &p_script) {
+	if (get_script() == p_script) {
+		return;
+	}
+
+	Ref<Script> s = p_script;
+	if (!p_script.is_null()) {
+		ERR_FAIL_COND_MSG(s.is_null(), "Cannot set object script. Parameter should be null or a reference to a valid script.");
+		ERR_FAIL_COND_MSG(s->is_abstract(), vformat("Cannot set object script. Script '%s' should not be abstract.", s->get_path()));
+	}
+
+	if (script_instance) {
+		memdelete(script_instance);
+		script_instance = nullptr;
+	}
+
+	if (s.is_valid()) {
+		if (s->can_instantiate()) {
+			OBJ_DEBUG_LOCK
+			script_instance = s->instance_create(this);
+		} else if (Engine::get_singleton()->is_editor_hint()) {
+			OBJ_DEBUG_LOCK
+			script_instance = s->placeholder_instance_create(this);
+		}
+	}
+
+	notify_property_list_changed(); //scripts may add variables, so refresh is desired
+	emit_signal(CoreStringName(script_changed));
+}
