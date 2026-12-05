@@ -36,7 +36,6 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import godot_version  # noqa: E402
 import package_toolchain  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -123,14 +122,19 @@ def self_test():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--toolchain", type=Path, default=package_toolchain.OUT_ROOT / package_toolchain.bundle_name())
+    parser.add_argument("--toolchain", type=Path)
     parser.add_argument("--zip", action="store_true")
     args = parser.parse_args()
     self_test()
-    addon = build(args.toolchain.resolve(), OUT)
+    # The release builds the addon without the Godot submodule: the default
+    # names the development bundle, which needs it, so only when asked for.
+    toolchain = (args.toolchain or package_toolchain.OUT_ROOT / package_toolchain.bundle_name()).resolve()
+    addon = build(toolchain, OUT)
     print(f"wrote {addon}")
     if args.zip:
-        path = OUT / f"gdnc-addon-{godot_version.full_version()}.zip"
+        # The Godot version the toolchain was built for: its VERSION's first line.
+        version = (toolchain / "VERSION").read_text().splitlines()[0]
+        path = OUT / f"gdnc-addon-{version}.zip"
         # Zipped from build/addon/, so it unpacks as addons/gdnc/ into a project.
         package_toolchain.write_zip(OUT, path, skip={path})
         print(f"wrote {path}")
