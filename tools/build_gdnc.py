@@ -43,10 +43,12 @@ SCONS_OPTIONS = [
     f"arch={ARCH}",
     "target=editor",
     # The compiler never renders or opens a window (it always runs
-    # --headless), so it needs no Vulkan SDK on macOS, and on Linux no
-    # X11 or Wayland development packages.
+    # --headless), so it needs no Vulkan SDK on macOS, on Linux no X11 or
+    # Wayland development packages, and on Windows no Direct3D 12 or
+    # AccessKit SDK (Godot's build stops without the first).
     "vulkan=no",
     *(["x11=no", "wayland=no"] if PLATFORM == "linuxbsd" else []),
+    *(["d3d12=no", "accesskit=no"] if PLATFORM == "windows" else []),
     # Optimised for size: gdnc is downloaded by every developer, and its own
     # speed hardly matters (an export's time is spent in zig).
     "optimize=size",
