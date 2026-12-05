@@ -5,7 +5,9 @@
 #     runtime headers as gdnc-host-<Godot version>-<host>.zip;
 #   - the prebuilt runtime for every target, once, as
 #     gdnc-runtime-<Godot version>-<target>.zip (the same for every host):
-#     on Linux, except iOS and visionOS, which need Xcode and so a Mac;
+#     on Linux, one runner per target side by side (one runner for them all
+#     took over 2.5 hours), except iOS and visionOS, which need Xcode and so
+#     a Mac;
 #   - the GDNC addon a project installs, as gdnc-addon-<Godot version>.zip;
 # checks each host pack, then publishes every pack with its .sha256 to the
 # tag's release and to the rolling release godot-<Godot version>, which is
@@ -38,35 +40,52 @@ env:
 jobs:
   # Releases come only from the public repository, where runners cost no
   # minutes; a tag in the private development repository does nothing. The
-  # other jobs need these two, so they are skipped with them.
-  runtime:
-    name: runtime packs
+  # other jobs need these, so they are skipped with them.
+  setup:
+    name: version and targets
     if: github.event.repository.private == false
     runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      version: ${{ steps.read.outputs.version }}
+      targets: ${{ steps.read.outputs.targets }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Check the Godot and godot-cpp pins agree
+        run: python tools/godot_version.py --check
+      - name: Read the Godot version and the Linux-built targets
+        id: read
+        run: |
+          echo "version=$(python -c "import sys; sys.path.insert(0, 'tools'); import godot_version; print(godot_version.full_version())")" >> "$GITHUB_OUTPUT"
+          echo "targets=$(python -c "import json, sys; sys.path.insert(0, 'tools'); import zig_build; print(json.dumps([t for t in zig_build.TARGETS if t not in zig_build.SDKS]))")" >> "$GITHUB_OUTPUT"
+
+  runtime:
+    name: runtime pack (${{ matrix.target }})
+    needs: setup
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.setup.outputs.targets) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
-      - name: Check the Godot and godot-cpp pins agree
-        run: python tools/godot_version.py --check
-      - name: Read the Godot version
-        id: version
-        run: echo "version=$(python -c "import sys; sys.path.insert(0, 'tools'); import godot_version; print(godot_version.full_version())")" >> "$GITHUB_OUTPUT"
-      - name: Build the runtime packs (all but iOS and visionOS)
-        run: |
-          targets=$(python -c "import sys; sys.path.insert(0, 'tools'); import zig_build; print(','.join(t for t in zig_build.TARGETS if t not in zig_build.SDKS))")
-          python tools/package_toolchain.py --runtime-only --zip --targets "$targets"
-      - uses: actions/upload-artifact@v4
+      - name: Build the runtime pack
+        run: python tools/package_toolchain.py --runtime-only --zip --targets ${{ matrix.target }}
+      - uses: actions/upload-artifact@v7
         with:
-          name: runtime-packs
+          name: runtime-${{ matrix.target }}
           path: build/toolchain/gdnc-runtime-*.zip*
           if-no-files-found: error
 
@@ -76,10 +95,10 @@ jobs:
     # Xcode with the visionOS 26 SDK (zig_build.TARGETS' minimum).
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - uses: mlugg/setup-zig@v2
@@ -89,7 +108,7 @@ jobs:
         run: |
           targets=$(python -c "import sys; sys.path.insert(0, 'tools'); import zig_build; print(','.join(zig_build.SDKS))")
           python tools/package_toolchain.py --runtime-only --zip --targets "$targets"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: apple-runtime-packs
           path: build/toolchain/gdnc-runtime-*.zip*
@@ -97,7 +116,7 @@ jobs:
 
   host:
     name: host pack (${{ matrix.host }})
-    needs: runtime
+    needs: [setup, runtime]
     strategy:
       fail-fast: false
       matrix:
@@ -119,35 +138,38 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
       - name: Install SCons
-        run: python -m pip install scons
+        # zstandard: Godot's build compresses data with zstd, which Python
+        # has built in only from 3.14 (thirdparty/godot/methods.py); the
+        # marker skips it there, as Godot's own CI does.
+        run: python -m pip install scons "zstandard; python_version < '3.14'"
       - name: Check the Godot and godot-cpp pins agree
         run: python tools/godot_version.py --check
       - name: Build gdnc
         run: python tools/build_gdnc.py
       - name: Pack the host's tools
-        # No runtimes here: they come from the runtime job.
+        # No runtimes here: they come from the runtime jobs.
         run: python tools/package_toolchain.py --targets= --zip
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: runtime-packs
+          name: runtime-${{ matrix.host }}
           path: build/packs
       - name: Check the host pack compiles a project
         # The packs as a user's editor installs them: the host pack, plus the
         # host target's runtime pack in runtime/<target>/.
         run: |
           set -euo pipefail
-          version=${{ needs.runtime.outputs.version }}
+          version=${{ needs.setup.outputs.version }}
           toolchain="$RUNNER_TEMP/toolchain"
           python -m zipfile -e "build/toolchain/gdnc-host-$version-${{ matrix.host }}.zip" "$toolchain"
           python -m zipfile -e "build/packs/gdnc-runtime-$version-${{ matrix.host }}.zip" "$toolchain/runtime/${{ matrix.host }}"
@@ -193,7 +215,7 @@ jobs:
           GDNC_SIGN_IDENTITY="Developer ID Application" GDNC_NOTARY_PROFILE=gdnc-notary GDNC_NOTARY_KEYCHAIN="$keychain" \
             python tools/sign_macos.py
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: host-${{ matrix.host }}
           path: build/toolchain/gdnc-host-*.zip*
@@ -201,18 +223,19 @@ jobs:
 
   addon:
     name: addon
-    needs: [runtime, host]
+    needs: [setup, runtime, host]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: runtime-packs
+          pattern: runtime-*
           path: build/packs
-      - uses: actions/download-artifact@v4
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
         with:
           name: host-linux-x86_64
           path: build/packs
@@ -221,7 +244,7 @@ jobs:
         # runtimes of every editor host (tools/package_addon.py).
         run: |
           set -euo pipefail
-          version=${{ needs.runtime.outputs.version }}
+          version=${{ needs.setup.outputs.version }}
           toolchain="$RUNNER_TEMP/toolchain"
           python -m zipfile -e "build/packs/gdnc-host-$version-linux-x86_64.zip" "$toolchain"
           for target in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64 windows-x86_64 windows-arm64; do
@@ -229,20 +252,20 @@ jobs:
           done
           chmod +x "$toolchain/gdnc" "$toolchain/zig/zig"
           python tools/package_addon.py --toolchain "$toolchain" --zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: addon
           path: build/addon/gdnc-addon-*.zip*
           if-no-files-found: error
 
   publish:
-    needs: [runtime, apple-runtime, host, addon]
+    needs: [setup, runtime, apple-runtime, host, addon]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: packs
           merge-multiple: true
@@ -251,7 +274,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=${{ needs.runtime.outputs.version }}
+          version=${{ needs.setup.outputs.version }}
           prerelease=false
           case "$GITHUB_REF_NAME" in *-rc*) prerelease=true ;; esac
           gh release create "$GITHUB_REF_NAME" packs/* --prerelease="$prerelease" --title "GDNC $GITHUB_REF_NAME (Godot $version)" --notes "Toolchain packs for Godot $version."

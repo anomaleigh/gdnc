@@ -11,6 +11,9 @@ scripts. Checks:
   macOS export (the real template) ships it and runs here (arm64; the
   x86-64 slice cannot run on this Mac without Rosetta 2, which is not
   installed).
+- macos-x86_64: an x86-64 macOS export holds only x86-64 code: the game
+  (Godot's template ships one binary per architecture, and the exporter
+  picks it) and GDNC's library; it cannot run here.
 - linux-32: Linux x86-32 and arm32 exports run in Docker (QEMU emulation),
   with the official templates.
 - windows: Windows arm64 and x86-32 exports hold a DLL of that
@@ -91,6 +94,7 @@ def presets():
     """export_presets.cfg for every platform the check exports."""
     entries = [
         ("macOS universal", "macOS", 'binary_format/architecture="universal"\napplication/bundle_identifier="org.gdnc.phase7"\ncodesign/codesign=1\nnotarization/notarization=0'),
+        ("macOS x86_64", "macOS", 'binary_format/architecture="x86_64"\napplication/bundle_identifier="org.gdnc.phase7"\ncodesign/codesign=1\nnotarization/notarization=0'),
     ]
     for target in ("linux-x86_32", "linux-arm32"):
         arch = ARCHITECTURES[target][0]
@@ -188,6 +192,18 @@ def check_universal(toolchain):
     expect_output("universal", game, project=PROJECT)
     expect_clean("universal", game)
     print("PASS universal", flush=True)
+
+
+def check_macos_x86_64(toolchain):
+    """An x86-64 macOS export holds only x86-64 code and no sources."""
+    app = OUT / "Intel.app"
+    export("macOS x86_64", app, toolchain, release=True)
+    for binary in (app_binary(app), next(app.glob("Contents/Frameworks/libgdnc*.dylib"))):
+        archs = run(["lipo", "-archs", str(binary)]).stdout.split()
+        if archs != ["x86_64"]:
+            raise CheckFailed(f"macos x86_64: {binary.name} holds {archs}")
+    expect_no_sources(next(app.glob("Contents/Resources/*.pck")))
+    print("PASS macos x86_64", flush=True)
 
 
 def elf_machine(path):
@@ -389,6 +405,7 @@ def main():
         toolchain = setup()
         editor_libraries = {path: path.read_bytes() for path in ADDON_BIN.glob("libgdnc.*.editor*")}
         check_universal(toolchain)
+        check_macos_x86_64(toolchain)
         check_windows(toolchain)
         check_android(toolchain)
         if not args.skip_linux:

@@ -18,10 +18,13 @@ GDNC needs is derived from that pin rather than written by hand:
 Usage:
     python3 tools/godot_version.py            # print the version
     python3 tools/godot_version.py --check    # also verify godot-cpp matches; exit 1 if not
+    python3 tools/godot_version.py --docs     # list docs naming another Godot release; exit 1 if any
     python3 tools/godot_version.py --self-test
 """
 
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -122,12 +125,42 @@ def check_godot_cpp(path=None):
     return problems
 
 
+def stale_mentions(text, version):
+    """[(line number, mention)] for each Godot release ``text`` names other
+    than ``version`` (as full_version() writes it). Releases are written
+    "<major>.<minor>[.<patch>]" then " ", "." or "-", then the status
+    ("rc2", "rc 2", "stable"), as in "Godot_v<version>_win64.exe". Sections
+    whose heading ends in a date, "(YYYY-MM-DD)", are history and skipped,
+    with their subsections."""
+    major = version.split(".")[0]
+    release = re.compile(rf"(?<![\d.]){major}\.\d+(?:\.\d+)?[ .-](?:(?:dev|alpha|beta|rc) ?\d+|stable)(?!\d)")
+    found, history_level = [], None
+    for number, line in enumerate(text.splitlines(), start=1):
+        heading = re.match(r"(#+) ", line)
+        if heading:
+            level = len(heading.group(1))
+            if history_level is None or level <= history_level:
+                history_level = level if re.search(r"\(\d{4}-\d{2}-\d{2}\)\s*$", line) else None
+        if history_level is not None:
+            continue
+        for mention in release.findall(line):
+            if re.sub(r"[ -]", ".", re.sub(r"(?<=[a-z]) (?=\d)", "", mention)) != version:
+                found.append((number, mention))
+    return found
+
+
+def stale_docs():
+    """["file:line: mention"] for every Markdown file in the repository that names another Godot release."""
+    files = subprocess.run(["git", "-C", str(REPO), "ls-files", "*.md"], capture_output=True, text=True, check=True).stdout.split()
+    version = full_version()
+    return [f"{name}:{number}: {mention}" for name in files for number, mention in stale_mentions((REPO / name).read_text(), version)]
+
+
 def self_test():
     """Check the derivation on the real pin, and the mismatch check on a doctored copy."""
     import tempfile
 
     # The formats, not the values: the pin changes with every upgrade.
-    import re
     status = release_status()
     assert re.fullmatch(r"(dev|alpha|beta|rc)\d+|stable", status), status
     assert re.fullmatch(r"\d+\.\d+", api_version()), api_version()
@@ -142,6 +175,27 @@ def self_test():
     problems = check_godot_cpp(Path(doctored.name))
     Path(doctored.name).unlink()
     assert problems and "patch" in problems[0], problems
+
+    # Built from the pin: an older status of the same version is "another release".
+    number, major = version_number(), version_number().split(".")[0]
+    current, other = full_version(), f"{number}.beta99"
+    text = "\n".join([
+        f"Targets Godot {number} {status}.",                       # 1: current, prose
+        f"Download Godot_v{number}-beta99_win64.exe.zip.",           # 2: other, file name
+        f"gdnc-addon-{number}.beta 99.zip",                          # 3: other, spaced number
+        f"GDNC v1.0.0-beta99 and {major}{number} rc 1 aren't Godot.",  # 4: not a release
+        "## Something older (2026-01-01)",
+        f"Measured on Godot {number}.beta99.",                       # 6: history
+        "### Its details",
+        f"Still {number}-beta99.",                                   # 8: history, subsection
+        "## Latest",
+        f"Measured on Godot {number}.beta99.",                       # 10: other
+        f"Stable: {number}-stable.",                                 # 11: other, unless the pin is stable
+        f"Also {number}-{re.sub(r'(?<=[a-z])(?=[0-9])', ' ', status)}.",  # 12: current, spaced number
+    ])
+    expected = [2, 3, 10] + ([] if status == "stable" else [11])
+    assert [line for line, _ in stale_mentions(text, current)] == expected, stale_mentions(text, current)
+    assert stale_mentions(text, other)[0][0] == 1, stale_mentions(text, other)
     print("PASS self-test")
 
 
@@ -149,6 +203,11 @@ def main():
     if "--self-test" in sys.argv:
         self_test()
         return 0
+    if "--docs" in sys.argv:
+        stale = stale_docs()
+        for mention in stale:
+            print(f"names another Godot release than {full_version()}: {mention}", file=sys.stderr)
+        return 1 if stale else 0
     print(full_version())
     if "--check" in sys.argv:
         problems = check_godot_cpp()

@@ -11,7 +11,7 @@ this check compiles it as an export does (macOS arm64, template_release,
 the bundled zig) and compares the disassembly, with addresses replaced by
 labels and symbol names, with the reviewed copy in tests/hotpaths/hotpaths.s.
 On a difference it names each function whose instruction count moved, and
-the diff: justify every instruction added (CONTRIBUTING.md#rules), then
+the diff: justify every instruction added in the commit message, then
 record the new code with --update. A zig upgrade changes it too.
 
 Usage:
@@ -206,7 +206,7 @@ def main():
         return 0
     print("The machine code of the runtime's hot paths has changed:")
     print(report)
-    print("\nJustify every added instruction (CONTRIBUTING.md#rules), then record it: python3 tools/hotpath_check.py --update")
+    print("\nJustify every added instruction in the commit message, then record it: python3 tools/hotpath_check.py --update")
     return 1
 
 
