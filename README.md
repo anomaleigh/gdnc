@@ -103,9 +103,6 @@ Once releases are published:
    ```sh
    xattr -dr com.apple.quarantine addons/gdnc
    ```
-
-   Installed from the editor's Asset Store tab, which downloads it
-   itself, the addon is not quarantined.
 2. Export. The first export downloads the GDNC toolchain for your machine,
    about 100 MB, plus a runtime pack for each platform you export to
    (20–35 MB each). They go into Godot's editor data folder, next to the
