@@ -17,8 +17,10 @@ Usage:
 
 import argparse
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,6 +28,9 @@ import godot_version  # noqa: E402
 from spike1_check import CLI, GDNC, CheckFailed, expect_output, run, import_project  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
+# The Spike 1 project; main() points this at a copy without bin/, whose
+# runtime library only tools/spike1_check.py builds: the compiler must not
+# depend on it, and a fresh checkout (the release workflow) has none.
 SPIKE1 = REPO / "tests" / "projects" / "spike1"
 IR_GOLDEN = REPO / "tests" / "ir"
 ERRORS = IR_GOLDEN / "errors"
@@ -227,18 +232,21 @@ def main():
                 raise CheckFailed("gdnc build failed (see build/gdnc-build.log)")
         if not GDNC.exists():
             raise CheckFailed(f"{GDNC} not found; run tools/build_gdnc.py")
-        check_version()
-        check_strict_project()
-        check_idle_engine()
-        check_dump_assertions()
-        check_golden()
-        check_deterministic()
-        check_errors()
-        check_no_leak()
-        check_cache_isolation()
-        check_format()
-        check_features()
-        check_autoload_dependency()
+        global SPIKE1
+        with tempfile.TemporaryDirectory(prefix="gdnc-spike2-") as temp:
+            SPIKE1 = shutil.copytree(SPIKE1, Path(temp) / "spike1", ignore=shutil.ignore_patterns("bin", ".godot", "build"))
+            check_version()
+            check_strict_project()
+            check_idle_engine()
+            check_dump_assertions()
+            check_golden()
+            check_deterministic()
+            check_errors()
+            check_no_leak()
+            check_cache_isolation()
+            check_format()
+            check_features()
+            check_autoload_dependency()
     except CheckFailed as failure:
         print(f"FAIL {failure}")
         return 1
