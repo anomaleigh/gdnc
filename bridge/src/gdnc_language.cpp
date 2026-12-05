@@ -22,6 +22,37 @@ GDNCLanguage::~GDNCLanguage() {
 	if (singleton == this) {
 		singleton = nullptr;
 	}
+	for (const KeyValue<StringName, Variant *> &slot : global_slots) {
+		memdelete(slot.value);
+	}
+}
+
+void GDNCLanguage::_add_global_constant(const StringName &p_name, const Variant &p_value) {
+	global_constants[p_name] = p_value;
+	set_global(p_name, p_value);
+}
+
+void GDNCLanguage::_add_named_global_constant(const StringName &p_name, const Variant &p_value) {
+	global_constants[p_name] = p_value;
+	set_global(p_name, p_value);
+}
+
+void GDNCLanguage::_remove_named_global_constant(const StringName &p_name) {
+	global_constants.erase(p_name);
+	set_global(p_name, Variant());
+}
+
+void GDNCLanguage::set_global(const StringName &p_name, const Variant &p_value) {
+	*const_cast<Variant *>(global_slot(p_name)) = p_value;
+}
+
+const Variant *GDNCLanguage::global_slot(const StringName &p_name) {
+	std::lock_guard<std::mutex> lock(global_slots_mutex);
+	Variant **slot = global_slots.getptr(p_name);
+	if (slot == nullptr) {
+		slot = &global_slots.insert(p_name, memnew(Variant))->value;
+	}
+	return *slot;
 }
 
 String GDNCLanguage::_get_name() const {
@@ -145,12 +176,12 @@ Dictionary GDNCLanguage::_debug_get_stack_level_locals(int32_t p_level, int32_t 
 Dictionary GDNCLanguage::_debug_get_stack_level_members(int32_t p_level, int32_t p_max_subitems, int32_t p_max_depth) {
 	Dictionary result;
 	const gdnc::DebugFrame *frame = debug_frame(p_level);
-	const gdnc::CompiledClass *compiled = frame != nullptr && frame->owner != nullptr ? gdnc::instance_class(frame->owner->_owner) : nullptr;
+	const gdnc::CompiledClass *compiled = frame != nullptr && frame->owner != nullptr ? gdnc::instance_class(frame->owner) : nullptr;
 	if (compiled == nullptr || frame->self == nullptr) {
 		return result;
 	}
 	PackedStringArray names({ "self" });
-	Array values({ frame->owner });
+	Array values({ gdnc::object_variant(frame->owner) });
 	for (auto level = compiled->levels.rbegin(); level != compiled->levels.rend(); ++level) {
 		for (size_t i = level->properties_begin; i < level->properties_end; i++) {
 			const gdnc::PropertyDesc &property = compiled->info->properties[i];

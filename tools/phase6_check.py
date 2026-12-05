@@ -8,6 +8,8 @@ and the development toolchain bundle (tools/package_toolchain.py
 - strip: the release library of every target keeps no symbol that names
   compiled code (no `gdnc_script` or `fn<k>_`), and exports nothing but
   the entry point and the C++ runtime's operators new and delete.
+- layout: a macOS library holds the scripts' code in the order of their
+  generated files' names, whatever the toolchain.
 - symbols: `gdnc build --symbols` writes each target's debug info (.dSYM,
   .build-id/*.debug, .pdb) and a functions.json whose addresses agree with
   nm's reading of the debug info, while the library stays stripped and
@@ -225,6 +227,28 @@ def check_symbols(toolchain):
                 raise CheckFailed(f"symbols {target} {config}: a .pdb was left next to the library")
             print(f"PASS symbols {target} {config}", flush=True)
     check_symbols_without_apple_tools(toolchain)
+
+
+def check_layout(toolchain):
+    """A macOS library lays out the scripts' code in the order of their generated files' names.
+
+    zig's Mach-O linker places objects in the order of their file names;
+    named by a hash of their content and the toolchain alone, they put the
+    game's code in a new order at every toolchain change, which moves
+    timings of unchanged code a few per cent.
+    """
+    store = WORK / "symbols" / "layout"
+    shutil.rmtree(store, ignore_errors=True)
+    gdnc_build(toolchain, "macos-arm64", "template_release", WORK / "layout" / zig_build.library_name("macos-arm64", "template_release"), "--symbols", str(store))
+    info = json.loads((store / "functions.json").read_text())
+    order = []
+    for line in run(["nm", "-n", "-C", str(store / info["debug_file"])]).stdout.splitlines():
+        match = re.match(r"[0-9a-f]+ [tT] gdnc_script_(\d+)::", line)
+        if match and f"script_{match.group(1)}" not in order:
+            order.append(f"script_{match.group(1)}")
+    if len(order) < 2 or order != sorted(order):
+        raise CheckFailed(f"layout: the scripts' code is in the order {order}, not by file name")
+    print(f"PASS layout ({len(order)} scripts)", flush=True)
 
 
 def check_symbols_without_apple_tools(toolchain):
@@ -477,6 +501,7 @@ def main():
     try:
         toolchain = package(link_zig=True, targets=list(zig_build.TARGETS))
         check_strip(toolchain)
+        check_layout(toolchain)
         check_names(toolchain)
         check_stripping(toolchain)
         check_protect(toolchain)

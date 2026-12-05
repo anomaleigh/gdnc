@@ -65,7 +65,8 @@ public:
 	// Instancing.
 	bool _can_instantiate() const override;
 	godot::StringName _get_instance_base_type() const override;
-	void *_instance_create(godot::Object *p_for_object) const override;
+	// ScriptExtension::_instance_create, bound raw in _bind_methods().
+	void *instance_create(GDExtensionObjectPtr p_for_object) const;
 	void *_placeholder_instance_create(godot::Object *p_for_object) const override;
 	bool _instance_has(godot::Object *p_object) const override;
 	godot::ScriptLanguage *_get_language() const override;

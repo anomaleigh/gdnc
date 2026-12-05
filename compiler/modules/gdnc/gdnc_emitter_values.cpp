@@ -601,7 +601,12 @@ bool ScriptEmitter::emit_store_global(const IROp &p_op, bool p_by_index) {
 			return fail(p_op.line, vformat("global #%d, which the compiler does not know", global_index));
 		}
 	}
-	line(store(address(p_op, "target"), vformat("gdnc::global_constant(%s)", cached_name(name))));
+	line("{");
+	depth++;
+	line(vformat("static const Variant *const global = gdnc::global_slot(%s);", cached_name(name)));
+	line(store(address(p_op, "target"), "*global"));
+	depth--;
+	line("}");
 	return true;
 }
 

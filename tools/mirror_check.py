@@ -49,16 +49,19 @@ MIRRORS = [
     # Utility functions computed inline (namespace utility).
     *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^\S.* VariantUtilityFunctions::{name}\(", f"{RUNTIME_H}: utility::{name}()")
       for name in ("absi", "absf", "signi", "signf", "maxi", "maxf", "mini", "minf", "clampi", "clampf", "floori", "ceili", "roundi",
-                   "posmod", "fposmod", "wrapi", "lerpf", "inverse_lerp", "remap", "move_toward", "str", "join_string")],
+                   "posmod", "fposmod", "wrapi", "lerpf", "inverse_lerp", "remap", "move_toward", "str", "join_string",
+                   "sqrt", "deg_to_rad", "rad_to_deg", "is_zero_approx", "is_equal_approx", "smoothstep", "wrapf", "snappedf")],
     *[(f"math_{name}_{argument}", "core/math/math_funcs.h", "block", rf"\b{name}\({argument} p_", f"{RUNTIME_H}: namespace utility")
       for name, argument in (("abs", "double"), ("abs", "int64_t"), ("floor", "double"), ("ceil", "double"), ("round", "double"), ("fmod", "double"),
                              ("fposmod", "double"), ("posmod", "int64_t"), ("division_no_overflow", "int64_t"), ("modulo_no_overflow", "int64_t"),
                              ("lerp", "double"), ("inverse_lerp", "double"), ("remap", "double"),
                              ("move_toward", "double"), ("wrapi", "int64_t"), ("sqrt", "double"), ("sqrt", "float"),
-                             ("is_finite", "double"), ("is_finite", "float"), ("is_zero_approx", "double"), ("is_zero_approx", "float"))],
-    # Math::is_equal_approx() without a tolerance, as the inline vector, Rect2 and AABB methods call it.
+                             ("is_finite", "double"), ("is_finite", "float"), ("is_zero_approx", "double"), ("is_zero_approx", "float"),
+                             ("deg_to_rad", "double"), ("rad_to_deg", "double"), ("smoothstep", "double"), ("wrapf", "double"))],
+    ("math_snapped", "core/math/math_funcs.cpp", "block", r"^double Math::snapped\(", f"{RUNTIME_H}: utility::snappedf()"),
+    # Math::is_equal_approx() without a tolerance, as the inline vector, Rect2 and AABB methods call it (and utility::is_equal_approx()).
     *[(f"math_is_equal_approx_{argument}", "core/math/math_funcs.h", "block", rf"\bis_equal_approx\({argument} p_left, {argument} p_right\)",
-       f"thirdparty/godot-cpp's copy; {EMITTER}: emit_value_method()") for argument in ("double", "float")],
+       f"thirdparty/godot-cpp's copy; {EMITTER}: emit_value_method(); {RUNTIME_H}: utility::is_equal_approx()") for argument in ("double", "float")],
     *[(f"typedefs_{name}", "core/typedefs.h", "block", rf"constexpr .*\b{name}\(", f"{RUNTIME_H}: namespace utility")
       for name in ("SIGN", "MIN", "MAX", "CLAMP")],
     # Operators of ints, floats and bools computed inline (evaluate_numbers(),
@@ -121,6 +124,11 @@ MIRRORS = [
     # Dictionary reads with int, StringName and String keys in the engine's memory
     # (dictionary_element(), get_keyed(), get_indexed(), get_named(),
     # iter_next(), dictionary_get(), dictionary_has(); check_dictionary_layout()).
+    # Dictionary sizes read from the HashMap's count (dictionary_size(); check_dictionary_layout()).
+    *[(f"dictionary_{name}", path, selector, pattern, f"{RUNTIME_H}: dictionary_size()") for name, path, selector, pattern in (
+        ("size", "core/variant/dictionary.cpp", "block", r"^int Dictionary::size\(\) const"),
+        ("is_empty", "core/variant/dictionary.cpp", "block", r"^bool Dictionary::is_empty\(\) const"),
+        ("hashmap_size", "core/templates/hash_map.h", "lines:1", r"_FORCE_INLINE_ uint32_t size\(\) const \{ return _size; \}"))],
     *[(f"dictionary_{name}", path, "block", pattern, f"{RUNTIME_H}: dictionary_element()") for name, path, pattern in (
         ("private", "core/variant/dictionary.cpp", r"^struct DictionaryPrivate \{"),
         ("getptr", "core/variant/dictionary.cpp", r"^const Variant \*Dictionary::getptr\(const Variant &p_key\) const"),
@@ -154,7 +162,7 @@ MIRRORS = [
     # `x in array` scanned natively (array_has(); hash_compare and the comparator are the dictionary_ entries above).
     ("array_find", "core/variant/array.cpp", "block", r"^int Array::find\(const Variant &p_value", f"{RUNTIME_H}: array_has()"),
     ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"{RUNTIME_H}: array_has(); {EMITTER}: emit_value_operator()"),
-    ("dictionary_hashmap_fields", "core/templates/hash_map.h", "lines:7", r"HashMapElement<TKey, TValue> \*\*_elements = nullptr;", f"{RUNTIME_H}: dictionary_element()"),
+    ("dictionary_hashmap_fields", "core/templates/hash_map.h", "lines:7", r"HashMapElement<TKey, TValue> \*\*_elements = nullptr;", f"{RUNTIME_H}: dictionary_element(), dictionary_size()"),
     # Overwrites of a key a Dictionary holds, in the engine's memory (dictionary_overwrite(), check_dictionary_writes();
     # keyed_get above covers VariantKeyedSetGetDictionary::set(), key_validate the value check, dictionary_private the struct).
     ("dictionary_set", "core/variant/dictionary.cpp", "block", r"^bool Dictionary::set\(", f"{RUNTIME_CPP}: dictionary_overwrite()"),
@@ -245,7 +253,10 @@ MIRRORS = [
     ("engine_gdscriptnativeclass__new", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptNativeClass::_new\(", "bridge/src/gdnc_runtime.cpp: native_new(); bridge/src/gdnc_instance.cpp: call_new()"),
     ("engine_gdscriptnativeclass_instantiate", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptNativeClass::instantiate\(", "bridge/src/gdnc_runtime.cpp"),
     ("engine_methodbind_get_hash", "core/object/method_bind.cpp", "block", r"^\S[^;]*\bMethodBind::get_hash\(", "compiler/modules/gdnc/gdnc_ir.h"),
-    ("engine_object_callp", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::callp\(", "bridge/src/gdnc_script.h"),
+    ("engine_object_callp", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::callp\(", f"bridge/src/gdnc_script.h; {RUNTIME_H}: call_member_named(); {EMITTER}: emit_dynamic_call()"),
+    # A call by name on an object with a compiled script reaches it with a nil result first (gdnc::call_named()).
+    ("engine_variant_callp", "core/variant/variant_call.cpp", "block", r"^void Variant::callp\(", f"{RUNTIME_H}: call_named()"),
+    ("engine_scriptinstanceextension_callp", "core/object/script_language_extension.h", "block", r"virtual Variant callp\(const StringName &p_method, const Variant \*\*p_args, int p_argcount, Callable::CallError &r_error\) override \{", "bridge/src/gdnc_instance.cpp: call_member_named()"),
     ("engine_object_get", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get\(", "bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter_members.cpp"),
     ("engine_object_get_method_list", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_method_list\(", "bridge/src/gdnc_script.cpp"),
     ("engine_object_get_property_list", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_property_list\(", "bridge/src/gdnc_script.cpp"),
@@ -269,6 +280,15 @@ MIRRORS = [
     ("engine_variant_is_shared", "core/variant/variant.cpp", "block", r"^\S[^;]*\bVariant::is_shared\(", "bridge/src/gdnc_runtime.h"),
     ("engine_variant_set", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::set\(", "bridge/src/gdnc_runtime.cpp"),
     ("engine_variant_set_named", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::set_named\(", "bridge/src/gdnc_runtime.h"),
+    # An engine method's object result by pointer call (gdnc::object_result()): who holds the reference, and how the Variant is written.
+    ("engine_ptrtoarg_ref", "core/variant/method_ptrcall.h", "block", r"^struct PtrToArg<Ref<T>> \{", f"{RUNTIME_H}: object_result(); compiler/modules/gdnc/gdnc_emitter_internal.h: emit_method_ptrcall()"),
+    ("engine_variantinternal_object_assign", "core/variant/variant_internal.h", "block", r"static void object_assign\(Variant \*r_variant, Object \*p_object\)", f"{RUNTIME_H}: object_result()"),
+    ("engine_objdata_ref_pointer", "core/variant/variant.cpp", "block", r"^void Variant::ObjData::ref_pointer\(", f"{RUNTIME_H}: object_result()"),
+    # `x as T` with x already a T copies it (cast_builtin()): each type's constructor from its own type, registered here.
+    ("engine_variant_construct_registered", "core/variant/variant_construct.cpp", "block", r"^void Variant::_register_variant_constructors\(", f"{RUNTIME_CPP}: cast_builtin()"),
+    # An indexed engine property's accessor, called with its index first (gdnc::get/set_indexed_property()).
+    ("engine_object_get_native", "core/object/object.cpp", "block", r"^bool Object::get_native\(", f"{RUNTIME_CPP}: get_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
+    ("engine_object_set_native", "core/object/object.cpp", "block", r"^bool Object::set_native\(", f"{RUNTIME_CPP}: set_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
     # The interpreter's own message builders (static in gdscript_vm.cpp), which runtime messages copy.
     ("vm_get_var_type", "modules/gdscript/gdscript_vm.cpp", "block", r"^static String _get_var_type\(", "bridge/src/gdnc_runtime.cpp: debug_type_name()"),
     ("vm_get_element_type", "modules/gdscript/gdscript_vm.cpp", "block", r"^static String _get_element_type\(", "bridge/src/gdnc_runtime.cpp: element_type_name(); compiler/modules/gdnc/gdnc_emitter_operators.cpp: container_type_text()"),

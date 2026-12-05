@@ -55,6 +55,7 @@ Kind kind_of_builtin(Variant::Type p_type);
 String cpp_type(Kind p_kind);
 String kind_suffix(Kind p_kind);
 String zero_value(Kind p_kind);
+const char *packed_class(Variant::Type p_type, bool *r_numbers = nullptr);
 // A null constant, read in place (gdnc::nil_variant): godot-cpp's Variant()
 // is one engine call to build and another to destroy.
 inline const char *const NIL_CONSTANT = "gdnc::nil_variant.get()";
@@ -105,6 +106,8 @@ class ScriptEmitter {
 	// frame_fields lists them as "type name".
 	bool coroutine = false;
 	Vector<String> frame_fields;
+	static String frame_field(const String &p_type, const String &p_name);
+	static String frame_field_access(const String &p_type, const String &p_name);
 	int resume_points = 0;
 	// The variables declare_variables() declared, e.g. "l4_v".
 	Vector<String> declared_variables;
@@ -129,6 +132,12 @@ class ScriptEmitter {
 		// checked against its size at every step.
 		bool int_container = false;
 		bool array_container = false;
+		// The container is typed as a packed array of numbers, vectors or
+		// colours (this names its class), which the interpreter iterates with
+		// ITERATE_BEGIN_PACKED_*/ITERATE_PACKED_*: an index likewise, the
+		// element read as a plain value (gdnc::packed_get()).
+		const char *packed_container = nullptr;
+		Kind packed_element = Kind::VARIANT; // Its elements' kind.
 	};
 	Vector<Loop> loops;
 	int next_loop_id = 0;
@@ -173,6 +182,12 @@ class ScriptEmitter {
 	// (property_set_after()), and the variable holding it.
 	int paired_property_set = -1;
 	String paired_object;
+	// Untyped temporaries just written with a known int: typeof() of a value
+	// held natively (`match` puts typeof(pattern) in one), which the binary
+	// operators right after compare natively. Forgotten at any other op
+	// (control flow among them), so every read it serves follows the write.
+	HashMap<uint32_t, int64_t> known_temporaries;
+	IRAddress known_operand(const IRAddress &p_address) const;
 
 	// The instance storage type of this class (declared in its header).
 	String struct_name() const { return "Instance"; }
@@ -191,6 +206,8 @@ class ScriptEmitter {
 	static String through_variant(const String &p_value, Kind p_from, Kind p_to);
 	static String scalar_conversion(const String &p_value, Kind p_from, Kind p_to);
 	bool cleared_next(const IRAddress &p_address);
+	bool dead_after(const IRAddress &p_address) const;
+	bool dead_from(int p_slot, int p_from, HashMap<int, bool> &r_known) const;
 	bool emit_assign(const IROp &p_op);
 	bool emit_return(const IROp &p_op);
 	int param_position(uint32_t p_slot) const;
@@ -308,10 +325,13 @@ class ScriptEmitter {
 	bool emit_value_method(const IROp &p_op, const String &p_name);
 	bool emit_variant_builtin_method(const IROp &p_op, const String &p_name);
 	bool emit_binary_operator(const IROp &p_op);
+	bool emit_binary_operator_known(const IROp &p_op, const IRAddress &p_left, const IRAddress &p_right);
 	String converted(const String &p_value, Kind p_value_kind, const GDScriptDataType &p_type, bool p_discarded = false);
 	bool emit_object_check(const String &p_value, const GDScriptDataType &p_type, bool p_return = false);
 	static String container_type_text(const GDScriptDataType &p_type);
 	bool typed_container_check(const String &p_value, const GDScriptDataType &p_type, bool p_return = false);
+	String empty_typed_container(const String &p_target, const GDScriptDataType &p_type);
+	bool built_typed_just_before(const IRAddress &p_value, const GDScriptDataType &p_type);
 	bool emit_assign_with_conversion(const IROp &p_op);
 	bool emit_unary_operator(const IROp &p_op);
 	bool emit_type_test(const IROp &p_op);
@@ -356,6 +376,14 @@ class ScriptEmitter {
 	// gdnc_emitter_members.cpp: members, properties and signals.
 	const MethodBind *native_property_bind(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value);
 	bool open_native_property(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value, const String &p_object);
+	void declare_property_result(const String &p_storage);
+	void store_property_result(const MethodBind *p_bind, const String &p_storage, const IRAddress &p_target);
+	// Whether engine method `p_bind` returns a Ref<T> (its return class is
+	// RefCounted), which a pointer call encodes holding a reference.
+	static bool returns_reference(const MethodBind *p_bind) {
+		const StringName return_class = p_bind->get_return_info().class_name;
+		return return_class != StringName() && ClassDB::is_parent_class(return_class, "RefCounted");
+	}
 	void close_native_property();
 	static StringName engine_class_of(const GDScriptDataType &p_type);
 	bool emit_compiled_member(const IROp &p_op, bool p_set);
@@ -385,6 +413,7 @@ class ScriptEmitter {
 	static String container_class(const StringName &p_class);
 	String element_class(const String &p_class);
 	String element_type(const GDScriptDataType &p_element);
+	String typed_example(const GDScriptDataType &p_type);
 	String typed_container_test(const String &p_value, const GDScriptDataType &p_type, bool p_exact = false);
 	static bool is_straight_line(const IROp &p_op);
 	int lazy_default_use(const IRAddress &p_target) const;
@@ -448,6 +477,7 @@ class ScriptEmitter {
 		}
 		Kind result = Kind::VARIANT;
 		String result_storage; // The C++ type of the result.
+		bool owned_object = false; // A Ref<T> result, which leaves a reference.
 		if (bind->has_return()) {
 			const Variant::Type type = bind->get_return_info().type;
 			result = type == Variant::NIL ? Kind::VARIANT : kind_of_builtin(type);
@@ -459,6 +489,10 @@ class ScriptEmitter {
 				result_storage = cpp_type(result);
 			} else if (is_heap_parameter(type, bind->get_return_info()) && takes_heap_result(target, type)) {
 				result_storage = Variant::get_type_name(type);
+			} else if (type == Variant::OBJECT && (target.mode == Address::NIL || target_kind == Kind::VARIANT)) {
+				// The object pointer (gdnc::object_result()).
+				result_storage = "GDExtensionObjectPtr";
+				owned_object = returns_reference(bind);
 			} else {
 				return false;
 			}
@@ -496,6 +530,8 @@ class ScriptEmitter {
 		}
 		if (bind->has_return() && result_storage == "String") {
 			declare_storage("String", "ret"); // Empty without an engine call; the method assigns it.
+		} else if (result_storage == "GDExtensionObjectPtr") {
+			line("GDExtensionObjectPtr ret = nullptr;");
 		} else if (bind->has_return()) {
 			line(vformat("%s ret = %s;", result_storage, is_native(result) ? zero_value(result) : result_storage + "()"));
 		}
@@ -505,7 +541,14 @@ class ScriptEmitter {
 		line(fail_runtime(vformat("gdnc::method_bind_error(cache, %s)", base.mode == Address::SELF ? String("gdnc::object_variant(self->owner.object())") : vformat("gdnc::as_variant(%s)", read(base)))));
 		depth--;
 		line("}");
-		if (bind->has_return() && target.mode != Address::NIL) {
+		if (result_storage == "GDExtensionObjectPtr" && (target.mode != Address::NIL || owned_object)) {
+			// Without a target, an owned reference still goes, with the Variant.
+			line("gdnc::LocalVariant object;");
+			line(vformat("gdnc::object_result(ret, %s, object.get());", owned_object ? "true" : "false"));
+			if (target.mode != Address::NIL) {
+				line(store(target, "std::move(object.get())"));
+			}
+		} else if (bind->has_return() && target.mode != Address::NIL) {
 			line(store(target, "std::move(ret)"));
 		}
 		if (!objects_valid.is_empty()) {

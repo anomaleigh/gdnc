@@ -1,0 +1,1 @@
+	_FORCE_INLINE_ uint32_t size() const { return _size; }

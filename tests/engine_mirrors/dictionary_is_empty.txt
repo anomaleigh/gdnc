@@ -1,0 +1,3 @@
+bool Dictionary::is_empty() const {
+	return !_p->variant_map.size();
+}

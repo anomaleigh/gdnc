@@ -244,6 +244,16 @@ struct CompiledClass {
 	bool set_hooks = false;
 	// Whether any level has its own _validate_property().
 	bool validate_hooks = false;
+	// The property list of a chain with no _get_property_list() and no
+	// _validate_property(), which never changes: made once by
+	// link_classes() and handed to the engine as it is, where every call
+	// built it again from the ClassInfo (names interned, strings decoded).
+	// The entries point into the three vectors after it.
+	bool fixed_property_list = false;
+	std::vector<GDExtensionPropertyInfo> property_list;
+	std::vector<godot::StringName> property_list_names;
+	std::vector<godot::StringName> property_list_classes;
+	std::vector<godot::String> property_list_hints;
 	// See ensure_static_init(): 0 not started, 1 running (on static_init_thread), 2 done; under its mutex.
 	mutable uint8_t static_init_state = 0;
 	mutable std::thread::id static_init_thread;

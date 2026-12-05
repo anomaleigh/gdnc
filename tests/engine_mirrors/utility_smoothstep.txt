@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::smoothstep(double p_from, double p_to, double p_step) {
+	return Math::smoothstep(p_from, p_to, p_step);
+}

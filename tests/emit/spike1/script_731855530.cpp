@@ -30,7 +30,7 @@ void fn0_add_native(void *p_self, int64_t p0, gdnc::NativeResult<int64_t> *r_ret
 	const auto gdnc_locals = [](gdnc::DebugLocals &r_locals, auto p0) {
 		r_locals.add("n", p0);
 	};
-	gdnc::DebugFrame gdnc_frame(debug_fn0_add, &class_info, self, self != nullptr ? self->owner.get() : nullptr);
+	gdnc::DebugFrame gdnc_frame(debug_fn0_add, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L9: total += n
@@ -77,7 +77,7 @@ void fn1_implicit_new(void *p_self, const Variant *const *p_args, GDExtensionInt
 #ifdef DEBUG_ENABLED
 	const auto gdnc_locals = [](gdnc::DebugLocals &r_locals) {
 	};
-	gdnc::DebugFrame gdnc_frame(debug_fn1_implicit_new, &class_info, self, self != nullptr ? self->owner.get() : nullptr);
+	gdnc::DebugFrame gdnc_frame(debug_fn1_implicit_new, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L5: var total := 0

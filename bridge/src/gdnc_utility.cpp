@@ -289,7 +289,7 @@ void is_instance_of(const Variant **p_args, int p_argc, Variant &r_ret, GDExtens
 		return;
 	}
 	// The engine object: a godot-cpp wrapper would slow its reference counting.
-	const GDExtensionObjectPtr value_object = validated_object(*p_args[0]);
+	const GDExtensionObjectPtr value_object = held_object(*p_args[0]);
 	if (bad_argument(value_object == nullptr && is_freed(*p_args[0]), 0, Variant::NIL, "Value argument is a previously freed instance.", r_ret, r_error)) {
 		return;
 	}

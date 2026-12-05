@@ -3,7 +3,10 @@
 # exactly their types (gdnc::utility in bridge/src/gdnc_runtime.h), as the
 # engine computes them, edge cases included: the most negative int,
 # negative zero, NaN, halves, posmod() by zero. So are the component-wise
-# min(), max(), abs() and sign() of 2D and 3D vectors.
+# min(), max(), abs() and sign() of 2D and 3D vectors, and sqrt(),
+# deg_to_rad(), rad_to_deg(), is_zero_approx(), is_equal_approx(),
+# smoothstep(), wrapf() and snappedf(), also given int arguments (converted
+# to float, as the call with Variants converts them).
 func test() -> void:
 	var lowest := -9223372036854775807 - 1
 	var ints: Array[int] = [0, 5, -5, lowest, 9223372036854775807]
@@ -39,3 +42,13 @@ func test() -> void:
 		print(v.abs(), " ", v.sign(), " ", v.min(Vector2(0.5, 0.5)), " ", v.max(Vector2.ZERO), " ", v.minf(0.1), " ", v.maxf(1e40))
 	var v3 := Vector3(-1.5, 0.0, 3.25)
 	print(v3.abs(), " ", v3.sign(), " ", v3.max(Vector3(0, 1, 2)), " ", v3.minf(1.0))
+
+	var samples: Array[float] = [0.0, -0.0, 0.25, -1.0, 2.0, 1e-6, 359.5, INF, -INF, NAN, 1.0 / 3.0]
+	for x in samples:
+		var exact := [sqrt(x), deg_to_rad(x), rad_to_deg(x), is_zero_approx(x), is_equal_approx(x, 2.0), is_equal_approx(x, x + 1e-6)]
+		var shaped := [smoothstep(0.0, 1.0, x), smoothstep(1.0, 0.0, x), smoothstep(2.0, 2.0, x), smoothstep(2.0, 2.0000001, x), wrapf(x, -1.0, 1.0), wrapf(x, 0.0, 360.0), wrapf(x, 3.0, 3.0), snappedf(x, 0.25), snappedf(x, 0.0), snappedf(x, -0.3)]
+		print(var_to_str(exact), " ", var_to_str(shaped))
+	var whole := 7
+	print(sqrt(whole), " ", sqrt(16), " ", deg_to_rad(180), " ", smoothstep(0, 10, whole), " ", wrapf(whole, 0, 5), " ", snappedf(whole, 2), " ", is_equal_approx(whole, 7.0000001), " ", is_zero_approx(0))
+	var big := 9007199254740993
+	print(var_to_str(sqrt(big)), " ", var_to_str(snappedf(big, 1.0)))

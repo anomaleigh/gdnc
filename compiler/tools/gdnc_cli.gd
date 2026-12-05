@@ -481,7 +481,11 @@ func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: S
 		var identity: String = shared + texts[file]
 		for header: String in _generated_includes(file, texts):
 			identity += texts[header]
-		var object := obj_dir.path_join(identity.sha256_text() + ".o")
+		# Named after its source first: zig's Mach-O linker lays objects
+		# out in the order of their names, and a name of the hash alone
+		# shuffled the game's code at every toolchain change (each moves
+		# timings a few per cent, docs/benchmarks.md).
+		var object := obj_dir.path_join(file.get_basename() + "-" + identity.sha256_text() + ".o")
 		objects.append(object)
 		if not FileAccess.file_exists(object):
 			var job := PackedStringArray(cc_args)

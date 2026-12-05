@@ -3,7 +3,9 @@
 # types, Strings, containers and objects as arguments and results, default
 # arguments, and the cases that keep the checked call: an argument of
 # another type, and an object that was freed (the same error as the
-# interpreter's).
+# interpreter's). An object typed as the parameter's engine class or a
+# subclass is only checked for being freed; one typed as a base class is
+# checked for its class.
 class Piece:
 	var id := 0
 	var square := Vector2i.ZERO
@@ -46,6 +48,10 @@ func square_of(p: Piece) -> Vector2i:
 
 func node_name(node: Node) -> String:
 	return "null" if node == null else str(node.name)
+
+
+func control_name(control: Control) -> String:
+	return "null" if control == null else str(control.name)
 
 
 func echo(value):
@@ -111,6 +117,20 @@ func test() -> void:
 	var name := &"name"
 	print(shout(name))
 
+	var sprite := Node2D.new()
+	sprite.name = "S"
+	var no_sprite: Node2D = null
+	print(node_name(sprite), " ", node_name(no_sprite))
+	var as_node: Node = Control.new()
+	as_node.name = "C"
+	print(control_name(as_node))
+	as_node.free()
+	as_node = Node.new()
+	print(control_name(as_node))
+	as_node.free()
+
 	# A freed object: the same error, and the empty result, as interpreted.
 	node.free()
 	print(node_name(node))
+	sprite.free()
+	print(node_name(sprite))

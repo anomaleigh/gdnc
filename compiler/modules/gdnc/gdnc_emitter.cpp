@@ -384,6 +384,42 @@ String ScriptEmitter::set_result(const String &p_value, Kind p_kind) {
 	}
 }
 
+// The statement storing the empty typed container `p_type` (Array[T] or
+// Dictionary[K, V]) in Variant `p_target`, or an empty string if an
+// element type is unsupported.
+String ScriptEmitter::empty_typed_container(const String &p_target, const GDScriptDataType &p_type) {
+	if (p_type.builtin_type == Variant::ARRAY) {
+		const String element = element_type(p_type.get_container_element_type(0));
+		return element.is_empty() ? String() : vformat("gdnc::construct_typed_array(%s, %s, nullptr, 0);", p_target, element);
+	}
+	const String key = element_type(p_type.get_container_element_type_or_variant(0));
+	const String value = element_type(p_type.get_container_element_type_or_variant(1));
+	return key.is_empty() || value.is_empty() ? String() : vformat("gdnc::construct_typed_dictionary(%s, %s, %s, nullptr, 0);", p_target, key, value);
+}
+
+// Whether `p_value` is the temporary the op just before built as a typed
+// container of exactly the element types of `p_type`: a container just
+// built typed passes the assignment's or return's check, which is left out.
+bool ScriptEmitter::built_typed_just_before(const IRAddress &p_value, const GDScriptDataType &p_type) {
+	if (p_value.mode != Address::TEMPORARY || current_op < 1) {
+		return false;
+	}
+	const IROp &built = function->ops[current_op - 1];
+	const bool array = built.op == StringName("construct_typed_array");
+	if (!array && built.op != StringName("construct_typed_dictionary")) {
+		return false;
+	}
+	const IRAddress &target = address(built, "target");
+	if (target.mode != Address::TEMPORARY || target.slot != p_value.slot || p_type.builtin_type != (array ? Variant::ARRAY : Variant::DICTIONARY)) {
+		return false;
+	}
+	if (array) {
+		return element_type(type_of(built, "element")) == element_type(p_type.get_container_element_type(0));
+	}
+	return element_type(type_of(built, "key")) == element_type(p_type.get_container_element_type_or_variant(0)) &&
+			element_type(type_of(built, "value")) == element_type(p_type.get_container_element_type_or_variant(1));
+}
+
 // What a function returns when a runtime error aborts it: the empty value
 // of its return type, as the interpreter's construct_empty_value_for_data_type().
 String ScriptEmitter::set_empty_result() {
@@ -393,13 +429,7 @@ String ScriptEmitter::set_empty_result() {
 	}
 	// A typed container's empty value is typed too.
 	if (is_typed_container(type)) {
-		if (type.builtin_type == Variant::ARRAY) {
-			const String element = element_type(type.get_container_element_type(0));
-			return element.is_empty() ? String() : vformat("*r_ret = gdnc::typed_array(Array(), %s);", element);
-		}
-		const String key = element_type(type.get_container_element_type_or_variant(0));
-		const String value = element_type(type.get_container_element_type_or_variant(1));
-		return key.is_empty() || value.is_empty() ? String() : vformat("*r_ret = gdnc::typed_dictionary(Dictionary(), %s, %s);", key, value);
+		return empty_typed_container("*r_ret", type);
 	}
 	if (type.kind == GDScriptDataType::BUILTIN && type.builtin_type != Variant::NIL) {
 		return vformat("*r_ret = Variant(%s());", Variant::get_type_name(type.builtin_type));
@@ -498,17 +528,180 @@ bool ScriptEmitter::cleared_next(const IRAddress &p_address) {
 	return false;
 }
 
+// Whether temporary `p_address` (a Variant) is not read again before it is
+// written, on every path from the op after the current one.
+bool ScriptEmitter::dead_after(const IRAddress &p_address) const {
+	if (p_address.mode != Address::TEMPORARY || kind_of(p_address.type) != Kind::VARIANT) {
+		return false;
+	}
+	HashMap<int, bool> known;
+	return dead_from(p_address.slot, current_op + 1, known);
+}
+
+static bool op_is(const String &p_name, std::initializer_list<const char *> p_names) {
+	for (const char *name : p_names) {
+		if (p_name == name) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Whether every path from op `p_from` writes temporary slot `p_slot` (as an
+// op's target, or clearing it) before reading it. Control flow is
+// structured: an op opening a structure (an if, a loop, a short-circuit or
+// ternary expression, a shared-value skip) pairs with its closing op, and
+// only a loop's end, continue and break jump other than forward within it.
+// So scanning on, a write covers the reads after it until the branch it is
+// in ends; at the scan's own level it answers yes. A break or continue
+// leaving a loop the scan is inside adds the paths it takes: past the
+// loop's end, or back to its iteration. `r_known` holds the answers found
+// per op. A scan reaching an op it is still answering has gone round a
+// loop without a read, so assumes yes: every answer joins the first with
+// "and", so any no found anywhere still makes that one no.
+bool ScriptEmitter::dead_from(int p_slot, int p_from, HashMap<int, bool> &r_known) const {
+	if (const bool *answer = r_known.getptr(p_from)) {
+		return *answer;
+	}
+	r_known[p_from] = true;
+	static const std::initializer_list<const char *> WRITERS = { "assign", "assign_with_conversion", "assign_null", "assign_true", "assign_false", "binary_operator",
+		"unary_operator", "call", "call_self", "call_utility", "call_gdscript_utility", "call_builtin_type", "call_builtin_type_static", "call_method_bind",
+		"call_method_bind_validated", "call_native_static", "call_native_static_validated", "super_call", "cast", "construct", "construct_array",
+		"construct_dictionary", "construct_typed_array", "construct_typed_dictionary", "get", "get_named", "get_member", "get_static_variable", "store_global",
+		"store_named_global", "type_test", "lambda" };
+	static const std::initializer_list<const char *> OPENS = { "if", "start_for", "start_while_condition", "start_ternary", "and_left_operand", "or_left_operand", "jump_if_shared" };
+	static const std::initializer_list<const char *> CLOSES = { "endif", "endfor", "endwhile", "end_ternary", "end_and", "end_or", "end_jump_if_shared" };
+	const Vector<IROp> &ops = function->ops;
+	// The index of the op closing the structure that `p_index` is in.
+	const auto close_of = [&](int p_index) {
+		for (int depth = 0; p_index < ops.size(); p_index++) {
+			const String name = ops[p_index].op;
+			depth += op_is(name, OPENS) ? 1 : (op_is(name, CLOSES) ? -1 : 0);
+			if (depth < 0) {
+				break;
+			}
+		}
+		return p_index;
+	};
+	// The end of the innermost loop that `p_index` is in, past any ifs.
+	const auto loop_end = [&](int p_index) {
+		int end = close_of(p_index);
+		while (end < ops.size() && !op_is(String(ops[end].op), { "endfor", "endwhile" })) {
+			end = close_of(end + 1);
+		}
+		return end;
+	};
+	// Both paths out of the end of an enclosing loop: back to its iteration, and past its end.
+	const auto leave_loop = [&](int p_end) {
+		ERR_FAIL_COND_V(p_end >= ops.size(), false);
+		int head = p_end - 1;
+		for (int depth = 0; head >= 0; head--) {
+			const String name = ops[head].op;
+			depth += op_is(name, CLOSES) ? 1 : (op_is(name, OPENS) ? -1 : 0);
+			if (depth < 0) {
+				break;
+			}
+		}
+		ERR_FAIL_COND_V(head < 0, false);
+		int iteration = head + 1; // A while loop goes back to its condition.
+		if (String(ops[head].op) == "start_for") {
+			while (iteration < p_end && String(ops[iteration].op) != "for") {
+				iteration++;
+			}
+		}
+		return dead_from(p_slot, iteration, r_known) && dead_from(p_slot, p_end + 1, r_known);
+	};
+	struct Open {
+		bool loop = false;
+		bool covered = false; // Whether this branch has written the slot so far.
+	};
+	Vector<Open> open; // The structures opened during the scan, innermost last.
+	bool dead = true;
+	for (int i = p_from; i < ops.size(); i++) {
+		const IROp &op = ops[i];
+		const String name = op.op;
+		if (name == "await") {
+			dead = false;
+			break;
+		}
+		bool covered = false;
+		bool in_loop = false;
+		for (const Open &structure : open) {
+			covered = covered || structure.covered;
+			in_loop = in_loop || structure.loop;
+		}
+		const bool clearing = name == "clear_temporaries" || name == "clear_address";
+		const bool writer = clearing || op_is(name, WRITERS);
+		bool read = false;
+		bool written = false;
+		for (const IRField &field : op.fields) {
+			Vector<IRAddress> addresses = field.list;
+			if (field.kind == IRField::ADDRESS) {
+				addresses.push_back(field.address);
+			}
+			for (const IRAddress &used : addresses) {
+				if (used.mode == Address::TEMPORARY && used.slot == p_slot && kind_of(used.type) == Kind::VARIANT) {
+					(writer && (clearing || strcmp(field.key, "target") == 0) ? written : read) = true;
+				}
+			}
+		}
+		if (read && !covered) {
+			dead = false;
+			break;
+		}
+		if (open.is_empty() && (written || name == "return")) {
+			break;
+		}
+		if (written) {
+			open.write[open.size() - 1].covered = true;
+		}
+		if (op_is(name, OPENS)) {
+			open.push_back({ name == "start_for" || name == "start_while_condition", false });
+		} else if (op_is(name, CLOSES)) {
+			if (!open.is_empty()) {
+				open.resize(open.size() - 1);
+			} else if (name == "endfor" || name == "endwhile") {
+				dead = leave_loop(i);
+				break;
+			}
+		} else if (name == "else") {
+			if (open.is_empty()) {
+				i = close_of(i + 1); // The path from a branch skips the other branch.
+			} else {
+				open.write[open.size() - 1].covered = false;
+			}
+		} else if ((name == "break" || name == "continue") && !in_loop) {
+			const int end = loop_end(i + 1);
+			if (open.is_empty()) {
+				dead = name == "break" ? dead_from(p_slot, end + 1, r_known) : leave_loop(end);
+				break;
+			}
+			if (!covered && !(name == "break" ? dead_from(p_slot, end + 1, r_known) : leave_loop(end))) {
+				dead = false;
+				break;
+			}
+		}
+	}
+	r_known[p_from] = dead;
+	return dead;
+}
+
 // Mirrors GDScriptByteCodeGenerator::write_assign(): values assigned
 // between different builtin types are converted (ASSIGN_TYPED_BUILTIN).
 bool ScriptEmitter::emit_assign(const IROp &p_op) {
 	const IRAddress &target = address(p_op, "target");
 	const IRAddress &source = address(p_op, "source");
-	const bool move = cleared_next(source) && kind_of(target.type) == Kind::VARIANT;
+	// A temporary not read again moves too where the target is typed with a
+	// type that cannot hold an object (a String, a packed array...): the
+	// move leaves the target's old value in the temporary until it is next
+	// written, and releasing such a value runs no code, so when is unseen.
+	const bool plain_target = target.type.kind == GDScriptDataType::BUILTIN && (target.type.builtin_type == Variant::STRING || target.type.builtin_type == Variant::STRING_NAME || target.type.builtin_type == Variant::NODE_PATH || packed_class(target.type.builtin_type) != nullptr);
+	const bool move = (cleared_next(source) || (plain_target && source.type.kind == GDScriptDataType::BUILTIN && source.type.builtin_type == target.type.builtin_type && dead_after(source))) && kind_of(target.type) == Kind::VARIANT;
 	const String value = read(source);
 	const String moved = move ? vformat("std::move(%s)", value) : value;
 	if (is_typed_container(target.type)) {
 		// write_assign(): ASSIGN_TYPED_ARRAY/DICTIONARY, a check, no conversion.
-		if (!typed_container_check(value, target.type)) {
+		if (!built_typed_just_before(source, target.type) && !typed_container_check(value, target.type)) {
 			return false;
 		}
 		line(store(target, moved));
@@ -558,7 +751,7 @@ bool ScriptEmitter::emit_return(const IROp &p_op) {
 		return true;
 	}
 	if (is_typed_container(type)) {
-		if (!typed_container_check(value, type, true)) {
+		if (!built_typed_just_before(value_address, type) && !typed_container_check(value, type, true)) {
 			return false;
 		}
 		line(set_result(result, value_kind) + " return;");
@@ -591,6 +784,20 @@ bool ScriptEmitter::emit_return(const IROp &p_op) {
 	return true;
 }
 
+// A coroutine frame's field `p_name` of C++ type `p_type`, declared, and
+// the expression for it: a Variant or String over gdnc::LocalVariant or
+// LocalString (the field `<name>_storage`).
+String ScriptEmitter::frame_field(const String &p_type, const String &p_name) {
+	if (p_type == "Variant" || p_type == "String") {
+		return vformat("\tgdnc::Local%s %s_storage;\n", p_type, p_name);
+	}
+	return vformat("\t%s %s{};\n", p_type, p_name);
+}
+
+String ScriptEmitter::frame_field_access(const String &p_type, const String &p_name) {
+	return p_type == "Variant" || p_type == "String" ? vformat("frame->%s_storage.get()", p_name) : "frame->" + p_name;
+}
+
 int ScriptEmitter::param_position(uint32_t p_slot) const {
 	return param_position(*function, p_slot);
 }
@@ -608,6 +815,9 @@ bool ScriptEmitter::emit_op(const IROp &p_op) {
 	const String op = p_op.op;
 	// Code before the first statement (default arguments) runs at the `func` line.
 	op_line = p_op.line > 0 ? p_op.line : function->initial_line;
+	if (op != "binary_operator") {
+		known_temporaries.clear();
+	}
 	if (op == "start_block" || op == "end_block") {
 		return true; // Scopes come from if/else/endif; locals are function-wide.
 	}
@@ -899,13 +1109,15 @@ bool ScriptEmitter::emit_parameter(int p_position, bool p_optional) {
 	};
 	if (is_typed_container(type)) {
 		String call;
+		const String example = typed_example(type);
+		const String example_argument = example.is_empty() ? String() : example + ", ";
 		if (type.builtin_type == Variant::ARRAY) {
 			const String element = element_type(type.get_container_element_type(0));
-			call = element.is_empty() ? String() : vformat("gdnc::typed_array_argument(%s, %s, %s)", arg, element, name);
+			call = element.is_empty() ? String() : vformat("gdnc::typed_array_argument(%s, %s, %s%s)", arg, element, example_argument, name);
 		} else {
 			const String key = element_type(type.get_container_element_type_or_variant(0));
 			const String value = element_type(type.get_container_element_type_or_variant(1));
-			call = key.is_empty() || value.is_empty() ? String() : vformat("gdnc::typed_dictionary_argument(%s, %s, %s, %s)", arg, key, value, name);
+			call = key.is_empty() || value.is_empty() ? String() : vformat("gdnc::typed_dictionary_argument(%s, %s, %s, %s%s)", arg, key, value, example_argument, name);
 		}
 		if (call.is_empty()) {
 			return false;
@@ -1031,7 +1243,7 @@ bool ScriptEmitter::emit_await(const IROp &p_op) {
 	line("}");
 	out += vformat("resume_%d:\n", point);
 	const IRAddress &target = address(p_op, "target");
-	line(store(target, target.mode != Address::NIL && is_variable(target) ? read_local_variant_expr("frame->await_result", kind_of(target.type)) : String("frame->await_result")));
+	line(store(target, target.mode != Address::NIL && is_variable(target) ? read_local_variant_expr("frame->await_result.get()", kind_of(target.type)) : String("frame->await_result.get()")));
 	return true;
 }
 
@@ -1135,7 +1347,7 @@ String ScriptEmitter::debug_frame(int p_index) const {
 		text += indent + vformat("\tr_locals.add(%s, %s);\n", c_string(local.first), local.second);
 	}
 	text += indent + "};\n";
-	text += indent + vformat("gdnc::DebugFrame gdnc_frame(debug_%s, &class_info, self, self != nullptr ? self->owner.get() : nullptr);\n", function_symbol(index, p_index));
+	text += indent + vformat("gdnc::DebugFrame gdnc_frame(debug_%s, &class_info, self, self != nullptr ? self->owner.object() : nullptr);\n", function_symbol(index, p_index));
 	text += indent + "const bool gdnc_debugging = gdnc::debugger_active;\n";
 	if (project.track_call_stacks) {
 		text += "#else\n" + indent + vformat("gdnc::StackFrame gdnc_frame(debug_%s);\n", function_symbol(index, p_index));
@@ -1439,6 +1651,7 @@ bool ScriptEmitter::emit_ops() {
 		const IROp &op = function->ops[op_index];
 		current_op = op_index;
 		if (const int *position = default_starts.getptr(op_index)) {
+			known_temporaries.clear(); // Code here can be skipped.
 			line(vformat("if (p_argc <= %d) { // Default argument.", *position));
 			depth++;
 		}
@@ -1517,10 +1730,12 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 	line("frame->self = self;");
 	line("frame->argc = p_argc;");
 	for (int i = 0; i < function->params.size(); i++) {
-		line(vformat("frame->p%d = p%d;", i, i));
+		const String type = cpp_type(kind_of(function->params[i].type));
+		const String field = frame_field_access(type, vformat("p%d", i));
+		line(type == "Variant" ? vformat("gdnc::assign(%s, p%d);", field, i) : vformat("%s = p%d;", field, i));
 	}
 	if (rest_used()) {
-		line(vformat("frame->l%d_v = gdnc::rest_arguments(p_args, p_argc, %d); // ...%s", function->rest_slot, function->params.size(), rest_name()));
+		line(vformat("gdnc::assign(%s, gdnc::rest_arguments(p_args, p_argc, %d)); // ...%s", frame_field_access("Variant", vformat("l%d_v", function->rest_slot)), function->params.size(), rest_name()));
 	}
 	line("frame->owner_id = self != nullptr ? uint64_t(gdextension_interface::object_get_instance_id(self->owner.object())) : 0;");
 	line("frame->instance = self;");
@@ -1534,23 +1749,28 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 	out += signature_comment(*function) + " (a coroutine)\n";
 	out += debug_function(p_index);
 	out += vformat("struct %s : gdnc::CoroutineFrame {\n\t%s *self = nullptr;\n", frame_type, struct_name());
+	// A Variant or String field is a gdnc::LocalVariant or LocalString
+	// (frame_field()), which costs no engine call while empty.
 	for (int i = 0; i < function->params.size(); i++) {
-		out += vformat("\t%s p%d{};\n", cpp_type(kind_of(function->params[i].type)), i);
+		out += frame_field(cpp_type(kind_of(function->params[i].type)), vformat("p%d", i));
 	}
 	for (const String &field : frame_fields) {
-		out += "\t" + field + "{};\n";
+		const String name = field.get_slicec(' ', field.get_slice_count(" ") - 1);
+		out += frame_field(field.substr(0, field.length() - name.length() - 1), name);
 	}
 	out += "};\n\n";
 	out += vformat("void %s_body(gdnc::CoroutineFrame *p_frame) {\n", symbol);
 	out += vformat("\t%s *frame = static_cast<%s *>(p_frame);\n", frame_type, frame_type);
 	out += vformat("\t%s *self = frame->self;\n\t(void)self;\n\tvoid *p_self = self;\n\t(void)p_self;\n", struct_name());
-	out += "\tGDExtensionInt &p_argc = frame->argc;\n\t(void)p_argc;\n\tVariant *r_ret = &frame->result;\n";
+	out += "\tGDExtensionInt &p_argc = frame->argc;\n\t(void)p_argc;\n\tVariant *r_ret = &frame->result.get();\n";
 	for (int i = 0; i < function->params.size(); i++) {
-		out += vformat("\t%s &p%d = frame->p%d;\n", cpp_type(kind_of(function->params[i].type)), i, i);
+		const String type = cpp_type(kind_of(function->params[i].type));
+		out += vformat("\t%s &p%d = %s;\n", type, i, frame_field_access(type, vformat("p%d", i)));
 	}
 	for (const String &field : frame_fields) {
 		const String name = field.get_slicec(' ', field.get_slice_count(" ") - 1);
-		out += vformat("\t%s &%s = frame->%s;\n\t(void)%s;\n", field.substr(0, field.length() - name.length() - 1), name, name, name);
+		const String type = field.substr(0, field.length() - name.length() - 1);
+		out += vformat("\t%s &%s = %s;\n\t(void)%s;\n", type, name, frame_field_access(type, name), name);
 	}
 	// The frame is re-created on every resume, before the jump table, so
 	// no jump crosses its construction.

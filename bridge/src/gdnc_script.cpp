@@ -156,16 +156,16 @@ void *GDNCScript::_placeholder_instance_create(Object *p_for_object) const {
 	return placeholder;
 }
 
-void *GDNCScript::_instance_create(Object *p_for_object) const {
+void *GDNCScript::instance_create(GDExtensionObjectPtr p_for_object) const {
 	ERR_FAIL_NULL_V(compiled, nullptr);
 	// As GDScript::instance_create(): an object of another engine class is refused.
-	if (!p_for_object->is_class(compiled->base_name)) {
+	if (!gdnc::object_is_class(p_for_object, compiled->base_name)) {
 		const String native = compiled->base_name;
-		const String type = p_for_object->get_class();
+		const String type = internal::get_object_instance_binding(p_for_object)->get_class();
 		GDNCLanguage::get_singleton()->debug_break_parse(gdnc::script_path_of(String::utf8(compiled->info->path)), 1, "Script inherits from native type '" + native + "', so it can't be assigned to an object of type: '" + type + "'");
 		ERR_FAIL_V_MSG(nullptr, "Script inherits from native type '" + native + "', so it can't be assigned to an object of type '" + type + "'.");
 	}
-	return gdnc::create_script_instance(const_cast<GDNCScript *>(this), p_for_object->_owner);
+	return gdnc::create_script_instance(const_cast<GDNCScript *>(this), p_for_object);
 }
 
 bool GDNCScript::_instance_has(Object *p_object) const {
@@ -207,6 +207,17 @@ static void inherits_script_virtual(GDExtensionClassInstancePtr p_instance, cons
 	*static_cast<GDExtensionBool *>(r_ret) = other != nullptr && self->inherits_compiled(other->get_compiled_class());
 }
 
+// ScriptExtension::_instance_create, bound raw as _inherits_script is:
+// godot-cpp's binding passes the object as its wrapper (PtrToArg<Object *>),
+// which it would make for every object a compiled script is attached to
+// (scenes instantiated, set_script(), resources loaded), and a
+// reference-counted object with a wrapper sends every later count change
+// from 1 to 2 through the engine. GDScript::instance_create() makes none.
+static void instance_create_virtual(GDExtensionClassInstancePtr p_instance, const GDExtensionConstTypePtr *p_args, GDExtensionTypePtr r_ret) {
+	const GDNCScript *self = static_cast<const GDNCScript *>(p_instance);
+	*static_cast<void **>(r_ret) = self->instance_create(*static_cast<const GDExtensionObjectPtr *>(p_args[0]));
+}
+
 void GDNCScript::_bind_methods() {
 	ClassDB::bind_vararg_method(METHOD_FLAGS_DEFAULT, "new", &GDNCScript::_new, MethodInfo(Variant::OBJECT, "new"));
 	// The hash is godot-cpp's for ScriptExtension::_inherits_script
@@ -214,6 +225,8 @@ void GDNCScript::_bind_methods() {
 	// leave typed Arrays of compiled objects refusing them, which the
 	// conformance suite would show.
 	ClassDB::bind_virtual_method(get_class_static(), "_inherits_script", &inherits_script_virtual, 3669307804);
+	// godot-cpp's hash for ScriptExtension::_instance_create, as above.
+	ClassDB::bind_virtual_method(get_class_static(), "_instance_create", &instance_create_virtual, 1107568780);
 }
 
 Variant GDNCScript::_new(const Variant **p_args, GDExtensionInt p_argc, GDExtensionCallError &r_error) {

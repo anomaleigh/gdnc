@@ -124,9 +124,9 @@ class DebugFrame : public StackFrame {
 public:
 	const ClassInfo *class_info;
 	void *self; // The instance's member storage, or nullptr (static function, lambda without self).
-	godot::Object *owner; // The instance's object, or nullptr.
+	GDExtensionObjectPtr owner; // The instance's object, or nullptr (no wrapper: see object_signal()).
 
-	DebugFrame(DebugFunction &p_function, const ClassInfo *p_class_info, void *p_self, godot::Object *p_owner) :
+	DebugFrame(DebugFunction &p_function, const ClassInfo *p_class_info, void *p_self, GDExtensionObjectPtr p_owner) :
 			StackFrame(p_function), class_info(p_class_info), self(p_self), owner(p_owner) {
 		enter();
 	}

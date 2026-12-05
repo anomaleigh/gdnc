@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::rad_to_deg(double p_angle_rad) {
+	return Math::rad_to_deg(p_angle_rad);
+}

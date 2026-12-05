@@ -19,6 +19,7 @@ demo projects (a clone of godot-demo-projects) are summed into one column.
 
 Usage:
     python3 tools/census.py PROJECT_DIR... [--import] [--out build/census]
+    python3 tools/census.py --self-test
 """
 
 import argparse
@@ -34,17 +35,25 @@ from spike1_check import CLI, GDNC, GODOT  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 # (kind, pattern, generic): the first kind whose pattern an op's block holds.
 KINDS = [
-    ("property, direct", r"object_self = gdnc::compiled_self", False),
+    # A member of a script-typed value read or written in its storage, after
+    # one instance lookup (selfN) shared by the line's accesses.
+    ("property, direct", r"(object_self|self\d+) = gdnc::compiled_self", False),
     ("call, direct on a script-typed value", r"callee = gdnc::compiled_self", False),
     # A native entry call may keep a guarded MethodFn call for a bad argument.
     ("compiled call, native entry", r"fn\d+_\w+_native\(", False),
+    # An engine property through its getter or setter, and an engine method
+    # by pointer call; either may keep a guarded call by name or by Variants.
+    ("engine property, direct", r"gdnc::(get|set)_native_property\(", False),
+    ("engine call, pointer", r"gdnc::ptrcall_method_bind\(", False),
     ("property by name", r"(\.|gdnc::)(get|set)_named\(", True),
     ("call by name", r"\.callp\(", True),
     ("compiled call, Variant arguments", r"fn\d+_\w+\((nullptr|self|p_self|callee), args", True),
     ("object creation", r"gdnc::script_new\(", True),
     ("for loop, generic iteration", r"\.iter_init\(", True),
-    ("index, generic", r"gdnc::(get|set)_indexed\(", True),
-    ("operator, generic", r"gdnc::evaluate\(", True),
+    # Native for Arrays and packed arrays held in the Variant; the engine's
+    # for anything else.
+    ("index of an untyped value", r"gdnc::(get|set)_indexed\(", True),
+    ("operator, generic", r"gdnc::evaluate(_at)?\(", True),
     ("constructor, generic", r"gdnc::construct_call\(", True),
     ("engine call, Variant arguments", r"gdnc::call_method_bind\(", True),
 ]
@@ -77,7 +86,29 @@ def count(emit_dir):
     return kinds, ops
 
 
+def self_test():
+    """Each kind's pattern against the code the emitter writes today."""
+    samples = {
+        "property, direct": "self4 = gdnc::compiled_self(gdnc::as_variant(l3_v)); ... valid = gdnc::get_named(",
+        "call, direct on a script-typed value": "void *callee = gdnc::compiled_self(gdnc::as_variant(l4_v));",
+        "compiled call, native entry": "gdnc_script_1::fn1_check_eq_native(p_self, a0.get(), &ret);",
+        "engine property, direct": "if (gdnc::get_native_property(cache, object, &direct)) {",
+        "engine call, pointer": "if (!gdnc::ptrcall_method_bind(cache, o, args, &ret)) { ... gdnc::call_method_bind(",
+        "property by name": "valid = gdnc::get_named(gdnc::as_variant(l3_v), name_7(), value);",
+        "call by name": "l4_v.callp(name_57(), args, 1, ret.get(), call_error);",
+        "operator, generic": "if (!gdnc::evaluate_at(Variant::OP_ADD, gdnc::as_variant(l5_v), b, t0_v, place)) {",
+        "engine call, Variant arguments": "if (!gdnc::call_method_bind(cache, self->owner.object(), args, 1, ret, error)) {",
+    }
+    for kind, block in samples.items():
+        found = next(name for name, pattern, _ in KINDS if re.search(pattern, block))
+        assert found == kind, (kind, found)
+    print("PASS self-test")
+
+
 def main():
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        return 0
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("projects", nargs="+", type=Path)
     parser.add_argument("--import", dest="do_import", action="store_true", help="import each project with Godot first")

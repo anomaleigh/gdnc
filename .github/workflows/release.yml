@@ -10,10 +10,12 @@
 #     a Mac;
 #   - the GDNC addon a project installs, as gdnc-addon-<Godot version>.zip;
 # checks each host pack, then publishes every pack with its .sha256 to the
-# tag's release and to the rolling release godot-<Godot version>, which is
-# where the editor plugin downloads from (bridge/src/gdnc_toolchain.cpp).
-# A release candidate's tag (v1.0.0-rc1) makes a pre-release; its packs
-# still go to the rolling release, so that the editor tests the candidate.
+# rolling release godot-<Godot version>, which is where the editor plugin
+# downloads from (bridge/src/gdnc_toolchain.cpp), and, for a final version,
+# to the tag's own release too, which keeps that version's packs after a
+# later one replaces them in the rolling release. A release candidate's tag
+# (v1.0.0-rc1) publishes only to the rolling release, as a pre-release: its
+# Godot version is a candidate too, so the rolling release is its own.
 #
 # The macOS host pack is signed and notarised when the signing secrets are
 # set (tools/sign_macos.py); without them it is signed ad hoc, and
@@ -269,7 +271,7 @@ jobs:
         with:
           path: packs
           merge-multiple: true
-      - name: Publish to the tag's release and to godot-<Godot version>
+      - name: Publish to godot-<Godot version>, and a final version to its tag's release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -277,9 +279,11 @@ jobs:
           version=${{ needs.setup.outputs.version }}
           prerelease=false
           case "$GITHUB_REF_NAME" in *-rc*) prerelease=true ;; esac
-          gh release create "$GITHUB_REF_NAME" packs/* --prerelease="$prerelease" --title "GDNC $GITHUB_REF_NAME (Godot $version)" --notes "Toolchain packs for Godot $version."
+          if [ "$prerelease" = false ]; then
+            gh release create "$GITHUB_REF_NAME" packs/* --title "GDNC $GITHUB_REF_NAME (Godot $version)" --notes "Toolchain packs for Godot $version."
+          fi
           # The rolling release the editor plugin downloads from: the newest
           # GDNC for this Godot version.
           rolling="godot-$version"
-          gh release view "$rolling" > /dev/null 2>&1 || gh release create "$rolling" --target "$GITHUB_SHA" --latest=false --title "GDNC for Godot $version" --notes "The newest GDNC toolchain packs for Godot $version."
+          gh release view "$rolling" > /dev/null 2>&1 || gh release create "$rolling" --target "$GITHUB_SHA" --latest=false --prerelease="$prerelease" --title "GDNC for Godot $version" --notes "The newest GDNC toolchain packs for Godot $version."
           gh release upload "$rolling" packs/* --clobber

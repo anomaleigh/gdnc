@@ -39,15 +39,15 @@ Variant GDNCFunctionState::_signal_callback(const Variant **p_args, GDExtensionI
 	// the signal's: none gives null, one its value, more an Array.
 	const GDExtensionInt count = p_argc - 1;
 	if (count == 1) {
-		frame->await_result = *p_args[0];
+		gdnc::assign(frame->await_result.get(), *p_args[0]);
 	} else if (count > 1) {
 		Array values;
 		for (GDExtensionInt i = 0; i < count; i++) {
 			values.push_back(*p_args[i]);
 		}
-		frame->await_result = values;
+		gdnc::assign(frame->await_result.get(), Variant(values));
 	} else {
-		frame->await_result = Variant();
+		gdnc::clear(frame->await_result.get());
 	}
 	// As GDScriptFunctionState::resume(): the instance may be gone (freeing
 	// it normally clears this state first: gdnc::clear_suspended()).
@@ -71,10 +71,11 @@ Variant GDNCFunctionState::_signal_callback(const Variant **p_args, GDExtensionI
 	if (running->suspended) {
 		return Variant(); // Waiting again; await_begin() connected the next signal.
 	}
-	const Variant result = running->result;
+	const Variant result = std::move(running->result.get());
 	memdelete(running);
 	frame = nullptr;
-	emit_signal("completed", result);
+	static const StringName completed("completed");
+	emit_signal(completed, result);
 	return Variant();
 }
 
@@ -157,7 +158,7 @@ void clear_suspended(void *p_instance) {
 void run_coroutine(CoroutineFrame *p_frame, Variant *r_ret) {
 	p_frame->resume(p_frame);
 	if (!p_frame->suspended) {
-		assign(*r_ret, p_frame->result);
+		assign(*r_ret, std::move(p_frame->result.get()));
 		memdelete(p_frame);
 		return;
 	}
@@ -167,7 +168,7 @@ void run_coroutine(CoroutineFrame *p_frame, Variant *r_ret) {
 }
 
 bool is_function_state(const Variant &p_value) {
-	return Object::cast_to<GDNCFunctionState>(existing_wrapper(validated_object(p_value))) != nullptr;
+	return Object::cast_to<GDNCFunctionState>(existing_wrapper(held_object(p_value))) != nullptr;
 }
 
 bool await_begin(CoroutineFrame *p_frame, const Variant &p_operand, String &r_error) {
@@ -182,7 +183,7 @@ bool await_begin(CoroutineFrame *p_frame, const Variant &p_operand, String &r_er
 		awaited = p_operand;
 		is_signal = true;
 	} else if (type_of(p_operand) == Variant::OBJECT) {
-		const GDExtensionObjectPtr object = validated_object(p_operand);
+		const GDExtensionObjectPtr object = held_object(p_operand);
 		if (object == nullptr && is_freed(p_operand)) {
 			r_error = "Trying to await on a freed object.";
 			return false;
@@ -195,7 +196,7 @@ bool await_begin(CoroutineFrame *p_frame, const Variant &p_operand, String &r_er
 		}
 	}
 	if (!is_signal) {
-		p_frame->await_result = p_operand;
+		assign(p_frame->await_result.get(), p_operand);
 		return false;
 	}
 	Ref<GDNCFunctionState> state;

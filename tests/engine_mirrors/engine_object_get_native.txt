@@ -1,0 +1,79 @@
+bool Object::get_native(const StringName &p_name, Variant &r_value, bool *r_valid) const {
+	const GDType::Member *member = get_gdtype().members().getptr(p_name);
+	if (member) {
+		switch (member->type) {
+			case GDType::Member::Type::PROPERTY: {
+				const GDType::Member::Property &psg = member->payload.property;
+				if (!psg.getter) {
+					if (r_valid) {
+						*r_valid = true; // Set to true for compat reasons.
+					}
+					r_value = Variant();
+					return true;
+				}
+
+				Callable::CallError ce;
+				if (psg.index >= 0) {
+					Variant index = psg.index;
+					const Variant *arg[1] = { &index };
+					r_value = psg.getter->call(const_cast<Object *>(this), arg, 1, ce);
+				} else {
+					r_value = psg.getter->call(const_cast<Object *>(this), nullptr, 0, ce);
+				}
+
+				if (ce.error != Callable::CallError::CALL_OK) {
+					if (r_valid) {
+						*r_valid = false;
+					}
+					r_value = Variant();
+				} else if (r_valid) {
+					*r_valid = true;
+				}
+				return true;
+			}
+			case GDType::Member::Type::INTEGER_CONSTANT: {
+				if (r_valid) {
+					*r_valid = true;
+				}
+				r_value = member->payload.integer_constant.value;
+				return true;
+			}
+			case GDType::Member::Type::METHOD: {
+				if (r_valid) {
+					*r_valid = true;
+				}
+				r_value = Callable(this, p_name);
+				return true;
+			}
+			case GDType::Member::Type::SIGNAL: {
+				if (r_valid) {
+					*r_valid = true;
+				}
+				r_value = Signal(this, p_name);
+				return true;
+			}
+			case GDType::Member::Type::ENUM: {
+				if (r_valid) {
+					*r_valid = false;
+				}
+				r_value = Variant();
+				return true;
+			}
+		}
+	}
+
+	// The "free()" method is special, so we assume it exists and return a Callable.
+	if (p_name == CoreStringName(free_)) {
+		if (r_valid) {
+			*r_valid = true;
+		}
+
+		r_value = Callable(this, p_name);
+		return true;
+	}
+
+	if (r_valid) {
+		*r_valid = false;
+	}
+	return false;
+}

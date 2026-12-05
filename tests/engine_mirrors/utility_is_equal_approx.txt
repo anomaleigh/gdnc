@@ -1,0 +1,3 @@
+bool VariantUtilityFunctions::is_equal_approx(double p_x, double p_y) {
+	return Math::is_equal_approx(p_x, p_y);
+}

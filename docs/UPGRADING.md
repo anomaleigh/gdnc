@@ -166,7 +166,7 @@ godot-cpp's file instead of the engine's.
 **Copied engine routines.** `bridge/src/gdnc_runtime.h` and `.cpp` copy
 small engine routines: the simplest utility functions (`namespace
 utility`, from `core/variant/variant_utility.cpp`, `core/math/math_funcs.h`
-and `core/typedefs.h`), number operators (`core/variant/variant_op.cpp`),
+and `.cpp`, and `core/typedefs.h`), number operators (`core/variant/variant_op.cpp`),
 the truth of a value in conditions and `not` (`Variant::booleanize()` and
 `is_zero()`, the `OP_NOT` evaluators: `booleanize()`, `evaluate_not()`),
 `x == null` and `x != null` (the evaluators of every type against nil,
@@ -178,6 +178,44 @@ diff <old> <new> -- <file>`) and port any change. The tests
 `inline_utilities.gd`, `untyped_numbers.gd`, `builtin_operands.gd`,
 `builtin_variant_parameters.gd`, `conditions.gd` and `null_comparisons.gd`
 cover them.
+
+**Object results of engine methods.** Compiled code calls an engine method
+returning an object by pointer and stores the result itself
+(`gdnc::object_result()` in `bridge/src/gdnc_runtime.h`, from
+`emit_method_ptrcall()`). It relies on two engine rules: a method returning
+a `Ref<T>` (any RefCounted class) leaves one reference in the pointer
+(`PtrToArg<Ref<T>>::encode()`), which passes to the Variant, while a raw
+`Object *` result leaves none; and the interpreter stores either as
+`VariantInternal::object_assign()` does (`ObjData::ref_pointer()`), type
+OBJECT even for null. `mirror_check.py` watches all three;
+`object_results_ptrcall.gd` covers them and fails on a leaked or missing
+reference.
+
+**Indexed engine properties.** A property sharing its accessor with
+others (`light_energy` is `get_param(PARAM_ENERGY)`) is read and written by
+calling that accessor with the property's index first, as
+`Object::get_native()` and `set_native()` do (`gdnc::get_indexed_property()`
+and `set_indexed_property()`, emitted by `open_native_property()` and
+`emit_member_direct()`). `mirror_check.py` watches both;
+`indexed_properties.gd` covers them.
+
+**Casts to a value's own type.** `x as T` where `x` already holds a `T`
+(not a packed array) assigns it instead of calling the engine's
+constructor (`cast_builtin()` in `bridge/src/gdnc_runtime.cpp`), relying
+on each type's constructor from its own type being a plain copy (an
+Array or Dictionary shared), as `Variant::_register_variant_constructors()`
+registers it. `mirror_check.py` watches that list; `cast_results.gd`
+covers it.
+
+**Calls by name on compiled objects.** In release builds, a call by name
+on a value holding an object with a compiled script calls the script's
+method directly where it has one (`gdnc::call_named()` in
+`bridge/src/gdnc_runtime.h`, from `emit_dynamic_call()`), skipping
+`Variant::callp()`, `Object::callp()` and `ScriptInstanceExtension::callp()`.
+It relies on those reaching the script instance first, with nothing but
+the `free()` check before it (the debug lock, `OBJ_DEBUG_LOCK`, is why
+debug builds keep the engine's call), and on the result starting nil.
+`mirror_check.py` watches all three; `untyped_compiled_calls.gd` covers it.
 
 **Untyped operators.** The interpreter evaluates operands whose types are
 not both built-in (`write_binary_operator()` in
@@ -308,6 +346,13 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   function involved (`dictionary_*`); port a change there before
   updating its snapshot, and keep `check_dictionary_layout()`'s checks
   covering it.
+- **Dictionary sizes** (`dictionary_size()` in `gdnc_runtime.h`;
+  `dictionary_sizes.gd`): `size()` and `is_empty()`, typed or on an
+  untyped value holding a Dictionary, read the HashMap's count (`_size`),
+  as `Dictionary::size()` and `is_empty()` do. `check_dictionary_layout()`
+  finds it beside the map and compares sizes with the engine's;
+  `mirror_check.py` lists `dictionary_size`, `dictionary_is_empty`,
+  `dictionary_hashmap_size` and `dictionary_hashmap_fields`.
 - **Dictionary overwrites** (`dictionary_overwrite()` in
   `gdnc_runtime.cpp`, from `set_keyed()`; `dictionary_overwrites.gd`):
   `d[key] = value` on a key the Dictionary holds stores the value in place

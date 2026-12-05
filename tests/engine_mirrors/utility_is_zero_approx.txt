@@ -1,0 +1,3 @@
+bool VariantUtilityFunctions::is_zero_approx(double p_x) {
+	return Math::is_zero_approx(p_x);
+}

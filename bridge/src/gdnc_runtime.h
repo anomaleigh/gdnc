@@ -37,25 +37,7 @@ namespace gdnc {
 
 struct ClassInfo; // class_info.h
 
-// The state of a running compiled coroutine (a function that awaits); the
-// emitter derives one frame type per coroutine, holding its variables
-// (ScriptEmitter::emit_coroutine()). See gdnc_coroutine.cpp.
-struct CoroutineFrame {
-	virtual ~CoroutineFrame(); // Leaves the instance's waiting list (forget_suspended()).
-	void (*resume)(CoroutineFrame *p_frame) = nullptr; // The body: runs from resume_point.
-	int resume_point = 0; // 0: the start; n: after the n-th await.
-	bool suspended = false; // Set by the body when it stops at an await.
-	godot::Variant await_result; // The value the last await produced.
-	godot::Variant result; // The return value, once the body returns.
-	GDExtensionInt argc = 0;
-	uint64_t owner_id = 0; // The instance's owner, or 0 in a static function.
-	void *instance = nullptr; // The compiled instance (Instance::self), or null in a static function.
-	bool waiting = false; // In the instance's waiting list (suspended at an await).
-	const char *function_name = "";
-	const char *script_path = ""; // For the error when it resumes on a freed instance.
-	int await_line = 0; // The line of the await it is suspended at.
-	::GDNCFunctionState *state = nullptr; // Created at the first suspension.
-};
+struct CoroutineFrame; // Below, after LocalVariant.
 
 // Runs a new coroutine `p_frame` (taking ownership of it) until it returns,
 // storing its result in `r_ret`, or until it suspends, storing the
@@ -229,6 +211,11 @@ bool ptrcall_method_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_base, 
 // not a valid object): the caller then takes the lookup by name.
 bool get_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, void *r_value);
 bool set_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, const void *p_value);
+// The same for an indexed property (Light3D's light_energy is
+// get_param(PARAM_ENERGY)): the getter or setter takes `p_index` first, as
+// Object::get_native()/set_native() pass it.
+bool get_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, void *r_value);
+bool set_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, const void *p_value);
 [[gnu::cold]] godot::String method_bind_error(const MethodBindCache &p_cache, const godot::Variant &p_base);
 
 // Calls a static engine method (e.g. FileAccess.file_exists) through its
@@ -343,10 +330,12 @@ inline void protect_keystream(unsigned char *p_data, int p_size, const unsigned 
 // deinitialisation; generated code must not run afterwards.
 void clear_constants();
 
-// A global constant of the project by name: an autoload singleton
+// Where a global constant of the project is held: an autoload singleton
 // (`GameState` for an autoload named so), as GDScript's global array holds
-// it (OPCODE_STORE_GLOBAL). Nil before the engine has created it.
-godot::Variant global_constant(const godot::StringName &p_name);
+// it (OPCODE_STORE_GLOBAL). The address never changes, so each read site
+// looks it up once and then reads it in place, as the interpreter reads
+// its array slot. Nil before the engine has created it, and once removed.
+const godot::Variant *global_slot(const godot::StringName &p_name);
 
 // An engine singleton by name (e.g. "OS"), for GDScript's singleton constants.
 godot::Variant singleton(const char *p_name);
@@ -453,6 +442,17 @@ bool is_typed_dictionary(const godot::Variant &p_value, ElementType p_key, Eleme
 // The assignment and return rule (ASSIGN_TYPED_DICTIONARY): typed with
 // exactly these key and value types.
 bool is_exactly_typed_dictionary(const godot::Variant &p_value, ElementType p_key, ElementType p_value_type);
+// The same tests against `p_example`, an empty container of the type
+// (typed_example(), built once per type): the containers' own
+// is_same_typed() methods (a dictionary's key and value apart) compare the
+// element types in one engine call each. For element types that are
+// builtin types or engine classes: a script's compares its Script object,
+// the tests above its compiled class.
+godot::Variant typed_example(ElementType p_element);
+godot::Variant typed_example(ElementType p_key, ElementType p_value);
+bool is_typed_array(const godot::Variant &p_value, const godot::Variant &p_example);
+bool is_typed_dictionary(const godot::Variant &p_value, const godot::Variant &p_example);
+bool is_exactly_typed_dictionary(const godot::Variant &p_value, const godot::Variant &p_example);
 
 // A typed-container argument, as GDScriptFunction::call() accepts it: the
 // value itself if it is already of the type, else a convertible value (e.g.
@@ -460,9 +460,21 @@ bool is_exactly_typed_dictionary(const godot::Variant &p_value, ElementType p_ke
 // the argument is invalid.
 bool typed_array_argument(const godot::Variant &p_value, ElementType p_element, godot::Variant &r_ret);
 bool typed_dictionary_argument(const godot::Variant &p_value, ElementType p_key, ElementType p_value_type, godot::Variant &r_ret);
+// The same, tested against `p_example` (typed_example()).
+bool typed_array_argument(const godot::Variant &p_value, ElementType p_element, const godot::Variant &p_example, godot::Variant &r_ret);
+bool typed_dictionary_argument(const godot::Variant &p_value, ElementType p_key, ElementType p_value_type, const godot::Variant &p_example, godot::Variant &r_ret);
 
-// `[a, b]` with a declared element type (OPCODE_CONSTRUCT_TYPED_ARRAY), and
-// `{k: v}` with declared key and value types.
+// `r_target = [a, b]` with a declared element type, as
+// OPCODE_CONSTRUCT_TYPED_ARRAY makes it: one typed Array, sized, each of the
+// `p_count` elements set (which converts it or refuses it with the
+// engine's error), then the target's old value released and the Array
+// stored. `r_target = {k: v}` likewise (OPCODE_CONSTRUCT_TYPED_DICTIONARY),
+// `p_entries` holding each key, then its value. An empty one is also a
+// typed container variable's reset (clear_address()).
+void construct_typed_array(godot::Variant &r_target, ElementType p_element, const godot::Variant *const *p_elements, int p_count);
+void construct_typed_dictionary(godot::Variant &r_target, ElementType p_key, ElementType p_value, const godot::Variant *const *p_entries, int p_count);
+// An untyped Array or Dictionary converted to a typed one, as a typed
+// argument converts it (typed_array_argument()).
 godot::Variant typed_array(const godot::Array &p_elements, ElementType p_element);
 godot::Variant typed_dictionary(const godot::Dictionary &p_entries, ElementType p_key, ElementType p_value);
 
@@ -742,7 +754,7 @@ struct InstanceLookup {
 	std::atomic<int32_t> script_instance_offset{ -1 }; // Object::script_instance; set last.
 	int32_t native_info_offset = -1; // ScriptInstanceExtension::native_info.
 	int32_t instance_data_offset = -1; // ScriptInstanceExtension::instance.
-	const void *info = nullptr; // GDNC's GDExtensionScriptInstanceInfo3.
+	const void *info = nullptr; // GDNC's GDExtensionScriptInstanceInfo3 (instance_info).
 	int32_t extension_offset = -1; // Object::_extension.
 	int32_t bindings_offset = -1; // Object::_instance_bindings.
 	// Set last, once the lookup and both offsets above are known (no_refcount_callbacks()).
@@ -751,7 +763,11 @@ struct InstanceLookup {
 extern InstanceLookup instance_lookup;
 
 // `p_object`'s GDNC instance data, with Object::script_instance at
-// `p_script_instance_offset`, or null if it has none.
+// `p_script_instance_offset`, or null if it has none. Null too for the
+// instances of classes with _validate_property(), rare, made with another
+// info table so that the common case stays one comparison: compiled code
+// then takes the engine's way, and native_instance_data() in
+// gdnc_instance.cpp finds them.
 inline InstanceHead *native_instance_head(GDExtensionObjectPtr p_object, int32_t p_script_instance_offset) {
 	const uint8_t *script_instance;
 	std::memcpy(&script_instance, static_cast<const uint8_t *>(p_object) + p_script_instance_offset, sizeof(script_instance));
@@ -795,6 +811,13 @@ inline void *compiled_self(const godot::Variant &p_value) {
 // to its type; the engine then takes the access its own way.
 bool get_member_named(InstanceHead *p_head, const godot::StringName &p_name, godot::Variant &r_value);
 bool set_member_named(InstanceHead *p_head, const godot::StringName &p_name, const godot::Variant &p_value);
+// A method of a compiled script instance, by name: what Object::callp()
+// reaches first in release builds, where it takes no lock, the script
+// instance (instance_call(), which this shares), without the trip through
+// the engine. `r_return` is nil, as the engine's. Returns false, having
+// done nothing, where the instance has no method `p_name`; the engine then
+// takes the call its own way.
+bool call_member_named(InstanceHead *p_head, const godot::StringName &p_name, const godot::Variant **p_args, int p_argument_count, godot::Variant &r_return, GDExtensionCallError &r_error);
 
 // The compiled script instance of the object `p_value` holds, read natively,
 // or nullptr (not an object, freed, no compiled script, or the native lookup
@@ -806,6 +829,13 @@ inline InstanceHead *compiled_head(const godot::Variant &p_value) {
 	}
 	const GDExtensionObjectPtr object = held_object(p_value);
 	return object != nullptr ? native_instance_head(object, offset) : nullptr;
+}
+
+// call_member_named() on the compiled script instance of the object
+// `p_base` holds; false where there is none.
+inline bool call_named(const godot::Variant &p_base, const godot::StringName &p_name, const godot::Variant **p_args, int p_argument_count, godot::Variant &r_return, GDExtensionCallError &r_error) {
+	InstanceHead *head = compiled_head(p_base);
+	return head != nullptr && call_member_named(head, p_name, p_args, p_argument_count, r_return, r_error);
 }
 
 inline int64_t to_int(const godot::Variant &p_value);
@@ -965,6 +995,18 @@ inline const uint8_t *name_data(const godot::StringName &p_name) {
 // dictionary_element() for a String key, out of line for the same reason
 // as string_hash(): a third inline copy at every lookup slowed the others.
 DictionaryFind dictionary_string_element(const godot::Variant &p_dictionary, const godot::Variant &p_key, const uint8_t *&r_element);
+// The size of the Dictionary `p_dictionary` holds: its HashMap's count of
+// elements, as Dictionary::size() returns it.
+inline int64_t dictionary_size(const godot::Variant &p_dictionary) {
+	if (!dictionary_layout.native) {
+		return internal_pointer<godot::Dictionary>(p_dictionary)->size();
+	}
+	const uint8_t *dictionary = pointer_in(reinterpret_cast<const uint8_t *>(internal_pointer<godot::Dictionary>(p_dictionary)), 0);
+	uint32_t size;
+	std::memcpy(&size, dictionary + dictionary_layout.map + 4 * sizeof(void *) + sizeof(uint32_t), sizeof(size));
+	return size;
+}
+
 inline DictionaryFind dictionary_element(const godot::Variant &p_dictionary, const godot::Variant &p_key, const uint8_t *&r_element) {
 	switch (type_of(p_key)) {
 		case godot::Variant::INT:
@@ -1295,6 +1337,30 @@ public:
 		}
 	}
 	godot::String &get() { return *reinterpret_cast<godot::String *>(raw); }
+};
+
+// The state of a running compiled coroutine (a function that awaits); the
+// emitter derives one frame type per coroutine, holding its variables
+// (ScriptEmitter::emit_coroutine()). See gdnc_coroutine.cpp.
+struct CoroutineFrame {
+	virtual ~CoroutineFrame(); // Leaves the instance's waiting list (forget_suspended()).
+	void (*resume)(CoroutineFrame *p_frame) = nullptr; // The body: runs from resume_point.
+	int resume_point = 0; // 0: the start; n: after the n-th await.
+	bool suspended = false; // Set by the body when it stops at an await.
+	// The value the last await produced, and the return value once the body
+	// returns: LocalVariants, so a frame costs no engine call for them while
+	// they are empty (godot-cpp's Variant makes one to build and one to
+	// destroy each).
+	LocalVariant await_result;
+	LocalVariant result;
+	GDExtensionInt argc = 0;
+	uint64_t owner_id = 0; // The instance's owner, or 0 in a static function.
+	void *instance = nullptr; // The compiled instance (Instance::self), or null in a static function.
+	bool waiting = false; // In the instance's waiting list (suspended at an await).
+	const char *function_name = "";
+	const char *script_path = ""; // For the error when it resumes on a freed instance.
+	int await_line = 0; // The line of the await it is suspended at.
+	::GDNCFunctionState *state = nullptr; // Created at the first suspension.
 };
 
 // A Variant converted to int, float or bool, read in place when it already
@@ -1962,6 +2028,39 @@ public:
 // A Variant holding the engine object `p_object` (or null), as godot-cpp's
 // Variant(const Object *) makes one, without needing its wrapper.
 godot::Variant object_variant(GDExtensionObjectPtr p_object);
+
+// An engine method's object result as a pointer call gives it, stored in
+// `r_value` as the interpreter's validated call stores it
+// (VariantInternal::object_assign(): ref_pointer(), type OBJECT for null
+// too). With `p_owned`, a Ref<T> result, the pointer holds the reference
+// the Ref left: it passes to the Variant, whose ID is read once. A raw
+// pointer goes through the engine's constructor, which references a
+// RefCounted object as ref_pointer() does.
+inline void object_result(GDExtensionObjectPtr p_object, bool p_owned, godot::Variant &r_value) {
+	release(r_value);
+	struct ObjData {
+		uint64_t id;
+		GDExtensionObjectPtr object;
+	};
+	if (p_object == nullptr) {
+		write_trivial(r_value, godot::Variant::OBJECT, ObjData{ 0, nullptr });
+	} else if (p_owned) {
+		write_trivial(r_value, godot::Variant::OBJECT, ObjData{ godot::gdextension_interface::object_get_instance_id(p_object), p_object });
+	} else {
+		static const GDExtensionVariantFromTypeConstructorFunc construct = godot::gdextension_interface::get_variant_from_type_constructor(GDEXTENSION_VARIANT_TYPE_OBJECT);
+		construct(r_value._native_ptr(), &p_object);
+	}
+}
+// Signal(object, name), Callable(object, name), and ClassDB's
+// class_get_property() and class_set_property(), for an engine object given
+// as its pointer. godot-cpp's take an Object *, the object's wrapper, which
+// Owner::get() would make for a script's own object: an instance binding,
+// with which every later reference count change of a reference-counted
+// object from 1 to 2 goes through the engine.
+godot::Variant object_signal(GDExtensionObjectPtr p_object, const godot::StringName &p_name);
+godot::Variant object_callable(GDExtensionObjectPtr p_object, const godot::StringName &p_name);
+godot::Variant class_get_property(GDExtensionObjectPtr p_object, const godot::StringName &p_name);
+godot::Error class_set_property(GDExtensionObjectPtr p_object, const godot::StringName &p_name, const godot::Variant &p_value);
 // A new engine object of `p_class`, as GDScript makes `Base.new()` and a script's base; nil if it cannot be made.
 godot::Variant construct_object(const godot::StringName &p_class);
 
@@ -2473,13 +2572,71 @@ inline double remap(double p_value, double p_istart, double p_istop, double p_os
 inline double move_toward(double p_from, double p_to, double p_delta) {
 	return absf(p_to - p_from) <= p_delta ? p_to : p_from + signf(p_to - p_from) * p_delta;
 }
+// Math::sqrt(), deg_to_rad(), is_equal_approx() and the others
+// (core/math/math_funcs.h; snapped() in math_funcs.cpp). Square root and
+// floor are exact, so std::sqrt() and std::floor() give the engine's result.
+inline double sqrt(double p_x) {
+	return std::sqrt(p_x);
+}
+inline double deg_to_rad(double p_y) {
+	return p_y * (3.1415926535897932384626433833 / 180.0); // Math::PI.
+}
+inline double rad_to_deg(double p_y) {
+	return p_y * (180.0 / 3.1415926535897932384626433833);
+}
+inline bool is_zero_approx(double p_value) {
+	return std::fabs(p_value) < 0.00001; // CMP_EPSILON.
+}
+inline bool is_equal_approx(double p_left, double p_right) {
+	if (p_left == p_right) { // Infinities.
+		return true;
+	}
+	double tolerance = 0.00001 * std::fabs(p_left);
+	if (tolerance < 0.00001) {
+		tolerance = 0.00001;
+	}
+	return std::fabs(p_left - p_right) < tolerance;
+}
+inline double smoothstep(double p_from, double p_to, double p_s) {
+	if (is_equal_approx(p_from, p_to)) {
+		if (p_from <= p_to) {
+			return p_s <= p_from ? 0.0 : 1.0;
+		}
+		return p_s <= p_to ? 1.0 : 0.0;
+	}
+	const double s = clampf((p_s - p_from) / (p_to - p_from), 0.0, 1.0); // CLAMP().
+	return s * s * (3.0 - 2.0 * s);
+}
+inline double wrapf(double p_value, double p_min, double p_max) {
+	const double range = p_max - p_min;
+	if (is_zero_approx(range)) {
+		return p_min;
+	}
+	const double result = p_value - (range * std::floor((p_value - p_min) / range));
+	return is_equal_approx(result, p_max) ? p_min : result;
+}
+inline double snappedf(double p_x, double p_step) {
+	return p_step != 0 ? std::floor(p_x / p_step + 0.5) * p_step : p_x;
+}
 // str(): join_string() of the arguments, each one's operator String()
 // (Variant::stringify()), without the engine's pointer call for variadic
 // utilities, which first copies the arguments into two new Vectors.
+// A value held natively is stringified from a LocalVariant: as_variant()'s
+// godot-cpp Variant would cost an engine call to destroy.
+template <typename T>
+inline godot::String stringify(const T &p_value) {
+	if constexpr (std::is_same_v<T, int64_t> || std::is_same_v<T, double> || std::is_same_v<T, bool>) {
+		return LocalVariant(p_value).get().stringify();
+	} else if constexpr (inline_value_type<T> != godot::Variant::NIL) {
+		return LocalVariant(inline_value_type<T>, p_value).get().stringify();
+	} else {
+		return as_variant(p_value).stringify();
+	}
+}
 template <typename First, typename... Rest>
 inline godot::String str(const First &p_first, const Rest &...p_rest) {
-	godot::String s = as_variant(p_first).stringify(); // `s += first` with s empty.
-	((s += as_variant(p_rest).stringify()), ...);
+	godot::String s = stringify(p_first); // `s += first` with s empty.
+	((s += stringify(p_rest)), ...);
 	return s;
 }
 } // namespace utility

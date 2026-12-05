@@ -183,6 +183,39 @@ static ScriptLevel describe_level(const CompiledClass *p_level, size_t p_begin) 
 	return level;
 }
 
+// CompiledClass::property_list, where no hook can change the list: each
+// level's variables in turn, as listed_properties() (gdnc_instance.cpp)
+// lists them for a chain with hooks.
+static void fix_property_list(CompiledClass &r_compiled) {
+	size_t count = 0;
+	for (const ScriptLevel &level : r_compiled.levels) {
+		if (level.get_property_list != nullptr) {
+			return;
+		}
+		count += level.properties_end - level.properties_begin;
+	}
+	if (r_compiled.validate_hooks) {
+		return;
+	}
+	// Reserved, so the entries' pointers into these stay valid.
+	r_compiled.property_list_names.reserve(count);
+	r_compiled.property_list_classes.reserve(count);
+	r_compiled.property_list_hints.reserve(count);
+	r_compiled.property_list.reserve(count);
+	const std::vector<PropertyDesc> &properties = r_compiled.info->properties;
+	for (const ScriptLevel &level : r_compiled.levels) {
+		for (size_t i = level.properties_begin; i < level.properties_end; i++) {
+			const PropertyDesc &property = properties[i];
+			r_compiled.property_list_names.push_back(to_name(property.name));
+			r_compiled.property_list_classes.push_back(to_name(property.class_name));
+			r_compiled.property_list_hints.push_back(String::utf8(property.hint_string));
+			r_compiled.property_list.push_back({ static_cast<GDExtensionVariantType>(property.type), r_compiled.property_list_names.back()._native_ptr(),
+					r_compiled.property_list_classes.back()._native_ptr(), property.hint, r_compiled.property_list_hints.back()._native_ptr(), property.usage });
+		}
+	}
+	r_compiled.fixed_property_list = true;
+}
+
 void link_classes() {
 	if (registry == nullptr) {
 		return;
@@ -210,6 +243,7 @@ void link_classes() {
 				}
 			}
 		}
+		fix_property_list(compiled);
 	}
 }
 

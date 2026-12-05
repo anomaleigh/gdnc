@@ -430,8 +430,9 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 		return false; // An object result, or the value of a void method (an error, reported by the dynamic call).
 	}
 	// Array::size() and is_empty() read the size in place
-	// (gdnc::array_size()), as do the packed arrays' (packed_size()) and
-	// String::length() and is_empty() (string_length()).
+	// (gdnc::array_size()), as do the packed arrays' (packed_size()),
+	// Dictionary's (dictionary_size()) and String::length() and is_empty()
+	// (string_length()).
 	const bool is_empty = name == StringName("is_empty");
 	if (target.mode != Address::NIL && (is_empty || name == StringName(type == Variant::STRING ? "length" : "size"))) {
 		String size;
@@ -441,6 +442,8 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 			size = vformat("gdnc::packed_size<%s>(gdnc::as_variant(%s))", Variant::get_type_name(type), read(base));
 		} else if (type == Variant::STRING) {
 			size = vformat("gdnc::string_length(gdnc::as_variant(%s))", read(base));
+		} else if (type == Variant::DICTIONARY) {
+			size = vformat("gdnc::dictionary_size(gdnc::as_variant(%s))", read(base));
 		}
 		if (!size.is_empty()) {
 			line(store(target, through_variant(is_empty ? "(" + size + " == 0)" : size, is_empty ? Kind::BOOL : Kind::INT, kind_of(target.type))));
@@ -534,7 +537,30 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 	}
 	const Kind return_kind = return_type == Variant::NIL ? Kind::VARIANT : kind_of_builtin(return_type);
 	const bool variant_result = returns && return_type == Variant::NIL;
-	if (variant_result) {
+	// A result with heap storage other than a String (an Array, a
+	// Dictionary...) written straight into a local or temporary target
+	// holding that type, as the interpreter's validated call writes into
+	// its typed target: the engine's assignment takes the result's
+	// reference, and the old value goes after the call. A target of another
+	// type is made an empty one first. Not a member, which code the call
+	// runs (a map() callback) could read, nor a target that is also the base
+	// or an argument. Not a packed array either: a Variant holds one through
+	// a reference its copies share (PackedArrayRef), so writing into it
+	// would change every variable the target was copied to.
+	const bool packed_result = return_type >= Variant::PACKED_BYTE_ARRAY && return_type <= Variant::PACKED_VECTOR4_ARRAY;
+	bool in_place = returns && !variant_result && return_kind == Kind::VARIANT && return_type != Variant::STRING && !packed_result && target.mode != Address::MEMBER && is_variant_variable(target) && takes_heap_result(target, return_type);
+	const auto same_address = [&](const IRAddress &p_other) { return p_other.mode == target.mode && p_other.slot == target.slot; };
+	in_place = in_place && !same_address(base);
+	for (const IRAddress &arg : args) {
+		in_place = in_place && !same_address(arg);
+	}
+	String result_pointer = variant_result ? "&ret.get()" : (returns ? "&ret" : "nullptr");
+	if (in_place) {
+		line(vformat("if (gdnc::type_of(%s) != %s) {", write(target), type_enum(return_type)));
+		line(vformat("\tgdnc::construct_empty(%s, %s);", write(target), type_enum(return_type)));
+		line("}");
+		result_pointer = vformat("gdnc::internal_pointer<%s>(%s)", Variant::get_type_name(return_type), write(target));
+	} else if (variant_result) {
 		// The method assigns its Variant result to `ret`, nil until then.
 		line("gdnc::LocalVariant ret;");
 	} else if (returns) {
@@ -546,8 +572,8 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 			line(vformat("%s ret = %s();", storage, storage));
 		}
 	}
-	line(vformat("method(gdnc::internal_value<%s>(%s), %s, %s, %d);", Variant::get_type_name(type), self_variant, arguments, variant_result ? "&ret.get()" : (returns ? "&ret" : "nullptr"), count));
-	if (returns && target.mode != Address::NIL) {
+	line(vformat("method(gdnc::internal_value<%s>(%s), %s, %s, %d);", Variant::get_type_name(type), self_variant, arguments, result_pointer, count));
+	if (returns && target.mode != Address::NIL && !in_place) {
 		if (variant_result) {
 			// The interpreter makes this call by name (see above), and so checks its result.
 			emit_function_state_check("ret.get()");
@@ -561,10 +587,33 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 	return true;
 }
 
+// `p_address`, or the int constant a known temporary holds
+// (known_temporaries), which reads the same value natively.
+IRAddress ScriptEmitter::known_operand(const IRAddress &p_address) const {
+	const int64_t *known = p_address.mode == Address::TEMPORARY ? known_temporaries.getptr(p_address.slot) : nullptr;
+	if (known == nullptr) {
+		return p_address;
+	}
+	IRAddress constant;
+	constant.mode = Address::CONSTANT;
+	constant.type.kind = GDScriptDataType::BUILTIN;
+	constant.type.builtin_type = Variant::INT;
+	constant.constant = *known;
+	return constant;
+}
+
 bool ScriptEmitter::emit_binary_operator(const IROp &p_op) {
+	const IRAddress left = known_operand(address(p_op, "left"));
+	const IRAddress right = known_operand(address(p_op, "right"));
 	const IRAddress &target = address(p_op, "target");
-	const IRAddress &left = address(p_op, "left");
-	const IRAddress &right = address(p_op, "right");
+	if (target.mode == Address::TEMPORARY) {
+		known_temporaries.erase(target.slot);
+	}
+	return emit_binary_operator_known(p_op, left, right);
+}
+
+bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress &left, const IRAddress &right) {
+	const IRAddress &target = address(p_op, "target");
 	const Variant::Operator op = operator_from_name(text(p_op, "operator"));
 	if (op == Variant::OP_MAX) {
 		return fail(p_op.line, vformat("operator '%s'", text(p_op, "operator")));

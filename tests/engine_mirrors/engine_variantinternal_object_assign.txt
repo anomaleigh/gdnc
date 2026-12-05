@@ -1,0 +1,3 @@
+	_FORCE_INLINE_ static void object_assign(Variant *r_variant, Object *p_object) {
+		r_variant->_get_obj().ref_pointer(p_object);
+	}

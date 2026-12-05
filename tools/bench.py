@@ -13,9 +13,16 @@ that release's export templates). The same GDNC library on two engines
 shows whether a slowdown after an upgrade is Godot's build or GDNC's
 (docs/UPGRADING.md, step 8).
 
+With --ab, both exports are compiled on the pinned template: one by a
+toolchain folder from an earlier commit (before), one by the current
+build (after), for an interleaved A/B measurement of a
+change. Make the earlier toolchain with `package_toolchain.py --link-zig`
+on that commit and copy its folder out of build/ first.
+
 Usage:
     python3 tools/bench.py [--runs N] [--write docs/benchmarks.md]
     python3 tools/bench.py --template-ab <previous release>/macos.zip [--runs N]
+    python3 tools/bench.py --ab <earlier toolchain folder> [--runs N] [--raw FILE]
 """
 
 import argparse
@@ -100,11 +107,14 @@ def run_app(app):
     return parsed
 
 
-def release_runs(runs, other_template=None):
+def release_runs(runs, other_template=None, other_toolchain=None):
     """Export the benchmarks in release, interpreted and compiled; return the
     runs of each. With ``other_template``, the "Interpreted" export is
-    compiled too, on that release template."""
+    compiled too, on that release template; with ``other_toolchain``, it is
+    compiled by that toolchain."""
     presets = RELEASE_PRESETS
+    if other_toolchain:
+        presets = presets.replace("gdnc/compile_scripts=false", "gdnc/compile_scripts=true")
     if other_template:
         presets = presets.replace("gdnc/compile_scripts=false", f'gdnc/compile_scripts=true\ncustom_template/release="{other_template}"')
     shutil.rmtree(RELEASE_WORK, ignore_errors=True)
@@ -126,7 +136,10 @@ def release_runs(runs, other_template=None):
     (out / ".gdignore").touch()
     apps = {}
     for preset in ("Compiled", "Interpreted"):
-        if preset == "Interpreted" and not other_template:
+        export_env = env
+        if preset == "Interpreted" and other_toolchain:
+            export_env = dict(os.environ, GDNC_TOOLCHAIN=str(other_toolchain))
+        elif preset == "Interpreted" and not other_template:
             # The release bridge with no compiled scripts, which the
             # project's .gdextension names: inert in an interpreted game.
             bridge = subprocess.run(["scons", "-C", str(BRIDGE), "target=template_release", f"-j{os.cpu_count()}"], capture_output=True, text=True, timeout=3600)
@@ -135,7 +148,7 @@ def release_runs(runs, other_template=None):
             shutil.copy2(BRIDGE / "bin" / "libgdnc.macos.template_release.dylib", bin_dir)
         app = out / f"{preset}.app"
         shutil.rmtree(app, ignore_errors=True)
-        exported = subprocess.run([GODOT, "--headless", "--path", str(RELEASE_WORK), "--export-release", preset, str(app)], capture_output=True, text=True, timeout=1800, env=env)
+        exported = subprocess.run([GODOT, "--headless", "--path", str(RELEASE_WORK), "--export-release", preset, str(app)], capture_output=True, text=True, timeout=1800, env=export_env)
         if exported.returncode != 0 or not app.exists():
             raise CheckFailed(f"exporting {preset} failed\n{exported.stdout[-3000:]}\n{exported.stderr[-3000:]}")
         apps[preset] = app
@@ -233,6 +246,7 @@ def main():
     parser.add_argument("--write", type=Path, help="also write the table to this Markdown file")
     parser.add_argument("--raw", type=Path, help="also write every run's microseconds to this JSON file (for A/B comparisons: the table rounds to 0.1 ms)")
     parser.add_argument("--template-ab", type=Path, metavar="MACOS_ZIP", help="compare the compiled benchmarks on another release's macOS template (before) with the pinned one (after)")
+    parser.add_argument("--ab", type=Path, metavar="TOOLCHAIN", help="compare the benchmarks compiled by an earlier toolchain folder (before) with the current build (after)")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -240,7 +254,7 @@ def main():
         return 0
     try:
         try:
-            interpreted, compiled = release_runs(args.runs, args.template_ab and args.template_ab.resolve())
+            interpreted, compiled = release_runs(args.runs, args.template_ab and args.template_ab.resolve(), args.ab and args.ab.resolve())
         finally:
             # Hundreds of MB, and nothing reuses them.
             shutil.rmtree(EXPORTS / "bench", ignore_errors=True)
@@ -254,6 +268,10 @@ def main():
     if args.raw:
         args.raw.write_text(json.dumps({name: {"interpreted": [run[name][1] for run in interpreted], "compiled": [run[name][1] for run in compiled]}
                                         for name in interpreted[0]}, indent=1))
+    if args.ab:
+        print(f"{'':24} {'before':>11} {'after':>11}")
+        print("\n".join(changes(interpreted, compiled)))
+        return 0
     if args.template_ab:
         print(f"{'':24} {args.template_ab.parent.name:>11} {godot_version.full_version():>11}")
         print("\n".join(changes(interpreted, compiled)))

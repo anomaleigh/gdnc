@@ -14,8 +14,9 @@ namespace gdnc::emitter_internal {
 // getter or setter). The runtime takes it only where it is exact
 // (gdnc::get_native_property()); otherwise it runs the lookup by name,
 // which the caller emits next, before close_native_property(). Returns
-// false, having emitted nothing, where no direct path applies: indexed
-// properties, and values that are not plain C++ types.
+// false, having emitted nothing, where no direct path applies: values
+// property_storage() cannot hold. An indexed property's accessor takes its
+// index first (gdnc::get_indexed_property()).
 // The getter or setter of engine property `p_name` of class `p_class`
 // when open_native_property() can call it directly, or null.
 const MethodBind *ScriptEmitter::native_property_bind(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value) {
@@ -23,12 +24,16 @@ const MethodBind *ScriptEmitter::native_property_bind(const StringName &p_class,
 		return nullptr;
 	}
 	bool exists = false;
-	if (ClassDB::get_property_index(p_class, p_name, &exists) != -1 || !exists) {
+	const bool indexed = ClassDB::get_property_index(p_class, p_name, &exists) >= 0;
+	if (!exists) {
 		return nullptr;
 	}
 	const StringName accessor = p_set ? ClassDB::get_property_setter(p_class, p_name) : ClassDB::get_property_getter(p_class, p_name);
 	const MethodBind *bind = accessor == StringName() ? nullptr : ClassDB::get_method(p_class, accessor);
-	if (bind == nullptr || bind->is_vararg() || bind->is_static() || bind->get_argument_count() != (p_set ? 1 : 0) || bind->has_return() == p_set) {
+	if (bind == nullptr || bind->is_vararg() || bind->is_static() || bind->get_argument_count() != (p_set ? 1 : 0) + (indexed ? 1 : 0) || bind->has_return() == p_set) {
+		return nullptr;
+	}
+	if (indexed && bind->get_argument_type(0) != Variant::INT) {
 		return nullptr;
 	}
 	return property_storage(bind, p_set, p_value).is_empty() ? nullptr : bind;
@@ -41,21 +46,56 @@ bool ScriptEmitter::open_native_property(const StringName &p_class, const String
 	}
 	const StringName accessor = bind->get_name();
 	const String storage = property_storage(bind, p_set, p_value);
+	const int index = ClassDB::get_property_index(p_class, p_name);
+	// The accessor's call: gdnc::get/set_native_property(cache, object, ...),
+	// or the indexed one with the index first.
+	const String call = index >= 0 ? vformat("%s_indexed_property(cache, %s, INT64_C(%d), ", p_set ? "set" : "get", p_object, index) : vformat("%s_native_property(cache, %s, ", p_set ? "set" : "get", p_object);
 	line("{");
 	depth++;
 	line(vformat("static gdnc::PropertyCache cache = { { %s, %s, INT64_C(%d), nullptr }, -1 };", c_string(p_class), c_string(accessor), (int64_t)bind->get_hash()));
 	if (p_set) {
-		line(vformat("if (!gdnc::set_native_property(cache, %s, %s)) {", p_object, property_argument(p_value, storage)));
+		const String argument = property_argument(p_value, storage);
+		const String set = vformat("gdnc::%s%s)", call, argument);
+		if (storage == "GDExtensionObjectPtr") {
+			line(vformat("if (!(gdnc::object_argument(gdnc::as_variant(%s), direct) && %s)) {", read(p_value), set));
+		} else {
+			line(vformat("if (!%s) {", set));
+		}
 	} else {
-		line(vformat("%s direct = %s();", storage, storage));
-		line(vformat("if (gdnc::get_native_property(cache, %s, &direct)) {", p_object));
+		declare_property_result(storage);
+		line(vformat("if (gdnc::%s&direct)) {", call));
 		depth++;
-		line(store(p_value, "direct"));
+		store_property_result(bind, storage, p_value);
 		depth--;
 		line("} else {");
 	}
 	depth++;
 	return true;
+}
+
+// `direct`, where a getter of C++ type `p_storage` writes its result: a
+// String over gdnc::LocalString, empty without an engine call, which the
+// store then moves into its target (gdnc::assign() swaps it into a String
+// already there), as a method's String result (emit_method_ptrcall()).
+void ScriptEmitter::declare_property_result(const String &p_storage) {
+	if (p_storage == "String") {
+		declare_storage("String", "direct");
+	} else {
+		line(vformat("%s direct = %s();", p_storage, p_storage));
+	}
+}
+
+// Stores the getter result `direct` (declare_property_result()) in
+// `p_target`: an object as the interpreter's lookup stores it
+// (gdnc::object_result(); a Ref<T> result's reference passes to it).
+void ScriptEmitter::store_property_result(const MethodBind *p_bind, const String &p_storage, const IRAddress &p_target) {
+	if (p_storage == "GDExtensionObjectPtr") {
+		line("gdnc::LocalVariant object;");
+		line(vformat("gdnc::object_result(direct, %s, object.get());", returns_reference(p_bind) ? "true" : "false"));
+		line(store(p_target, "std::move(object.get())"));
+	} else {
+		line(store(p_target, p_storage == "String" ? "std::move(direct)" : "direct"));
+	}
 }
 
 void ScriptEmitter::close_native_property() {
@@ -206,8 +246,12 @@ bool ScriptEmitter::emit_object_named(const IROp &p_op, bool p_set) {
 	// += v`), with only native arithmetic between: the set reuses the
 	// object the get validated (an engine call), as nothing in between can
 	// free it. A get by name (which can run script code) clears it.
+	// Only a native value pairs: storing an object or a heap value
+	// releases the target's old one, which can run script code (a
+	// predelete notification) that frees the object.
 	String paired;
-	if (!p_set && native_property_bind(class_name, StringName(name), false, address(p_op, "target")) != nullptr) {
+	const MethodBind *get_bind = p_set ? nullptr : native_property_bind(class_name, StringName(name), false, address(p_op, "target"));
+	if (get_bind != nullptr && get_bind->get_return_info().type != Variant::NIL && is_native(kind_of_builtin(get_bind->get_return_info().type))) {
 		const int set = property_set_after(current_op, object);
 		if (set >= 0) {
 			const IROp &set_op = function->ops[set];
@@ -317,7 +361,7 @@ bool ScriptEmitter::emit_own_signal(const IROp &p_op) {
 		own_signal_emits[emit] = name;
 		return true;
 	}
-	line(store(address(p_op, "target"), vformat("Variant(Signal(self->owner.get(), %s))", cached_name(name))));
+	line(store(address(p_op, "target"), vformat("gdnc::object_signal(self->owner.object(), %s)", cached_name(name))));
 	return true;
 }
 
@@ -443,7 +487,7 @@ bool ScriptEmitter::emit_own_method_callable(const IROp &p_op) {
 		return false;
 	}
 	note_used(name, "function used as a Callable");
-	line(store(address(p_op, "target"), vformat("Variant(Callable(self->owner.get(), %s))", cached_name(name))));
+	line(store(address(p_op, "target"), vformat("gdnc::object_callable(self->owner.object(), %s)", cached_name(name))));
 	return true;
 }
 
@@ -473,30 +517,44 @@ bool ScriptEmitter::emit_member(const IROp &p_op, bool p_set) {
 bool ScriptEmitter::emit_member_direct(const IROp &p_op, bool p_set) {
 	const StringName class_name = StringName(ir.native_base);
 	const StringName name = text(p_op, "name");
-	bool exists = false;
-	if (!ClassDB::class_exists(class_name) || ClassDB::get_property_index(class_name, name, &exists) != -1 || !exists) {
-		return false;
-	}
-	const StringName accessor = p_set ? ClassDB::get_property_setter(class_name, name) : ClassDB::get_property_getter(class_name, name);
-	const MethodBind *bind = accessor == StringName() ? nullptr : ClassDB::get_method(class_name, accessor);
-	if (bind == nullptr || bind->is_vararg() || bind->is_static() || bind->get_argument_count() != (p_set ? 1 : 0) || bind->has_return() == p_set) {
-		return false;
-	}
 	const IRAddress &value = address(p_op, p_set ? "value" : "target");
-	const String storage = property_storage(bind, p_set, value);
-	if (storage.is_empty()) {
+	const MethodBind *bind = native_property_bind(class_name, name, p_set, value);
+	if (bind == nullptr) {
 		return false;
 	}
+	const String storage = property_storage(bind, p_set, value);
 	line("{");
 	depth++;
-	line(vformat("static gdnc::MethodBindCache cache = { %s, %s, INT64_C(%d), nullptr };", c_string(class_name), c_string(accessor), (int64_t)bind->get_hash()));
-	if (p_set) {
-		line(vformat("const void *args[] = { %s };", property_argument(value, storage)));
+	line(vformat("static gdnc::MethodBindCache cache = { %s, %s, INT64_C(%d), nullptr };", c_string(class_name), c_string(bind->get_name()), (int64_t)bind->get_hash()));
+	// An indexed property's accessor takes the index first.
+	const int index = ClassDB::get_property_index(class_name, name);
+	String index_argument;
+	if (index >= 0) {
+		line(vformat("const int64_t index = INT64_C(%d);", index));
+		index_argument = "&index, ";
+	}
+	if (p_set && storage == "GDExtensionObjectPtr") {
+		// A freed object takes the lookup, which reports it.
+		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage)));
+		line(vformat("if (gdnc::object_argument(gdnc::as_variant(%s), direct)) {", read(value)));
+		depth++;
+		line("gdnc::ptrcall_method_bind(cache, self->owner.object(), args, nullptr);");
+		depth--;
+		line("} else {");
+		depth++;
+		emit_member_lookup(p_op, true);
+		depth--;
+		line("}");
+	} else if (p_set) {
+		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage)));
 		line("gdnc::ptrcall_method_bind(cache, self->owner.object(), args, nullptr);");
 	} else {
-		line(vformat("%s direct = %s();", storage, storage));
-		line("gdnc::ptrcall_method_bind(cache, self->owner.object(), nullptr, &direct);");
-		line(store(value, "direct"));
+		declare_property_result(storage);
+		if (index >= 0) {
+			line("const void *args[] = { &index };");
+		}
+		line(vformat("gdnc::ptrcall_method_bind(cache, self->owner.object(), %s, &direct);", index >= 0 ? "args" : "nullptr"));
+		store_property_result(bind, storage, value);
 	}
 	depth--;
 	line("}");
@@ -511,8 +569,8 @@ void ScriptEmitter::emit_member_lookup(const IROp &p_op, bool p_set) {
 	depth++;
 	if (p_set) {
 		const String value = read(address(p_op, "value"));
-		line(vformat("const Variant value = gdnc::as_variant(%s);", value));
-		line(vformat("const Error set = ClassDBSingleton::get_singleton()->class_set_property(self->owner.get(), %s, value);", cached_name(name)));
+		line(vformat("const Variant &value = gdnc::as_variant(%s);", value));
+		line(vformat("const Error set = gdnc::class_set_property(self->owner.object(), %s, value);", cached_name(name)));
 		line("if (set != OK) {");
 		depth++;
 		// Release: SET_MEMBER checks nothing and goes on.
@@ -520,7 +578,7 @@ void ScriptEmitter::emit_member_lookup(const IROp &p_op, bool p_set) {
 		depth--;
 		line("}");
 	} else {
-		line(store(address(p_op, "target"), vformat("ClassDBSingleton::get_singleton()->class_get_property(self->owner.get(), %s)", cached_name(name))));
+		line(store(address(p_op, "target"), vformat("gdnc::class_get_property(self->owner.object(), %s)", cached_name(name))));
 	}
 	depth--;
 	line("}");

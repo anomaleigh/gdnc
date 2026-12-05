@@ -119,10 +119,10 @@ bool name_value(const Instance *p_instance, const ScriptLevel::Name &p_found, GD
 			static_cast<const PropertyDesc *>(p_found.found)->get(nullptr, &r_ret);
 			return true;
 		case ScriptLevel::SIGNAL:
-			r_ret = Signal(static_cast<InstanceHeader *>(p_instance->self)->owner, as_name(p_name));
+			r_ret = object_signal(static_cast<InstanceHeader *>(p_instance->self)->owner.object(), as_name(p_name));
 			return true;
 		case ScriptLevel::METHOD:
-			r_ret = Callable(static_cast<InstanceHeader *>(p_instance->self)->owner, as_name(p_name));
+			r_ret = object_callable(static_cast<InstanceHeader *>(p_instance->self)->owner.object(), as_name(p_name));
 			return true;
 		case ScriptLevel::INNER:
 			r_ret = *intern_compiled_script(static_cast<const CompiledClass *>(p_found.found)->info);
@@ -342,6 +342,12 @@ std::vector<ListedProperty> listed_properties(const Instance *p_instance) {
 // The engine copies the list and then hands it back to free_property_list,
 // so the strings are heap-allocated here and released there.
 const GDExtensionPropertyInfo *instance_get_property_list(GDExtensionScriptInstanceDataPtr p_instance, uint32_t *r_count) {
+	const CompiledClass *compiled = as_instance(p_instance)->compiled;
+	if (compiled->fixed_property_list) {
+		// Built once; instance_free_property_list() leaves it.
+		*r_count = compiled->property_list.size();
+		return compiled->property_list.empty() ? nullptr : compiled->property_list.data();
+	}
 	const std::vector<ListedProperty> properties = listed_properties(as_instance(p_instance));
 	*r_count = properties.size();
 	if (properties.empty()) {
@@ -360,7 +366,7 @@ const GDExtensionPropertyInfo *instance_get_property_list(GDExtensionScriptInsta
 }
 
 void instance_free_property_list(GDExtensionScriptInstanceDataPtr p_instance, const GDExtensionPropertyInfo *p_list, uint32_t p_count) {
-	if (p_list == nullptr) {
+	if (p_list == nullptr || p_list == as_instance(p_instance)->compiled->property_list.data()) {
 		return;
 	}
 	for (uint32_t i = 0; i < p_count; i++) {
@@ -375,9 +381,6 @@ void instance_free_property_list(GDExtensionScriptInstanceDataPtr p_instance, co
 // object (the engine class's too), as GDScriptInstance::validate_property().
 GDExtensionBool instance_validate_property(GDExtensionScriptInstanceDataPtr p_instance, GDExtensionPropertyInfo *p_property) {
 	const Instance *instance = as_instance(p_instance);
-	if (!instance->compiled->validate_hooks) {
-		return false;
-	}
 	// The engine's own name, class name and hint string, written in place.
 	StringName &name = *static_cast<StringName *>(p_property->name);
 	StringName &class_name = *static_cast<StringName *>(p_property->class_name);
@@ -517,15 +520,19 @@ GDExtensionInt instance_get_method_argument_count(GDExtensionScriptInstanceDataP
 	return method ? method->argc : 0;
 }
 
-void instance_call(GDExtensionScriptInstanceDataPtr p_instance, GDExtensionConstStringNamePtr p_method, const GDExtensionConstVariantPtr *p_args, GDExtensionInt p_argument_count, GDExtensionVariantPtr r_return, GDExtensionCallError *r_error) {
-	Instance *instance = as_instance(p_instance);
-	const ClassInfo *info = instance->compiled->info;
-	if (info->implicit_ready != nullptr && name_id(p_method) == name_id(&instance->compiled->ready_name)) {
-		// @onready members are set before _ready runs, whether or not the script defines it.
+// @onready members are set before _ready runs, whether or not the script defines it.
+void run_implicit_ready(Instance *p_instance, GDExtensionConstStringNamePtr p_method) {
+	const ClassInfo *info = p_instance->compiled->info;
+	if (info->implicit_ready != nullptr && name_id(p_method) == name_id(&p_instance->compiled->ready_name)) {
 		GDExtensionCallError ready_error = {};
 		LocalVariant ignored;
-		info->implicit_ready(instance->self, nullptr, 0, &ignored.get(), ready_error);
+		info->implicit_ready(p_instance->self, nullptr, 0, &ignored.get(), ready_error);
 	}
+}
+
+void instance_call(GDExtensionScriptInstanceDataPtr p_instance, GDExtensionConstStringNamePtr p_method, const GDExtensionConstVariantPtr *p_args, GDExtensionInt p_argument_count, GDExtensionVariantPtr r_return, GDExtensionCallError *r_error) {
+	Instance *instance = as_instance(p_instance);
+	run_implicit_ready(instance, p_method);
 	const MethodDesc *method = find_method(p_instance, p_method);
 	if (method == nullptr) {
 		// The engine then tries the owner's class methods.
@@ -627,7 +634,7 @@ void instance_free(GDExtensionScriptInstanceDataPtr p_instance) {
 }
 
 // Optional callbacks are left null: the engine then uses its default behaviour.
-const GDExtensionScriptInstanceInfo3 instance_info = {
+constexpr GDExtensionScriptInstanceInfo3 validating_instance_info = {
 	/* set_func */ instance_set,
 	/* get_func */ instance_get,
 	/* get_property_list_func */ instance_get_property_list,
@@ -658,6 +665,20 @@ const GDExtensionScriptInstanceInfo3 instance_info = {
 	/* free_func */ instance_free,
 };
 
+constexpr GDExtensionScriptInstanceInfo3 without_validate(GDExtensionScriptInstanceInfo3 p_info) {
+	p_info.validate_property_func = nullptr;
+	return p_info;
+}
+
+// For classes with no _validate_property() at any level, so that
+// Object::validate_property() makes no call (and no StringName from the
+// property's name) per property of the object.
+constexpr GDExtensionScriptInstanceInfo3 instance_info = without_validate(validating_instance_info);
+
+const GDExtensionScriptInstanceInfo3 *instance_info_for(const CompiledClass *p_compiled) {
+	return p_compiled->validate_hooks ? &validating_instance_info : &instance_info;
+}
+
 } // namespace
 
 bool get_member_named(InstanceHead *p_head, const StringName &p_name, Variant &r_value) {
@@ -672,6 +693,18 @@ bool get_member_named(InstanceHead *p_head, const StringName &p_name, Variant &r
 bool set_member_named(InstanceHead *p_head, const StringName &p_name, const Variant &p_value) {
 	const PropertyDesc *property = find_property(p_head, &p_name);
 	return property != nullptr && property->set(p_head->self, p_value);
+}
+
+bool call_member_named(InstanceHead *p_head, const StringName &p_name, const Variant **p_args, int p_argument_count, Variant &r_return, GDExtensionCallError &r_error) {
+	const MethodDesc *method = find_method(p_head, &p_name);
+	if (method == nullptr) {
+		return false;
+	}
+	Instance *instance = as_instance(p_head);
+	run_implicit_ready(instance, &p_name);
+	r_error.error = GDEXTENSION_CALL_OK;
+	method->fn(instance->self, p_args, p_argument_count, &r_return, r_error);
+	return true;
 }
 
 namespace {
@@ -725,8 +758,21 @@ int32_t find_pointer(const void *p_base, int32_t p_end, const void *p_value) {
 	return -1;
 }
 
+// native_instance_head(), or the data of an instance made with
+// validating_instance_info, which that does not take.
+InstanceHead *instance_head_at(GDExtensionObjectPtr p_object, int32_t p_script_instance_offset) {
+	if (InstanceHead *head = native_instance_head(p_object, p_script_instance_offset)) {
+		return head;
+	}
+	const void *script_instance = pointer_at(p_object, p_script_instance_offset);
+	if (script_instance == nullptr || pointer_at(script_instance, instance_lookup.native_info_offset) != &validating_instance_info) {
+		return nullptr;
+	}
+	return static_cast<InstanceHead *>(const_cast<void *>(pointer_at(script_instance, instance_lookup.instance_data_offset)));
+}
+
 GDExtensionScriptInstanceDataPtr native_instance_data(GDExtensionObjectPtr p_object) {
-	return native_instance_head(p_object, instance_lookup.script_instance_offset.load(std::memory_order_relaxed));
+	return instance_head_at(p_object, instance_lookup.script_instance_offset.load(std::memory_order_relaxed));
 }
 
 GDExtensionScriptInstanceDataPtr engine_instance_data(GDExtensionObjectPtr p_object) {
@@ -783,7 +829,7 @@ void find_callback_layout(int32_t p_object_size) {
 }
 
 // Called with the first instance created, just attached to `p_object`.
-void find_lookup_layout(GDExtensionObjectPtr p_object, const void *p_script_instance, const InstanceHead *p_instance) {
+void find_lookup_layout(GDExtensionObjectPtr p_object, const void *p_script_instance, const void *p_info, const InstanceHead *p_instance) {
 	int expected = LAYOUT_UNKNOWN;
 	if (!lookup_layout.compare_exchange_strong(expected, LAYOUT_SEARCHING)) {
 		return;
@@ -792,14 +838,14 @@ void find_lookup_layout(GDExtensionObjectPtr p_object, const void *p_script_inst
 	// is never smaller than that.
 	constexpr int32_t OBJECT_SCAN_BYTES = 256;
 	const int32_t script_instance_offset = find_pointer(p_object, refcount_offset > 0 ? refcount_offset : OBJECT_SCAN_BYTES, p_script_instance);
-	instance_lookup.native_info_offset = find_pointer(p_script_instance, 64, &instance_info);
+	instance_lookup.native_info_offset = find_pointer(p_script_instance, 64, p_info);
 	instance_lookup.instance_data_offset = find_pointer(p_script_instance, 256, p_instance);
 	instance_lookup.info = &instance_info;
 	bool found = script_instance_offset > 0 && instance_lookup.native_info_offset > 0 && instance_lookup.instance_data_offset > instance_lookup.native_info_offset;
 	if (found) {
 		Ref<RefCounted> plain;
 		plain.instantiate();
-		found = native_instance_head(p_object, script_instance_offset) == engine_instance_data(p_object) && pointer_at(plain->_owner, script_instance_offset) == nullptr && engine_instance_data(plain->_owner) == nullptr;
+		found = instance_head_at(p_object, script_instance_offset) == engine_instance_data(p_object) && pointer_at(plain->_owner, script_instance_offset) == nullptr && engine_instance_data(plain->_owner) == nullptr;
 	}
 	if (found) {
 		instance_lookup.script_instance_offset.store(script_instance_offset, std::memory_order_release);
@@ -831,14 +877,15 @@ void *create_script_instance(GDNCScript *p_script, GDExtensionObjectPtr p_owner)
 	instance->compiled = compiled;
 	instance->self = compiled->info->create(p_owner);
 	link_instance(instance);
-	void *script_instance = gdextension_interface::script_instance_create3(&instance_info, static_cast<InstanceHead *>(instance));
+	const GDExtensionScriptInstanceInfo3 *info = instance_info_for(compiled);
+	void *script_instance = gdextension_interface::script_instance_create3(info, static_cast<InstanceHead *>(instance));
 	// Attached before any GDScript runs, as GDScript::_create_instance()
 	// does, so that member initialisers and _init() reach this script
 	// through `self` (the engine then sets the same instance again when this
 	// returns).
 	gdextension_interface::object_set_script_instance(p_owner, script_instance);
 	if (lookup_layout.load(std::memory_order_relaxed) == LAYOUT_UNKNOWN) {
-		find_lookup_layout(p_owner, script_instance, instance);
+		find_lookup_layout(p_owner, script_instance, info, instance);
 	}
 	const auto fail = [&](const GDExtensionCallError &p_error, const char *p_function, const Variant *const *p_args, GDExtensionInt p_argc) -> void * {
 		// The object gets no script instance; detaching frees this one.

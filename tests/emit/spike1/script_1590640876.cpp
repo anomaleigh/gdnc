@@ -80,7 +80,7 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 #ifdef DEBUG_ENABLED
 	const auto gdnc_locals = [](gdnc::DebugLocals &r_locals) {
 	};
-	gdnc::DebugFrame gdnc_frame(debug_fn0__ready, &class_info, self, self != nullptr ? self->owner.get() : nullptr);
+	gdnc::DebugFrame gdnc_frame(debug_fn0__ready, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L16: counter = Counter.new()
@@ -109,19 +109,14 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 	// call_method_bind_validated
 	{
 		static gdnc::MethodBindCache cache = { "Node", "get_node", INT64_C(2734337346), nullptr };
-		const Variant &a0 = gdnc::as_variant(node_path_2());
-		const Variant *args[] = { &a0 };
-		gdnc::LocalVariant ret_storage;
-		Variant &ret = ret_storage.get();
-		gdnc::LocalString error_storage;
-		String &error = error_storage.get();
-		if (!gdnc::call_method_bind(cache, self->owner.object(), args, 1, ret, error)) {
-			gdnc::runtime_error(SCRIPT_PATH, 17, error);
-			#ifdef DEBUG_ENABLED
-			gdnc::clear(*r_ret); return;
-			#endif
+		const void *args[] = { gdnc::internal_value<NodePath>(gdnc::as_variant(node_path_2())) };
+		GDExtensionObjectPtr ret = nullptr;
+		if (!gdnc::ptrcall_method_bind(cache, self->owner.object(), args, &ret)) {
+			gdnc::runtime_error(SCRIPT_PATH, 17, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
 		}
-		gdnc::assign(t0_v, std::move(ret));
+		gdnc::LocalVariant object;
+		gdnc::object_result(ret, false, object.get());
+		gdnc::assign(t0_v, std::move(object.get()));
 	}
 	// binary_operator
 	gdnc::format_validated(gdnc::as_variant(string_3()), gdnc::as_variant(self->m0), t1_v);
@@ -143,19 +138,14 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 	// call_method_bind_validated
 	{
 		static gdnc::MethodBindCache cache = { "Node", "get_node", INT64_C(2734337346), nullptr };
-		const Variant &a0 = gdnc::as_variant(node_path_2());
-		const Variant *args[] = { &a0 };
-		gdnc::LocalVariant ret_storage;
-		Variant &ret = ret_storage.get();
-		gdnc::LocalString error_storage;
-		String &error = error_storage.get();
-		if (!gdnc::call_method_bind(cache, self->owner.object(), args, 1, ret, error)) {
-			gdnc::runtime_error(SCRIPT_PATH, 18, error);
-			#ifdef DEBUG_ENABLED
-			gdnc::clear(*r_ret); return;
-			#endif
+		const void *args[] = { gdnc::internal_value<NodePath>(gdnc::as_variant(node_path_2())) };
+		GDExtensionObjectPtr ret = nullptr;
+		if (!gdnc::ptrcall_method_bind(cache, self->owner.object(), args, &ret)) {
+			gdnc::runtime_error(SCRIPT_PATH, 18, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
 		}
-		gdnc::assign(t2_v, std::move(ret));
+		gdnc::LocalVariant object;
+		gdnc::object_result(ret, false, object.get());
+		gdnc::assign(t2_v, std::move(object.get()));
 	}
 	// get_named
 	{
@@ -206,7 +196,7 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		r_locals.add("_delta", p0);
 		r_locals.add("total", l4_i);
 	};
-	gdnc::DebugFrame gdnc_frame(debug_fn1__process, &class_info, self, self != nullptr ? self->owner.get() : nullptr);
+	gdnc::DebugFrame gdnc_frame(debug_fn1__process, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L22: frames += 1
@@ -223,6 +213,9 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		const Variant *args[] = { &a0.get() };
 		gdnc::LocalVariant ret;
 		GDExtensionCallError call_error;
+		#ifndef DEBUG_ENABLED
+		if (!gdnc::call_named(self->m2.get(), name_6(), args, 1, ret.get(), call_error))
+		#endif
 		self->m2.get().callp(name_6(), args, 1, ret.get(), call_error);
 		if (call_error.error == GDEXTENSION_CALL_ERROR_INVALID_METHOD) { gdnc::call_script_static(self->m2.get(), name_6(), args, 1, ret.get(), call_error); }
 		if (call_error.error != GDEXTENSION_CALL_OK) {
@@ -263,17 +256,13 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		// call_method_bind_validated
 		{
 			static gdnc::MethodBindCache cache = { "Node", "get_tree", INT64_C(2958820483), nullptr };
-			gdnc::LocalVariant ret_storage;
-			Variant &ret = ret_storage.get();
-			gdnc::LocalString error_storage;
-			String &error = error_storage.get();
-			if (!gdnc::call_method_bind(cache, self->owner.object(), nullptr, 0, ret, error)) {
-				gdnc::runtime_error(SCRIPT_PATH, 26, error);
-				#ifdef DEBUG_ENABLED
-				gdnc::clear(*r_ret); return;
-				#endif
+			GDExtensionObjectPtr ret = nullptr;
+			if (!gdnc::ptrcall_method_bind(cache, self->owner.object(), nullptr, &ret)) {
+				gdnc::runtime_error(SCRIPT_PATH, 26, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
 			}
-			gdnc::assign(t1_v, std::move(ret));
+			gdnc::LocalVariant object;
+			gdnc::object_result(ret, false, object.get());
+			gdnc::assign(t1_v, std::move(object.get()));
 		}
 		// call_method_bind
 		{
@@ -321,7 +310,7 @@ void fn2_implicit_new(void *p_self, const Variant *const *p_args, GDExtensionInt
 #ifdef DEBUG_ENABLED
 	const auto gdnc_locals = [](gdnc::DebugLocals &r_locals) {
 	};
-	gdnc::DebugFrame gdnc_frame(debug_fn2_implicit_new, &class_info, self, self != nullptr ? self->owner.get() : nullptr);
+	gdnc::DebugFrame gdnc_frame(debug_fn2_implicit_new, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L9: @export var speed: int = 3

@@ -15,10 +15,10 @@ version.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports, typed code doing heavy
-  computation runs up to 18× faster than interpreted. Untyped logic runs
-  1.9–2.8× faster, and engine-heavy code 1.2–1.6× faster, since most of its
+  computation runs up to 17× faster than interpreted. Untyped logic runs
+  1.9–4.5× faster, and engine-heavy code 1.2–1.6× faster, since most of its
   time is spent in the engine. A real game's computer-against-computer
-  matches run 4.4× faster ([benchmarks](docs/benchmarks.md)). Compiled code
+  matches run 4.9× faster ([benchmarks](docs/benchmarks.md)). Compiled code
   slower than the interpreter counts as a bug.
 - **Nothing new to learn.** No annotations, no special subset, no changes
   to your scripts. You write, run and debug GDScript as usual: F5 still

@@ -10,6 +10,15 @@ namespace gdnc::emitter_internal {
 // becomes a C++ `while` over Variant::iter_init/iter_next/iter_get, or an
 // int64_t counter for `range()` loops and int containers, or an index
 // into an Array container, as the interpreter's per-type opcodes.
+// The size a counted loop's index runs to, read at every step as the
+// interpreter does: the int, or the Array's or packed array's size.
+static String loop_size(bool p_int_container, const char *p_packed_container, const String &p_v) {
+	if (p_int_container) {
+		return p_v + "size";
+	}
+	return p_packed_container != nullptr ? vformat("gdnc::packed_size<%s>(%sarray)", p_packed_container, p_v) : vformat("gdnc::array_size(%sarray)", p_v);
+}
+
 bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 	if (p_op_name == "start_for") {
 		Loop loop;
@@ -32,11 +41,16 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 		loop.object_container = engine_class_of(list.type) != StringName();
 		loop.int_container = builtin && list.type.builtin_type == Variant::INT && kind_of(list.type) == Kind::INT;
 		loop.array_container = builtin && list.type.builtin_type == Variant::ARRAY;
+		loop.packed_container = builtin && kind_of(list.type) == Kind::VARIANT ? packed_class(list.type.builtin_type) : nullptr;
+		if (loop.packed_container != nullptr) {
+			loop.packed_element = kind_of_builtin(Variant::get_indexed_element_type(list.type.builtin_type));
+		}
 		if (loop.int_container) {
 			declare_local("int64_t", v + "size", read(list));
-		} else if (loop.array_container) {
+		} else if (loop.array_container || loop.packed_container) {
 			// A reference to the array, as the interpreter iterates it even if
-			// the variable changes; read natively (gdnc::array_at()).
+			// the variable changes; read natively (gdnc::array_at(),
+			// gdnc::packed_get()).
 			if (coroutine) {
 				declare_local("Variant", v + "array", vformat("gdnc::as_variant(%s)", read(list)));
 			} else {
@@ -44,8 +58,14 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 				line(vformat("%sarray_storage = gdnc::as_variant(%s);", v, read(list)));
 				line(vformat("const Variant &%sarray = %sarray_storage.get();", v, v));
 			}
-		} else {
+		} else if (coroutine) {
 			declare_local("Variant", v + "container", read(list));
+		} else {
+			// Over gdnc::LocalVariant, as the counter below: no engine call
+			// to make or destroy a Variant that holds no reference count.
+			line(vformat("gdnc::LocalVariant %scontainer_storage;", v));
+			line(vformat("%scontainer_storage = gdnc::as_variant(%s);", v, read(list)));
+			line(vformat("Variant &%scontainer = %scontainer_storage.get();", v, v));
 		}
 		return true;
 	}
@@ -75,14 +95,20 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			depth++;
 			value = v + "count";
 			value_kind = Kind::INT;
-		} else if (loop.int_container || loop.array_container) {
+		} else if (loop.int_container || loop.array_container || loop.packed_container) {
 			declare_local("int64_t", v + "count", "0");
-			declare_local("bool", v + "more", loop.int_container ? v + "size > 0" : vformat("gdnc::array_size(%sarray) > 0", v));
+			declare_local("bool", v + "more", vformat("%s > 0", loop_size(loop.int_container, loop.packed_container, v)));
 			line(vformat("while (%smore) {", v));
 			depth++;
 			if (loop.int_container) {
 				value = v + "count";
 				value_kind = Kind::INT;
+			} else if (loop.packed_container) {
+				// Always in range: the copy is this loop's alone.
+				value_kind = loop.packed_element;
+				declare_local(cpp_type(value_kind), v + "element", zero_value(value_kind));
+				line(vformat("gdnc::packed_get<%s>(%sarray, %scount, %selement);", loop.packed_container, v, v, v));
+				value = v + "element";
 			} else {
 				// A reference, used at once, saves a copy; a coroutine's locals
 				// are fields of its frame, so it keeps one.
@@ -91,7 +117,11 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 				value_kind = Kind::VARIANT;
 			}
 		} else {
-			declare_local("Variant", v + "counter", "Variant()");
+			if (coroutine) {
+				declare_local("Variant", v + "counter", "Variant()");
+			} else {
+				declare_storage("Variant", v + "counter");
+			}
 			declare_local("bool", v + "valid", "false");
 			declare_local("bool", v + "more", vformat("%scontainer.iter_init(%scounter, %svalid)", v, v, v));
 			line(vformat("if (!%smore && !%svalid) {", v, v));
@@ -127,6 +157,11 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			if (value.is_empty()) {
 				return false;
 			}
+		} else if (value_kind == Kind::VARIANT) {
+			// An element of a typed array into a variable of its type: read
+			// in place (gdnc::to_value() and the others), not by
+			// godot-cpp's conversion, an engine call per element.
+			value = through_variant(value, value_kind, kind_of(variable.type));
 		}
 		line(store(variable, value));
 		return true;
@@ -141,9 +176,9 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 		if (loop.range) {
 			line(vformat("%scount = gdnc::wrap_add(%scount, %sstep);", v, v, v));
 			line(vformat("%smore = !((%sstep < 0 && %scount <= %sto) || (%sstep > 0 && %scount >= %sto));", v, v, v, v, v, v, v));
-		} else if (loop.int_container || loop.array_container) {
+		} else if (loop.int_container || loop.array_container || loop.packed_container) {
 			line(vformat("%scount++;", v));
-			line(vformat("%smore = %scount < %s;", v, v, loop.int_container ? v + "size" : vformat("gdnc::array_size(%sarray)", v)));
+			line(vformat("%smore = %scount < %s;", v, v, loop_size(loop.int_container, loop.packed_container, v)));
 		} else {
 			line(vformat("%smore = gdnc::iter_next(%scontainer, %scounter, %svalid);", v, v, v, v));
 			line(vformat("if (!%smore && !%svalid) {", v, v));
@@ -280,19 +315,12 @@ bool ScriptEmitter::emit_clear_address(const IRAddress &p_address) {
 		return true;
 	}
 	if (is_typed_container(type)) {
-		String value;
-		if (type.builtin_type == Variant::ARRAY) {
-			const String element = element_type(type.get_container_element_type(0));
-			value = element.is_empty() ? String() : vformat("gdnc::typed_array(Array(), %s)", element);
-		} else {
-			const String key = element_type(type.get_container_element_type_or_variant(0));
-			const String value_type = element_type(type.get_container_element_type_or_variant(1));
-			value = key.is_empty() || value_type.is_empty() ? String() : vformat("gdnc::typed_dictionary(Dictionary(), %s, %s)", key, value_type);
-		}
-		if (value.is_empty()) {
+		// write_construct_typed_array() (or _dictionary()) with no elements.
+		const String empty = empty_typed_container(write(p_address), type);
+		if (empty.is_empty()) {
 			return false;
 		}
-		line(store(p_address, value));
+		line(empty);
 		return true;
 	}
 	line(store(p_address, vformat("Variant(%s())", Variant::get_type_name(type.builtin_type))));
@@ -328,7 +356,7 @@ bool ScriptEmitter::emit_cast(const IROp &p_op) {
 	line(fail_runtime("error"));
 	depth--;
 	line("}");
-	line(store(address(p_op, "target"), "ret"));
+	line(store(address(p_op, "target"), "std::move(ret)"));
 	depth--;
 	line("}");
 	return true;
@@ -393,12 +421,49 @@ String ScriptEmitter::element_type(const GDScriptDataType &p_element) {
 	}
 }
 
+// An empty container of typed container type `p_type`, built once per
+// script, which the tests compare with (gdnc::typed_example()); or an
+// empty string where an element type is a script's (or an Array's is
+// untyped, which no example can stand for).
+String ScriptEmitter::typed_example(const GDScriptDataType &p_type) {
+	const auto plain = [](const GDScriptDataType &p_element, bool p_variant) {
+		return p_element.kind == GDScriptDataType::BUILTIN || p_element.kind == GDScriptDataType::NATIVE || (p_variant && p_element.kind == GDScriptDataType::VARIANT);
+	};
+	String make;
+	if (p_type.builtin_type == Variant::ARRAY) {
+		const GDScriptDataType element = p_type.get_container_element_type(0);
+		if (!plain(element, false)) {
+			return String();
+		}
+		make = vformat("gdnc::typed_example(%s)", element_type(element));
+	} else {
+		const GDScriptDataType key = p_type.get_container_element_type_or_variant(0);
+		const GDScriptDataType value = p_type.get_container_element_type_or_variant(1);
+		if (!plain(key, true) || !plain(value, true)) {
+			return String();
+		}
+		make = vformat("gdnc::typed_example(%s, %s)", element_type(key), element_type(value));
+	}
+	const String key = "typed_example:" + make;
+	if (!interned_index.has(key)) {
+		const int n = interned.size();
+		interned_index[key] = n;
+		interned.push_back(vformat("const Variant &typed_example_%d() {\n\tstatic const Variant *value = gdnc::intern_value(%s);\n\treturn *value;\n}\n", n, make));
+	}
+	return vformat("typed_example_%d()", interned_index[key]);
+}
+
 // The check that `p_value` is exactly the typed container `p_type`
 // (Array[T] or Dictionary[K, V]), as a C++ boolean expression.
 // `p_exact` is the rule of assignments and returns (ASSIGN_TYPED_*,
 // RETURN_TYPED_*): key and value types equal. Otherwise GDScriptDataType::
 // is_type(), which compares only a dictionary's typed parts.
 String ScriptEmitter::typed_container_test(const String &p_value, const GDScriptDataType &p_type, bool p_exact) {
+	const String example = typed_example(p_type);
+	if (!example.is_empty()) {
+		const char *test = p_type.builtin_type == Variant::ARRAY ? "is_typed_array" : p_exact ? "is_exactly_typed_dictionary" : "is_typed_dictionary";
+		return vformat("gdnc::%s(gdnc::as_variant(%s), %s)", test, p_value, example);
+	}
 	if (p_type.builtin_type == Variant::ARRAY) {
 		const String element = element_type(p_type.get_container_element_type(0));
 		return element.is_empty() ? String() : vformat("gdnc::is_typed_array(gdnc::as_variant(%s), %s)", p_value, element);
@@ -540,6 +605,30 @@ bool ScriptEmitter::emit_construct_container(const IROp &p_op, const String &p_o
 			return true;
 		}
 	}
+	const bool typed_array = p_op_name == "construct_typed_array";
+	if ((typed_array || p_op_name == "construct_typed_dictionary") && is_variant_variable(address(p_op, "target"))) {
+		// One typed container, built as the opcode builds it and then
+		// stored (gdnc::construct_typed_array() and _dictionary()).
+		const String first = element_type(type_of(p_op, typed_array ? "element" : "key"));
+		const String second = typed_array ? String() : element_type(type_of(p_op, "value"));
+		if (first.is_empty() || (!typed_array && second.is_empty())) {
+			return false;
+		}
+		line("{");
+		depth++;
+		Vector<String> elements;
+		for (int i = 0; i < args.size(); i++) {
+			elements.push_back(variant_argument(args[i], i));
+		}
+		if (!elements.is_empty()) {
+			line(vformat("const Variant *const elements[] = { %s };", String(", ").join(elements)));
+		}
+		line(vformat("gdnc::%s(%s, %s, %s);", typed_array ? "construct_typed_array" : "construct_typed_dictionary", write(address(p_op, "target")), typed_array ? first : first + ", " + second,
+				elements.is_empty() ? String("nullptr, 0") : vformat("elements, %d", typed_array ? args.size() : args.size() / 2)));
+		depth--;
+		line("}");
+		return true;
+	}
 	line("{");
 	depth++;
 	line(vformat("%s elements;", dictionary ? "Dictionary" : "Array"));
@@ -569,6 +658,54 @@ bool ScriptEmitter::emit_construct_container(const IROp &p_op, const String &p_o
 	depth--;
 	line("}");
 	return true;
+}
+
+// The class of packed array type `p_type` whose elements are plain
+// values (numbers, vectors, colours: gdnc::packed_get()), with
+// `r_numbers` set for ints and floats; null for any other type.
+const char *packed_class(Variant::Type p_type, bool *r_numbers) {
+	bool numbers = true;
+	const char *packed = nullptr;
+	switch (p_type) {
+		case Variant::PACKED_BYTE_ARRAY:
+			packed = "PackedByteArray";
+			break;
+		case Variant::PACKED_INT32_ARRAY:
+			packed = "PackedInt32Array";
+			break;
+		case Variant::PACKED_INT64_ARRAY:
+			packed = "PackedInt64Array";
+			break;
+		case Variant::PACKED_FLOAT32_ARRAY:
+			packed = "PackedFloat32Array";
+			break;
+		case Variant::PACKED_FLOAT64_ARRAY:
+			packed = "PackedFloat64Array";
+			break;
+		case Variant::PACKED_VECTOR2_ARRAY:
+			packed = "PackedVector2Array";
+			numbers = false;
+			break;
+		case Variant::PACKED_VECTOR3_ARRAY:
+			packed = "PackedVector3Array";
+			numbers = false;
+			break;
+		case Variant::PACKED_COLOR_ARRAY:
+			packed = "PackedColorArray";
+			numbers = false;
+			break;
+		case Variant::PACKED_VECTOR4_ARRAY:
+			packed = "PackedVector4Array";
+			numbers = false;
+			break;
+		default:
+			numbers = false;
+			break;
+	}
+	if (r_numbers != nullptr) {
+		*r_numbers = numbers;
+	}
+	return packed;
 }
 
 // `source[index]` and `target[index] = source` (write_get()/write_set()).
@@ -608,44 +745,8 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 	// vectors and colours with a value of exactly the element's type:
 	// through the array, without a Variant per element
 	// (gdnc::packed_get()).
-	const char *packed = nullptr;
 	bool numbers = false;
-	switch (type) {
-		case Variant::PACKED_BYTE_ARRAY:
-			packed = "PackedByteArray";
-			numbers = true;
-			break;
-		case Variant::PACKED_INT32_ARRAY:
-			packed = "PackedInt32Array";
-			numbers = true;
-			break;
-		case Variant::PACKED_INT64_ARRAY:
-			packed = "PackedInt64Array";
-			numbers = true;
-			break;
-		case Variant::PACKED_FLOAT32_ARRAY:
-			packed = "PackedFloat32Array";
-			numbers = true;
-			break;
-		case Variant::PACKED_FLOAT64_ARRAY:
-			packed = "PackedFloat64Array";
-			numbers = true;
-			break;
-		case Variant::PACKED_VECTOR2_ARRAY:
-			packed = "PackedVector2Array";
-			break;
-		case Variant::PACKED_VECTOR3_ARRAY:
-			packed = "PackedVector3Array";
-			break;
-		case Variant::PACKED_COLOR_ARRAY:
-			packed = "PackedColorArray";
-			break;
-		case Variant::PACKED_VECTOR4_ARRAY:
-			packed = "PackedVector4Array";
-			break;
-		default:
-			break;
-	}
+	const char *packed = packed_class(type, &numbers);
 	const Kind value_kind = kind_of(value.type);
 	const bool plain = numbers ? (value_kind == Kind::INT || value_kind == Kind::FLOAT) : value_kind == kind_of_builtin(Variant::get_indexed_element_type(type));
 	if (packed != nullptr && plain) {

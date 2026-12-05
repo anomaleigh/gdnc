@@ -100,6 +100,7 @@ RELEASE_DIFFERS = {
     "res://gdnc/native_property_direct.gd": TYPED_SLOT,
     "res://gdnc/script_member_access.gd": TYPED_SLOT,
     "res://gdnc/is_instance_of_scripts.gd": TYPED_SLOT,
+    "res://gdnc/typed_container_returns.gd": TYPED_SLOT,
 }
 # Tests set aside on Windows (--target windows-*), never run there.
 WINDOWS_SET_ASIDE = {

@@ -25,6 +25,18 @@
 # containers: Arrays indexed by untyped values, get() and has() of String
 # keys through untyped values, and objects compared with null.
 #
+# The patterns real games use often that the benchmarks above do not:
+# engine_object_calls engine methods returning objects (children, parent,
+# a node by path, the scene tree), game_autoloads autoloads read by name,
+# game_spawn a scripted scene instantiated and freed and objects of the
+# script's own classes copied after making a Callable of a method,
+# game_typed_literals typed Array and Dictionary literals built in a loop,
+# game_typed_loops loops into typed variables over typed and packed arrays
+# and over an untyped value holding an Array, game_utilities the utility
+# functions left to the engine, game_callables a lambda called, game_casts
+# `as`, str() and Dictionary.size(), game_coroutines a coroutine called
+# where it does not suspend, and game_duplicate a scripted node duplicated.
+#
 # The grit_* benchmarks are Grit's (grit_compute.gd, grit_simulation.gd),
 # with Grit's inputs: integer and float loops, particles, string building,
 # an untyped Dictionary, node creation, and node properties.
@@ -32,6 +44,7 @@ extends Node
 
 const GritCompute = preload("res://grit_compute.gd")
 const GritSimulation = preload("res://grit_simulation.gd")
+const Spawned = preload("res://spawned.tscn")
 const N := 4_000_000
 
 signal pinged(value: int)
@@ -72,6 +85,16 @@ class Piece:
 		other.worth = worth
 		other.def = def
 		return other
+
+
+class Token:
+	var value := 1
+
+	func ping() -> int:
+		return value
+
+	func callback() -> Callable:
+		return ping
 
 
 class Ship extends Node2D:
@@ -166,6 +189,26 @@ func _ready() -> void:
 	report("untyped_containers", untyped_containers(N), start)
 	start = Time.get_ticks_usec()
 	report("script_engine_props", script_engine_props(N), start)
+	start = Time.get_ticks_usec()
+	report("engine_object_calls", engine_object_calls(N), start)
+	start = Time.get_ticks_usec()
+	report("game_autoloads", game_autoloads(N), start)
+	start = Time.get_ticks_usec()
+	report("game_spawn", game_spawn(N), start)
+	start = Time.get_ticks_usec()
+	report("game_typed_literals", game_typed_literals(N), start)
+	start = Time.get_ticks_usec()
+	report("game_typed_loops", game_typed_loops(N), start)
+	start = Time.get_ticks_usec()
+	report("game_utilities", game_utilities(N), start)
+	start = Time.get_ticks_usec()
+	report("game_callables", game_callables(N), start)
+	start = Time.get_ticks_usec()
+	report("game_casts", game_casts(N), start)
+	start = Time.get_ticks_usec()
+	report("game_coroutines", await game_coroutines(N), start)
+	start = Time.get_ticks_usec()
+	report("game_duplicate", game_duplicate(N), start)
 	run_grit()
 	get_tree().quit()
 
@@ -775,4 +818,162 @@ func script_engine_props(n: int) -> float:
 		ship.rotation = float(i & 7)
 		total += ship.rotation
 	ship.free()
+	return total
+
+
+# Engine methods that return objects, as game code walks its scene: a
+# child by index, its parent, a node by path and the scene tree.
+func engine_object_calls(n: int) -> int:
+	var holder := Node.new()
+	for i in 8:
+		var child := Node.new()
+		child.name = "C%d" % i
+		holder.add_child(child)
+	var path := NodePath("C3")
+	var total := 0
+	for i in range(n / 32):
+		var child := holder.get_child(i & 7)
+		if child.get_parent() == holder:
+			total += 1
+		if holder.get_node(path) != null:
+			total += 1
+		if get_tree() != null:
+			total += 1
+	holder.free()
+	return total
+
+
+# Autoloads read by name, as games read their settings and managers.
+func game_autoloads(n: int) -> float:
+	var total := 0.0
+	for i in range(n / 16):
+		total += Config.scale * Config.speed
+		if Config.enabled:
+			total += 1.0
+	return total
+
+
+# A scripted scene instantiated, used and freed; then objects of a script's
+# own class that made a Callable of one of their methods, copied around.
+func game_spawn(n: int) -> int:
+	var total := 0
+	for i in range(n / 2048):
+		var node: SpawnedNode = Spawned.instantiate()
+		total += node.hit(1)
+		node.free()
+	var tokens: Array[Token] = []
+	for i in 64:
+		var token := Token.new()
+		token.value = i
+		var ping := token.callback()
+		total += ping.call()
+		tokens.append(token)
+	for i in range(n / 16):
+		var token := tokens[i & 63]
+		var other := token
+		total += other.value
+	return total
+
+
+# Typed Array and Dictionary literals built in a loop, as a game's AI builds
+# its lists of moves and squares.
+func game_typed_literals(n: int) -> int:
+	var total := 0
+	for i in range(n / 64):
+		var hits: Array[Vector2i] = []
+		hits.append(Vector2i(i, 1))
+		var dirs: Array[int] = [1, 2, i & 7]
+		var seen: Dictionary[int, bool] = {}
+		seen[i & 3] = true
+		total += hits.size() + dirs[2] + seen.size()
+	return total
+
+
+# Loops into typed variables over typed Arrays and a packed array, and a
+# loop over an untyped value holding an Array.
+func game_typed_loops(n: int) -> int:
+	var squares: Array[Vector2i] = []
+	var ints: Array[int] = []
+	var points := PackedVector2Array()
+	var untyped = []
+	for i in 32:
+		squares.append(Vector2i(i, -i))
+		ints.append(i * 3)
+		points.append(Vector2(i, 1))
+		untyped.append(i)
+	var total := 0
+	for round in range(n / 512):
+		for square: Vector2i in squares:
+			total += square.x
+		for k: int in ints:
+			total += k
+		for point: Vector2 in points:
+			total += int(point.x)
+		for x in untyped:
+			total += x
+	return total
+
+
+# The utility functions compiled code leaves to the engine, and an int
+# passed for a float parameter.
+func game_utilities(n: int) -> float:
+	var total := 0.0
+	for i in range(n / 8):
+		var f := float(i & 255)
+		total += sqrt(f) + deg_to_rad(f) + smoothstep(0.0, 255.0, f) + maxf(i & 3, 1.0)
+		if is_equal_approx(f, 3.0):
+			total += 1.0
+		total = wrapf(total, -1000.0, 1000.0)
+	return total
+
+
+# A lambda called through its Callable.
+func game_callables(n: int) -> int:
+	var add_one := func(x: int) -> int: return x + 1
+	var total := 0
+	for i in range(n / 16):
+		total = add_one.call(total) & 0xFFFF
+	return total
+
+
+# `as` on untyped values, str() of an int and Dictionary.size().
+func game_casts(n: int) -> int:
+	var nodes: Array = [Node2D.new(), Node.new(), Sprite2D.new()]
+	var counts := { 1: 2, 3: 4 }
+	var total := 0
+	for i in range(n / 32):
+		var node := nodes[i % 3] as Node2D
+		if node != null:
+			total += 1
+		total += str(i & 15).length() + counts.size()
+	for node: Node in nodes:
+		node.free()
+	return total
+
+
+# A coroutine called where it does not suspend, as event handlers that only
+# sometimes wait are.
+func game_coroutines(n: int) -> int:
+	var total := 0
+	for i in range(n / 16):
+		total += await maybe_wait(i & 7, false)
+	return total
+
+
+func maybe_wait(value: int, wait: bool) -> int:
+	if wait:
+		await get_tree().process_frame
+	return value * 2
+
+
+# A scripted node duplicated, which lists its script's properties.
+func game_duplicate(n: int) -> int:
+	var original: SpawnedNode = Spawned.instantiate()
+	original.hp = 7
+	var total := 0
+	for i in range(n / 2048):
+		var copy: SpawnedNode = original.duplicate()
+		total += copy.hp
+		copy.free()
+	original.free()
 	return total

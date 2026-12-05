@@ -52,14 +52,22 @@ bool ScriptEmitter::takes_heap_result(const IRAddress &p_target, Variant::Type p
 // of the accessor's kind, or a heap-stored builtin (is_heap_parameter())
 // of exactly the accessor's type.
 String ScriptEmitter::property_storage(const MethodBind *p_bind, bool p_set, const IRAddress &p_value) {
-	const Variant::Type type = p_set ? p_bind->get_argument_type(0) : p_bind->get_return_info().type;
+	const int value_argument = p_bind->get_argument_count() - 1; // After an indexed property's index.
+	const Variant::Type type = p_set ? p_bind->get_argument_type(value_argument) : p_bind->get_return_info().type;
 	const Kind kind = type == Variant::NIL ? Kind::VARIANT : kind_of_builtin(type);
 	const Kind value_kind = kind_of(p_value.type);
 	if (is_native(kind)) {
 		const bool exact = p_set ? value_kind == kind : (p_value.mode == Address::NIL || value_kind == Kind::VARIANT || value_kind == kind);
 		return exact ? cpp_type(kind) : String();
 	}
-	if (!is_heap_parameter(type, p_set ? p_bind->get_argument_info(0) : p_bind->get_return_info())) {
+	if (type == Variant::OBJECT) {
+		// The object's pointer: a value of the setter's class (null or not;
+		// a freed one takes the lookup, which reports it), or a getter's
+		// result stored as gdnc::object_result() makes it.
+		const bool exact = p_set ? is_object_argument(p_value, p_bind->get_argument_info(value_argument)) : (p_value.mode == Address::NIL || value_kind == Kind::VARIANT);
+		return exact ? String("GDExtensionObjectPtr") : String();
+	}
+	if (!is_heap_parameter(type, p_set ? p_bind->get_argument_info(value_argument) : p_bind->get_return_info())) {
 		return String();
 	}
 	const bool exact = p_set ? (is_heap_builtin(p_value) && p_value.type.builtin_type == type) : takes_heap_result(p_value, type);
@@ -67,8 +75,13 @@ String ScriptEmitter::property_storage(const MethodBind *p_bind, bool p_set, con
 }
 
 // A pointer to setter argument `p_value`, held as property_storage()
-// `p_storage` says.
+// `p_storage` says. An object's pointer is null until the caller's
+// gdnc::object_argument() check sets it.
 String ScriptEmitter::property_argument(const IRAddress &p_value, const String &p_storage) {
+	if (p_storage == "GDExtensionObjectPtr") {
+		line("GDExtensionObjectPtr direct = nullptr;");
+		return "&direct";
+	}
 	if (!is_native(kind_of(p_value.type))) {
 		return heap_argument(p_value, 0);
 	}
@@ -259,7 +272,8 @@ void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &
 // (gdnc::utility in bridge/src/gdnc_runtime.h mirrors the engine's code).
 bool ScriptEmitter::emit_inline_utility(const IROp &p_op, const String &p_name) {
 	static const char *const INLINE[] = { "absi", "absf", "signi", "signf", "maxi", "maxf", "mini", "minf", "clampi", "clampf",
-		"floori", "ceili", "roundi", "posmod", "fposmod", "wrapi", "lerpf", "inverse_lerp", "remap", "move_toward" };
+		"floori", "ceili", "roundi", "posmod", "fposmod", "wrapi", "lerpf", "inverse_lerp", "remap", "move_toward",
+		"sqrt", "deg_to_rad", "rad_to_deg", "is_zero_approx", "is_equal_approx", "smoothstep", "wrapf", "snappedf" };
 	bool listed = false;
 	for (const char *name : INLINE) {
 		listed = listed || p_name == name;
@@ -275,7 +289,14 @@ bool ScriptEmitter::emit_inline_utility(const IROp &p_op, const String &p_name) 
 	}
 	Vector<String> values;
 	for (int i = 0; i < args.size(); i++) {
-		if (kind_of(args[i].type) != kind_of_builtin(Variant::get_utility_function_argument_type(name, i))) {
+		const Kind parameter = kind_of_builtin(Variant::get_utility_function_argument_type(name, i));
+		const Kind argument = kind_of(args[i].type);
+		if (argument == Kind::INT && parameter == Kind::FLOAT) {
+			// The call with Variants converts it so (VariantCaster<double>).
+			values.push_back(vformat("double(%s)", read(args[i])));
+			continue;
+		}
+		if (argument != parameter) {
 			return false;
 		}
 		values.push_back(read(args[i]));
@@ -304,8 +325,12 @@ bool ScriptEmitter::emit_call_utility(const IROp &p_op) {
 		const IRAddress &arg = list(p_op, "args")[0];
 		const Kind kind = kind_of(arg.type);
 		const String type = is_native(kind) ? vformat("INT64_C(%d)", builtin_type_of(kind)) : vformat("static_cast<int64_t>(gdnc::type_of(gdnc::as_variant(%s)))", read(arg));
-		if (address(p_op, "target").mode != Address::NIL) {
-			line(store(address(p_op, "target"), through_variant(type, Kind::INT, kind_of(address(p_op, "target").type))));
+		const IRAddress &target = address(p_op, "target");
+		if (target.mode != Address::NIL) {
+			line(store(target, through_variant(type, Kind::INT, kind_of(target.type))));
+			if (is_native(kind) && target.mode == Address::TEMPORARY && kind_of(target.type) == Kind::VARIANT) {
+				known_temporaries[target.slot] = builtin_type_of(kind);
+			}
 		}
 		return true;
 	}
@@ -490,9 +515,10 @@ bool ScriptEmitter::emit_call(const IROp &p_op, const char *p_name_key) {
 	return emit_dynamic_call(p_op, name);
 }
 
-// `v.get(key)`, `v.get(key, default)` and `v.has(key)` on an untyped value:
-// read natively when it holds a Dictionary the runtime can read
-// (gdnc::dictionary_get(), dictionary_has()), as the typed call is
+// `v.get(key)`, `v.get(key, default)`, `v.has(key)`, `v.size()` and
+// `v.is_empty()` on an untyped value: read natively when it holds a
+// Dictionary the runtime can read (gdnc::dictionary_get(), dictionary_has(),
+// dictionary_size()), as the typed call is
 // (emit_variant_builtin_method()); the call by name otherwise. Returns
 // false, emitting nothing, where it does not apply.
 bool ScriptEmitter::emit_untyped_dictionary_read(const IROp &p_op, const String &p_name) {
@@ -501,12 +527,29 @@ bool ScriptEmitter::emit_untyped_dictionary_read(const IROp &p_op, const String 
 	const Vector<IRAddress> &args = list(p_op, "args");
 	const bool get = p_name == "get" && (args.size() == 1 || args.size() == 2);
 	const bool has = p_name == "has" && args.size() == 1;
-	if (base.type.has_type() || base.mode == Address::SELF || target.mode == Address::NIL || !(get || has)) {
+	const bool is_empty = p_name == "is_empty" && args.is_empty();
+	const bool size = (p_name == "size" && args.is_empty()) || is_empty;
+	if (base.type.has_type() || base.mode == Address::SELF || target.mode == Address::NIL || !(get || has || size)) {
 		return false;
 	}
 	line("{");
 	depth++;
 	const String dictionary = vformat("gdnc::as_variant(%s)", read(base));
+	if (size) {
+		const String count = vformat("gdnc::dictionary_size(%s)", dictionary);
+		line(vformat("if (gdnc::type_of(%s) == Variant::DICTIONARY) {", dictionary));
+		depth++;
+		line(store(target, through_variant(is_empty ? "(" + count + " == 0)" : count, is_empty ? Kind::BOOL : Kind::INT, is_variable(target) ? kind_of(target.type) : Kind::VARIANT)));
+		depth--;
+		line("} else {");
+		depth++;
+		emit_dynamic_call(p_op, p_name);
+		depth--;
+		line("}");
+		depth--;
+		line("}");
+		return true;
+	}
 	const String key = "*" + variant_argument(args[0], 0);
 	const Kind result_kind = is_variable(target) ? kind_of(target.type) : Kind::VARIANT;
 	if (get) {
@@ -616,6 +659,16 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 	line("gdnc::LocalVariant ret;");
 	line("GDExtensionCallError call_error;");
 	const String void_check = target.mode != Address::NIL ? void_return_check(receiver, p_name) : String();
+	// On a value that may hold an object with a compiled script, release
+	// builds call the script's method directly where it has one
+	// (gdnc::call_named()), as the engine's call would after its free()
+	// check; debug builds lock the object first (OBJ_DEBUG_LOCK).
+	const bool object_base = base.mode != Address::SELF && p_name != "free" && (!base.type.has_type() || base.type.kind == GDScriptDataType::NATIVE || base.type.kind == GDScriptDataType::SCRIPT || base.type.kind == GDScriptDataType::GDSCRIPT);
+	if (object_base) {
+		line("#ifndef DEBUG_ENABLED");
+		line(vformat("if (!gdnc::call_named(%s, %s, %s, %d, ret.get(), call_error))", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
+		line("#endif");
+	}
 	line(vformat("%s.callp(%s, %s, %d, ret.get(), call_error);", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
 	// A static function of a compiled script held as a value.
 	line(vformat("if (call_error.error == GDEXTENSION_CALL_ERROR_INVALID_METHOD) { gdnc::call_script_static(%s, %s, %s, %d, ret.get(), call_error); }", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
@@ -888,7 +941,14 @@ bool ScriptEmitter::native_call_possible(int p_owner, int p_function, const Vect
 		} else if (from != Kind::VARIANT) {
 			return false;
 		} else if (param.kind == GDScriptDataType::NATIVE) {
-			guards.push_back(vformat("gdnc::is_native_argument(gdnc::as_variant(%s), %s)", read(p_args[i]), native_class_name(param.native_type)));
+			const GDScriptDataType &arg = p_args[i].type;
+			if (arg.kind == GDScriptDataType::NATIVE && ClassDB::is_parent_class(arg.native_type, param.native_type)) {
+				// Of the parameter's class or a subclass, as its type shows:
+				// only a freed object fails the check.
+				guards.push_back(vformat("!gdnc::is_freed(gdnc::as_variant(%s))", read(p_args[i])));
+			} else {
+				guards.push_back(vformat("gdnc::is_native_argument(gdnc::as_variant(%s), %s)", read(p_args[i]), native_class_name(param.native_type)));
+			}
 		} else if (is_script_type(param) && script_type_index(param) >= 0) {
 			guards.push_back(vformat("gdnc::is_script_argument(gdnc::as_variant(%s), %s)", read(p_args[i]), script_class(param)));
 		} else {

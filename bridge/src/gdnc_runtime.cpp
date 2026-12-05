@@ -59,7 +59,7 @@ bool object_is_class(GDExtensionObjectPtr p_object, const StringName &p_class) {
 bool is_engine_class(GDExtensionObjectPtr p_object, const StringName &p_class) {
 	static const StringName gdscript("GDScript");
 	static const StringName gdnc_script("GDNCScript");
-	if (p_class == gdscript && object_is_class(p_object, gdnc_script)) {
+	if (same_name(p_class, gdscript) && object_is_class(p_object, gdnc_script)) {
 		return true;
 	}
 	return object_is_class(p_object, p_class);
@@ -356,7 +356,7 @@ static Variant release_divide_vector(const Variant &p_a, const Variant &p_b, boo
 static void validated_result(Variant::Operator p_op, const Variant &p_a, const Variant &p_b, Variant &r_target) {
 	const Variant::Type a_type = type_of(p_a);
 	const Variant::Type b_type = type_of(p_b);
-	if (p_op == Variant::OP_IN && b_type == Variant::OBJECT && (a_type == Variant::STRING || a_type == Variant::STRING_NAME) && validated_object(p_b) == nullptr) {
+	if (p_op == Variant::OP_IN && b_type == Variant::OBJECT && (a_type == Variant::STRING || a_type == Variant::STRING_NAME) && held_object(p_b) == nullptr) {
 		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "Method/function failed.", "Invalid base object for 'in'.");
 		assign(r_target, false);
 		return;
@@ -529,7 +529,7 @@ bool call_super_native(MethodBindCache &p_cache, GDExtensionObjectPtr p_self, co
 
 bool call_script_static(const Variant &p_base, const StringName &p_method, const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallError &r_error) {
 	// A compiled script always has its wrapper; any other object gets none.
-	const GDNCScript *script = Object::cast_to<GDNCScript>(existing_wrapper(validated_object(p_base)));
+	const GDNCScript *script = Object::cast_to<GDNCScript>(existing_wrapper(held_object(p_base)));
 	if (script == nullptr || script->get_compiled_class() == nullptr) {
 		return false;
 	}
@@ -567,7 +567,7 @@ static bool call_script_static_by_name(const char *p_method, const Variant &p_ba
 		return false;
 	}
 	// A compiled script always has its wrapper; any other object gets none.
-	const GDNCScript *script = Object::cast_to<GDNCScript>(existing_wrapper(validated_object(p_base)));
+	const GDNCScript *script = Object::cast_to<GDNCScript>(existing_wrapper(held_object(p_base)));
 	if (script == nullptr) {
 		return false;
 	}
@@ -605,7 +605,7 @@ static bool call_script_static_by_name(const char *p_method, const Variant &p_ba
 }
 
 bool call_method_bind(MethodBindCache &p_cache, const Variant &p_base, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
-	GDExtensionObjectPtr object = validated_object(p_base);
+	GDExtensionObjectPtr object = held_object(p_base);
 	if (object == nullptr) {
 		r_error = method_bind_error(p_cache, p_base);
 		return false;
@@ -659,7 +659,7 @@ Variant object_variant(GDExtensionObjectPtr p_object) {
 // a method on a freed object is undefined behaviour there in both.
 static GDExtensionObjectPtr call_receiver(const Variant &p_base) {
 #ifdef DEBUG_ENABLED
-	return validated_object(p_base);
+	return held_object(p_base);
 #else
 	if (type_of(p_base) != Variant::OBJECT) {
 		return nullptr;
@@ -743,6 +743,26 @@ bool set_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, co
 	return true;
 }
 
+bool get_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, void *r_value) {
+	static const StringName hook("_get");
+	if (!direct_property(p_cache, p_base, hook)) {
+		return false;
+	}
+	const void *args[] = { &p_index };
+	gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_base, args, r_value);
+	return true;
+}
+
+bool set_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, const void *p_value) {
+	static const StringName hook("_set");
+	if (!direct_property(p_cache, p_base, hook)) {
+		return false;
+	}
+	const void *args[] = { &p_index, p_value };
+	gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_base, args, nullptr);
+	return true;
+}
+
 String method_bind_error(const MethodBindCache &p_cache, const Variant &p_base) {
 	if (p_cache.method_bind() == nullptr) {
 		String error;
@@ -773,7 +793,7 @@ bool call_static_method_bind(MethodBindCache &p_cache, const Variant **p_args, i
 }
 
 bool is_void_method(const Variant &p_base, const char *p_method) {
-	const GDExtensionObjectPtr object = validated_object(p_base);
+	const GDExtensionObjectPtr object = held_object(p_base);
 	if (object == nullptr) {
 		return false;
 	}
@@ -907,14 +927,14 @@ bool construct_call(Variant::Type p_type, const Variant **p_args, int p_argc, Va
 	if (p_type == Variant::CALLABLE && static_function_callable(p_args, p_argc, r_ret)) {
 		return true;
 	}
-	Variant result;
+	LocalVariant result;
 	GDExtensionCallError error;
-	gdextension_interface::variant_construct(GDExtensionVariantType(p_type), &result, reinterpret_cast<const GDExtensionConstVariantPtr *>(p_args), p_argc, &error);
+	gdextension_interface::variant_construct(GDExtensionVariantType(p_type), &result.get(), reinterpret_cast<const GDExtensionConstVariantPtr *>(p_args), p_argc, &error);
 	if (error.error != GDEXTENSION_CALL_OK) {
-		r_error = call_error_text(vformat("'%s' constructor", Variant::get_type_name(p_type)), p_args, p_argc, result, error);
+		r_error = call_error_text(vformat("'%s' constructor", Variant::get_type_name(p_type)), p_args, p_argc, result.get(), error);
 		return false;
 	}
-	r_ret = result;
+	assign(r_ret, std::move(result.get()));
 	return true;
 }
 
@@ -930,6 +950,13 @@ bool cast_builtin(const Variant &p_value, Variant::Type p_type, Variant &r_ret, 
 		r_error = "Trying to cast a freed object.";
 		return false;
 	}
+	// A value of the type already: Variant::construct() copies it, as
+	// assign() does (an Array or Dictionary shared). Not a packed array:
+	// its copy gets its own PackedArrayRef, which a Variant copy shares.
+	if (type_of(p_value) == p_type && !is_packed_array(p_type)) {
+		assign(r_ret, p_value);
+		return true;
+	}
 	const Variant *args[] = { &p_value };
 	if (!construct_call(p_type, args, 1, r_ret, r_error)) {
 		r_error = vformat("Invalid cast: could not convert value to '%s'.", Variant::get_type_name(p_type));
@@ -939,7 +966,8 @@ bool cast_builtin(const Variant &p_value, Variant::Type p_type, Variant &r_ret, 
 }
 
 bool cast_native(const Variant &p_value, const StringName &p_class, Variant &r_ret, String &r_error) {
-	if (is_freed(p_value)) {
+	const GDExtensionObjectPtr object = held_object(p_value);
+	if (object == nullptr && is_freed(p_value)) {
 		r_error = "Trying to cast a freed object.";
 		return false;
 	}
@@ -947,14 +975,17 @@ bool cast_native(const Variant &p_value, const StringName &p_class, Variant &r_r
 		r_error = "Invalid cast: can't convert a non-object value to an object type.";
 		return false;
 	}
-	const GDExtensionObjectPtr object = validated_object(p_value);
-	r_ret = object != nullptr && !is_engine_class(object, p_class) ? Variant() : p_value;
+	if (object != nullptr && !is_engine_class(object, p_class)) {
+		clear(r_ret);
+	} else {
+		assign(r_ret, p_value);
+	}
 	return true;
 }
 
 // The GDNCScript of compiled class `p_class`, for typing a container with it.
-static Variant script_resource(const ClassInfo *p_class) {
-	return p_class != nullptr ? *intern_compiled_script(p_class) : Variant();
+static const Variant &script_resource(const ClassInfo *p_class) {
+	return p_class != nullptr ? *intern_compiled_script(p_class) : nil_variant.get();
 }
 
 // GDScriptDataType::is_type_exact() for an element type.
@@ -1006,6 +1037,39 @@ bool is_exactly_typed_dictionary(const Variant &p_value, ElementType p_key, Elem
 			is_element_type(dictionary.get_typed_value_builtin(), dictionary.get_typed_value_class_name(), dictionary.get_typed_value_script(), p_value_type);
 }
 
+Variant typed_example(ElementType p_element) {
+	return typed_array(Array(), p_element);
+}
+
+Variant typed_example(ElementType p_key, ElementType p_value) {
+	return typed_dictionary(Dictionary(), p_key, p_value);
+}
+
+bool is_typed_array(const Variant &p_value, const Variant &p_example) {
+	// is_same_typed() is false for an untyped Array, as the example is typed.
+	return type_of(p_value) == Variant::ARRAY && internal_value<Array>(p_value)->is_same_typed(*internal_value<Array>(p_example));
+}
+
+bool is_typed_dictionary(const Variant &p_value, const Variant &p_example) {
+	if (type_of(p_value) != Variant::DICTIONARY) {
+		return false;
+	}
+	// As is_typed_dictionary() above: only the typed parts are compared.
+	const Dictionary &dictionary = *internal_value<Dictionary>(p_value);
+	const Dictionary &example = *internal_value<Dictionary>(p_example);
+	if (!dictionary.is_typed()) {
+		return false;
+	}
+	if (dictionary.is_typed_key() && !dictionary.is_same_typed_key(example)) {
+		return false;
+	}
+	return !dictionary.is_typed_value() || dictionary.is_same_typed_value(example);
+}
+
+bool is_exactly_typed_dictionary(const Variant &p_value, const Variant &p_example) {
+	return type_of(p_value) == Variant::DICTIONARY && internal_value<Dictionary>(p_value)->is_same_typed(*internal_value<Dictionary>(p_example));
+}
+
 bool typed_array_argument(const Variant &p_value, ElementType p_element, Variant &r_ret) {
 	if (is_typed_array(p_value, p_element)) {
 		assign(r_ret, p_value);
@@ -1015,6 +1079,30 @@ bool typed_array_argument(const Variant &p_value, ElementType p_element, Variant
 		return false;
 	}
 	assign(r_ret, typed_array(Array(p_value), p_element));
+	return true;
+}
+
+bool typed_array_argument(const Variant &p_value, ElementType p_element, const Variant &p_example, Variant &r_ret) {
+	if (is_typed_array(p_value, p_example)) {
+		assign(r_ret, p_value);
+		return true;
+	}
+	if (type_of(p_value) == Variant::ARRAY || !Variant::can_convert_strict(type_of(p_value), Variant::ARRAY)) {
+		return false;
+	}
+	assign(r_ret, typed_array(Array(p_value), p_element));
+	return true;
+}
+
+bool typed_dictionary_argument(const Variant &p_value, ElementType p_key, ElementType p_value_type, const Variant &p_example, Variant &r_ret) {
+	if (is_typed_dictionary(p_value, p_example)) {
+		assign(r_ret, p_value);
+		return true;
+	}
+	if (type_of(p_value) == Variant::DICTIONARY || !Variant::can_convert_strict(type_of(p_value), Variant::DICTIONARY)) {
+		return false;
+	}
+	assign(r_ret, typed_dictionary(Dictionary(p_value), p_key, p_value_type));
 	return true;
 }
 
@@ -1935,6 +2023,12 @@ static void check_dictionary_layout() {
 		matches = iter_next(held, counter, valid) && valid && counter == keys[i];
 	}
 	matches = matches && !iter_next(held, counter, valid) && valid;
+	// Sizes (dictionary_size()): empty, emptied, small, typed and long.
+	Dictionary emptied = untyped.duplicate();
+	emptied.clear();
+	for (const Dictionary &dictionary : { Dictionary(), emptied, untyped, typed_int, typed_name, large }) {
+		matches = matches && dictionary_size(Variant(dictionary)) == dictionary.size();
+	}
 	dictionary_layout.native = matches;
 }
 
@@ -2119,7 +2213,7 @@ bool is_shared(const Variant &p_value) {
 }
 
 bool is_freed(const Variant &p_value) {
-	return type_of(p_value) == Variant::OBJECT && validated_object(p_value) == nullptr && object_id_of(p_value) != 0;
+	return type_of(p_value) == Variant::OBJECT && held_object(p_value) == nullptr && object_id_of(p_value) != 0;
 }
 
 bool check_native(const Variant &p_value, const StringName &p_class, String &r_error, bool p_return) {
@@ -2136,7 +2230,7 @@ bool check_native(const Variant &p_value, const StringName &p_class, String &r_e
 	if (type != Variant::OBJECT) {
 		return fail(Variant::get_type_name(type));
 	}
-	const GDExtensionObjectPtr object = validated_object(p_value);
+	const GDExtensionObjectPtr object = held_object(p_value);
 	if (object == nullptr) {
 		if (object_id_of(p_value) == 0) {
 			return true;
@@ -2235,11 +2329,11 @@ bool check_script(const Variant &p_value, const ClassInfo *p_class, String &r_er
 	if (type_of(p_value) != Variant::OBJECT && type_of(p_value) != Variant::NIL) {
 		return fail(vformat("Trying to assign a non-object value to a variable of type '%s'.", script_file(p_class)));
 	}
-	if (is_freed(p_value)) {
+	const GDExtensionObjectPtr held = held_object(p_value);
+	if (held == nullptr && is_freed(p_value)) {
 		r_error = p_return ? "Trying to return a previously freed instance." : "Trying to assign invalid previously freed instance.";
 		return false;
 	}
-	const GDExtensionObjectPtr held = validated_object(p_value);
 	if (held != nullptr && !has_script(held, p_class)) {
 		Object *object = internal::get_object_instance_binding(held);
 		const Variant script = object->get_script();
@@ -2257,11 +2351,11 @@ bool check_script(const Variant &p_value, const ClassInfo *p_class, String &r_er
 }
 
 bool is_script(const Variant &p_value, const ClassInfo *p_class, bool &r_result, String &r_error) {
-	if (is_freed(p_value)) {
+	const GDExtensionObjectPtr object = held_object(p_value);
+	if (object == nullptr && is_freed(p_value)) {
 		r_error = "Left operand of 'is' is a previously freed instance.";
 		return false;
 	}
-	const GDExtensionObjectPtr object = validated_object(p_value);
 	r_result = object != nullptr && has_script(object, p_class);
 	return true;
 }
@@ -2281,7 +2375,8 @@ bool script_instance_of(const Variant &p_value, const ClassInfo *p_class, bool &
 }
 
 bool cast_script(const Variant &p_value, const ClassInfo *p_class, Variant &r_ret, String &r_error) {
-	if (is_freed(p_value)) {
+	const GDExtensionObjectPtr object = held_object(p_value);
+	if (object == nullptr && is_freed(p_value)) {
 		r_error = "Trying to cast a freed object.";
 		return false;
 	}
@@ -2289,8 +2384,11 @@ bool cast_script(const Variant &p_value, const ClassInfo *p_class, Variant &r_re
 		r_error = "Invalid cast: can't convert a non-object value to an object type.";
 		return false;
 	}
-	const GDExtensionObjectPtr object = validated_object(p_value);
-	r_ret = object != nullptr && !has_script(object, p_class) ? Variant() : p_value;
+	if (object != nullptr && !has_script(object, p_class)) {
+		clear(r_ret);
+	} else {
+		assign(r_ret, p_value);
+	}
 	return true;
 }
 
@@ -2302,7 +2400,7 @@ bool is_script_argument(const Variant &p_value, const ClassInfo *p_class) {
 	if (type_of(p_value) != Variant::OBJECT) {
 		return false;
 	}
-	const GDExtensionObjectPtr object = validated_object(p_value);
+	const GDExtensionObjectPtr object = held_object(p_value);
 	return object != nullptr ? has_script(object, p_class) : !is_freed(p_value);
 }
 
@@ -2313,16 +2411,16 @@ bool is_native_argument(const Variant &p_value, const StringName &p_class) {
 	if (type_of(p_value) != Variant::OBJECT) {
 		return false;
 	}
-	const GDExtensionObjectPtr object = validated_object(p_value);
+	const GDExtensionObjectPtr object = held_object(p_value);
 	return object != nullptr ? is_engine_class(object, p_class) : !is_freed(p_value);
 }
 
 bool is_native(const Variant &p_value, const StringName &p_class, bool &r_result, String &r_error) {
-	if (is_freed(p_value)) {
+	const GDExtensionObjectPtr object = held_object(p_value);
+	if (object == nullptr && is_freed(p_value)) {
 		r_error = "Left operand of 'is' is a previously freed instance.";
 		return false;
 	}
-	const GDExtensionObjectPtr object = validated_object(p_value);
 	r_result = object != nullptr && is_engine_class(object, p_class);
 	return true;
 }
@@ -2337,7 +2435,7 @@ bool reflect_call(const char *p_method, const Variant &p_base, const Variant *p_
 		return true;
 	}
 	// A compiled script, or a compiled coroutine's state, always has its wrapper; any other object gets none.
-	Object *object = existing_wrapper(validated_object(p_base));
+	Object *object = existing_wrapper(held_object(p_base));
 	if (Object::cast_to<GDNCFunctionState>(object) != nullptr) {
 		// The interpreter's GDScriptFunctionState, as which it shows (_to_string()).
 		static const StringName interpreted("GDScriptFunctionState");
@@ -2540,8 +2638,8 @@ Variant rest_arguments(const Variant *const *p_args, GDExtensionInt p_argc, int 
 	return rest;
 }
 
-Variant global_constant(const StringName &p_name) {
-	return GDNCLanguage::get_singleton() != nullptr ? GDNCLanguage::get_singleton()->get_global_constant(p_name) : Variant();
+const Variant *global_slot(const StringName &p_name) {
+	return GDNCLanguage::get_singleton() != nullptr ? GDNCLanguage::get_singleton()->global_slot(p_name) : &nil_variant.get();
 }
 
 // Native reference counting of Strings, StringNames, NodePaths and packed
@@ -2699,6 +2797,74 @@ static void check_shared_refcounts() {
 
 int64_t utility::posmod_engine(int64_t p_x, int64_t p_y) {
 	return UtilityFunctions::posmod(p_x, p_y);
+}
+
+// OPCODE_CONSTRUCT_TYPED_ARRAY and _DICTIONARY (declared beside typed_array()):
+// here at the end, after the functions compiled code calls most, so that
+// adding them moves none of those (docs/benchmarks.md, code placement).
+void construct_typed_array(Variant &r_target, ElementType p_element, const Variant *const *p_elements, int p_count) {
+	LocalVariant value;
+	construct_empty(value.get(), Variant::ARRAY);
+	Array &array = *internal_value<Array>(value.get());
+	array.set_typed(p_element.type, *p_element.class_name, script_resource(p_element.script));
+	if (p_count > 0) {
+		array.resize(p_count);
+		for (int i = 0; i < p_count; i++) {
+			array.set(i, *p_elements[i]);
+		}
+	}
+	assign(r_target, std::move(value.get()));
+}
+
+void construct_typed_dictionary(Variant &r_target, ElementType p_key, ElementType p_value, const Variant *const *p_entries, int p_count) {
+	LocalVariant value;
+	construct_empty(value.get(), Variant::DICTIONARY);
+	Dictionary &dictionary = *internal_value<Dictionary>(value.get());
+	dictionary.set_typed(p_key.type, *p_key.class_name, script_resource(p_key.script), p_value.type, *p_value.class_name, script_resource(p_value.script));
+	for (int i = 0; i < p_count; i++) {
+		dictionary.set(*p_entries[2 * i], *p_entries[2 * i + 1]);
+	}
+	assign(r_target, std::move(value.get()));
+}
+
+// A Signal or Callable made by its builtin constructor from an object and a
+// name (constructor 2 of both, as godot-cpp's Signal(Object *, StringName)
+// calls it), held in a Variant.
+template <typename T>
+static Variant object_and_name(GDExtensionPtrConstructor p_construct, GDExtensionObjectPtr p_object, const StringName &p_name) {
+	alignas(T) uint8_t storage[sizeof(T)];
+	const GDExtensionConstTypePtr args[] = { &p_object, p_name._native_ptr() };
+	p_construct(storage, args);
+	T *value = reinterpret_cast<T *>(storage);
+	Variant result = *value;
+	value->~T();
+	return result;
+}
+
+Variant object_signal(GDExtensionObjectPtr p_object, const StringName &p_name) {
+	static const GDExtensionPtrConstructor construct = gdextension_interface::variant_get_ptr_constructor(GDEXTENSION_VARIANT_TYPE_SIGNAL, 2);
+	return object_and_name<Signal>(construct, p_object, p_name);
+}
+
+Variant object_callable(GDExtensionObjectPtr p_object, const StringName &p_name) {
+	static const GDExtensionPtrConstructor construct = gdextension_interface::variant_get_ptr_constructor(GDEXTENSION_VARIANT_TYPE_CALLABLE, 2);
+	return object_and_name<Callable>(construct, p_object, p_name);
+}
+
+Variant class_get_property(GDExtensionObjectPtr p_object, const StringName &p_name) {
+	static MethodBindCache cache = { "ClassDB", "class_get_property", INT64_C(2498641674), nullptr };
+	const void *args[] = { &p_object, &p_name };
+	LocalVariant ret;
+	ptrcall_method_bind(cache, ClassDBSingleton::get_singleton()->_owner, args, &ret.get());
+	return std::move(ret.get());
+}
+
+Error class_set_property(GDExtensionObjectPtr p_object, const StringName &p_name, const Variant &p_value) {
+	static MethodBindCache cache = { "ClassDB", "class_set_property", INT64_C(1690314931), nullptr };
+	const void *args[] = { &p_object, &p_name, &p_value };
+	int64_t ret = ERR_UNAVAILABLE;
+	ptrcall_method_bind(cache, ClassDBSingleton::get_singleton()->_owner, args, &ret);
+	return Error(ret);
 }
 
 } // namespace gdnc

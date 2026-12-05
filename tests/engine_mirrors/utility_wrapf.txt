@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::wrapf(double p_value, double p_min, double p_max) {
+	return Math::wrapf(p_value, p_min, p_max);
+}

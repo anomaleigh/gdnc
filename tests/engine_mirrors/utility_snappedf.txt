@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::snappedf(double p_x, double p_step) {
+	return Math::snapped(p_x, p_step);
+}

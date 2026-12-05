@@ -14,6 +14,8 @@
 #include <godot_cpp/classes/script_language_extension.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
 
+#include <mutex>
+
 class GDNCLanguage : public godot::ScriptLanguageExtension {
 	GDCLASS(GDNCLanguage, godot::ScriptLanguageExtension)
 
@@ -21,8 +23,15 @@ class GDNCLanguage : public godot::ScriptLanguageExtension {
 
 	// The global constants the engine hands every script language: the
 	// autoload singletons by name (main.cpp adds each one as nil first, then
-	// as its node). Compiled code reads them with gdnc::global_constant().
+	// as its node).
 	godot::HashMap<godot::StringName, godot::Variant> global_constants;
+	// Each one's value again, at an address that never moves, which compiled
+	// code keeps per read site (gdnc::global_slot()); also made for a name
+	// read before it is added, and nil once it is removed. The mutex guards
+	// the map: a site may first run on another thread.
+	godot::HashMap<godot::StringName, godot::Variant *> global_slots;
+	std::mutex global_slots_mutex;
+	void set_global(const godot::StringName &p_name, const godot::Variant &p_value);
 
 	// What the debugger shows while stopped (debug_break()).
 	godot::String debug_error;
@@ -43,14 +52,11 @@ public:
 	godot::PackedStringArray _get_recognized_extensions() const override;
 
 	// Global constants (autoloads).
-	void _add_global_constant(const godot::StringName &p_name, const godot::Variant &p_value) override { global_constants[p_name] = p_value; }
-	void _add_named_global_constant(const godot::StringName &p_name, const godot::Variant &p_value) override { global_constants[p_name] = p_value; }
-	void _remove_named_global_constant(const godot::StringName &p_name) override { global_constants.erase(p_name); }
-	// The global constant `p_name`, or nil if there is none (yet).
-	godot::Variant get_global_constant(const godot::StringName &p_name) const {
-		const godot::Variant *value = global_constants.getptr(p_name);
-		return value != nullptr ? *value : godot::Variant();
-	}
+	void _add_global_constant(const godot::StringName &p_name, const godot::Variant &p_value) override;
+	void _add_named_global_constant(const godot::StringName &p_name, const godot::Variant &p_value) override;
+	void _remove_named_global_constant(const godot::StringName &p_name) override;
+	// Where global constant `p_name` is held (global_slots).
+	const godot::Variant *global_slot(const godot::StringName &p_name);
 
 	// Lifecycle.
 	void _init() override {}

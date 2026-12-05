@@ -7,6 +7,10 @@ config_version=5
 config/name="GDNC benchmarks"
 run/main_scene="res://main.tscn"
 
+[autoload]
+
+Config="*res://config.gd"
+
 [rendering]
 
 ; Required by Godot to export for Apple Silicon (arm64) macOS (tools/bench.py).
