@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="docs/gdnc-logo.svg" alt="GDNC logo" width="120">
-</p>
-
 # GDNC: compile GDScript to native code
 
 GDNC compiles a Godot project's GDScript to C++ when you export it, and
