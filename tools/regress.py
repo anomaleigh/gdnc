@@ -2,7 +2,8 @@
 """Run GDNC's checks at one of two levels and summarise them.
 
 - quick: what a change to the compiler, the emitter or the runtime can
-  break, in about five minutes warm: the engine code GDNC mirrors, unchanged in
+  break, in about five minutes warm: the docs naming only the pinned Godot
+  release (godot_version --docs), the engine code GDNC mirrors, unchanged in
   the pinned Godot (mirror_check), the machine code of the runtime's inline
   fast paths (hotpath_check), the compiler build and its IR golden files
   (spike2), the C++ golden files (spike3), the conformance suite (Godot's
@@ -164,6 +165,7 @@ def together(*named_commands):
 
 # (name, level, command or function); in order. A function gets the log file and returns success.
 STEPS = [
+    ("docs", "quick", check("godot_version", "--docs")),
     ("mirrors", "quick", check("mirror_check")),
     ("hotpaths", "quick", check("hotpath_check")),
     ("spike2", "quick", check("spike2_check")),

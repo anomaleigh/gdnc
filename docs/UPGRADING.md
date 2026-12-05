@@ -45,7 +45,7 @@ Code, comments and tests never name a release: they derive it, or describe the f
 
 7. **Install the new export templates:** extract `templates/macos.zip` and `templates/version.txt` into `~/Library/Application Support/Godot/export_templates/<version>/`. Extract `templates/ios.zip`, `templates/visionos.zip`, `templates/linux_debug.x86_32`, `templates/linux_debug.arm32` and `templates/windows_debug_{x86_64,x86_32}{,_console}.exe` into the repository's `build/templates/` for `phase7_check.py` and `conformance.py --target ios-simulator` or `windows-<arch>`, then run `python3 tools/build_ios_simulator_template.py` (the official simulator library is x86-64 only).
 
-8. **Run every check** in [CONTRIBUTING.md's table](../CONTRIBUTING.md#checks), as before any merge, and every tool's self-test. Start with the ones an upgrade breaks first:
+8. **Run every check** (`python3 tools/regress.py --level full`, whose steps an upgrade can all break) and every tool's self-test. Start with the ones an upgrade breaks first:
 
    ```
    python3 tools/godot_version.py --self-test
@@ -60,7 +60,7 @@ Code, comments and tests never name a release: they derive it, or describe the f
    python3 tools/feature_map.py               # every feature of the new release has a test
    ```
 
-   Then the rest of the table, ending with `bench.py` and `real_projects_check.py`: compiled code must still be faster than the interpreter everywhere. The self-tests are those of `bench.py`, `build_gdnc.py`, `compare_output.py`, `conformance.py`, `diff_run.py`, `feature_map.py`, `fuzz.py`, `godot_version.py`, `hotpath_check.py`, `mirror_check.py`, `remote_debugger.py`, `test_targets.py`, `typing_audit.py` and `zig_build.py`.
+   Then the rest of the table, ending with `bench.py` and `real_projects_check.py`: compiled code must still be faster than the interpreter everywhere. If a compiled benchmark is slower than before, run `python3 tools/bench.py --template-ab <previous release>/macos.zip --runs 9` (`templates/macos.zip` from the previous release's export templates, in a folder named after that release): the same GDNC library on both engines. A slowdown that shows there is Godot's build, not GDNC's (rc2 against rc1: Godot's official template gained the Vulkan driver, 3.4 MB of code, which moved the engine's node functions to other alignments, so node property calls got 8–12 % slower with identical machine code); record it in docs/benchmarks.md. One that does not show there is GDNC's: bisect and fix it. The self-tests are those of `bench.py`, `build_gdnc.py`, `compare_output.py`, `conformance.py`, `diff_run.py`, `feature_map.py`, `fuzz.py`, `godot_version.py`, `hotpath_check.py`, `mirror_check.py`, `remote_debugger.py`, `test_targets.py`, `typing_audit.py` and `zig_build.py`.
 
    Also do the checks in [Code that mirrors the engine](#code-that-mirrors-the-engine) below.
 
@@ -68,9 +68,9 @@ Code, comments and tests never name a release: they derive it, or describe the f
 
 9. **Review the golden IR and C++ diffs** (`tests/ir/**/*.ir`, `tests/emit/**/*.cpp` and `*.h`). A difference means Godot's compiler now generates different code for the same source. For each difference, check that the new IR still matches the source. If it does, update the golden file from the output the check prints (there is no `--update`) and commit it; if not, fix the recorder or the emitter. The diff is the most direct record of what changed in Godot's compiler.
 
-10. **Update the record:** the target release in the README (its opening line and the platform table's date line), requirements.md §4.4's support policy where it names versions, and any notes that name the target version.
+10. **Update the record:** the target release in the README (its opening line, and the platform table's date line once its rows are checked on the new release), the Windows checklist's download names, the benchmarks' measured line (from step 8's `bench.py` run), requirements.md §4.4's support policy where it names versions, and any notes that name the target version. `python3 tools/godot_version.py --docs` (also a quick `regress.py` step) lists every place in the README and the docs that names another Godot release; dated sections (a heading ending in `(YYYY-MM-DD)`) are history and keep theirs.
 
-11. **Release** for the new Godot version: the steps in [CONTRIBUTING.md](../CONTRIBUTING.md#releases). Before moving `main` to a new minor version, branch `godot-<previous minor>` from it for maintenance (requirements.md §4.4). Releases for the current and the previous minor version stay published, so games built with them are unaffected.
+11. **Release** for the new Godot version. Before moving `main` to a new minor version, branch `godot-<previous minor>` from it for maintenance (requirements.md §4.4). Releases for the current and the previous minor version stay published, so games built with them are unaffected.
 
 ## When a check reports a breaking change
 

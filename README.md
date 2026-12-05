@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/gdnc-logo.svg" alt="GDNC logo" width="120">
+</p>
+
 # GDNC: compile GDScript to native code
 
 GDNC compiles a Godot project's GDScript to C++ when you export it, and
@@ -5,7 +9,7 @@ links that into a native library that ships in place of the scripts. The
 game runs on stock Godot export templates, behaves the same as the
 interpreted game, and contains no `.gd` files.
 
-GDNC targets **Godot 4.8 rc1**. Each GDNC release supports one Godot
+GDNC targets **Godot 4.8 rc2**. Each GDNC release supports one Godot
 version.
 
 ## Strengths
@@ -15,10 +19,10 @@ version.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports, typed code doing heavy
-  computation runs up to 17× faster than interpreted. Untyped logic runs
-  1.9–2.8× faster, and engine-heavy code 1.2–1.7× faster, since most of its
+  computation runs up to 18× faster than interpreted. Untyped logic runs
+  1.9–2.8× faster, and engine-heavy code 1.2–1.6× faster, since most of its
   time is spent in the engine. A real game's computer-against-computer
-  matches run 4.3× faster ([benchmarks](docs/benchmarks.md)). Compiled code
+  matches run 4.4× faster ([benchmarks](docs/benchmarks.md)). Compiled code
   slower than the interpreter counts as a bug.
 - **Nothing new to learn.** No annotations, no special subset, no changes
   to your scripts. You write, run and debug GDScript as usual: F5 still
@@ -95,6 +99,17 @@ Once releases are published:
    `addons/gdnc/`, and restart the editor. It is a GDExtension, so there
    is nothing to enable. It runs in editors on macOS, Linux (x86-64,
    arm64) and Windows (x86-64, arm64).
+
+   On macOS, a zip downloaded in a browser is quarantined, and its
+   libraries are not yet signed with a Developer ID, so the editor cannot
+   load them. Clear that once, in the project folder:
+
+   ```sh
+   xattr -dr com.apple.quarantine addons/gdnc
+   ```
+
+   Installed from the editor's Asset Store tab, which downloads it
+   itself, the addon is not quarantined.
 2. Export. The first export downloads the GDNC toolchain for your machine,
    about 100 MB, plus a runtime pack for each platform you export to
    (20–35 MB each). They go into Godot's editor data folder, next to the
@@ -102,7 +117,7 @@ Once releases are published:
 
 There is no published release yet. Until there is, build the toolchain
 and the addon from this repository (`tools/build_gdnc.py`,
-`tools/package_toolchain.py`, then `tools/package_addon.py`; [CONTRIBUTING.md](CONTRIBUTING.md)) and point
+`tools/package_toolchain.py`, then `tools/package_addon.py`) and point
 the editor at the toolchain ([exporting.md](docs/exporting.md#the-toolchain)).
 
 ## Guides
@@ -118,10 +133,14 @@ the editor at the toolchain ([exporting.md](docs/exporting.md#the-toolchain)).
 - [Architecture](docs/architecture.md): how GDNC works inside.
 - [Upgrading to a new Godot release](docs/UPGRADING.md).
 
-## Contributing
+## Design
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). The design and its decisions are in
-[requirements.md](requirements.md).
+The design and its decisions are in [requirements.md](requirements.md).
+
+## Support GDNC
+
+If GDNC helps your game, you can
+[buy me a coffee](https://buymeacoffee.com/anomaleigh).
 
 ## Licence
 
@@ -137,8 +156,8 @@ Every platform Godot's official export templates support. "Run here" means a
 compiled export was run there and matched the interpreted game; the
 conformance suite (Godot's GDScript tests and GDNC's, 440 of them) passes
 where a count is given, each test compared between a compiled and an
-interpreted export made with Godot's official template. Checked 2026-12-03
-against Godot 4.8 rc1.
+interpreted export made with Godot's official template. Checked 2026-12-04
+against Godot 4.8 rc2.
 
 | Platform | Architecture | Built | Run here | Conformance | Status |
 | --- | --- | --- | --- | --- | --- |

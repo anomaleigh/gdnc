@@ -179,8 +179,8 @@ GDNC is released publicly on GitHub as open source for the Godot community. The 
 - **Readable over clever.** Clear names, small focused files, no dead or commented-out code.
 - **Commented for newcomers.** Every file opens with a short header explaining what it is for and how it fits into GDNC. Every non-obvious decision has a comment saying *why*, especially workarounds for engine behaviour, with a link to the relevant Godot source or issue where possible.
 - **Follow upstream conventions.** C++ follows Godot's style (`.clang-format` taken from Godot) and `godot-cpp` idioms. GDScript follows the official GDScript style guide. Python follows PEP 8.
-- **Tested.** Every feature comes with a test or harness check; `tools/regress.py --level quick` passes before each merge (CONTRIBUTING.md).
-- **Contributor documentation** before the public release: `README.md`, `CONTRIBUTING.md`, `LICENSE`, and an architecture overview.
+- **Tested.** Every feature comes with a test or harness check; `tools/regress.py --level quick` passes before each merge.
+- **Contributor documentation** before the public release: `README.md`, `LICENSE`, and an architecture overview.
 - **Licence:** MIT (`LICENSE`). It matches Godot and `godot-cpp`.
 - **Generated game code** stays readable in debug builds, with comments mapping it back to GDScript source lines. This helps users debug and helps contributors review the code generator.
 

@@ -5,16 +5,16 @@ measured on what players run: release exports (requirements.md §6.6).
 
 ## Latest: release exports
 
-Written by `python3 tools/bench.py --runs 7 --write docs/benchmarks.md`.
+Written by `python3 tools/bench.py --runs 9 --write docs/benchmarks.md`.
 
 By category (§6.6):
 
 - **Typed maths** (typed_int, typed_float, typed_calls, vector_math,
-  indexing, typed_builtin): 2.2–17× faster than the interpreter.
+  indexing, typed_builtin): 2.2–18× faster than the interpreter.
 - **Untyped logic** (untyped_logic, dynamic_calls, untyped_containers):
   1.9–2.8× faster.
 - **Signals into script methods** (signal_dispatch): 2.1× faster.
-- **Engine-heavy code** (node_properties, engine_calls): 1.2–1.7× faster.
+- **Engine-heavy code** (node_properties, engine_calls): 1.2–1.6× faster.
   Engine properties are read and written through their getters and
   setters directly where that is exactly what the lookup by name would do
   (no `_get`/`_set` on the object's script), and release builds call
@@ -28,34 +28,130 @@ By category (§6.6):
   from components, helper functions, members by name, Strings, grid
   maths, packed arrays, names compared, 3D maths, user-interface text,
   objects checked for validity, methods through a class hierarchy):
-  1.29–27× faster. The least gain is where most of the time is the
+  1.31–27× faster. The least gain is where most of the time is the
   engine's own work: user-interface text and names passed to and from the
-  engine (game_ui, 1.29×) and Strings copied around (game_strings,
-  1.56×).
+  engine (game_ui, 1.31×) and Strings copied around (game_strings,
+  1.70×).
 - **Dictionaries** (the `dict_*` benchmarks: String, StringName and typed
-  keys, iteration): 1.30–2.09× faster. Reads with int, StringName and
+  keys, iteration): 1.34–2.05× faster. Reads with int, StringName and
   String keys find the entry in the engine's memory, and so do writes to
   a key that is already there; new keys are added by the engine. `get()`
   with a default that is a new Array or Dictionary (dict_get_default) is
-  3.7× faster: the default is only built when the key is missing.
+  3.8× faster: the default is only built when the key is missing.
 - **Grit's benchmarks** (the `grit_*` benchmarks, ported unchanged from
-  [Grit](https://github.com/DasDarki/grit) with its inputs): 1.05–29×
+  [Grit](https://github.com/DasDarki/grit) with its inputs): 1.07–31×
   faster; `grit_sum_to` is reduced to a formula by the C++ compiler. See
   the history entry below for a comparison with Grit's published times.
 - **Real projects** (`tools/real_projects_check.py`, release exports):
-  battle-board's seeded computer-against-computer matches run 4.34× faster
-  compiled (the board AI 4.37×, the fight AI 3.87×, the fight simulation
-  3.97×). monsters' measure, the slowest frame of each second, is noisy;
-  compiled is ahead (1.46×). Most of monsters' frame is the engine's own
+  battle-board's seeded computer-against-computer matches run 4.36× faster
+  compiled (the board AI 4.39×, the fight AI 3.86×, the fight simulation
+  3.99×). monsters' measure, the slowest frame of each second, is noisy;
+  compiled is ahead (1.42×). Most of monsters' frame is the engine's own
   work: its physics step takes the same time in both builds (0.8 ms), and
   of the samples where the host's main thread was busy during a match
   (tools/profiler.py), about half had no script on the stack, a third
   were engine methods that scripts called, and one in seven was compiled
   GDScript itself.
 
-Machine: Apple M4 (macOS). Godot 4.8.rc1, measured 2026-12-02 23:35 GMT.
+Machine: Apple M4 (macOS). Godot 4.8.rc2, measured 2026-12-05 00:50 GMT.
 
 <!-- release results -->
+
+| Benchmark | Interpreted | Compiled | Speed-up |
+| --- | ---: | ---: | ---: |
+| typed_int | 64.5 ms | 3.7 ms | 17.51× |
+| typed_float | 44.2 ms | 4.9 ms | 9.09× |
+| untyped_logic | 80.2 ms | 29.0 ms | 2.77× |
+| vector_math | 17.9 ms | 8.0 ms | 2.23× |
+| node_properties | 15.9 ms | 10.1 ms | 1.58× |
+| engine_calls | 9.5 ms | 7.8 ms | 1.22× |
+| typed_builtin | 8.7 ms | 2.6 ms | 3.38× |
+| indexing | 30.4 ms | 5.8 ms | 5.22× |
+| dynamic_calls | 13.9 ms | 5.0 ms | 2.78× |
+| signal_dispatch | 35.4 ms | 16.7 ms | 2.12× |
+| typed_calls | 42.2 ms | 2.5 ms | 16.58× |
+| game_members | 8.6 ms | 0.7 ms | 12.84× |
+| game_copies | 4.5 ms | 2.0 ms | 2.27× |
+| game_typed_arrays | 19.9 ms | 4.3 ms | 4.58× |
+| game_object_calls | 32.2 ms | 4.4 ms | 7.24× |
+| game_conversions | 25.7 ms | 6.7 ms | 3.83× |
+| game_loops | 24.4 ms | 5.9 ms | 4.12× |
+| game_match | 55.1 ms | 34.7 ms | 1.59× |
+| game_values | 22.6 ms | 5.5 ms | 4.10× |
+| game_helpers | 130.3 ms | 20.1 ms | 6.48× |
+| game_untyped_members | 27.0 ms | 14.2 ms | 1.89× |
+| game_strings | 26.1 ms | 15.3 ms | 1.70× |
+| game_grid | 19.7 ms | 0.7 ms | 27.20× |
+| game_packed | 20.6 ms | 2.1 ms | 9.85× |
+| game_names | 26.5 ms | 10.3 ms | 2.57× |
+| game_vectors | 9.6 ms | 1.6 ms | 6.03× |
+| game_ui | 10.1 ms | 7.7 ms | 1.31× |
+| game_validity | 60.1 ms | 27.2 ms | 2.21× |
+| game_hierarchy | 37.0 ms | 13.2 ms | 2.79× |
+| dict_string_keys | 13.6 ms | 6.7 ms | 2.04× |
+| dict_name_keys | 7.3 ms | 4.8 ms | 1.52× |
+| dict_typed | 12.7 ms | 6.2 ms | 2.05× |
+| dict_iterate | 6.8 ms | 5.1 ms | 1.34× |
+| dict_get_default | 46.6 ms | 12.4 ms | 3.75× |
+| untyped_containers | 36.2 ms | 19.3 ms | 1.88× |
+| script_engine_props | 19.3 ms | 17.0 ms | 1.14× |
+| grit_sum_to | 107.8 ms | < 0.1 ms | > 1078× |
+| grit_collatz_steps | 770.6 ms | 25.1 ms | 30.76× |
+| grit_count_primes | 111.0 ms | 4.6 ms | 24.11× |
+| grit_mandelbrot | 189.3 ms | 8.9 ms | 21.22× |
+| grit_particles | 19.1 ms | 3.4 ms | 5.69× |
+| grit_build_text | 12.4 ms | 11.4 ms | 1.08× |
+| grit_count_keys | 49.2 ms | 28.9 ms | 1.70× |
+| grit_spawn_nodes | 16.2 ms | 15.2 ms | 1.07× |
+| grit_node_properties | 45.4 ms | 25.8 ms | 1.76× |
+| grit_self_properties | 31.1 ms | 19.9 ms | 1.57× |
+
+What to expect from a real game (§6.6): typed code doing heavy computation
+gains a lot; untyped code gains a little; code that mostly calls the engine
+runs at about the same speed. `gdnc report` lists the untyped places that
+gain least, with how to type them.
+
+Compiled code must never be slower than the interpreter: `bench.py`
+fails if any benchmark's compiled median is above its interpreted one.
+
+Release builds have no symbols or debugger hooks, unless the project
+turns on Always Track Call Stacks
+([debugging.md](debugging.md#call-stacks-in-release-builds)). Debug builds (Export With
+Debug, Run Compiled) are slower than these numbers: they keep a frame per
+call for Godot's debugger.
+
+## Method
+
+`python3 tools/bench.py` exports `tests/bench` for macOS in
+release twice: interpreted (Godot's stock release template, scripts as
+GDScript) and compiled (the GDNC export plugin). Each app runs five times
+(nine for the table above), interpreted and compiled runs alternating
+so that drift in the machine's speed falls on both; the tables show the
+median. Every benchmark's result must be identical in both builds (compared
+on each build's first run), or the run fails.
+
+# History
+
+Earlier measurements, newest first, all of release exports.
+
+## Latest figures before Godot 4.8 rc2 (2026-12-02)
+
+The table that stood at the top of this file before the re-run on Godot
+4.8 rc2 on 2026-12-05 (seven runs each, same machine). Real projects then:
+battle-board 4.34× (board AI 4.37×, fight AI 3.87×, fight simulation
+3.97×), monsters 1.46×.
+
+Three benchmarks are slower compiled on rc2: node_properties (9.2 to
+10.1 ms), engine_calls (7.4 to 7.8 ms) and grit_node_properties (23.7 to
+25.8 ms). That is Godot's build, not GDNC's: `bench.py --template-ab` runs
+the same GDNC library on rc1's and rc2's official macOS templates and
+shows the same slowdown. rc2's template gained the Vulkan driver (3.4 MB
+more code), which moved the engine's node functions to other alignments
+with identical machine code (`set_position` starts on a 64-byte boundary
+in rc1, 28 bytes past one in rc2). Every benchmark is still faster
+compiled than interpreted.
+
+Release exports on Godot 4.8 rc1, measured 2026-12-02 23:35 GMT:
 
 | Benchmark | Interpreted | Compiled | Speed-up |
 | --- | ---: | ---: | ---: |
@@ -105,34 +201,6 @@ Machine: Apple M4 (macOS). Godot 4.8.rc1, measured 2026-12-02 23:35 GMT.
 | grit_spawn_nodes | 16.1 ms | 15.4 ms | 1.05× |
 | grit_node_properties | 44.5 ms | 23.7 ms | 1.88× |
 | grit_self_properties | 30.6 ms | 18.9 ms | 1.62× |
-
-What to expect from a real game (§6.6): typed code doing heavy computation
-gains a lot; untyped code gains a little; code that mostly calls the engine
-runs at about the same speed. `gdnc report` lists the untyped places that
-gain least, with how to type them.
-
-Compiled code must never be slower than the interpreter: `bench.py`
-fails if any benchmark's compiled median is above its interpreted one.
-
-Release builds have no symbols or debugger hooks, unless the project
-turns on Always Track Call Stacks
-([debugging.md](debugging.md#call-stacks-in-release-builds)). Debug builds (Export With
-Debug, Run Compiled) are slower than these numbers: they keep a frame per
-call for Godot's debugger.
-
-## Method
-
-`python3 tools/bench.py` exports `tests/bench` for macOS in
-release twice: interpreted (Godot's stock release template, scripts as
-GDScript) and compiled (the GDNC export plugin). Each app runs five times
-(seven for the table above), interpreted and compiled runs alternating
-so that drift in the machine's speed falls on both; the tables show the
-median. Every benchmark's result must be identical in both builds (compared
-on each build's first run), or the run fails.
-
-# History
-
-Earlier measurements, newest first, all of release exports.
 
 ## Latest figures before the refresh (2026-12-02)
 

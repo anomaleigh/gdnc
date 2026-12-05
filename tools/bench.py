@@ -7,8 +7,15 @@ compiled (the GDNC export plugin). Runs both apps several times, alternating,
 and reports the median time of each benchmark. Every benchmark's result must
 be identical in both builds.
 
+With --template-ab, both exports are compiled instead: one on the pinned
+Godot's release template, one on another release's (its macos.zip, from
+that release's export templates). The same GDNC library on two engines
+shows whether a slowdown after an upgrade is Godot's build or GDNC's
+(docs/UPGRADING.md, step 8).
+
 Usage:
     python3 tools/bench.py [--runs N] [--write docs/benchmarks.md]
+    python3 tools/bench.py --template-ab <previous release>/macos.zip [--runs N]
 """
 
 import argparse
@@ -93,11 +100,16 @@ def run_app(app):
     return parsed
 
 
-def release_runs(runs):
-    """Export the benchmarks in release, interpreted and compiled; return the runs of each."""
+def release_runs(runs, other_template=None):
+    """Export the benchmarks in release, interpreted and compiled; return the
+    runs of each. With ``other_template``, the "Interpreted" export is
+    compiled too, on that release template."""
+    presets = RELEASE_PRESETS
+    if other_template:
+        presets = presets.replace("gdnc/compile_scripts=false", f'gdnc/compile_scripts=true\ncustom_template/release="{other_template}"')
     shutil.rmtree(RELEASE_WORK, ignore_errors=True)
     shutil.copytree(PROJECT, RELEASE_WORK, ignore=shutil.ignore_patterns(".godot", "*.dylib", "*.dSYM", "export_presets.cfg"))
-    (RELEASE_WORK / "export_presets.cfg").write_text(RELEASE_PRESETS)
+    (RELEASE_WORK / "export_presets.cfg").write_text(presets)
     toolchain = package(link_zig=True, targets=["macos-arm64"])
     env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
     import_project(RELEASE_WORK)
@@ -114,7 +126,7 @@ def release_runs(runs):
     (out / ".gdignore").touch()
     apps = {}
     for preset in ("Compiled", "Interpreted"):
-        if preset == "Interpreted":
+        if preset == "Interpreted" and not other_template:
             # The release bridge with no compiled scripts, which the
             # project's .gdextension names: inert in an interpreted game.
             bridge = subprocess.run(["scons", "-C", str(BRIDGE), "target=template_release", f"-j{os.cpu_count()}"], capture_output=True, text=True, timeout=3600)
@@ -152,6 +164,18 @@ def table(interpreted, compiled):
             row = f"| {name} | {slow:.1f} ms | {fast:.1f} ms | {slow / fast:.2f}× |"
         rows.append(row)
     return "\n".join(rows)
+
+
+def changes(before, after):
+    """Lines: benchmark, median ms on each side, and the change in per cent
+    (none for a time below 0.1 ms, a loop reduced to a formula)."""
+    lines = []
+    for name in after[0]:
+        a = statistics.median(run[name][1] for run in before) / 1000
+        b = statistics.median(run[name][1] for run in after) / 1000
+        change = f"{100 * (b - a) / a:+6.1f}%" if min(a, b) >= 0.1 else "     —"
+        lines.append(f"{name:24} {a:8.1f} ms {b:8.1f} ms {change}")
+    return lines
 
 
 def slower(interpreted, compiled):
@@ -196,6 +220,8 @@ def self_test():
     document = "# T\n\n<!-- m -->\n\n| old |\n| --- |\n\nprose\n\n## Later\n\n<!-- n -->\n"
     assert replace_table(document, "<!-- m -->", "| new |") == "# T\n\n<!-- m -->\n\n| new |\n\nprose\n\n## Later\n\n<!-- n -->\n"
     assert slower(runs, [{"a": ("1", 3500)}] * 3) == ["a"] and slower(runs, [{"a": ("1", 3000)}] * 3) == []
+    assert changes([{"a": ("1", 2000)}], [{"a": ("1", 2200)}]) == ["a                             2.0 ms      2.2 ms  +10.0%"]
+    assert changes([{"a": ("1", 0)}], [{"a": ("1", 10)}])[0].endswith("—")
     calls = []
     assert alternate(2, lambda: calls.append("i") or "i", lambda: calls.append("c") or "c") == (["i", "i"], ["c", "c"]) and calls == ["i", "c", "i", "c"], calls
     print("PASS self-test")
@@ -206,6 +232,7 @@ def main():
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--write", type=Path, help="also write the table to this Markdown file")
     parser.add_argument("--raw", type=Path, help="also write every run's microseconds to this JSON file (for A/B comparisons: the table rounds to 0.1 ms)")
+    parser.add_argument("--template-ab", type=Path, metavar="MACOS_ZIP", help="compare the compiled benchmarks on another release's macOS template (before) with the pinned one (after)")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -213,7 +240,7 @@ def main():
         return 0
     try:
         try:
-            interpreted, compiled = release_runs(args.runs)
+            interpreted, compiled = release_runs(args.runs, args.template_ab and args.template_ab.resolve())
         finally:
             # Hundreds of MB, and nothing reuses them.
             shutil.rmtree(EXPORTS / "bench", ignore_errors=True)
@@ -227,6 +254,10 @@ def main():
     if args.raw:
         args.raw.write_text(json.dumps({name: {"interpreted": [run[name][1] for run in interpreted], "compiled": [run[name][1] for run in compiled]}
                                         for name in interpreted[0]}, indent=1))
+    if args.template_ab:
+        print(f"{'':24} {args.template_ab.parent.name:>11} {godot_version.full_version():>11}")
+        print("\n".join(changes(interpreted, compiled)))
+        return 0
     text = table(interpreted, compiled)
     print(text)
     if behind := slower(interpreted, compiled):
