@@ -1,4 +1,4 @@
-# GDNC: compile GDScript to native code
+# GDNC: GDScript Native Compiler
 
 GDNC compiles a Godot project's GDScript to C++ when you export it, and
 links that into a native library that ships in place of the scripts. The
