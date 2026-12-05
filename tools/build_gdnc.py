@@ -55,8 +55,11 @@ SCONS_OPTIONS = [
 
 
 def git(*args, cwd=REPO, check=True):
-    """Run git and return the CompletedProcess."""
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=check)
+    """Run git and return the CompletedProcess; with ``check``, exit with git's own message on failure."""
+    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if check and result.returncode != 0:
+        sys.exit(f"git {' '.join(args)} failed in {cwd}:\n{result.stderr}")
+    return result
 
 
 def sync_worktree(submodule, source):

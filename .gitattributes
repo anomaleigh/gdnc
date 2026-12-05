@@ -1,0 +1,4 @@
+# LF everywhere, as in Godot and godot-cpp: the engine patches only apply to
+# Godot's LF sources, and the toolchain digest hashes sources byte for byte,
+# so a Windows checkout must match the others.
+* text=auto eol=lf
