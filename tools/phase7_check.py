@@ -140,7 +140,7 @@ def export(preset, path, toolchain, release=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--export-release" if release else "--export-debug", preset, str(path)],
                             capture_output=True, text=True, timeout=1800, env=dict(os.environ, GDNC_TOOLCHAIN=str(toolchain)))
-    if result.returncode != 0 or "GDNC: compiling scripts for" not in result.stdout:
+    if result.returncode != 0 or "GDNC: compiled scripts for" not in result.stdout:
         raise CheckFailed(f"{preset}: export failed\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
     return result
 

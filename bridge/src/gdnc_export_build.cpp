@@ -93,9 +93,11 @@ void compile_scripts(ExportContext &p_context) {
 		UtilityFunctions::print("GDNC: compiling scripts for ", target, " (", p_context.config, "), build key ", fingerprint);
 		set_progress("Compiling scripts...");
 		const String target_symbols = p_context.targets.size() == 1 ? symbols : symbols.path_join(target);
+		const uint64_t start = Time::get_singleton()->get_ticks_msec();
 		if (!build_library(toolchain, target, p_context.config, p_context.key, target_symbols, p_context.build_options, libraries[i], p_context.error)) {
 			return;
 		}
+		UtilityFunctions::print(vformat("GDNC: compiled scripts for %s in %.1f s", target, (Time::get_singleton()->get_ticks_msec() - start) / 1000.0));
 	}
 	// None written (macOS without Xcode's command line tools: gdnc build warned).
 	if (!DirAccess::dir_exists_absolute(symbols)) {

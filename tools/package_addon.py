@@ -60,9 +60,10 @@ def file_name(platform, role, arch, suffix):
     return f"libgdnc.{platform}.{role}{'.' + arch if arch else ''}{suffix}"
 
 
-def gdextension(bridge=""):
+def gdextension(bridge="", godot="4.8"):
     """The addon's .gdextension text; ``bridge`` is the BRIDGE digest of the
-    toolchain that builds it (package_toolchain.bridge_digest())."""
+    toolchain that builds it (package_toolchain.bridge_digest()), ``godot``
+    the Godot minor version it was built for ("4.8")."""
     source = configparser.ConfigParser()
     source.optionxform = str
     source.read(TEMPLATE_SOURCE)
@@ -75,7 +76,10 @@ def gdextension(bridge=""):
         "[configuration]",
         "",
     ]
-    lines += [f"{key} = {value}" for key, value in source["configuration"].items()]
+    # GDNC mirrors one Godot release, so other minor versions refuse the
+    # addon with Godot's own message (any patch release of it loads).
+    configuration = {**source["configuration"], "compatibility_minimum": f'"{godot}"', "compatibility_maximum": f'"{godot}"'}
+    lines += [f"{key} = {value}" for key, value in configuration.items()]
     lines += ["", "[libraries]", ""]
     for _, platform, arch, suffix in EDITOR_HOSTS:
         tail = f".{arch}" if arch else ""
@@ -97,7 +101,9 @@ def build(toolchain, out):
     shutil.rmtree(out / "addons", ignore_errors=True)
     (addon / "bin").mkdir(parents=True)
     bridge = toolchain / "BRIDGE"
-    (addon / "gdnc.gdextension").write_text(gdextension(bridge.read_text().strip() if bridge.exists() else ""))
+    # The toolchain's VERSION starts with its Godot version ("4.8.rc2").
+    godot = ".".join((toolchain / "VERSION").read_text().split(".")[:2])
+    (addon / "gdnc.gdextension").write_text(gdextension(bridge.read_text().strip() if bridge.exists() else "", godot))
     shutil.copy2(REPO / "LICENSE", addon / "LICENSE")
     shutil.copy2(REPO / "THIRD_PARTY_NOTICES.md", addon / "THIRD_PARTY_NOTICES.md")
     gdnc = toolchain / ("gdnc.exe" if sys.platform == "win32" else "gdnc")
@@ -116,7 +122,8 @@ def build(toolchain, out):
 
 
 def self_test():
-    text = gdextension("0123")
+    text = gdextension("0123", "4.9")
+    assert 'compatibility_minimum = "4.9"' in text and 'compatibility_maximum = "4.9"' in text
     assert text.endswith('[gdnc]\n\nbridge = "0123"\n')
     assert 'macos.editor_hint = "res://addons/gdnc/bin/libgdnc.macos.editor.dylib"' in text
     assert 'linux.editor_runtime.arm64 = "res://addons/gdnc/bin/libgdnc.linux.editor_runtime.arm64.so"' in text

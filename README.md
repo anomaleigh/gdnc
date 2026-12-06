@@ -79,7 +79,9 @@ GDScript behaves differently in the editor than in exported games;
 compiled exports behave like interpreted exports, not like the editor
 (requirements.md, editor-only GDScript semantics). The sign of a
 NaN can differ in a few cases, which only binary serialisation can see
-(requirements.md, the sign of a NaN).
+(requirements.md, the sign of a NaN), and so can a float constant too
+large for an int converted to one (requirements.md, out-of-range
+conversions of constants).
 
 The [conformance suite](tools/conformance.py) runs Godot's own GDScript
 tests compiled and interpreted, and requires the same output and the same
@@ -94,7 +96,8 @@ test suites compiled as they do interpreted.
 1. Download
    [gdnc-addon-4.8.rc2.zip](https://github.com/anomaleigh/gdnc/releases/download/godot-4.8.rc2/gdnc-addon-4.8.rc2.zip)
    (the newest GDNC for Godot 4.8 rc2, from the
-   [godot-4.8.rc2 release](https://github.com/anomaleigh/gdnc/releases/tag/godot-4.8.rc2)).
+   [godot-4.8.rc2 release](https://github.com/anomaleigh/gdnc/releases/tag/godot-4.8.rc2);
+   what changed in each release: [CHANGELOG.md](CHANGELOG.md)).
    Unzip it into the project, which gives `addons/gdnc/`, and restart the
    editor. It is a GDExtension, so there is nothing to enable. It runs in
    editors on macOS, Linux (x86-64, arm64) and Windows (x86-64, arm64).
@@ -119,6 +122,7 @@ To build the toolchain and the addon from this repository instead, run
 
 ## Guides
 
+- [What's new](CHANGELOG.md): the changes in each release.
 - [Exporting a compiled game](docs/exporting.md): what an export does, the
   toolchain, names in release builds, the command line.
 - [Debugging compiled builds](docs/debugging.md) and

@@ -41,9 +41,10 @@ the last step names. The commands are for PowerShell.
 
 ## Checks
 
-1. **The addon loads.** A **Run Compiled** button is in the top-right
-   toolbar, next to the play buttons, and the Output panel shows no error
-   that names GDNC.
+1. **The addon loads.** The **Run Compiled** button, a play icon with a
+   lightning bolt (its tooltip says Run Compiled), is in the top-right
+   toolbar, next to Godot's run buttons, and the Output panel shows no
+   error that names GDNC.
 2. **Interpreted run.** Press F5 (Run Project). The game prints its lines
    into the Output panel, ending with `tour: done`, and closes itself.
 3. **Run Compiled.** Press Run Compiled. The first time, it downloads the
@@ -58,7 +59,8 @@ the last step names. The commands are for PowerShell.
    **GDNC > Compile Scripts** on, click Export Project, keep **Export With
    Debug** ticked, and export to `C:\gdnc-test\out\debug\tour.exe`. The
    Output panel shows `GDNC: compiling scripts for windows-x86_64
-   (template_debug), build key ...`, and the folder holds `tour.exe`,
+   (template_debug), build key ...`, then `GDNC: compiled scripts for
+   windows-x86_64 in` some seconds, and the folder holds `tour.exe`,
    `tour.pck` and `libgdnc.windows.template_debug.x86_64.dll`.
 6. **Release export.** Export again with **Export With Debug** unticked,
    to `C:\gdnc-test\out\release\tour.exe`: `(template_release)` this

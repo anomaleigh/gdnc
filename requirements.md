@@ -1,7 +1,7 @@
 # GDScript Native Compiler (GDNC) — Requirements
 
-**Status:** Draft, source of truth for the project
-**Last updated:** 2026-12-02
+**Status:** Source of truth for the project; phases 1–7 are done, Phase 8 is ongoing (§9)
+**Last updated:** 2026-12-06
 **Baseline:** the one pinned Godot release (§4.4), named in the README
 
 GDNC is an independent GDScript compiler plus a Godot editor plugin. It compiles an existing Godot game's GDScript into native code at export time, without a custom Godot editor, engine or export templates.
@@ -15,7 +15,7 @@ GDNC is an independent GDScript compiler plus a Godot editor plugin. It compiles
 Compile ordinary GDScript into native code so that exported games:
 
 - contain no original GDScript source, and
-- run script code faster than the interpreter, wherever type information allows.
+- run script code faster than the interpreter, and never slower.
 
 ## 1.2 Essential requirements
 
@@ -24,7 +24,7 @@ Compile ordinary GDScript into native code so that exported games:
 | R1  | Users need no custom Godot engine, editor or export templates               | Essential |
 | R2  | No Java or other external runtime dependency in the shipped game            | Essential |
 | R3  | Original GDScript source is not shipped in exports                          | Essential |
-| R4  | Script execution is measurably faster than the interpreter for typed code   | High      |
+| R4  | Script execution is measurably faster than the interpreter, typed or untyped, and never slower | High |
 | R5  | All-or-nothing: every runtime script in an export is compiled (see §2)      | Essential |
 
 ## 1.3 Further objectives
@@ -74,6 +74,8 @@ Scripts the game creates at run time from source (`GDScript.new()`, `source_code
 **Known difference: the sign of a NaN.** A NaN's sign means nothing, and IEEE 754 leaves it to the CPU and the compiler; only binary serialisation (`var_to_bytes()`, files, the network) can see it, while printing, comparisons and `is_nan()` cannot. Godot's own builds already disagree on it (its Windows x86-64 and x86-32 builds serialise some results differently). Every number other than a NaN is the same, bit for bit. Two cases differ in compiled code:
 - *A NaN made from constants.* An invalid operation (`inf - inf`, `0.0 / 0.0`) makes a NaN whose sign the CPU chooses: x86 sets it, ARM does not. Compiled code folds operations on constants when it is built, as any compiler does, so such a NaN takes the build machine's form, while the interpreter computes it on the player's CPU.
 - *Two NaNs meeting in a sum, on Windows.* When both operands of an addition are NaNs of opposite signs, x86 keeps the first one's sign, and a compiler may write `a + b` as `b + a`. Godot's Windows build (MinGW GCC) orders the sums in dot products and in bases and transforms applied to vectors, AABBs, bases and transforms differently from compiled code, so there the result's sign can differ. Elsewhere, operations on run-time values give the same NaN both ways. `tests/conformance/gdnc/inline_*.gd` check every result's bytes; on Windows they compare them with every NaN alike, so every other bit is still checked there.
+
+**Known difference: out-of-range conversions of constants.** Converting a float outside an int's range to an int (`Vector2i(Vector2(3e9, 0))`, for example) gives what the CPU gives: x86 the lowest int, ARM the nearest one. Godot folds such a conversion of constants when it compiles the script, so the interpreter takes the player's CPU's result and compiled code the build machine's. Conversions of run-time values give the CPU's own result both ways.
 
 **Known difference: new source for a project script.** Setting a project script's `script/source` property makes GDScript reload it from that text, compiling new code in the running game, which a compiled game has no compiler to do. GDNC keeps the text (the script returns it, as after setting `source_code`, which does not reload) and reloads the script as it is: the same code, its static variables started again.
 
@@ -240,7 +242,7 @@ Status: **full coverage.** Every GDScript feature compiles; nothing in Godot's o
 | Scripts created at run time      | Run interpreted (§2.3) |
 | `@tool` scripts                  | Interpreted in the editor, as always; compiled like any script in the game |
 
-Known differences that remain, because the engine gives an extension no way to match them: compiled scripts are `GDScript`s to compiled code (`get_class()`, `is_class()`), but the engine itself (its messages, the remote inspector, and interpreted code such as mods) sees `GDNCScript`; containers typed `GDScript` are typed `Script` (`get_typed_class_name()` says `Script`); backtraces are headed "GDNC backtrace"; Godot's debugger cannot evaluate expressions in compiled builds, and its locals view lists every local of the function. §2.3 lists two more.
+Known differences that remain, because the engine gives an extension no way to match them: compiled scripts are `GDScript`s to compiled code (`get_class()`, `is_class()`), but the engine itself (its messages, the remote inspector, and interpreted code such as mods) sees `GDNCScript`; containers typed `GDScript` are typed `Script` (`get_typed_class_name()` says `Script`); backtraces are headed "GDNC backtrace"; Godot's debugger cannot evaluate expressions in compiled builds, and its locals view lists every local of the function. §2.3 lists three more.
 
 ## 5.1 Semantics that must match the interpreter
 
@@ -255,7 +257,7 @@ Known differences that remain, because the engine gives an extension no way to m
 
 # 6. Performance
 
-AOT compilation only beats the interpreter where the compiler knows types and call targets in advance. The design must maximise that knowledge and be honest about where it is missing.
+Compiled code gains most where the compiler knows types and call targets in advance, but it must never be slower than the interpreter anywhere, typed or untyped. The design maximises that knowledge, makes the untyped paths fast too, and is honest about where gains are smaller.
 
 ## 6.1 Typed-first code generation
 
@@ -293,9 +295,10 @@ Calls from the engine into scripts (`_process`, signals, …) always arrive as V
 
 Expected outcome, stated honestly to users:
 
-- Typed code doing heavy computation: large gains.
-- Untyped logic: small gains.
-- Code that mostly calls the engine: little change.
+- Typed code doing heavy computation: the largest gains.
+- Untyped logic: clear gains, smaller than typed code's.
+- Code that mostly calls the engine: smaller gains, since the engine's own work dominates.
+- Nothing slower than interpreted. The README and `docs/benchmarks.md` give the measured figures.
 
 Required tooling:
 
@@ -342,8 +345,9 @@ Goal: apart from installing it, a developer should barely notice GDNC is there.
 
 ## 8.1 Install (once per project)
 
-- Install the GDNC addon from the Godot Asset Store (or the release zip) into `addons/gdnc/` and restart the editor; it is a GDExtension, so there is nothing to enable. No other setup.
+- Install the GDNC addon from its release zip (later also from the Godot Asset Store) into `addons/gdnc/` and restart the editor; it is a GDExtension, so there is nothing to enable. No other setup.
 - When the editor opens (in the background, so the first export does not wait for it), the plugin downloads the matching `gdnc` and toolchain for the developer's OS into a shared user-level cache (like Godot's export template manager). The version is matched to the running Godot automatically. Nothing large is added to the project.
+- Each time the editor opens, it checks for a newer GDNC for its Godot version (a bug fix) and downloads it in the background; the next export uses it. When the addon itself is out of date, the editor says so, with the link to the new one.
 
 ## 8.2 Day to day
 
@@ -358,7 +362,7 @@ Goal: apart from installing it, a developer should barely notice GDNC is there.
 
 - Export presets gain **Compile Scripts** (`gdnc/compile_scripts`, on by default), the release options of §7 and §7.1, and **Keep Symbols** (`gdnc/keep_symbols`) (docs/exporting.md).
 - Debug or release follows the preset's existing "Export With Debug" setting.
-- Pipeline per preset: Compile → Link → Strip → Package. Progress in the export dialog is not built yet (the export log shows each step).
+- Pipeline per preset: Compile → Link → Strip → Package. While it downloads and compiles, a small GDNC window shows the step and the time taken, and the editor stays responsive (Godot gives plugins no steps in its own export dialog); the export log shows each step too.
 - Windows, Linux, macOS and Android builds can be made from one machine (D3); iOS and visionOS need a Mac with Xcode.
 - **Incremental builds:** unchanged scripts are cached in `.godot/gdnc/`, so repeat exports are fast.
 
@@ -377,7 +381,7 @@ Goal: apart from installing it, a developer should barely notice GDNC is there.
 
 | Pain point | Mitigation |
 | --- | --- |
-| First export compiles the whole project in C++ and is slow (time to be measured) | The export log shows each step (progress in the export dialog is not built yet); incremental cache for later exports |
+| First export compiles the whole project in C++ and is slow (time to be measured) | A progress window shows each step while the editor stays responsive; incremental cache for later exports |
 | An unsupported feature blocks export | The export names the script and line; `gdnc report` lists such places before exporting (a save-time check is not built yet) |
 | Compiled build behaves differently from the editor run | "Run compiled"; differential test harness (§2.4); errors report original `.gd` file and line |
 | The GDScript debugger cannot step through compiled code | Breakpoints, stepping and variables work in compiled debug builds (§8.7); release builds resolve crashes to `.gd` lines (`gdnc symbolize`) |
@@ -410,6 +414,8 @@ Runtime errors already report the original `res://file.gd:line` in every build (
 ---
 
 # 9. Roadmap
+
+Phases 1–7 are done. Phase 8 is ongoing: `tools/corpus_check.py` runs the corpus gathered so far.
 
 ## Phase 1 — Technical feasibility (critical)
 
@@ -473,7 +479,7 @@ Prove, before building the compiler, that the approach works on an unmodified Go
 
 ## Phase 6 — Optimisation and protection
 
-- Whole-program optimisation (§6.2); LTO and PGO where the toolchain allows them (§6.5).
+- Whole-program optimisation (§6.2). LTO and PGO were considered and not adopted (§6.5).
 - Name stripping, symbol maps, release stripping (§7).
 - Release profiling workflow: native profilers resolved through the symbol map or separate debug info, documented (§8.7, level 3).
 - "Keep Public Names" (`gdnc/keep_public_names`) export option and the "Making a GDNC game moddable" guide (§7.1).

@@ -196,7 +196,7 @@ def package(link_zig, targets, host=True):
         # The plugin installs a runtime only beside the host pack it was
         # built with (packs of different releases must never be mixed); this
         # file is written last, so it also marks a complete runtime.
-        (out / "runtime" / target / "VERSION").write_text(version_text())
+        (out / "runtime" / target / "VERSION").write_text(version_text(), newline="\n")
     return out
 
 
@@ -236,7 +236,9 @@ def version_text():
         for header in sorted(source.glob(pattern)):
             if header.is_file():
                 digest.update(f"{prefix}/{header.relative_to(source).as_posix()}".encode())
-                digest.update(header.read_bytes())
+                # Line endings as git stores them: godot-cpp's generated
+                # headers get CRLF on Windows, and every host must agree.
+                digest.update(header.read_bytes().replace(b"\r\n", b"\n"))
     return f"{godot_version.full_version()}\n{digest.hexdigest()}\n"
 
 
@@ -264,8 +266,10 @@ def package_host(out, link_zig):
     # `gdnc build` names the missing archive if one is asked for.
     manifest = json.dumps(flags(zig_build.TARGETS), indent="\t")
     (out / "runtime" / "flags.json").write_text(manifest + "\n")
-    (out / "VERSION").write_text(version_text())
-    (out / "BRIDGE").write_text(bridge_digest() + "\n")
+    # "\n" on Windows too: the editor compares VERSION files byte for byte
+    # across packs built on different hosts.
+    (out / "VERSION").write_text(version_text(), newline="\n")
+    (out / "BRIDGE").write_text(bridge_digest() + "\n", newline="\n")
 
 
 def bridge_digest():

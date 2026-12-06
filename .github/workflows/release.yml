@@ -59,6 +59,8 @@ jobs:
           python-version: "3.13"
       - name: Check the Godot and godot-cpp pins agree
         run: python tools/godot_version.py --check
+      - name: Check CHANGELOG.md has a section for this release
+        run: python tools/release_notes.py "$GITHUB_REF_NAME" > /dev/null
       - name: Read the Godot version and the Linux-built targets
         id: read
         run: |
@@ -271,6 +273,22 @@ jobs:
         with:
           path: packs
           merge-multiple: true
+      - name: Check every pack has the same VERSION
+        run: |
+          set -euo pipefail
+          # The editor uses a runtime pack only when its VERSION matches the
+          # host pack's byte for byte (gdnc_toolchain.cpp), and the packs come
+          # from different machines.
+          for pack in packs/gdnc-host-*.zip packs/gdnc-runtime-*.zip; do
+            python3 -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); [print(z.read(n).hex()) for n in z.namelist() if n.endswith('VERSION')]" "$pack"
+          done | sort -u > versions.txt
+          if [ "$(wc -l < versions.txt)" -ne 1 ]; then
+            echo "The packs' VERSION files differ:"
+            for pack in packs/gdnc-host-*.zip packs/gdnc-runtime-*.zip; do
+              python3 -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); [print(sys.argv[1], n, repr(z.read(n))) for n in z.namelist() if n.endswith('VERSION')]" "$pack"
+            done
+            exit 1
+          fi
       - name: Publish to godot-<Godot version>, and a final version to its tag's release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -279,11 +297,14 @@ jobs:
           version=${{ needs.setup.outputs.version }}
           prerelease=false
           case "$GITHUB_REF_NAME" in *-rc*) prerelease=true ;; esac
+          # The release's section of CHANGELOG.md, headed by its version.
+          { echo "## GDNC ${GITHUB_REF_NAME#v}"; echo; python3 tools/release_notes.py "$GITHUB_REF_NAME"; echo; echo "Every release's changes: [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)."; } > notes.md
           if [ "$prerelease" = false ]; then
-            gh release create "$GITHUB_REF_NAME" packs/* --title "GDNC $GITHUB_REF_NAME (Godot $version)" --notes "Toolchain packs for Godot $version."
+            gh release create "$GITHUB_REF_NAME" packs/* --title "GDNC $GITHUB_REF_NAME (Godot $version)" --notes-file notes.md
           fi
           # The rolling release the editor plugin downloads from: the newest
           # GDNC for this Godot version.
           rolling="godot-$version"
           gh release view "$rolling" > /dev/null 2>&1 || gh release create "$rolling" --target "$GITHUB_SHA" --latest=false --prerelease="$prerelease" --title "GDNC for Godot $version" --notes "The newest GDNC toolchain packs for Godot $version."
           gh release upload "$rolling" packs/* --clobber
+          gh release edit "$rolling" --notes-file notes.md

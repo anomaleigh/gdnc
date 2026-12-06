@@ -7,9 +7,9 @@
 //   with the step in its tooltip while the toolchain downloads in the
 //   background: it builds the open project's GDNC
 //   library for this machine with the toolchain (gdnc_toolchain.h) and
-//   launches the game with `-- --gdnc`, which runs it compiled without
-//   exporting. The game's output goes to the terminal the editor was
-//   started from.
+//   launches the game with GDNC_RUN_COMPILED=1 in its environment, which
+//   runs it compiled without exporting (register_types.cpp). The game's
+//   output goes to the terminal the editor was started from.
 // - Registers the toolchain editor settings, and starts fetching the
 //   toolchain in the background if it is not cached (gdnc_toolchain.h).
 //
