@@ -98,6 +98,8 @@ test suites compiled as they do interpreted.
    (the newest GDNC for Godot 4.8 rc2, from the
    [godot-4.8.rc2 release](https://github.com/anomaleigh/gdnc/releases/tag/godot-4.8.rc2);
    what changed in each release: [CHANGELOG.md](CHANGELOG.md)).
+   GDNC's minor version follows Godot's: GDNC 1.0.x is for Godot 4.8, and
+   each later Godot minor version gets the next one (1.1.x, then 1.2.x).
    Unzip it into the project, which gives `addons/gdnc/`, and restart the
    editor. It is a GDExtension, so there is nothing to enable. It runs in
    editors on macOS, Linux (x86-64, arm64) and Windows (x86-64, arm64).

@@ -70,7 +70,7 @@ Code, comments and tests never name a release: they derive it, or describe the f
 
 10. **Update the record:** the target release in the README (its opening line, the install step's addon link, and the platform table's date line once its rows are checked on the new release), the Windows checklist's download names, the benchmarks' measured line (from step 8's `bench.py` run), requirements.md §4.4's support policy where it names versions, and any notes that name the target version. `python3 tools/godot_version.py --docs` (also a quick `regress.py` step) lists every place in the README and the docs that names another Godot release; dated sections (a heading ending in `(YYYY-MM-DD)`) are history and keep theirs.
 
-11. **Release** for the new Godot version. Before moving `main` to a new minor version, branch `godot-<previous minor>` from it for maintenance (requirements.md §4.4). Releases for the current and the previous minor version stay published, so games built with them are unaffected.
+11. **Release** for the new Godot version. A new Godot minor version starts GDNC's next minor version (requirements.md §10, versioning policy). Before moving `main` to a new minor version, branch `godot-<previous minor>` from it for maintenance (requirements.md §4.4). Releases for the current and the previous minor version stay published, so games built with them are unaffected.
 
 ## When a check reports a breaking change
 

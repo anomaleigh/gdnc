@@ -233,7 +233,9 @@ def version_text():
     # The headers as copy_headers() lays them out in runtime/include.
     sources = [(prefix, source, "**/*") for prefix, source in folders.items()] + [("bridge", zig_build.BRIDGE_SRC, "*.h")]
     for prefix, source, pattern in sources:
-        for header in sorted(source.glob(pattern)):
+        # Sorted by the path's text: Windows sorts Path objects ignoring
+        # case (godot-cpp's README.md moved), and every host must agree.
+        for header in sorted(source.glob(pattern), key=lambda path: path.relative_to(source).as_posix()):
             if header.is_file():
                 digest.update(f"{prefix}/{header.relative_to(source).as_posix()}".encode())
                 # Line endings as git stores them: godot-cpp's generated
@@ -278,7 +280,7 @@ def bridge_digest():
     the editor can tell an addon older than its toolchain
     (gdnc_toolchain.cpp)."""
     digest = hashlib.sha256(version_text().encode())
-    for source in sorted(zig_build.BRIDGE_SRC.iterdir()):
+    for source in sorted(zig_build.BRIDGE_SRC.iterdir(), key=lambda path: path.name):
         if source.is_file():
             digest.update(source.name.encode())
             digest.update(source.read_bytes())

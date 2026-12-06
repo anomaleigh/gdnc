@@ -5,7 +5,7 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
-## 1.0.0-rc2.2 for Godot 4.8 rc2 (2026-12-06)
+## 1.0.0-rc2.3 for Godot 4.8 rc2 (2026-12-06)
 
 ### Fixed
 
@@ -23,6 +23,8 @@ editor.
 
 ### Changed
 
+- **Version numbers follow Godot's.** GDNC 1.0.x is for Godot 4.8, and each
+  later Godot minor version gets the next one (1.1.x, then 1.2.x).
 - **The addon loads only in Godot 4.8** (any 4.8 patch release). Another
   Godot version refuses it with Godot's own message, since GDNC is built for
   one Godot release.
