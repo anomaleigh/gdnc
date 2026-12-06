@@ -18,8 +18,7 @@ version.
   computation runs up to 17× faster than interpreted. Untyped logic runs
   1.9–4.5× faster, and engine-heavy code 1.2–1.6× faster, since most of its
   time is spent in the engine. A real game's computer-against-computer
-  matches run 4.9× faster ([benchmarks](docs/benchmarks.md)). Compiled code
-  slower than the interpreter counts as a bug.
+  matches run 4.9× faster ([benchmarks](docs/benchmarks.md)).
 - **Nothing new to learn.** No annotations, no special subset, no changes
   to your scripts. You write, run and debug GDScript as usual: F5 still
   runs interpreted, with hot reload.
@@ -89,12 +88,13 @@ test suites compiled as they do interpreted.
 
 ## Install
 
-Once releases are published:
-
-1. Unzip `gdnc-addon-<Godot version>.zip` into the project, which gives
-   `addons/gdnc/`, and restart the editor. It is a GDExtension, so there
-   is nothing to enable. It runs in editors on macOS, Linux (x86-64,
-   arm64) and Windows (x86-64, arm64).
+1. Download
+   [gdnc-addon-4.8.rc2.zip](https://github.com/anomaleigh/gdnc/releases/download/godot-4.8.rc2/gdnc-addon-4.8.rc2.zip)
+   (the newest GDNC for Godot 4.8 rc2, from the
+   [godot-4.8.rc2 release](https://github.com/anomaleigh/gdnc/releases/tag/godot-4.8.rc2)).
+   Unzip it into the project, which gives `addons/gdnc/`, and restart the
+   editor. It is a GDExtension, so there is nothing to enable. It runs in
+   editors on macOS, Linux (x86-64, arm64) and Windows (x86-64, arm64).
 
    On macOS, a zip downloaded in a browser is quarantined, and its
    libraries are not yet signed with a Developer ID, so the editor cannot
@@ -103,15 +103,16 @@ Once releases are published:
    ```sh
    xattr -dr com.apple.quarantine addons/gdnc
    ```
-2. Export. The first export downloads the GDNC toolchain for your machine,
-   about 100 MB, plus a runtime pack for each platform you export to
-   (20–35 MB each). They go into Godot's editor data folder, next to the
-   export templates.
+2. Export. When the editor opens, GDNC downloads its toolchain for your
+   machine in the background, about 100 MB, into Godot's editor data
+   folder next to the export templates; an export started before that
+   finishes waits for it. Each other platform you export to adds a
+   runtime pack (20–35 MB) on its first export.
 
-There is no published release yet. Until there is, build the toolchain
-and the addon from this repository (`tools/build_gdnc.py`,
-`tools/package_toolchain.py`, then `tools/package_addon.py`) and point
-the editor at the toolchain ([exporting.md](docs/exporting.md#the-toolchain)).
+To build the toolchain and the addon from this repository instead, run
+`tools/build_gdnc.py`, `tools/package_toolchain.py`, then
+`tools/package_addon.py`, and point the editor at the toolchain
+([exporting.md](docs/exporting.md#the-toolchain)).
 
 ## Guides
 

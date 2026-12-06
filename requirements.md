@@ -343,7 +343,7 @@ Goal: apart from installing it, a developer should barely notice GDNC is there.
 ## 8.1 Install (once per project)
 
 - Install the GDNC addon from the Godot Asset Store (or the release zip) into `addons/gdnc/` and restart the editor; it is a GDExtension, so there is nothing to enable. No other setup.
-- On first use, the plugin downloads the matching `gdnc` and toolchain for the developer's OS into a shared user-level cache (like Godot's export template manager). The version is matched to the running Godot automatically. Nothing large is added to the project.
+- When the editor opens (in the background, so the first export does not wait for it), the plugin downloads the matching `gdnc` and toolchain for the developer's OS into a shared user-level cache (like Godot's export template manager). The version is matched to the running Godot automatically. Nothing large is added to the project.
 
 ## 8.2 Day to day
 

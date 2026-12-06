@@ -14,11 +14,14 @@
 #include <godot_cpp/classes/http_client.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
+#include <godot_cpp/classes/thread.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/tls_options.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <atomic>
 #include <cstring>
+#include <mutex>
 
 using namespace godot;
 
@@ -35,6 +38,13 @@ static const int MAX_REDIRECTS = 5;
 // A download gives up after this long without progress: an export blocks
 // the editor while it downloads, and a stalled connection never ends.
 static const uint64_t STALL_MSEC = 30000;
+
+// find_toolchain() runs on the main thread (exports, Run Compiled) and on
+// the prefetch thread: one at a time, so the cache is never written twice.
+static std::mutex toolchain_mutex;
+static Ref<Thread> prefetch_thread;
+// Set when the editor closes: a download in progress gives up at once.
+static std::atomic<bool> prefetch_stopping = false;
 
 String target_for(const String &p_os, const String &p_arch) {
 	if (p_os == "macOS" && (p_arch == "arm64" || p_arch == "x86_64" || p_arch == "universal")) {
@@ -175,9 +185,10 @@ bool remove_library(const String &p_path) {
 // Downloads p_url to the file p_dest, following redirects (GitHub release
 // assets redirect to a storage host), never from HTTPS to plain HTTP: the
 // checksum comes from the same server, so only TLS keeps both genuine.
-// Blocks: exports run synchronously; STALL_MSEC without progress fails it.
+// Blocks: exports run synchronously; STALL_MSEC without progress fails it,
+// and so does the editor closing (prefetch_stopping).
 static bool download(String p_url, const String &p_dest, String &r_error) {
-	const auto stalled = [](uint64_t p_since) { return Time::get_singleton()->get_ticks_msec() - p_since > STALL_MSEC; };
+	const auto stalled = [](uint64_t p_since) { return prefetch_stopping || Time::get_singleton()->get_ticks_msec() - p_since > STALL_MSEC; };
 	for (int redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
 		const bool tls = p_url.begins_with("https://");
 		if (!tls && !p_url.begins_with("http://")) {
@@ -419,6 +430,7 @@ static bool install_pack(const String &p_name, const String &p_dest, String &r_e
 	// unpack never looks like a complete pack.
 	const String partial = p_dest + String(".partial");
 	remove_tree(partial);
+	UtilityFunctions::print("GDNC: unpacking ", p_name);
 	const bool unpacked = unzip(zip, partial, r_error);
 	DirAccess::remove_absolute(zip);
 	if (!unpacked) {
@@ -445,11 +457,15 @@ static bool install_pack(const String &p_name, const String &p_dest, String &r_e
 	return true;
 }
 
+// GDNC_TOOLCHAIN or the path setting: a local toolchain, or empty.
+static String local_toolchain() {
+	const String local = OS::get_singleton()->get_environment("GDNC_TOOLCHAIN");
+	return local.is_empty() ? String(settings()->get_setting(PATH_SETTING)) : local;
+}
+
 String find_toolchain(const String &p_target, String &r_error) {
-	String local = OS::get_singleton()->get_environment("GDNC_TOOLCHAIN");
-	if (local.is_empty()) {
-		local = settings()->get_setting(PATH_SETTING);
-	}
+	std::lock_guard<std::mutex> lock(toolchain_mutex);
+	String local = local_toolchain();
 	if (!local.is_empty()) {
 		if (!is_toolchain(local)) {
 			r_error = local + " (from GDNC_TOOLCHAIN or " + PATH_SETTING + ") is not a GDNC toolchain folder.";
@@ -503,6 +519,35 @@ String find_toolchain(const String &p_target, String &r_error) {
 	}
 	r_error = "the GDNC packs being downloaded are from different releases (one is probably being published); try the export again in a few minutes.";
 	return String();
+}
+
+static void prefetch() {
+	String error;
+	if (find_toolchain(host_target(), error).is_empty() && !prefetch_stopping) {
+		UtilityFunctions::push_warning("GDNC: could not download the toolchain in advance: ", error, " The next export tries again.");
+	}
+}
+
+void start_prefetch() {
+	if (prefetch_thread.is_valid() || host_target().is_empty() || !local_toolchain().is_empty()) {
+		return;
+	}
+	// godot-cpp registers each engine singleton on its first lookup, which is
+	// not thread-safe: look up here the one only the thread would use first.
+	Time::get_singleton();
+	prefetch_stopping = false;
+	prefetch_thread.instantiate();
+	prefetch_thread->start(callable_mp_static(&prefetch));
+}
+
+void stop_prefetch() {
+	if (prefetch_thread.is_null()) {
+		return;
+	}
+	prefetch_stopping = true;
+	prefetch_thread->wait_to_finish();
+	prefetch_thread.unref();
+	prefetch_stopping = false;
 }
 
 String library_folder_error(const String &p_library) {

@@ -5,10 +5,11 @@ Works on a copy of tests/projects/phase3 in build/phase5, with its own
 export presets, and the development toolchain bundle
 (tools/package_toolchain.py --link-zig). Checks:
 
-- download: with no local toolchain, the export plugin downloads the
-  bundle's zip from a local HTTP server, checks its SHA-256 and unpacks it
-  into the editor data folder, which here is a temporary HOME. The export
-  then runs correctly, and a second export downloads nothing.
+- download: with no local toolchain, opening the editor downloads the
+  bundle's zip from a local HTTP server in the background, checks its
+  SHA-256 and unpacks it into the editor data folder, which here is a
+  temporary HOME; closing the editor during a download stops it at once.
+  An export then runs correctly and downloads nothing.
 - failure: a script the compiler refuses fails the export: a non-zero exit
   code, the compiler's message, and no library left behind.
 - linux: exports for Linux x86-64 and arm64 run in Docker and print the
@@ -237,14 +238,19 @@ def check_download(toolchain):
             fetched.clear()
 
         app = OUT / "Download.app"
+        installed = data / "gdnc" / host_pack_name()
         check_bad_downloads(env, faults, data)
+        check_closing_editor(env, faults, fetched, data)
         fetched.clear()
         # The host pack and its checksum redirect, relatively, to where they are.
         faults.update({host_pack_name() + ".zip": MOVED, host_pack_name() + ".zip.sha256": MOVED})
-        result = export("macOS", app, env)
+        opened = open_editor_until(env, "GDNC: installed " + runtime_pack_name("macos-arm64"))
+        expect_fetched("opening the editor", opened, [host_pack_name(), runtime_pack_name("macos-arm64")])
+        for step in ("downloading", "unpacking", "installed"):
+            if f"GDNC: {step} " + runtime_pack_name("macos-arm64") not in opened.stdout.replace(f"downloading {env['GDNC_DOWNLOAD_URL']}/", "downloading "):
+                raise CheckFailed(f"download: the editor did not report {step} the runtime pack\n{opened.stdout[-3000:]}")
         faults.clear()
-        expect_fetched("the macOS export", result, [host_pack_name(), runtime_pack_name("macos-arm64")])
-        installed = data / "gdnc" / host_pack_name()
+        expect_fetched("the macOS export after opening the editor", export("macOS", app, env), [])
         if not (installed / "runtime" / "flags.json").exists() or not os.access(installed / "zig" / "zig", os.X_OK):
             raise CheckFailed("download: the host pack is not installed, or zig is not executable")
         if list(data.glob("gdnc/**/*.zip*")) or list(data.glob("gdnc/**/*.partial")):
@@ -264,6 +270,45 @@ def check_download(toolchain):
         server.shutdown()
         shutil.rmtree(home, ignore_errors=True)
     print("PASS download")
+
+
+def open_editor_until(env, text):
+    """Open the project in a headless editor until it prints ``text``, then
+    kill it; return the editor's CompletedProcess (exit code 0 if ``text``
+    came in time)."""
+    log = WORK / "editor.log"
+    with log.open("w") as output:
+        editor = subprocess.Popen([GODOT, "--headless", "--editor", "--path", str(PROJECT)], stdout=output, stderr=subprocess.STDOUT, env=env)
+        try:
+            deadline = time.monotonic() + 300
+            while text not in log.read_text() and editor.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.2)
+        finally:
+            editor.kill()
+            editor.wait()
+    output = log.read_text()
+    return subprocess.CompletedProcess(editor.args, 0 if text in output else 1, output, "")
+
+
+def check_closing_editor(env, faults, fetched, data):
+    """Closing the editor while it downloads in the background stops the
+    download at once and leaves nothing behind."""
+    host = host_pack_name() + ".zip"
+    faults.clear()
+    faults[host] = STALL
+    fetched.clear()
+    try:
+        # A few seconds of frames; without the stop, the stalled download
+        # would hold the editor open for STALL_MSEC.
+        result = subprocess.run([GODOT, "--headless", "--editor", "--path", str(PROJECT), "--quit-after", "300"], capture_output=True, text=True, timeout=20, env=env)
+    except subprocess.TimeoutExpired as expired:
+        raise CheckFailed(f"closing editor: the editor did not close during a download\n{expired.stdout}") from None
+    if host not in fetched:
+        raise CheckFailed(f"closing editor: the editor did not download in the background (fetched {fetched})\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
+    if list(data.glob("gdnc/**/*.zip*")) or list(data.glob("gdnc/**/*.partial")):
+        raise CheckFailed("closing editor: the stopped download left files behind")
+    faults.clear()
+    print("PASS closing-editor")
 
 
 def check_bad_downloads(env, faults, data):

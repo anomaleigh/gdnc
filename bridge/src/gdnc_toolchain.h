@@ -15,8 +15,10 @@
 //      cache.
 // A cached toolchain gets each target's runtime the same way, from
 // gdnc-runtime-<Godot version>-<target>.zip, the first time an export needs
-// that target. A runtime is used only with the host pack it was built with
-// (their VERSION files match); a mismatch fetches both again.
+// that target. The editor fetches the host pack and this machine's runtime
+// in the background when it opens (start_prefetch()), so the first export
+// usually finds them cached. A runtime is used only with the host pack it
+// was built with (their VERSION files match); a mismatch fetches both again.
 // Nothing is written anywhere else, so removing GDNC's toolchain means
 // deleting that one folder.
 //
@@ -55,6 +57,13 @@ void register_toolchain_settings();
 // The toolchain folder with p_target's runtime, downloading what is missing.
 // On failure returns an empty string and says why in r_error.
 godot::String find_toolchain(const godot::String &p_target, godot::String &r_error);
+
+// Fetches the host pack and this machine's runtime on a background thread
+// if they are not cached and no local toolchain is set; an export meanwhile
+// waits for it. stop_prefetch() cancels the download and waits for the
+// thread: call it before the editor plugin goes away.
+void start_prefetch();
+void stop_prefetch();
 
 // Builds the open project's GDNC library for p_target and p_config
 // (template_debug or template_release) at the absolute path p_library, with

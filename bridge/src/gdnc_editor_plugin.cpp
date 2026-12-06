@@ -29,6 +29,7 @@ GDNCEditorPlugin::~GDNCEditorPlugin() {
 
 void GDNCEditorPlugin::_enter_tree() {
 	gdnc::register_toolchain_settings();
+	gdnc::start_prefetch();
 
 	button = memnew(Button);
 	button->set_text("Run Compiled");
@@ -47,6 +48,8 @@ void GDNCEditorPlugin::_exit_tree() {
 	if (GDNCExportPlugin::any_export_failed && DisplayServer::get_singleton()->get_name() == "headless") {
 		get_tree()->quit(1);
 	}
+
+	gdnc::stop_prefetch();
 
 	if (button != nullptr) {
 		remove_control_from_container(CONTAINER_TOOLBAR, button);

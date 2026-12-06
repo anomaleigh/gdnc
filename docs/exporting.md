@@ -139,7 +139,7 @@ this order:
 2. **The cache:** `<editor data folder>/gdnc/gdnc-host-<Godot version>-<OS>-<arch>/`,
    next to Godot's export templates. The editor data folder is, for example,
    `~/Library/Application Support/Godot` on macOS.
-3. **A download** on first use, from `GDNC_DOWNLOAD_URL`, or else the
+3. **A download** when the editor opens, in the background, from `GDNC_DOWNLOAD_URL`, or else the
    editor setting `gdnc/toolchain/download_url`. Left empty, as it is
    by default, that is the GitHub release `godot-<Godot version>` for the
    running Godot, which holds the newest GDNC for that Godot version.
@@ -159,9 +159,14 @@ A universal macOS export needs both macOS runtime packs; iOS and visionOS
 each need their device and simulator packs. Host packs are published for
 macOS, Linux and Windows, each on arm64 and x86-64.
 
-The first export downloads the host pack and that target's runtime pack:
-107 MB for a macOS game on a Mac. Each later target adds only its
-runtime pack. Every pack is checked against the `.sha256` file published
+When the editor opens with nothing cached, it downloads the host pack and
+the runtime pack for the machine it runs on in the background (107 MB on
+a Mac), and prints its progress in the Output panel. An export started
+before that finishes waits for it; Godot gives plugins no way to show a
+download in the export's progress window. Closing the editor stops the
+download, and the next start begins it again. Each other target (a
+universal macOS export needs the x86-64 one too) adds its runtime pack on
+its first export. Every pack is checked against the `.sha256` file published
 next to it and unpacked into the cache. To keep the host pack small, it
 carries only the parts of zig that GDNC's targets need (a third less to
 download than all of zig), and `gdnc` is built for size.
@@ -177,8 +182,7 @@ to delete. zig's own cache is there too (`zig-cache/`, not the usual
 once per target, and it is emptied when the toolchain changes, so it does
 not grow with exports.
 
-**Not yet published:** there is no GDNC release to download from yet. Until
-there is, build a toolchain from this repository and point the setting or
+To use a toolchain built from this repository, point the setting or
 `GDNC_TOOLCHAIN` at it:
 
 ```sh

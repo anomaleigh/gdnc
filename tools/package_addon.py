@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -118,6 +119,16 @@ def self_test():
     assert 'ios.template.release = "res://addons/gdnc/bin/libgdnc.ios.template_release.xcframework"' in text
     assert 'entry_symbol = "gdnc_library_init"' in text
     assert "res://bin/" not in text
+    # The addon zip is written inside the folder it zips, over an earlier one.
+    with tempfile.TemporaryDirectory() as folder:
+        out = Path(folder)
+        (out / "addons" / "gdnc").mkdir(parents=True)
+        (out / "addons" / "gdnc" / "gdnc.gdextension").write_text(text)
+        archive = out / "gdnc-addon-test.zip"
+        archive.write_text("")
+        archive.with_name(archive.name + ".sha256").write_text("")
+        package_toolchain.write_zip(out, archive)
+        assert zipfile.ZipFile(archive).namelist() == ["addons/gdnc/gdnc.gdextension"]
 
 
 def main():
@@ -136,7 +147,7 @@ def main():
         version = (toolchain / "VERSION").read_text().splitlines()[0]
         path = OUT / f"gdnc-addon-{version}.zip"
         # Zipped from build/addon/, so it unpacks as addons/gdnc/ into a project.
-        package_toolchain.write_zip(OUT, path, skip={path})
+        package_toolchain.write_zip(OUT, path)
         print(f"wrote {path}")
 
 

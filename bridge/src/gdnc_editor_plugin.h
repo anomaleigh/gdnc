@@ -7,7 +7,8 @@
 //   launches the game with `-- --gdnc`, which runs it compiled without
 //   exporting. The game's output goes to the terminal the editor was
 //   started from.
-// - Registers the toolchain editor settings.
+// - Registers the toolchain editor settings, and starts fetching the
+//   toolchain in the background if it is not cached (gdnc_toolchain.h).
 //
 // Registered only at the editor initialisation level, so exports never see
 // it. Written in C++ inside the bridge rather than as a GDScript addon:

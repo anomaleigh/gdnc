@@ -269,14 +269,17 @@ def package_host(out, link_zig):
 
 def write_zip(folder, archive, skip=()):
     """Zip ``folder``'s contents (no top-level folder), leaving out the
-    folders in ``skip``, and write the zip's SHA-256 beside it."""
+    folders in ``skip``, and write the zip's SHA-256 beside it. A zip
+    written inside ``folder`` leaves out itself and its checksum."""
+    own = {archive, archive.parent / (archive.name + ".sha256")}
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
         # Following symlinks, so a --link-zig folder zips a real zig.
         for root, directories, files in os.walk(folder, followlinks=True):
             directories[:] = sorted(name for name in directories if Path(root) / name not in skip)
             for name in sorted(files):
                 path = Path(root) / name
-                zf.write(path, path.relative_to(folder).as_posix())
+                if path not in own:
+                    zf.write(path, path.relative_to(folder).as_posix())
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (archive.parent / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n")
     return archive
