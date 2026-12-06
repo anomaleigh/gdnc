@@ -123,7 +123,7 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 				declare_storage("Variant", v + "counter");
 			}
 			declare_local("bool", v + "valid", "false");
-			declare_local("bool", v + "more", vformat("%scontainer.iter_init(%scounter, %svalid)", v, v, v));
+			declare_local("bool", v + "more", vformat("gdnc::iter_init(%scontainer, %scounter, %svalid)", v, v, v));
 			line(vformat("if (!%smore && !%svalid) {", v, v));
 			depth++;
 			// Release: OPCODE_ITERATE_BEGIN skips the loop, OPCODE_ITERATE ends it, and
@@ -801,7 +801,8 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 		if (!direct) {
 			line("gdnc::LocalVariant value;");
 		}
-		line(vformat("if (!gdnc::get_indexed(%s, %s, %s)) {", base_variant, read(index), direct ? write(value) : String("value")));
+		// Into a counted variable, the element's copy skips the inline test.
+		line(vformat("if (!gdnc::get_indexed(%s, %s, %s%s)) {", base_variant, read(index), direct ? write(value) : String("value"), direct && is_counted_variable(value) ? ", true" : ""));
 	}
 	depth++;
 	// Release: as above.
@@ -828,12 +829,12 @@ bool ScriptEmitter::emit_keyed(const IROp &p_op, bool p_set) {
 	if (emit_indexed(p_op, p_set)) {
 		return true;
 	}
-	const String index = read(address(p_op, "index"));
 	const bool direct = !p_set && is_variant_variable(address(p_op, "target")); // Read straight into the variable.
 	line("{");
 	depth++;
 	String base_variant;
-	const String index_variant = vformat("gdnc::as_variant(%s)", index);
+	line(value_variant("key", address(p_op, "index")));
+	const String index_variant = "key";
 	if (p_set) {
 		const IRAddress &base = address(p_op, "target");
 		base_variant = variable_receiver(base);

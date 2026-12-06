@@ -125,21 +125,10 @@ StringName ScriptEmitter::engine_class_of(const GDScriptDataType &p_type) {
 // nothing, where it does not apply.
 bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 	const IRAddress &base = address(p_op, p_set ? "target" : "source");
-	if (base.mode == Address::SELF || (base.type.kind != GDScriptDataType::SCRIPT && base.type.kind != GDScriptDataType::GDSCRIPT)) {
-		return false;
-	}
-	const int declared = script_type_index(base.type);
-	if (declared < 0) {
-		return false;
-	}
 	const StringName name = text(p_op, "name");
-	const IRMember *member = nullptr;
-	for (const IRMember &candidate : project.classes[declared].members) {
-		if (candidate.name == name) {
-			member = &candidate;
-		}
-	}
-	if (member == nullptr || member->has_accessors) {
+	int declared = -1;
+	const IRMember *member = compiled_member(base, name, declared);
+	if (member == nullptr) {
 		return false;
 	}
 	const Kind member_kind = kind_of(member->type);
@@ -173,6 +162,13 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 		line(read_self_cache(slot, variable));
 		self_cache[variable] = slot;
 	}
+	// The value lent to the next op (lends_member()), the temporary
+	// released as storing into it would.
+	const bool lending = !p_set && slot >= 0 && member_kind == Kind::VARIANT && lends_member(value);
+	const String lent = vformat("lent%d", current_op);
+	if (lending) {
+		line(vformat("const Variant *%s;", lent));
+	}
 	line("{");
 	depth++;
 	String object_self = vformat("self%d", slot);
@@ -191,13 +187,30 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 	const String field = member_field(vformat("static_cast<gdnc_script_%d::Instance *>(%s)", project.ids[declared], object_self), *member);
 	if (p_set) {
 		line(member_kind == Kind::VARIANT ? vformat("gdnc::assign(%s, gdnc::as_variant(%s));", field, read(value)) : vformat("%s = %s;", field, read(value)));
+	} else if (lending) {
+		if (!nil_temporaries.has(value.slot)) {
+			line(vformat("gdnc::clear(%s);", write(value)));
+		}
+		line(vformat("%s = &%s;", lent, field));
 	} else {
 		line(store(value, through_variant(field, member_kind, kind_of(value.type))));
 	}
 	depth--;
 	line("} else {");
 	depth++;
+	// Through a lent value: owned first, as the lookup by name may run code
+	// that replaces it.
+	if (const String *through = base.mode == Address::TEMPORARY ? lent_temporaries.getptr(base.slot) : nullptr) {
+		const String own = vformat("t%d_%s", base.slot, kind_suffix(kind_of(base.type)));
+		line(vformat("if (%s != &gdnc::as_variant(%s)) {", *through, own));
+		line(vformat("\tgdnc::assign(%s, *%s);", own, *through));
+		line(vformat("\t%s = &gdnc::as_variant(%s);", *through, own));
+		line("}");
+	}
 	emit_named_lookup(p_op, p_set);
+	if (lending) {
+		line(vformat("%s = &gdnc::as_variant(%s);", lent, write(value)));
+	}
 	// The lookup by name may have run code (a getter, _get()): read
 	// every kept lookup again.
 	for (const KeyValue<String, int> &kept : self_cache) {
@@ -207,11 +220,106 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 	line("}");
 	depth--;
 	line("}");
+	if (lending) {
+		lent_temporaries[value.slot] = lent;
+		lent_op = current_op;
+	}
 	// Kept unless this access stored a Variant (releasing the old value
-	// may free an object, running its code) or changed the variable.
-	const bool variant_store = p_set ? member_kind == Kind::VARIANT : kind_of(value.type) == Kind::VARIANT;
+	// may free an object, running its code), except into a temporary known
+	// to be nil, or changed the variable.
+	const bool into_nil = !p_set && value.mode == Address::TEMPORARY && nil_temporaries.has(value.slot);
+	const bool variant_store = p_set ? member_kind == Kind::VARIANT : kind_of(value.type) == Kind::VARIANT && !into_nil;
 	op_keeps_self_cache = !variant_store && !(value.mode == base.mode && value.slot == base.slot);
+	if (op_keeps_self_cache && into_nil) {
+		self_cache.erase(read(value));
+	}
 	return true;
+}
+
+// The member `p_name` of a project script's type that `p_base` is typed
+// with, read and set in place by emit_compiled_member() (none with a
+// setter or getter), and in `r_declared` the script declaring the type.
+const IRMember *ScriptEmitter::compiled_member(const IRAddress &p_base, const StringName &p_name, int &r_declared) const {
+	if (p_base.mode == Address::SELF || (p_base.type.kind != GDScriptDataType::SCRIPT && p_base.type.kind != GDScriptDataType::GDSCRIPT)) {
+		return nullptr;
+	}
+	r_declared = script_type_index(p_base.type);
+	if (r_declared < 0) {
+		return nullptr;
+	}
+	const IRMember *member = nullptr;
+	for (const IRMember &candidate : project.classes[r_declared].members) {
+		if (candidate.name == p_name) {
+			member = &candidate;
+		}
+	}
+	return member != nullptr && !member->has_accessors ? member : nullptr;
+}
+
+// Whether the Variant member read into temporary `p_temporary` by the
+// current op can be lent to the next one instead (`e.def.x`): a pointer
+// to the member, not a copy (a reference count up and down, and a call).
+// The next op reads a member of it in place into a plain value, with no
+// code run (its lookup by name copies the value first); then up to the
+// temporary's clearing, on the same line, only arithmetic and copies of
+// plain values, which run no code either. So nothing can change the
+// member while it is lent, and the temporary is released when GDScript
+// releases it: emptied where the read would have stored into it, and
+// never holding the last reference where GDScript clears it.
+bool ScriptEmitter::lends_member(const IRAddress &p_temporary) const {
+	if (p_temporary.mode != Address::TEMPORARY || kind_of(p_temporary.type) != Kind::VARIANT || coroutine) {
+		return false;
+	}
+	// Held by a variable, which keeps the member's value alive until the
+	// clearing: there GDScript's release of the temporary frees nothing.
+	if (address(function->ops[current_op], "source").mode == Address::TEMPORARY) {
+		return false;
+	}
+	const Vector<IROp> &ops = function->ops;
+	const int next = current_op + 1;
+	if (next >= ops.size() || ops[next].op != StringName("get_named") || ops[next].line != ops[current_op].line) {
+		return false;
+	}
+	const IRAddress &source = address(ops[next], "source");
+	const IRAddress &target = address(ops[next], "target");
+	int declared = -1;
+	if (source.mode != Address::TEMPORARY || source.slot != p_temporary.slot || !is_native(kind_of(target.type)) || (target.mode == Address::TEMPORARY && target.slot == p_temporary.slot)) {
+		return false;
+	}
+	const IRMember *member = compiled_member(source, text(ops[next], "name"), declared);
+	if (member == nullptr || script_index(source) >= 0) {
+		return false;
+	}
+	for (int i = next + 1; i < ops.size(); i++) {
+		const IROp &op = ops[i];
+		if (op.line != ops[current_op].line) {
+			return false;
+		}
+		const String name = op.op;
+		if (name == "clear_temporaries" || name == "clear_address") {
+			for (const IRField &field : op.fields) {
+				Vector<IRAddress> cleared = field.list;
+				if (field.kind == IRField::ADDRESS) {
+					cleared.push_back(field.address);
+				}
+				for (const IRAddress &address : cleared) {
+					if (address.mode == Address::TEMPORARY && address.slot == p_temporary.slot) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+		if (name != "binary_operator" && name != "unary_operator" && name != "assign") {
+			return false;
+		}
+		for (const IRField &field : op.fields) {
+			if (field.kind == IRField::ADDRESS_LIST || (field.kind == IRField::ADDRESS && field.address.mode != Address::NIL && (field.address.mode == Address::SELF || !is_native(kind_of(field.address.type))))) {
+				return false;
+			}
+		}
+	}
+	return false;
 }
 
 // Reads compiled_self() of `p_variable` into self<n> and class<n>.

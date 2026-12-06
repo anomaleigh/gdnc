@@ -166,7 +166,10 @@ godot-cpp's file instead of the engine's.
 **Copied engine routines.** `bridge/src/gdnc_runtime.h` and `.cpp` copy
 small engine routines: the simplest utility functions (`namespace
 utility`, from `core/variant/variant_utility.cpp`, `core/math/math_funcs.h`
-and `.cpp`, and `core/typedefs.h`), number operators (`core/variant/variant_op.cpp`),
+and `.cpp`, and `core/typedefs.h`), among them `max()`, `min()`,
+`clamp()`, `abs()` and `sign()` with Variant parameters for ints and
+floats (`max_numbers()` and the others, which compare as the engine's
+`OP_LESS` and `OP_GREATER` evaluators do), number operators (`core/variant/variant_op.cpp`),
 the truth of a value in conditions and `not` (`Variant::booleanize()` and
 `is_zero()`, the `OP_NOT` evaluators: `booleanize()`, `evaluate_not()`),
 `x == null` and `x != null` (the evaluators of every type against nil,
@@ -175,7 +178,7 @@ which never fail: `is_null()`), indexed get and set
 utility functions' argument checks. Each comment names its engine file:
 diff those files between the old and new pin (`git -C thirdparty/godot
 diff <old> <new> -- <file>`) and port any change. The tests
-`inline_utilities.gd`, `untyped_numbers.gd`, `builtin_operands.gd`,
+`inline_utilities.gd`, `variant_utilities.gd`, `untyped_numbers.gd`, `builtin_operands.gd`,
 `builtin_variant_parameters.gd`, `conditions.gd` and `null_comparisons.gd`
 cover them.
 
@@ -190,6 +193,15 @@ a `Ref<T>` (any RefCounted class) leaves one reference in the pointer
 OBJECT even for null. `mirror_check.py` watches all three;
 `object_results_ptrcall.gd` covers them and fails on a leaked or missing
 reference.
+
+**Numbers written over counted values.** `gdnc::assign()` of an int, float
+or bool into a Variant holding an object, a String or a container
+(`bridge/src/gdnc_runtime.h`) releases the old value first and then writes
+the number, as `Variant::reference()` clears its target before taking the
+new type. `mirror_check.py` watches `reference()`. No conformance test
+covers the order: only code run by the release itself (an object's
+`NOTIFICATION_PREDELETE`) could see it, by reading the variable whose
+object is being freed.
 
 **Indexed engine properties.** A property sharing its accessor with
 others (`light_energy` is `get_param(PARAM_ENERGY)`) is read and written by
@@ -346,6 +358,23 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   function involved (`dictionary_*`); port a change there before
   updating its snapshot, and keep `check_dictionary_layout()`'s checks
   covering it.
+- **`for` over an untyped Array** (`iter_init()`, `iter_get()` and
+  `iter_next()` in `gdnc_runtime.h`; `untyped_array_for.gd`): the Array
+  cases of `Variant::iter_init()`, `iter_get()` and `iter_next()`
+  (`core/variant/variant_setget.cpp`): an int index from 0, the size read
+  again at each step, the element read in place. An index out of range
+  goes to the engine, which reports it. `mirror_check.py` watches the three
+  functions (`dictionary_iter_init`, `dictionary_iter_next`,
+  `variant_iter_get`).
+- **Lambda calls** (`CompiledCallable` in `gdnc_callable.cpp`;
+  `lambda_lifetimes.gd`): a lambda without `self` is valid without looking
+  its script up, as `GDScriptLambdaCallable::is_valid()` is (the script is
+  held until shutdown). A lambda with `self` keeps its owner's pointer and
+  `call()` uses it unchecked, because `Callable::callp()`, the only caller,
+  calls `is_valid()` just before. `mirror_check.py` watches both
+  (`engine_gdscriptlambdacallable_is_valid`, `engine_callable_callp`). If
+  anything else starts calling a custom Callable's `call()` directly, look
+  the owner up again in `call()`.
 - **Dictionary sizes** (`dictionary_size()` in `gdnc_runtime.h`;
   `dictionary_sizes.gd`): `size()` and `is_empty()`, typed or on an
   untyped value holding a Dictionary, read the HashMap's count (`_size`),

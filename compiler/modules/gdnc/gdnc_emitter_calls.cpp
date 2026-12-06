@@ -92,8 +92,8 @@ String ScriptEmitter::property_argument(const IRAddress &p_value, const String &
 // Whether argument `p_arg` is an object whose type is the class of
 // Object parameter `p_info` or one of its subclasses, as the
 // interpreter's exact-type test (_is_exact_type()) has it.
-bool ScriptEmitter::is_object_argument(const IRAddress &p_arg, const PropertyInfo &p_info) {
-	const StringName class_name = engine_class_of(p_arg.type);
+bool ScriptEmitter::is_object_argument(const IRAddress &p_arg, const PropertyInfo &p_info) const {
+	const StringName class_name = p_arg.mode == Address::SELF ? StringName(ir.native_base) : engine_class_of(p_arg.type);
 	return p_info.type == Variant::OBJECT && class_name != StringName() && (class_name == p_info.class_name || ClassDB::is_parent_class(class_name, p_info.class_name));
 }
 
@@ -306,6 +306,96 @@ bool ScriptEmitter::emit_inline_utility(const IROp &p_op, const String &p_name) 
 	return true;
 }
 
+// A utility function with Variant parameters (max, clamp, lerp, print...),
+// called through its pointer with the arguments as they are
+// (gdnc::call_utility()), its result written into a local: godot-cpp's
+// wrappers make every argument and the result a godot-cpp Variant, an
+// engine call to build and one to destroy each. The pointer call takes an
+// int, float or bool parameter as that value itself, given here from an
+// argument held natively (an int converted for a float parameter, as the
+// interpreter converts it); a function with another parameter type, an
+// argument of another kind for such a parameter, or a return type other
+// than Variant, int, float or bool keeps godot-cpp's wrapper.
+bool ScriptEmitter::emit_variant_utility(const IROp &p_op, const StringName &p_name) {
+	const Vector<IRAddress> &args = list(p_op, "args");
+	const bool vararg = Variant::is_utility_function_vararg(p_name);
+	bool any_variant = vararg;
+	for (int i = 0; i < args.size() && !vararg; i++) {
+		const Variant::Type type = Variant::get_utility_function_argument_type(p_name, i);
+		const Kind kind = kind_of(args[i].type);
+		if (type == Variant::NIL) {
+			any_variant = true;
+		} else if (!((type == Variant::INT || type == Variant::FLOAT || type == Variant::BOOL) && (kind == kind_of_builtin(type) || (type == Variant::FLOAT && kind == Kind::INT)))) {
+			return false;
+		}
+	}
+	// The pointer call writes a value of the return type itself (a String
+	// for str()), so only these have storage here.
+	const Variant::Type return_type = Variant::has_utility_function_return_value(p_name) ? Variant::get_utility_function_return_type(p_name) : Variant::NIL;
+	if (!any_variant || (return_type != Variant::NIL && return_type != Variant::INT && return_type != Variant::FLOAT && return_type != Variant::BOOL)) {
+		return false;
+	}
+	const Kind return_kind = return_type == Variant::NIL ? Kind::VARIANT : kind_of_builtin(return_type);
+	const IRAddress &target = address(p_op, "target");
+	line("{");
+	depth++;
+	line(vformat("static gdnc::UtilityCache cache = { %s, INT64_C(%d), nullptr };", c_string(p_name), (int64_t)Variant::get_utility_function_hash(p_name)));
+	Vector<String> pointers;
+	for (int i = 0; i < args.size(); i++) {
+		const Variant::Type type = vararg ? Variant::NIL : Variant::get_utility_function_argument_type(p_name, i);
+		if (type == Variant::NIL) {
+			pointers.push_back(variant_argument(args[i], i));
+		} else {
+			const Kind kind = kind_of_builtin(type);
+			line(vformat("const %s a%d = %s(%s);", cpp_type(kind), i, cpp_type(kind), read(args[i])));
+			pointers.push_back(vformat("&a%d", i));
+		}
+	}
+	String arguments = "nullptr";
+	if (!pointers.is_empty()) {
+		line(vformat("const void *args[] = { %s };", String(", ").join(pointers)));
+		arguments = "args";
+	}
+	if (!Variant::has_utility_function_return_value(p_name) && target.mode == Address::NIL) {
+		// The pointer call of a function returning nothing writes no result.
+		line(vformat("gdnc::call_utility(cache, %s, %d, nullptr);", arguments, args.size()));
+	} else if (return_kind == Kind::VARIANT) {
+		declare_storage("Variant", "ret");
+		// max(), min(), clamp(), abs() and sign() of ints and floats, computed
+		// inline as the engine computes them (gdnc::utility::max_numbers()).
+		String numbers;
+		if (p_name == StringName("max") || p_name == StringName("min")) {
+			numbers = vformat("gdnc::utility::max_numbers(%s, %d, %s, ret)", arguments, args.size(), p_name == StringName("min") ? "true" : "false");
+		} else if (p_name == StringName("clamp") && args.size() == 3) {
+			numbers = vformat("gdnc::utility::clamp_numbers(%s, ret)", arguments);
+		} else if ((p_name == StringName("abs") || p_name == StringName("sign")) && args.size() == 1) {
+			numbers = vformat("gdnc::utility::%s_number(%s, ret)", p_name, arguments);
+		}
+		if (!numbers.is_empty()) {
+			line(vformat("if (!%s) {", numbers));
+			depth++;
+		}
+		line(vformat("gdnc::call_utility(cache, %s, %d, &ret);", arguments, args.size()));
+		if (!numbers.is_empty()) {
+			depth--;
+			line("}");
+		}
+		if (target.mode != Address::NIL) {
+			// A function returning nothing leaves `ret` nil, its value.
+			line(store(target, "std::move(ret)"));
+		}
+	} else {
+		line(vformat("%s ret = %s();", cpp_type(return_kind), cpp_type(return_kind)));
+		line(vformat("gdnc::call_utility(cache, %s, %d, &ret);", arguments, args.size()));
+		if (target.mode != Address::NIL) {
+			line(store(target, through_variant("ret", return_kind, kind_of(target.type))));
+		}
+	}
+	depth--;
+	line("}");
+	return true;
+}
+
 bool ScriptEmitter::emit_call_utility(const IROp &p_op) {
 	const String name = text(p_op, "function");
 	for (int i = 0; i < name.length(); i++) {
@@ -338,14 +428,7 @@ bool ScriptEmitter::emit_call_utility(const IROp &p_op) {
 		return true;
 	}
 	emit_utility_argument_check(p_op, name);
-	if (list(p_op, "args").is_empty() && Variant::is_utility_function_vararg(name)) {
-		// godot-cpp's variadic wrappers need at least one argument.
-		line("{");
-		depth++;
-		line(vformat("static gdnc::UtilityCache cache = { %s, INT64_C(%d), nullptr };", c_string(name), (int64_t)Variant::get_utility_function_hash(name)));
-		line(store(address(p_op, "target"), "gdnc::call_utility(cache, nullptr, 0)"));
-		depth--;
-		line("}");
+	if (emit_variant_utility(p_op, name)) {
 		return true;
 	}
 	Vector<String> args;
@@ -940,11 +1023,17 @@ bool ScriptEmitter::native_call_possible(int p_owner, int p_function, const Vect
 			}
 		} else if (from != Kind::VARIANT) {
 			return false;
+		} else if (p_args[i].mode == Address::SELF && param.kind == GDScriptDataType::NATIVE && ClassDB::is_parent_class(StringName(ir.native_base), param.native_type)) {
+			// The function's own object, of the parameter's class: it cannot
+			// be freed while its function runs (`self->` would be gone).
+		} else if (p_args[i].mode == Address::SELF && is_script_type(param) && script_type_index(param) >= 0 && (script_type_index(param) == index || inherits(index, script_type_index(param)))) {
+			// The function's own object, of the parameter's script.
 		} else if (param.kind == GDScriptDataType::NATIVE) {
-			const GDScriptDataType &arg = p_args[i].type;
-			if (arg.kind == GDScriptDataType::NATIVE && ClassDB::is_parent_class(arg.native_type, param.native_type)) {
-				// Of the parameter's class or a subclass, as its type shows:
-				// only a freed object fails the check.
+			const StringName arg_class = engine_class_of(p_args[i].type);
+			if (arg_class != StringName() && ClassDB::is_parent_class(arg_class, param.native_type)) {
+				// Of the parameter's class or a subclass, as its type shows
+				// (a script's instances are of its engine class): only a
+				// freed object fails the check.
 				guards.push_back(vformat("!gdnc::is_freed(gdnc::as_variant(%s))", read(p_args[i])));
 			} else {
 				guards.push_back(vformat("gdnc::is_native_argument(gdnc::as_variant(%s), %s)", read(p_args[i]), native_class_name(param.native_type)));
@@ -986,8 +1075,14 @@ void ScriptEmitter::emit_native_call(const IROp &p_op, int p_owner, int p_functi
 			arguments += native_lvalue(arg, kind, name) + ", ";
 			continue;
 		}
+		if (lends_argument(callee, i, arg)) {
+			arguments += read(arg) + ", ";
+			continue;
+		}
 		const Kind from = kind_of(arg.type);
-		if (is_scalar(from)) {
+		if (arg.mode == Address::SELF) {
+			line(self_variant(name));
+		} else if (is_scalar(from)) {
 			line(vformat("gdnc::LocalVariant %s{ %s(%s) };", name, cpp_type(from), read(arg)));
 		} else if (is_value(from) && is_trivial_type(builtin_type_of(from)) && is_variable(arg)) {
 			line(vformat("gdnc::LocalVariant %s{ %s, %s };", name, variant_type_enum(from), read(arg)));
@@ -1016,6 +1111,58 @@ void ScriptEmitter::emit_native_call(const IROp &p_op, int p_owner, int p_functi
 	}
 	depth--;
 	line("}");
+}
+
+ScriptEmitter::ParamWrites ScriptEmitter::param_writes(const IRFunction &p_function) {
+	ParamWrites writes;
+	for (const IROp &op : p_function.ops) {
+		for (const IRField &field : op.fields) {
+			if (field.kind != IRField::ADDRESS || field.address.mode != Address::FUNCTION_PARAMETER) {
+				continue;
+			}
+			const int position = param_position(p_function, field.address.slot);
+			const uint64_t bit = position >= 0 && position < 64 ? uint64_t(1) << position : 0;
+			if (strcmp(field.key, "target") == 0 || strcmp(field.key, "variable") == 0 || strcmp(field.key, "address") == 0) {
+				writes.written |= bit;
+			} else if (strcmp(field.key, "base") == 0) {
+				writes.bases |= bit;
+			}
+		}
+	}
+	return writes;
+}
+
+// Whether parameter `p_position` of `p_function` is never written, so that a
+// caller may lend it its own variable (lends_argument()), which the
+// function must then not move out (emit_return()).
+bool ScriptEmitter::param_unwritten(const IRFunction &p_function, int p_position) {
+	return p_position >= 0 && p_position < 64 && !(param_writes(p_function).written & (uint64_t(1) << p_position));
+}
+
+// Whether argument `p_arg` of a native call goes as the caller's own
+// variable (a local, a parameter or a temporary), not a copy: a String,
+// StringName or NodePath, which nothing changes in place, or an Array or
+// Dictionary, whose changes the caller sees either way, given to a
+// parameter the callee never writes. Its copy and release were two atomic
+// operations at least, and engine calls for a String. Not an object: a
+// script can see its reference count.
+bool ScriptEmitter::lends_argument(const IRFunction &p_callee, int p_position, const IRAddress &p_arg) {
+	if (!(p_arg.mode == Address::LOCAL_VARIABLE || p_arg.mode == Address::FUNCTION_PARAMETER || p_arg.mode == Address::TEMPORARY) || kind_of(p_arg.type) != Kind::VARIANT || p_arg.type.kind != GDScriptDataType::BUILTIN) {
+		return false;
+	}
+	const Variant::Type type = p_arg.type.builtin_type;
+	const bool shared = type == Variant::ARRAY || type == Variant::DICTIONARY;
+	if (!shared && type != Variant::STRING && type != Variant::STRING_NAME && type != Variant::NODE_PATH) {
+		return false;
+	}
+	if (p_position >= 64) {
+		return false;
+	}
+	const ParamWrites writes = param_writes(p_callee);
+	const uint64_t bit = uint64_t(1) << p_position;
+	// A method called on a String may not be const; one on an Array or a
+	// Dictionary changes what the caller holds anyway.
+	return !(writes.written & bit) && (shared || !(writes.bases & bit));
 }
 
 // Whether the variable passed as argument `p_index` is also passed in

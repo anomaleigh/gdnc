@@ -37,6 +37,9 @@ void *instance_storage(godot::Object *p_owner);
 void *instance_storage(GDExtensionObjectPtr p_object);
 // The compiled class of `p_object`'s script instance, or nullptr.
 const CompiledClass *instance_class(GDExtensionObjectPtr p_object);
+// Both at once, the instance read once: the storage, its class in `r_class`
+// (nullptr for both if `p_object` has no compiled script instance).
+void *instance_storage(GDExtensionObjectPtr p_object, const CompiledClass *&r_class);
 
 // Whether any object has `p_script` itself (not a script extending it) as
 // its script instance's script, as GDScript::instances counts them.

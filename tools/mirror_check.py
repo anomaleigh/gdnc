@@ -59,6 +59,9 @@ MIRRORS = [
                              ("is_finite", "double"), ("is_finite", "float"), ("is_zero_approx", "double"), ("is_zero_approx", "float"),
                              ("deg_to_rad", "double"), ("rad_to_deg", "double"), ("smoothstep", "double"), ("wrapf", "double"))],
     ("math_snapped", "core/math/math_funcs.cpp", "block", r"^double Math::snapped\(", f"{RUNTIME_H}: utility::snappedf()"),
+    # max(), min(), clamp(), abs() and sign() with Variant parameters, for ints and floats.
+    *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(", f"{RUNTIME_H}: utility::{copy}()")
+      for name, copy in (("max", "max_numbers"), ("min", "max_numbers"), ("clamp", "clamp_numbers"), ("abs", "abs_number"), ("sign", "sign_number"))],
     # Math::is_equal_approx() without a tolerance, as the inline vector, Rect2 and AABB methods call it (and utility::is_equal_approx()).
     *[(f"math_is_equal_approx_{argument}", "core/math/math_funcs.h", "block", rf"\bis_equal_approx\({argument} p_left, {argument} p_right\)",
        f"thirdparty/godot-cpp's copy; {EMITTER}: emit_value_method(); {RUNTIME_H}: utility::is_equal_approx()") for argument in ("double", "float")],
@@ -124,6 +127,7 @@ MIRRORS = [
     # Dictionary reads with int, StringName and String keys in the engine's memory
     # (dictionary_element(), get_keyed(), get_indexed(), get_named(),
     # iter_next(), dictionary_get(), dictionary_has(); check_dictionary_layout()).
+    # iter_init and iter_next are also iter_init()'s and iter_next()'s Array cases.
     # Dictionary sizes read from the HashMap's count (dictionary_size(); check_dictionary_layout()).
     *[(f"dictionary_{name}", path, selector, pattern, f"{RUNTIME_H}: dictionary_size()") for name, path, selector, pattern in (
         ("size", "core/variant/dictionary.cpp", "block", r"^int Dictionary::size\(\) const"),
@@ -284,6 +288,9 @@ MIRRORS = [
     ("engine_ptrtoarg_ref", "core/variant/method_ptrcall.h", "block", r"^struct PtrToArg<Ref<T>> \{", f"{RUNTIME_H}: object_result(); compiler/modules/gdnc/gdnc_emitter_internal.h: emit_method_ptrcall()"),
     ("engine_variantinternal_object_assign", "core/variant/variant_internal.h", "block", r"static void object_assign\(Variant \*r_variant, Object \*p_object\)", f"{RUNTIME_H}: object_result()"),
     ("engine_objdata_ref_pointer", "core/variant/variant.cpp", "block", r"^void Variant::ObjData::ref_pointer\(", f"{RUNTIME_H}: object_result()"),
+    # A number written over a value with reference counts: the old value is
+    # released first, as reference() clears its target first.
+    ("engine_variant_reference", "core/variant/variant.cpp", "block", r"^void Variant::reference\(", f"{RUNTIME_H}: assign() of an int, float or bool"),
     # `x as T` with x already a T copies it (cast_builtin()): each type's constructor from its own type, registered here.
     ("engine_variant_construct_registered", "core/variant/variant_construct.cpp", "block", r"^void Variant::_register_variant_constructors\(", f"{RUNTIME_CPP}: cast_builtin()"),
     # An indexed engine property's accessor, called with its index first (gdnc::get/set_indexed_property()).
@@ -296,6 +303,9 @@ MIRRORS = [
     ("vm_get_callable_call_error", "modules/gdscript/gdscript_vm.cpp", "block", r"^String GDScriptFunction::_get_callable_call_error\(", "bridge/src/gdnc_runtime.cpp: call_failure()"),
     ("engine_gdscriptlambdacallable_call", "modules/gdscript/gdscript_lambda_callable.cpp", "block", r"^void GDScriptLambdaCallable::call\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::call()"),
     ("engine_gdscriptlambdaselfcallable_call", "modules/gdscript/gdscript_lambda_callable.cpp", "block", r"^void GDScriptLambdaSelfCallable::call\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::call()"),
+    # A lambda without `self` is valid without a lookup, as the interpreter's; a lambda with `self` keeps its owner's pointer, read only by call(), which Callable::callp() makes just after is_valid().
+    ("engine_gdscriptlambdacallable_is_valid", "modules/gdscript/gdscript_lambda_callable.cpp", "block", r"^bool GDScriptLambdaCallable::is_valid\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::is_valid()"),
+    ("engine_callable_callp", "core/variant/callable.cpp", "block", r"^void Callable::callp\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::owner, CompiledCallable::call()"),
     ("vm_assert", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSERT\)", "compiler/modules/gdnc/gdnc_emitter_flow.cpp"),
     ("vm_assign_typed_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSIGN_TYPED_SCRIPT\)", "bridge/src/gdnc_runtime.cpp"),
     ("vm_await", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_AWAIT\)", "bridge/src/gdnc_coroutine.cpp; bridge/src/gdnc_runtime.h"),

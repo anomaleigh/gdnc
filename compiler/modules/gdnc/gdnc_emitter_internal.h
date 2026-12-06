@@ -156,11 +156,30 @@ class ScriptEmitter {
 	// generated code's own can run (an object freed, or given another
 	// script, would leave them stale), so the emitter forgets them after
 	// every op that may run any (op_keeps_self_cache stays false: calls,
-	// Variant stores, which may free an object, control flow), at every new
-	// source line (the debugger may stop there and evaluate code), and
-	// reads them again after a member access that went by name. Not in
+	// Variant stores, which may free an object, control flow), and reads
+	// them again after a member access that went by name and at a new
+	// source line where an attached debugger may have stopped (and
+	// evaluated code). Not in
 	// coroutines, whose resume points jump between statements.
 	HashMap<String, int> self_cache;
+	// self_cache at each open `if`, and at its `else` the cache the first
+	// branch ended with: the lookups made before the `if` stay valid in both
+	// branches, and after it those both kept (track_branch_caches()).
+	struct BranchCache {
+		HashMap<String, int> at_if;
+		HashMap<String, int> first_branch;
+		bool has_else = false;
+	};
+	Vector<BranchCache> branch_caches;
+	// Variant temporaries known to be nil (cleared, and not written since
+	// on this path): storing into one releases nothing, so runs no code.
+	HashSet<uint32_t> nil_temporaries;
+	void track_branch_caches(const IROp &p_op);
+	void track_nil_temporaries(const IROp &p_op);
+	// Temporaries a member read lent its value (lends_member()): slot -> the
+	// `const Variant *` read() reads through instead, for the next op only.
+	HashMap<uint32_t, String> lent_temporaries;
+	int lent_op = -1;
 	int next_self_cache = 0;
 	bool op_keeps_self_cache = false;
 
@@ -299,6 +318,9 @@ class ScriptEmitter {
 	String read(const IRAddress &p_address);
 	String write(const IRAddress &p_address);
 	static bool is_variant_variable(const IRAddress &p_address);
+	// A Variant variable typed as an object, a String, an Array...: whatever
+	// it holds has reference counts (gdnc::assign_to_counted()).
+	static bool is_counted_variable(const IRAddress &p_address);
 	String store(const IRAddress &p_target, const String &p_value);
 	void emit_function_state_check(const String &p_result);
 	String variant_argument(const IRAddress &p_arg, int p_index);
@@ -313,6 +335,8 @@ class ScriptEmitter {
 	String native_lvalue(const IRAddress &p_address, Kind p_kind, const String &p_name);
 	String native_class_name(const String &p_class);
 	String value_variant(const String &p_name, const IRAddress &p_address);
+	static String self_variant(const String &p_name);
+	String variant_operand(const IRAddress &p_address);
 	static String read_local_variant(const String &p_name, Kind p_kind, bool p_move = false);
 
 	// gdnc_emitter_operators.cpp: operators, builtin values and construction.
@@ -347,7 +371,7 @@ class ScriptEmitter {
 	static bool takes_heap_result(const IRAddress &p_target, Variant::Type p_type);
 	String property_storage(const MethodBind *p_bind, bool p_set, const IRAddress &p_value);
 	String property_argument(const IRAddress &p_value, const String &p_storage);
-	static bool is_object_argument(const IRAddress &p_arg, const PropertyInfo &p_info);
+	bool is_object_argument(const IRAddress &p_arg, const PropertyInfo &p_info) const;
 	void emit_variant_method_call(const IROp &p_op, const String &p_class, const String &p_method);
 	bool emit_method_bind(const IROp &p_op);
 	bool emit_call_native_static(const IROp &p_op);
@@ -355,6 +379,7 @@ class ScriptEmitter {
 	void emit_utility_argument_check(const IROp &p_op, const String &p_name);
 	bool emit_inline_utility(const IROp &p_op, const String &p_name);
 	bool emit_call_utility(const IROp &p_op);
+	bool emit_variant_utility(const IROp &p_op, const StringName &p_name);
 	String variable_receiver(const IRAddress &p_base);
 	String void_return_check(const String &p_receiver, const StringName &p_method);
 	static bool engine_has_void_method(const StringName &p_method);
@@ -372,6 +397,15 @@ class ScriptEmitter {
 	bool native_call_possible(int p_owner, int p_function, const Vector<IRAddress> &p_args, String &r_guard);
 	void emit_native_call(const IROp &p_op, int p_owner, int p_function, const String &p_self, const Vector<IRAddress> &p_args);
 	static bool passed_twice(const Vector<IRAddress> &p_args, int p_index);
+	// Parameters a function writes (an op's target, a loop variable, a
+	// cleared address), and those it calls methods on, by position: bits.
+	struct ParamWrites {
+		uint64_t written = 0;
+		uint64_t bases = 0;
+	};
+	static ParamWrites param_writes(const IRFunction &p_function);
+	static bool param_unwritten(const IRFunction &p_function, int p_position);
+	static bool lends_argument(const IRFunction &p_callee, int p_position, const IRAddress &p_arg);
 
 	// gdnc_emitter_members.cpp: members, properties and signals.
 	const MethodBind *native_property_bind(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value);
@@ -387,6 +421,8 @@ class ScriptEmitter {
 	void close_native_property();
 	static StringName engine_class_of(const GDScriptDataType &p_type);
 	bool emit_compiled_member(const IROp &p_op, bool p_set);
+	const IRMember *compiled_member(const IRAddress &p_base, const StringName &p_name, int &r_declared) const;
+	bool lends_member(const IRAddress &p_temporary) const;
 	static String read_self_cache(int p_slot, const String &p_variable);
 	bool emit_named(const IROp &p_op, bool p_set);
 	bool emit_object_named(const IROp &p_op, bool p_set);
@@ -447,7 +483,8 @@ class ScriptEmitter {
 	// bool or a fixed-size math value held natively, or a builtin stored on
 	// the heap (is_heap_parameter()) held in a Variant of that exact type,
 	// or (arguments only) an object of the parameter's class
-	// (is_object_argument()), each with exactly the method's types, and
+	// (is_object_argument()), each with exactly the method's types, or any
+	// value for a Variant parameter or result, and
 	// every argument is given or has an int, float or bool default
 	// (can_pass_defaults()). A freed object takes the Variant call
 	// (`p_variant_call`), which reports it. Emits the call inside the
@@ -458,7 +495,9 @@ class ScriptEmitter {
 		const MethodBind *bind = ClassDB::get_method(p_class, p_method);
 		const IRAddress &target = address(p_op, "target");
 		const Vector<IRAddress> &args = list(p_op, "args");
-		if (bind == nullptr || bind->is_vararg() || bind->get_hash() != p_op.method_hash) {
+		// callv() of a compiled script's static function goes by name
+		// (gdnc::call_method_bind()).
+		if (bind == nullptr || bind->is_vararg() || bind->get_hash() != p_op.method_hash || p_method == "callv") {
 			return false;
 		}
 		const int count = bind->get_argument_count();
@@ -471,7 +510,10 @@ class ScriptEmitter {
 			const bool native = type != Variant::NIL && is_native(kind_of_builtin(type));
 			const bool heap = i < args.size() && is_heap_parameter(type, bind->get_argument_info(i)) && is_heap_builtin(args[i]) && args[i].type.builtin_type == type;
 			const bool object = i < args.size() && is_object_argument(args[i], bind->get_argument_info(i));
-			if (!(native && (i >= args.size() || kind_of(args[i].type) == kind_of_builtin(type))) && !heap && !object) {
+			// A Variant parameter takes any value, as the Variant call's does,
+			// by its address (PtrToArg<Variant>).
+			const bool variant = type == Variant::NIL;
+			if (!(native && (i >= args.size() || kind_of(args[i].type) == kind_of_builtin(type))) && !heap && !object && !variant) {
 				return false;
 			}
 		}
@@ -482,7 +524,10 @@ class ScriptEmitter {
 			const Variant::Type type = bind->get_return_info().type;
 			result = type == Variant::NIL ? Kind::VARIANT : kind_of_builtin(type);
 			const Kind target_kind = kind_of(target.type);
-			if (is_native(result)) {
+			if (type == Variant::NIL) {
+				// A Variant result, written into one (PtrToArg<Variant>::encode()).
+				result_storage = "Variant";
+			} else if (is_native(result)) {
 				if (target.mode != Address::NIL && target_kind != Kind::VARIANT && target_kind != result) {
 					return false;
 				}
@@ -500,7 +545,9 @@ class ScriptEmitter {
 		const IRAddress &base = address(p_op, "base");
 		Vector<String> objects_valid;
 		for (int i = 0; i < args.size(); i++) {
-			if (is_object_argument(args[i], bind->get_argument_info(i))) {
+			if (args[i].mode == Address::SELF && is_object_argument(args[i], bind->get_argument_info(i))) {
+				line(vformat("GDExtensionObjectPtr o%d = self->owner.object();", i)); // Alive while its function runs.
+			} else if (is_object_argument(args[i], bind->get_argument_info(i))) {
 				line(vformat("GDExtensionObjectPtr o%d = nullptr;", i));
 				objects_valid.push_back(vformat("gdnc::object_argument(gdnc::as_variant(%s), o%d)", read(args[i]), i));
 			}
@@ -514,6 +561,8 @@ class ScriptEmitter {
 		for (int i = 0; i < args.size(); i++) {
 			if (is_object_argument(args[i], bind->get_argument_info(i))) {
 				pointers.push_back(vformat("&o%d", i));
+			} else if (parameter(i) == Variant::NIL) {
+				pointers.push_back(variant_argument(args[i], i));
 			} else if (is_native(kind_of(args[i].type))) {
 				line(vformat("const %s a%d = %s;", cpp_type(kind_of(args[i].type)), i, read(args[i])));
 				pointers.push_back(vformat("&a%d", i));
@@ -532,11 +581,13 @@ class ScriptEmitter {
 			declare_storage("String", "ret"); // Empty without an engine call; the method assigns it.
 		} else if (result_storage == "GDExtensionObjectPtr") {
 			line("GDExtensionObjectPtr ret = nullptr;");
+		} else if (result_storage == "Variant") {
+			line("gdnc::LocalVariant ret;");
 		} else if (bind->has_return()) {
 			line(vformat("%s ret = %s;", result_storage, is_native(result) ? zero_value(result) : result_storage + "()"));
 		}
 		const String receiver = base.mode == Address::SELF ? String("self->owner.object()") : read(base);
-		line(vformat("if (!gdnc::ptrcall_method_bind(cache, %s, %s, %s)) {", receiver, arguments, bind->has_return() ? "&ret" : "nullptr"));
+		line(vformat("if (!gdnc::ptrcall_method_bind(cache, %s, %s, %s)) {", receiver, arguments, !bind->has_return() ? "nullptr" : result_storage == "Variant" ? "&ret.get()" : "&ret"));
 		depth++;
 		line(fail_runtime(vformat("gdnc::method_bind_error(cache, %s)", base.mode == Address::SELF ? String("gdnc::object_variant(self->owner.object())") : vformat("gdnc::as_variant(%s)", read(base)))));
 		depth--;
@@ -548,6 +599,8 @@ class ScriptEmitter {
 			if (target.mode != Address::NIL) {
 				line(store(target, "std::move(object.get())"));
 			}
+		} else if (result_storage == "Variant" && target.mode != Address::NIL) {
+			line(store(target, read_local_variant("ret", is_variable(target) ? kind_of(target.type) : Kind::VARIANT, true)));
 		} else if (bind->has_return() && target.mode != Address::NIL) {
 			line(store(target, "std::move(ret)"));
 		}

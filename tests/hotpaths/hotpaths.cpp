@@ -40,6 +40,8 @@ HOT void hot_assign_variant(Variant &r_target, const Variant &p_value) { gdnc::a
 HOT void hot_assign_int(Variant &r_target, int64_t p_value) { gdnc::assign(r_target, p_value); }
 HOT void hot_assign_float(Variant &r_target, double p_value) { gdnc::assign(r_target, p_value); }
 HOT void hot_clear(Variant &r_target) { gdnc::clear(r_target); }
+// A temporary leaving its scope (every `const gdnc::LocalVariant a0{...}`).
+HOT void hot_local_variant_end(gdnc::LocalVariant *p_value) { p_value->~LocalVariant(); }
 HOT int64_t hot_to_int(const Variant &p_value) { return gdnc::to_int(p_value); }
 HOT bool hot_to_bool(const Variant &p_value) { return gdnc::to_bool(p_value); }
 HOT bool hot_booleanize(const Variant &p_value) { return gdnc::booleanize(p_value); }

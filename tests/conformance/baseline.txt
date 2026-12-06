@@ -110,6 +110,7 @@ PASS res://gdnc/autoload_access.gd
 PASS res://gdnc/await.gd
 PASS res://gdnc/await_instance_freed.gd
 PASS res://gdnc/await_signal_sources.gd
+PASS res://gdnc/await_waiting_list.gd
 PASS res://gdnc/builtin_heap_results.gd
 PASS res://gdnc/builtin_operands.gd
 PASS res://gdnc/builtin_variant_parameters.gd
@@ -157,12 +158,16 @@ PASS res://gdnc/is_instance_of_scripts.gd
 PASS res://gdnc/iterate_errors.gd
 PASS res://gdnc/iterator_call_lines.gd
 PASS res://gdnc/lambda_call_checks.gd
+PASS res://gdnc/lambda_lifetimes.gd
 PASS res://gdnc/lambdas.gd
 PASS res://gdnc/leaked_at_exit.gd
+PASS res://gdnc/lent_arguments.gd
+PASS res://gdnc/lent_member_reads.gd
 PASS res://gdnc/lifecycle.gd
 PASS res://gdnc/match_and_logic.gd
 PASS res://gdnc/match_known_types.gd
 PASS res://gdnc/member_bypasses_hooks.gd
+PASS res://gdnc/member_lookups_kept.gd
 PASS res://gdnc/method_callable_initializer.gd
 PASS res://gdnc/moved_temporaries.gd
 PASS res://gdnc/name_comparisons.gd
@@ -208,6 +213,7 @@ PASS res://gdnc/script_typed_gdscript.gd
 PASS res://gdnc/script_value_static_call.gd
 PASS res://gdnc/script_values.gd
 PASS res://gdnc/scripts_as_gdscript.gd
+PASS res://gdnc/self_arguments.gd
 PASS res://gdnc/set_script_native_type.gd
 PASS res://gdnc/setters_getters.gd
 PASS res://gdnc/shared_value_copies.gd
@@ -236,6 +242,7 @@ PASS res://gdnc/typed_literals_built.gd
 PASS res://gdnc/typed_local_initial_value.gd
 PASS res://gdnc/typed_loop_elements.gd
 PASS res://gdnc/unary_operator_errors.gd
+PASS res://gdnc/untyped_array_for.gd
 PASS res://gdnc/untyped_array_index.gd
 PASS res://gdnc/untyped_compiled_calls.gd
 PASS res://gdnc/untyped_dictionary_calls.gd
@@ -249,6 +256,8 @@ PASS res://gdnc/validate_property.gd
 PASS res://gdnc/value_constructors.gd
 PASS res://gdnc/value_fields.gd
 PASS res://gdnc/value_types.gd
+PASS res://gdnc/variant_ptrcalls.gd
+PASS res://gdnc/variant_utilities.gd
 PASS res://gdnc/vector_float_division_zero.gd
 PASS res://gdnc/wrapi_extremes.gd
 PASS res://parser/features/advanced_expression_matching.gd

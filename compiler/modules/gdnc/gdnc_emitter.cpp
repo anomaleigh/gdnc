@@ -498,6 +498,11 @@ String ScriptEmitter::through_variant(const String &p_value, Kind p_from, Kind p
 		// others), rather than by godot-cpp's conversion, an engine call.
 		return read_local_variant_expr(p_value, p_to);
 	}
+	if (is_scalar(p_from) && p_to == Kind::VARIANT) {
+		// Only stored (store()): gdnc::assign()'s int, float and bool
+		// overloads write it in place, without a godot-cpp Variant.
+		return vformat("%s(%s)", cpp_type(p_from), p_value);
+	}
 	const bool direct = p_from == p_to || p_from == Kind::VARIANT;
 	return direct ? p_value : vformat("gdnc::as_variant(%s)", p_value);
 }
@@ -744,7 +749,9 @@ bool ScriptEmitter::emit_return(const IROp &p_op) {
 	// A Variant the function owns (a local, a temporary, a parameter's
 	// copy) is not read after `return`, so it moves to the result: a copy
 	// and a destroy of a String or a container are engine calls each.
-	const bool owned = value_address.mode == Address::LOCAL_VARIABLE || value_address.mode == Address::TEMPORARY || value_address.mode == Address::FUNCTION_PARAMETER;
+	// A parameter never written may be a caller's variable (lends_argument()).
+	const bool lent = value_address.mode == Address::FUNCTION_PARAMETER && param_unwritten(*function, param_position(value_address.slot));
+	const bool owned = (value_address.mode == Address::LOCAL_VARIABLE || value_address.mode == Address::TEMPORARY || value_address.mode == Address::FUNCTION_PARAMETER) && !lent;
 	const String result = owned && value_kind == Kind::VARIANT ? vformat("std::move(%s)", value) : value;
 	if (text(p_op, "conversion") != "true" || type.kind == GDScriptDataType::VARIANT) {
 		line(set_result(result, value_kind) + " return;");
@@ -1279,7 +1286,9 @@ bool ScriptEmitter::emit_lambda(const IROp &p_op) {
 	line("{");
 	depth++;
 	const String arguments = argument_array(captures);
-	line(store(address(p_op, "target"), vformat("gdnc::make_lambda(%s, &class_info, %s, %s, %s, %d, %d)", function_symbol(index, callee), c_string(ir.functions[callee].name), uses_self ? "self->owner.object()" : "nullptr", arguments, captures.size(), ir.functions[callee].params.size() - captures.size())));
+	line("gdnc::LocalVariant lambda;");
+	line(vformat("gdnc::make_lambda(%s, &class_info, %s, %s, %s, %d, %d, lambda.get());", function_symbol(index, callee), c_string(ir.functions[callee].name), uses_self ? "self->owner.object()" : "nullptr", arguments, captures.size(), ir.functions[callee].params.size() - captures.size()));
+	line(store(address(p_op, "target"), read_local_variant("lambda", kind_of(address(p_op, "target").type), true)));
 	depth--;
 	line("}");
 	return true;
@@ -1419,10 +1428,81 @@ String ScriptEmitter::native_signature(int p_script, int p_function) const {
 	return vformat("void %s_native(void *p_self, %s%s)", function_symbol(p_script, p_function), params, result);
 }
 
+// An `if` keeps self_cache: its condition runs no code. Each branch starts
+// with the lookups made before it (declared outside it), and after the
+// `if` those that both branches end with remain (a branch that ran code
+// has forgotten them all).
+void ScriptEmitter::track_branch_caches(const IROp &p_op) {
+	const StringName name = p_op.op;
+	if (name == StringName("if")) {
+		BranchCache entry;
+		entry.at_if = self_cache;
+		branch_caches.push_back(entry);
+		op_keeps_self_cache = true;
+	} else if (name == StringName("else") && !branch_caches.is_empty()) {
+		BranchCache &top = branch_caches.write[branch_caches.size() - 1];
+		top.first_branch = self_cache;
+		top.has_else = true;
+		self_cache = top.at_if;
+		op_keeps_self_cache = true;
+	} else if (name == StringName("endif") && !branch_caches.is_empty()) {
+		const BranchCache &top = branch_caches[branch_caches.size() - 1];
+		const HashMap<String, int> &other = top.has_else ? top.first_branch : top.at_if;
+		HashMap<String, int> kept;
+		for (const KeyValue<String, int> &entry : self_cache) {
+			const int *before = top.at_if.getptr(entry.key);
+			const int *in_other = other.getptr(entry.key);
+			if (before != nullptr && *before == entry.value && in_other != nullptr && *in_other == entry.value) {
+				kept[entry.key] = entry.value;
+			}
+		}
+		self_cache = kept;
+		branch_caches.resize(branch_caches.size() - 1);
+		op_keeps_self_cache = true;
+	}
+}
+
+// Updates nil_temporaries after op `p_op`: a clearing adds its temporaries;
+// an op of straight-line code removes those it writes; anything else
+// (control flow, a coroutine's resume point) forgets them all.
+void ScriptEmitter::track_nil_temporaries(const IROp &p_op) {
+	static const std::initializer_list<const char *> STRAIGHT = { "assign", "assign_false", "assign_null", "assign_true", "assign_with_conversion", "binary_operator",
+		"unary_operator", "call", "call_builtin_type", "call_builtin_type_static", "call_gdscript_utility", "call_method_bind", "call_method_bind_validated",
+		"call_native_static", "call_native_static_validated", "call_self", "call_utility", "cast", "construct", "construct_array", "construct_dictionary",
+		"construct_typed_array", "construct_typed_dictionary", "get", "get_member", "get_named", "get_static_variable", "lambda", "set", "set_member",
+		"set_named", "set_static_variable", "store_global", "store_named_global", "super_call", "type_adjust", "type_test", "start_block", "end_block" };
+	const String name = p_op.op;
+	const bool clearing = name == "clear_temporaries" || name == "clear_address";
+	if (!clearing && !op_is(name, STRAIGHT)) {
+		nil_temporaries.clear();
+		return;
+	}
+	for (const IRField &field : p_op.fields) {
+		Vector<IRAddress> addresses = field.list;
+		if (field.kind == IRField::ADDRESS) {
+			addresses.push_back(field.address);
+		}
+		for (const IRAddress &used : addresses) {
+			if (used.mode != Address::TEMPORARY) {
+				continue;
+			}
+			if (clearing && kind_of(used.type) == Kind::VARIANT) {
+				nil_temporaries.insert(used.slot);
+			} else if (!clearing && (strcmp(field.key, "target") == 0 || strcmp(field.key, "base") == 0)) {
+				nil_temporaries.erase(used.slot);
+			}
+		}
+	}
+}
+
 bool ScriptEmitter::emit_function(int p_index) {
 	function = &ir.functions[p_index];
 	loops.clear();
 	self_cache.clear();
+	branch_caches.clear();
+	nil_temporaries.clear();
+	lent_temporaries.clear();
+	lent_op = -1;
 	own_signal_emits.clear();
 	lazy_defaults.clear();
 	paired_property_set = -1;
@@ -1646,6 +1726,20 @@ bool ScriptEmitter::emit_ops() {
 	}
 
 	find_object_loops();
+	// Every temporary starts nil (gdnc::LocalVariant).
+	for (const IROp &op : function->ops) {
+		for (const IRField &field : op.fields) {
+			Vector<IRAddress> addresses = field.list;
+			if (field.kind == IRField::ADDRESS) {
+				addresses.push_back(field.address);
+			}
+			for (const IRAddress &used : addresses) {
+				if (used.mode == Address::TEMPORARY && kind_of(used.type) == Kind::VARIANT) {
+					nil_temporaries.insert(used.slot);
+				}
+			}
+		}
+	}
 	int last_line = -1;
 	for (int op_index = 0; op_index < function->ops.size(); op_index++) {
 		const IROp &op = function->ops[op_index];
@@ -1663,7 +1757,17 @@ bool ScriptEmitter::emit_ops() {
 				out += vformat("#line %d %s\n", op.line, c_string(project.source_files[index]));
 			}
 			line(vformat("%s(%d, %s);", line_leaves_function(op_index) ? (project.track_call_stacks ? "GDNC_TRACKED_CALL_LINE" : "GDNC_CALL_LINE") : "GDNC_LINE", op.line, debug_snapshot()));
-			self_cache.clear();
+			// A new line runs no code, but an attached debugger may stop at it
+			// and evaluate some: the kept lookups are read again then.
+			if (!self_cache.is_empty()) {
+				line("#ifdef DEBUG_ENABLED");
+				line("if (unlikely(gdnc_debugging)) {");
+				for (const KeyValue<String, int> &kept : self_cache) {
+					line("\t" + read_self_cache(kept.value, kept.key));
+				}
+				line("}");
+				line("#endif");
+			}
 		}
 		current_line = op.line;
 		op_keeps_self_cache = false;
@@ -1683,8 +1787,16 @@ bool ScriptEmitter::emit_ops() {
 			}
 			op_keeps_self_cache = plain;
 		}
+		if (op.op == StringName("start_block") || op.op == StringName("end_block")) {
+			op_keeps_self_cache = true; // Nothing emitted: C++ scopes are the if's.
+		}
+		track_branch_caches(op);
 		if (!op_keeps_self_cache) {
 			self_cache.clear();
+		}
+		track_nil_temporaries(op);
+		if (op_index > lent_op) {
+			lent_temporaries.clear(); // Read through by the op after the one that lent it only.
 		}
 		if (op.op == StringName("assign_default_parameter")) {
 			depth--;
@@ -1999,7 +2111,9 @@ String ScriptEmitter::header() const {
 	if (base >= 0) {
 		h += vformat("// extends %s\nstruct Instance : gdnc_script_%d::Instance {\n", ir.base, project.ids[base]);
 	} else {
-		h += vformat("// extends %s\nstruct Instance {\n\tgdnc::Owner owner;\n\t// The project index of the instance's own class, for calls that\n\t// dispatch to overrides.\n\tint32_t gdnc_class = -1;\n", ir.base);
+		// The owner, the class index and the waiting coroutines first, as the
+		// runtime reads them (gdnc::InstanceHeader).
+		h += vformat("// extends %s\nstruct Instance : gdnc::InstanceHeader {\n", ir.base);
 	}
 	for (int i = first_own_member(index); i < ir.members.size(); i++) {
 		h += member_storage(ir.members[i]);

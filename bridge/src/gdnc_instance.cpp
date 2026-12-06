@@ -934,6 +934,16 @@ const CompiledClass *instance_class(GDExtensionObjectPtr p_object) {
 	return data != nullptr ? as_instance(data)->compiled : nullptr;
 }
 
+void *instance_storage(GDExtensionObjectPtr p_object, const CompiledClass *&r_class) {
+	GDExtensionScriptInstanceDataPtr data = instance_data(p_object);
+	if (data == nullptr) {
+		r_class = nullptr;
+		return nullptr;
+	}
+	r_class = as_instance(data)->compiled;
+	return as_instance(data)->self;
+}
+
 bool has_instances(const GDNCScript *p_script) {
 	std::lock_guard<std::mutex> lock(live_mutex);
 	for (const Instance *instance = live_instances; instance != nullptr; instance = instance->next) {

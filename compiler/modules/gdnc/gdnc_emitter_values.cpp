@@ -726,7 +726,7 @@ String ScriptEmitter::utility_callable(const StringName &p_name) {
 			argc = GDScriptUtilityFunctions::get_function_argument_count(p_name);
 			body = vformat("gdnc::call_gdscript_utility(%s, p_args, p_argc, r_ret, r_error);", c_string(p_name));
 		} else if (Variant::is_utility_function_vararg(p_name)) {
-			body = vformat("if (!gdnc::check_utility_call(%s, p_args, p_argc, nullptr, 0, r_ret, r_error)) { return; } static gdnc::UtilityCache cache = { %s, INT64_C(%d), nullptr }; r_ret = gdnc::call_utility(cache, p_args, p_argc);",
+			body = vformat("if (!gdnc::check_utility_call(%s, p_args, p_argc, nullptr, 0, r_ret, r_error)) { return; } static gdnc::UtilityCache cache = { %s, INT64_C(%d), nullptr }; gdnc::call_utility(cache, reinterpret_cast<const void *const *>(p_args), p_argc, &r_ret);",
 					c_string(p_name), c_string(p_name), (int64_t)Variant::get_utility_function_hash(p_name));
 		} else {
 			argc = Variant::get_utility_function_argument_count(p_name);
@@ -786,6 +786,9 @@ String ScriptEmitter::read(const IRAddress &p_address) {
 			return vformat("p%d", position);
 		}
 		case Address::TEMPORARY:
+			if (const String *lent = lent_temporaries.getptr(p_address.slot)) {
+				return vformat("(*%s)", *lent);
+			}
 			return vformat("t%d_%s", p_address.slot, kind_suffix(kind));
 		case Address::NIL:
 			return "Variant()";
@@ -826,6 +829,11 @@ bool ScriptEmitter::is_variant_variable(const IRAddress &p_address) {
 	}
 }
 
+bool ScriptEmitter::is_counted_variable(const IRAddress &p_address) {
+	const GDScriptDataType &type = p_address.type;
+	return is_variant_variable(p_address) && type.has_type() && (type.kind != GDScriptDataType::BUILTIN || !is_trivial_type(type.builtin_type));
+}
+
 // `target = value;`, or just `value;` when the target is discarded.
 // A Variant target goes through gdnc::assign/clear, which work in place
 // for values without reference counts.
@@ -835,7 +843,12 @@ String ScriptEmitter::store(const IRAddress &p_target, const String &p_value) {
 		return p_value + ";";
 	}
 	if (is_variant_variable(p_target)) {
-		return is_nil_value(p_value) ? vformat("gdnc::clear(%s);", target) : vformat("gdnc::assign(%s, %s);", target, p_value);
+		if (is_nil_value(p_value)) {
+			return vformat("gdnc::clear(%s);", target);
+		}
+		// Into a counted variable, the copy skips the inline test for values
+		// without reference counts.
+		return vformat(is_counted_variable(p_target) ? "gdnc::assign_to_counted(%s, %s);" : "gdnc::assign(%s, %s);", target, p_value);
 	}
 	return vformat("%s = %s;", target, p_value);
 }
@@ -863,6 +876,10 @@ String ScriptEmitter::variant_argument(const IRAddress &p_arg, int p_index) {
 	if (is_variant_variable(p_arg)) {
 		return "&" + read(p_arg);
 	}
+	if (p_arg.mode == Address::SELF) {
+		line(self_variant(vformat("a%d", p_index)));
+		return vformat("&a%d.get()", p_index);
+	}
 	const Kind kind = kind_of(p_arg.type);
 	if (is_scalar(kind)) {
 		line(vformat("const gdnc::LocalVariant a%d{ %s(%s) };", p_index, cpp_type(kind), read(p_arg)));
@@ -876,9 +893,19 @@ String ScriptEmitter::variant_argument(const IRAddress &p_arg, int p_index) {
 	return vformat("&a%d", p_index);
 }
 
+// Declares `p_name` as a gdnc::LocalVariant holding `self`'s object, made
+// by the engine's constructor in place (gdnc::object_result()), without the
+// godot-cpp temporary read() gives, whose destruction is another call.
+String ScriptEmitter::self_variant(const String &p_name) {
+	return vformat("gdnc::LocalVariant %s; gdnc::object_result(self->owner.object(), false, %s.get());", p_name, p_name);
+}
+
 // Declares `p_name` as a Variant holding `p_address`'s value, for reading:
 // a gdnc::LocalVariant for int, float and bool (no engine calls).
 String ScriptEmitter::value_variant(const String &p_name, const IRAddress &p_address) {
+	if (p_address.mode == Address::SELF) {
+		return self_variant(p_name);
+	}
 	const Kind kind = kind_of(p_address.type);
 	if (is_scalar(kind)) {
 		return vformat("const gdnc::LocalVariant %s{ %s(%s) };", p_name, cpp_type(kind), read(p_address));
@@ -889,6 +916,21 @@ String ScriptEmitter::value_variant(const String &p_name, const IRAddress &p_add
 		return vformat("const gdnc::LocalVariant %s{ %s, %s };", p_name, variant_type_enum(kind), read(p_address));
 	}
 	return vformat("const Variant &%s = gdnc::as_variant(%s);", p_name, read(p_address));
+}
+
+// `p_address`'s value as a Variant for one expression (an operand): a
+// plain value built in place in a gdnc::LocalVariant temporary, which
+// lives to the end of the statement, not by godot-cpp (the copy and the
+// destruction of its Variant are calls); anything else as as_variant().
+String ScriptEmitter::variant_operand(const IRAddress &p_address) {
+	const Kind kind = kind_of(p_address.type);
+	if (!is_variant_variable(p_address) && is_scalar(kind)) {
+		return vformat("gdnc::LocalVariant(%s(%s)).get()", cpp_type(kind), read(p_address));
+	}
+	if (is_value(kind) && is_trivial_type(builtin_type_of(kind)) && is_variable(p_address)) {
+		return vformat("gdnc::LocalVariant(%s, %s).get()", variant_type_enum(kind), read(p_address));
+	}
+	return vformat("gdnc::as_variant(%s)", read(p_address));
 }
 
 // The value of a gdnc::LocalVariant named `p_name`, for a target of `p_kind`.

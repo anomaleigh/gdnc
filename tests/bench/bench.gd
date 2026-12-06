@@ -37,6 +37,20 @@
 # `as`, str() and Dictionary.size(), game_coroutines a coroutine called
 # where it does not suspend, and game_duplicate a scripted node duplicated.
 #
+# The patterns the second audit of the compiled output found no benchmark
+# for: game_lambdas lambdas made and passed to filter(), map(), any() and
+# sort_custom(), game_self_lambdas a lambda reading its object's members,
+# game_variant_utilities the utility functions that take Variants (max,
+# clamp, lerp...), engine_variant_args engine methods taking or returning
+# Variants and typed arrays (metadata, ConfigFile, get(), get_children()),
+# game_await a coroutine suspended and resumed by a signal, game_self_args
+# `self`, a method and a signal used as values, game_member_lines members
+# of a script-typed object and of a scripted node read over several lines
+# and branches, game_untyped_values literals, fields, constructors and
+# calls with untyped values, and game_setters members holding objects and
+# typed arrays set directly and by name, scripted objects made through an
+# untyped class, and methods overridden in a subclass.
+#
 # The grit_* benchmarks are Grit's (grit_compute.gd, grit_simulation.gd),
 # with Grit's inputs: integer and float loops, particles, string building,
 # an untyped Dictionary, node creation, and node properties.
@@ -87,6 +101,24 @@ class Piece:
 		return other
 
 
+class Shape:
+	var sides := 1
+
+	func area() -> int:
+		return sides
+
+
+class Square extends Shape:
+	func area() -> int:
+		return sides * 4
+
+
+class Setup:
+	var def: PieceDef
+	var squares: Array[Vector2i] = []
+	var health := 0
+
+
 class Token:
 	var value := 1
 
@@ -106,6 +138,7 @@ class Ship extends Node2D:
 		fuel = MAX_FUEL
 
 var counter := 0
+var bonus := 3
 
 
 func _ready() -> void:
@@ -209,6 +242,24 @@ func _ready() -> void:
 	report("game_coroutines", await game_coroutines(N), start)
 	start = Time.get_ticks_usec()
 	report("game_duplicate", game_duplicate(N), start)
+	start = Time.get_ticks_usec()
+	report("game_lambdas", game_lambdas(N), start)
+	start = Time.get_ticks_usec()
+	report("game_self_lambdas", game_self_lambdas(N), start)
+	start = Time.get_ticks_usec()
+	report("game_variant_utilities", game_variant_utilities(N), start)
+	start = Time.get_ticks_usec()
+	report("engine_variant_args", engine_variant_args(N), start)
+	start = Time.get_ticks_usec()
+	report("game_await", game_await(N), start)
+	start = Time.get_ticks_usec()
+	report("game_self_args", game_self_args(N), start)
+	start = Time.get_ticks_usec()
+	report("game_member_lines", game_member_lines(N, pieces), start)
+	start = Time.get_ticks_usec()
+	report("game_untyped_values", game_untyped_values(N, pieces), start)
+	start = Time.get_ticks_usec()
+	report("game_setters", game_setters(N, pieces), start)
 	run_grit()
 	get_tree().quit()
 
@@ -976,4 +1027,167 @@ func game_duplicate(n: int) -> int:
 		total += copy.hp
 		copy.free()
 	original.free()
+	return total
+
+
+# Lambdas made in a loop, without and with captures, and passed to the
+# Array methods that call them for each element.
+func game_lambdas(n: int) -> int:
+	var values: Array[int] = [5, 3, 8, 1, 9, 2, 7, 4]
+	var total := 0
+	for i in range(n / 512):
+		var limit := i & 7
+		var small := values.filter(func(v: int) -> bool: return v < limit)
+		var doubled := values.map(func(v: int) -> int: return v * 2)
+		if values.any(func(v: int) -> bool: return v == limit):
+			total += 1
+		var sorted := values.duplicate()
+		sorted.sort_custom(func(a: int, b: int) -> bool: return a > b)
+		total += small.size() + int(doubled[i & 7]) + sorted[0]
+	return total
+
+
+# A lambda that reads its object's members, called through its Callable.
+func game_self_lambdas(n: int) -> int:
+	var add_bonus := func(x: int) -> int: return (x + bonus + counter) & 0xFFFF
+	var total := 0
+	for i in range(n / 16):
+		total = add_bonus.call(total)
+	return total
+
+
+# The utility functions that take Variants, with typed and untyped values.
+func game_variant_utilities(n: int) -> float:
+	var total := 0.0
+	var untyped = 0.5
+	for i in range(n / 32):
+		var f := float(i & 255)
+		total += max(f, 3.0) + min(f, 100.0) + clamp(f, 10.0, 200.0)
+		total += lerp(0.0, f, 0.25) + abs(f - 128.0) + sign(f - 64.0)
+		untyped = clamp(untyped + 0.25, 0.0, 8.0)
+		total += max(untyped, 1) + roundi(untyped)
+		total = fmod(total, 100000.0)
+	return total
+
+
+# Engine methods taking or returning Variants and typed arrays: metadata,
+# a ConfigFile, Object.get() and get_children().
+func engine_variant_args(n: int) -> int:
+	var node := Node2D.new()
+	for i in 3:
+		node.add_child(Node.new())
+	var config := ConfigFile.new()
+	var total := 0
+	for i in range(n / 64):
+		node.set_meta(&"hits", i & 15)
+		total += node.get_meta(&"hits")
+		config.set_value("game", "level", i & 7)
+		total += config.get_value("game", "level", 0)
+		total += int(node.get("visible"))
+		total += node.get_children().size()
+	node.free()
+	return total
+
+
+# A coroutine suspended on a signal and resumed by it, as event handlers
+# waiting for a reply are.
+func game_await(n: int) -> int:
+	var total := [0]
+	for i in range(n / 256):
+		wait_for_ping(total)
+		pinged.emit(i & 7)
+	return total[0]
+
+
+func wait_for_ping(total: Array) -> void:
+	var value: int = await pinged
+	total[0] += value
+
+
+# `self` passed to a helper and to an engine method, and a method and a
+# signal used as values, as code connecting signals does.
+func game_self_args(n: int) -> int:
+	var total := 0
+	for i in range(n / 64):
+		total += node_depth(self)
+		if is_ancestor_of(self):
+			total += 1
+		var callback := wait_for_ping
+		var signal_value := pinged
+		total += int(callback.is_valid()) + int(signal_value.is_null())
+	return total
+
+
+func node_depth(node: Node) -> int:
+	return node.get_index() + 1
+
+
+# Members of a script-typed object and of a scripted node read over several
+# lines and branches, as AI code reads a piece's fields.
+func game_member_lines(n: int, pieces: Array[Piece]) -> int:
+	var ship := Ship.new()
+	var total := 0
+	for i in range(n / 32):
+		var p := pieces[i & 63]
+		var at := p.square
+		if p.health > 12:
+			continue
+		var reach := p.def.move_range
+		if absi(at.x - 3) + absi(at.y - 3) > reach:
+			total += p.id
+		else:
+			total += p.health + p.def.side
+		total += int(p.worth) + p.id
+		ship.fuel = float(i & 15)
+		if ship.fuel > 7.0:
+			total += int(ship.fuel)
+		total += int(ship.MAX_FUEL - ship.fuel)
+	ship.free()
+	return total
+
+
+# Untyped values: operators with literals, fields, engine properties set
+# from them, vectors built from them, and calls given them.
+func game_untyped_values(n: int, pieces: Array[Piece]) -> float:
+	var node := Node2D.new()
+	var counts := { 0: 0, 1: 0, 2: 0 }
+	var colour := Color(0.5, 0.25, 1.0)
+	var total := 0.0
+	for i in range(n / 64):
+		var v = float(i & 31)
+		var at = Vector2(v, 2.0)
+		total += v * 0.5 + (1.0 if v == 3.0 else 0.0)
+		counts[i % 3] += 1
+		total += at.x + at.y
+		node.position = at
+		var built := Vector2(v, v) + Vector2(Vector2i(i & 3, 1))
+		var tinted := Color(colour, 0.5)
+		total += built.x + tinted.a + node.position.distance_to(at)
+		var p = pieces[i & 63]
+		if is_near(p, Vector2i(3, 3)):
+			total += 1.0
+		var scratch: Array = []
+		scratch.append(v)
+		total += scratch.size()
+	node.free()
+	return total + counts[1]
+
+
+# Members holding objects and typed arrays set directly, a typed member set
+# by name, objects made through an untyped class, and a method a subclass
+# overrides called through the base class.
+func game_setters(n: int, pieces: Array[Piece]) -> int:
+	var setup := Setup.new()
+	var shapes: Array[Shape] = [Shape.new(), Square.new()]
+	var squares: Array[Vector2i] = [Vector2i.ONE]
+	var made_by = PieceDef
+	var total := 0
+	for i in range(n / 64):
+		setup.def = pieces[i & 63].def
+		setup.squares = squares
+		setup.set("health", i & 7)
+		total += setup.def.move_range + setup.squares.size() + setup.health
+		total += shapes[i & 1].area()
+		if (i & 255) == 0:
+			total += made_by.new().health
 	return total

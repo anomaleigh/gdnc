@@ -1,0 +1,31 @@
+Variant VariantUtilityFunctions::clamp(const Variant &p_x, const Variant &p_min, const Variant &p_max, Callable::CallError &r_error) {
+	Variant value = p_x;
+
+	Variant ret;
+
+	bool valid;
+	Variant::evaluate(Variant::OP_LESS, value, p_min, ret, valid);
+	if (!valid) {
+		r_error.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
+		r_error.argument = 1;
+		r_error.expected = value.get_type();
+		return Variant();
+	}
+	if (ret.booleanize()) {
+		value = p_min;
+	}
+	Variant::evaluate(Variant::OP_GREATER, value, p_max, ret, valid);
+	if (!valid) {
+		r_error.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
+		r_error.argument = 2;
+		r_error.expected = value.get_type();
+		return Variant();
+	}
+	if (ret.booleanize()) {
+		value = p_max;
+	}
+
+	r_error.error = Callable::CallError::CALL_OK;
+
+	return value;
+}

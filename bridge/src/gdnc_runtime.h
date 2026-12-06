@@ -73,8 +73,9 @@ using MethodFn = void (*)(void *p_self, const godot::Variant *const *p_args, GDE
 // `p_capture_count` captured values (copied now, as GDScript does), then
 // the call's `p_argc` arguments. A lambda using `self` gets its owner
 // (`p_self_owner`) and runs on its script instance, failing if the owner
-// was freed; otherwise it belongs to `p_class`'s script.
-godot::Variant make_lambda(MethodFn p_fn, const ClassInfo *p_class, const char *p_name, GDExtensionObjectPtr p_self_owner, const godot::Variant *const *p_captures, int p_capture_count, int p_argc);
+// was freed; otherwise it belongs to `p_class`'s script. Written into
+// `r_ret`, which must be nil.
+void make_lambda(MethodFn p_fn, const ClassInfo *p_class, const char *p_name, GDExtensionObjectPtr p_self_owner, const godot::Variant *const *p_captures, int p_capture_count, int p_argc, godot::Variant &r_ret);
 // A static function of a compiled script as a Callable (`var f = Helper.twice`),
 // as GDScript::_get() returns it; equal to any other Callable of the same function.
 godot::Variant make_static_callable(MethodFn p_fn, const ClassInfo *p_class, const char *p_name, int p_argc);
@@ -119,15 +120,22 @@ struct PropertyCache {
 };
 
 // One engine utility function (print, max, ...), looked up once by name and
-// hash, for calls godot-cpp's typed wrappers cannot make: a variadic
-// function called with no arguments (`print()`).
+// hash, for the calls of functions whose parameters are all Variants
+// (variadic ones too, with any number of arguments): godot-cpp's typed
+// wrappers make each argument and the result a godot-cpp Variant, an
+// engine call to build and another to destroy each, which made `max(a, b)`
+// slower compiled than interpreted.
 struct UtilityCache {
 	const char *name;
 	int64_t hash;
 	std::atomic<GDExtensionPtrUtilityFunction> function; // Atomic as MethodBindCache::bind.
 };
 
-godot::Variant call_utility(UtilityCache &p_cache, const godot::Variant **p_args, int p_argc);
+// Calls the function with `p_args`, as its pointer call takes them (a
+// Variant for a Variant parameter, else a value of the parameter's type),
+// its result written to `r_ret`: a Variant for a function returning one
+// (nil for one returning nothing), else a value of its return type.
+void call_utility(UtilityCache &p_cache, const void *const *p_args, int p_argc, void *r_ret);
 
 // A utility function held as a value (`print.bind(...)`, `len`), as the
 // interpreter's GDScriptUtilityCallable: an engine function (@GlobalScope)
@@ -1269,6 +1277,10 @@ inline void release(godot::Variant &r_target) {
 	destroy_variant[type](r_target._native_ptr());
 	write_nil(r_target);
 }
+// release() out of line (gdnc_runtime.cpp), for a value other than nil or
+// a number: inline, its 90 instructions made LocalVariant's destructor a
+// function every temporary called, even one holding an int.
+void release_counted(godot::Variant &r_target);
 
 // A Variant held by compiled code (a local, a result, an instance member),
 // constructed nil and destroyed without an engine call unless it ends up
@@ -1290,8 +1302,11 @@ public:
 	LocalVariant &operator=(const godot::Variant &p_value);
 	LocalVariant &operator=(godot::Variant &&p_value);
 	~LocalVariant() {
-		if (!is_trivial(type_of(get()))) {
-			release(get());
+		// Nil, bool, int or float (types 0 to 3) need nothing; the rest go out
+		// of line. A compare: the trivial types' mask, kept in a register in
+		// loops, pushed instance_lookup out of one (game_loops +7 %).
+		if (uint32_t(type_of(get())) > godot::Variant::FLOAT) {
+			release_counted(get());
 		}
 	}
 	godot::Variant &get() { return *reinterpret_cast<godot::Variant *>(raw); }
@@ -1357,6 +1372,10 @@ struct CoroutineFrame {
 	uint64_t owner_id = 0; // The instance's owner, or 0 in a static function.
 	void *instance = nullptr; // The compiled instance (Instance::self), or null in a static function.
 	bool waiting = false; // In the instance's waiting list (suspended at an await).
+	// The instance's waiting list (its slot: InstanceHeader::waiting), linked through
+	// the frames themselves as GDScriptInstance's pending_func_states is.
+	CoroutineFrame *waiting_previous = nullptr;
+	CoroutineFrame *waiting_next = nullptr;
 	const char *function_name = "";
 	const char *script_path = ""; // For the error when it resumes on a freed instance.
 	int await_line = 0; // The line of the await it is suspended at.
@@ -1725,35 +1744,16 @@ inline bool try_copy_reference(const godot::Variant &p_value, godot::Variant::Ty
 	return is_container(p_type) && container_refcount_native && add_if_at_least(container_refcount(p_value), 1u, 1);
 }
 
-// `r_target = p_value`, in place when the only reference counts involved
-// are objects' and containers' (try_copy_reference()), or Strings',
-// StringNames', NodePaths' and packed arrays' (assign_other()). As the
-// engine's assignment: the same object or container again changes nothing;
-// the new value is referenced before the old one is released.
+// `r_target = p_value`: a plain copy, inline, when neither holds a value
+// with reference counts; otherwise assign_counted(), out of line, which
+// copies any value.
+void assign_counted(godot::Variant &r_target, const godot::Variant &p_value);
 inline void assign(godot::Variant &r_target, const godot::Variant &p_value) {
-	const godot::Variant::Type target_type = type_of(r_target);
-	const godot::Variant::Type value_type = type_of(p_value);
-	if (is_trivial(target_type) && is_trivial(value_type)) {
+	if (is_trivial(type_of(r_target)) && is_trivial(type_of(p_value))) {
 		std::memcpy(r_target._native_ptr(), p_value._native_ptr(), sizeof(godot::Variant));
 		return;
 	}
-	// An object's ID, or a container's data pointer. Likewise a String's,
-	// StringName's, NodePath's or packed array's data: the same value, which
-	// the engine's assignment would unreference and reference again.
-	if (target_type == value_type && (value_type == godot::Variant::OBJECT || is_container(value_type)) && object_id_of(r_target) == object_id_of(p_value)) {
-		return;
-	}
-	if (target_type == value_type && is_shared_counted(value_type) && held_pointer(r_target) == held_pointer(p_value)) {
-		return;
-	}
-	if (try_copy_reference(p_value, value_type)) {
-		alignas(godot::Variant) uint8_t old[sizeof(godot::Variant)];
-		std::memcpy(old, r_target._native_ptr(), sizeof(old));
-		std::memcpy(r_target._native_ptr(), p_value._native_ptr(), sizeof(old));
-		release(*reinterpret_cast<godot::Variant *>(old));
-		return;
-	}
-	assign_other(r_target, p_value);
+	assign_counted(r_target, p_value);
 }
 // From a Variant about to be discarded: swapped in, as godot-cpp's move
 // does, so neither a copy nor a destroy goes through the engine here; the
@@ -1777,20 +1777,43 @@ inline LocalVariant &LocalVariant::operator=(godot::Variant &&p_value) {
 	assign(get(), std::move(p_value));
 	return *this;
 }
+// Variant::iter_init() (core/variant/variant_setget.cpp): for an Array,
+// index 0 unless it is empty, in place; anything else from the engine.
+inline bool iter_init(const godot::Variant &p_container, godot::Variant &r_iter, bool &r_valid) {
+	if (type_of(p_container) == godot::Variant::ARRAY) {
+		r_valid = true;
+		if (array_size(p_container) == 0) {
+			return false;
+		}
+		assign(r_iter, int64_t(0));
+		return true;
+	}
+	return p_container.iter_init(r_iter, r_valid);
+}
 // Variant::iter_get(): for a Dictionary its key, which is the iterator
-// itself (core/variant/variant_setget.cpp), read in place; anything else
-// from the engine, kept in `r_storage`.
-inline const godot::Variant &iter_get(const godot::Variant &p_container, const godot::Variant &p_iter, LocalVariant &r_storage, bool &r_valid) {
+// itself, and for an Array its element at the index (an int: `int idx`),
+// read in place; anything else from the engine, kept in `r_storage`, as an
+// index out of range, which the engine reports. Inline: a call per element
+// cost dict_iterate its gain.
+[[gnu::always_inline]] inline const godot::Variant &iter_get(const godot::Variant &p_container, const godot::Variant &p_iter, LocalVariant &r_storage, bool &r_valid) {
 	if (type_of(p_container) == godot::Variant::DICTIONARY) {
 		r_valid = true;
 		return p_iter;
+	}
+	if (type_of(p_container) == godot::Variant::ARRAY) {
+		const int index = int(to_int(p_iter));
+		if (index >= 0 && index < array_size(p_container)) {
+			r_valid = true;
+			return array_at(p_container, index);
+		}
 	}
 	r_storage = p_container.iter_get(p_iter, r_valid);
 	return r_storage.get();
 }
 // Variant::iter_next(): for a Dictionary, Dictionary::next() of the
 // iterator's key (the next element's key, or the end; none if the key has
-// gone) where dictionary_element() finds it; anything else from the engine.
+// gone) where dictionary_element() finds it; for an Array, in place;
+// anything else from the engine.
 inline bool iter_next(const godot::Variant &p_container, godot::Variant &r_iter, bool &r_valid) {
 	if (type_of(p_container) == godot::Variant::DICTIONARY) {
 		const uint8_t *element;
@@ -1811,19 +1834,29 @@ inline bool iter_next(const godot::Variant &p_container, godot::Variant &r_iter,
 				break;
 		}
 	}
+	// An Array: the next index while there is an element at it.
+	if (type_of(p_container) == godot::Variant::ARRAY) {
+		r_valid = true;
+		const int index = int(to_int(r_iter)) + 1;
+		if (index >= array_size(p_container)) {
+			return false;
+		}
+		assign(r_iter, int64_t(index));
+		return true;
+	}
 	return p_container.iter_next(r_iter, r_valid);
 }
 // Dictionary.get(key, default) and Dictionary.has(key) where
 // dictionary_element() can tell: true, with the value (or the default) in
 // `r_value` or the answer in `r_has`; false for the engine's call.
-inline bool dictionary_get(const godot::Variant &p_dictionary, const godot::Variant &p_key, const godot::Variant &p_default, godot::Variant &r_value) {
+[[gnu::always_inline]] inline bool dictionary_get(const godot::Variant &p_dictionary, const godot::Variant &p_key, const godot::Variant &p_default, godot::Variant &r_value) {
 	const uint8_t *element;
 	switch (dictionary_element(p_dictionary, p_key, element)) {
 		case DictionaryFind::FOUND:
 			assign(r_value, dictionary_value(element));
 			return true;
 		case DictionaryFind::ABSENT:
-			assign(r_value, p_default);
+			assign_counted(r_value, p_default); // Out of line: the found value's copy is the one kept inline.
 			return true;
 		default:
 			return false;
@@ -1832,7 +1865,7 @@ inline bool dictionary_get(const godot::Variant &p_dictionary, const godot::Vari
 // Dictionary.get(key, []) or get(key, {}): dictionary_get() with the empty
 // default, of type `p_empty`, built only if the key is missing (building it
 // has no effect anyone can see, and costs an allocation).
-inline bool dictionary_get_or_empty(const godot::Variant &p_dictionary, const godot::Variant &p_key, godot::Variant::Type p_empty, godot::Variant &r_value) {
+[[gnu::always_inline]] inline bool dictionary_get_or_empty(const godot::Variant &p_dictionary, const godot::Variant &p_key, godot::Variant::Type p_empty, godot::Variant &r_value) {
 	const uint8_t *element;
 	switch (dictionary_element(p_dictionary, p_key, element)) {
 		case DictionaryFind::FOUND:
@@ -1851,26 +1884,25 @@ inline bool dictionary_has(const godot::Variant &p_dictionary, const godot::Vari
 	r_has = found == DictionaryFind::FOUND;
 	return found != DictionaryFind::ENGINE;
 }
+// A number, written in place; a value with reference counts is released
+// first, as the engine's Variant::reference() clears the target first.
 inline void assign(godot::Variant &r_target, int64_t p_value) {
-	if (is_trivial(type_of(r_target))) {
-		write_trivial(r_target, godot::Variant::INT, p_value);
-	} else {
-		r_target = p_value;
+	if (!is_trivial(type_of(r_target))) {
+		release_counted(r_target);
 	}
+	write_trivial(r_target, godot::Variant::INT, p_value);
 }
 inline void assign(godot::Variant &r_target, double p_value) {
-	if (is_trivial(type_of(r_target))) {
-		write_trivial(r_target, godot::Variant::FLOAT, p_value);
-	} else {
-		r_target = p_value;
+	if (!is_trivial(type_of(r_target))) {
+		release_counted(r_target);
 	}
+	write_trivial(r_target, godot::Variant::FLOAT, p_value);
 }
 inline void assign(godot::Variant &r_target, bool p_value) {
-	if (is_trivial(type_of(r_target))) {
-		write_trivial(r_target, godot::Variant::BOOL, p_value);
-	} else {
-		r_target = p_value;
+	if (!is_trivial(type_of(r_target))) {
+		release_counted(r_target);
 	}
+	write_trivial(r_target, godot::Variant::BOOL, p_value);
 }
 // Variant::booleanize() (`if x:`, `while x:`, `x and y`; JUMP_IF in the
 // interpreter): !is_zero(), read in place for nil, bool, int, float and
@@ -1988,6 +2020,18 @@ inline void assign(godot::Variant &r_target, const Conversion &p_conversion) {
 	construct(p_conversion.type, p_conversion.value, converted.get());
 	assign(r_target, std::move(converted.get()));
 }
+// assign() into a variable whose type always holds reference counts (an
+// object, a String, an Array...): a Variant value goes straight to
+// assign_counted(), past an inline test that would fail and, in a loop,
+// keep its type mask in a register; anything else is assign()'s.
+template <typename V>
+inline void assign_to_counted(godot::Variant &r_target, V &&p_value) {
+	if constexpr (std::is_lvalue_reference_v<V> && std::is_same_v<std::decay_t<V>, godot::Variant>) {
+		assign_counted(r_target, p_value);
+	} else {
+		assign(r_target, std::forward<V>(p_value));
+	}
+}
 
 // The object a compiled instance belongs to. Its godot-cpp wrapper (the
 // Object * godot-cpp's API takes) is made only when code first needs one:
@@ -2065,10 +2109,13 @@ godot::Error class_set_property(GDExtensionObjectPtr p_object, const godot::Stri
 godot::Variant construct_object(const godot::StringName &p_class);
 
 // The first members of every compiled script's Instance struct (the
-// generated header's `struct Instance`).
+// generated header's `struct Instance` derives from it).
 struct InstanceHeader {
 	Owner owner;
-	int32_t gdnc_class; // The project index of the instance's own class.
+	int32_t gdnc_class = -1; // The project index of the instance's own class, for calls that dispatch to overrides.
+	// Its coroutines suspended at an await: the slot of their list in
+	// gdnc_coroutine.cpp, 0 for none (32 bits, in the padding after gdnc_class).
+	uint32_t waiting = 0;
 };
 
 // The base a direct call between compiled functions names in its error
@@ -2123,12 +2170,19 @@ inline void assign_trivial(godot::Variant &r_target, godot::Variant::Type, const
 }
 
 // `base[index]`, as get_indexed_engine(), reading Arrays natively.
-inline bool get_indexed(const godot::Variant &p_base, int64_t p_index, godot::Variant &r_ret) {
+// With `p_counted`, `r_ret` is typed as an object, a String, an Array...
+// (ScriptEmitter::is_counted_variable()): the element goes straight to
+// assign_counted().
+[[gnu::always_inline]] inline bool get_indexed(const godot::Variant &p_base, int64_t p_index, godot::Variant &r_ret, bool p_counted = false) {
 	if (array_data_offset >= 0 && type_of(p_base) == godot::Variant::ARRAY) {
 		const int64_t size = array_size(p_base);
 		const int64_t index = p_index < 0 ? p_index + size : p_index;
 		if (index >= 0 && index < size) {
-			assign(r_ret, array_data(p_base)[index]);
+			if (p_counted) {
+				assign_counted(r_ret, array_data(p_base)[index]);
+			} else {
+				assign(r_ret, array_data(p_base)[index]);
+			}
 			return true;
 		}
 	} else if (type_of(p_base) == godot::Variant::DICTIONARY) {
@@ -2136,7 +2190,7 @@ inline bool get_indexed(const godot::Variant &p_base, int64_t p_index, godot::Va
 		const uint8_t *element;
 		switch (dictionary_element(p_base, godot::Variant::INT, p_index, nullptr, element)) {
 			case DictionaryFind::FOUND:
-				assign(r_ret, dictionary_value(element));
+				assign_counted(r_ret, dictionary_value(element)); // Out of line: an Array's copy above is the one kept inline.
 				return true;
 			case DictionaryFind::ABSENT:
 				return false;
@@ -2157,7 +2211,7 @@ inline bool get_indexed(const godot::Variant &p_base, int64_t p_index, godot::Va
 // leaves every write to the engine.
 [[gnu::visibility("hidden")]] extern int32_t array_read_only_offset;
 [[gnu::visibility("hidden")]] extern int32_t array_typed_offset;
-inline bool set_indexed(godot::Variant &r_base, int64_t p_index, const godot::Variant &p_value) {
+[[gnu::always_inline]] inline bool set_indexed(godot::Variant &r_base, int64_t p_index, const godot::Variant &p_value) {
 	if (array_read_only_offset >= 0 && type_of(r_base) == godot::Variant::ARRAY) {
 		const uint8_t *array = reinterpret_cast<const uint8_t *>(&container_refcount(r_base));
 		int32_t typed;
@@ -2638,6 +2692,103 @@ inline godot::String str(const First &p_first, const Rest &...p_rest) {
 	godot::String s = stringify(p_first); // `s += first` with s empty.
 	((s += stringify(p_rest)), ...);
 	return s;
+}
+
+// max(), min(), clamp(), abs() and sign() with Variant parameters, given
+// ints and floats, as VariantUtilityFunctions computes them: comparisons
+// as Variant::evaluate() makes them (OperatorEvaluatorLess and Greater: an
+// int with a float as double), the winning argument itself as the result,
+// and Math::abs() and SIGN of the value's own type. Each returns false,
+// having done nothing, for any other argument (or too few): the engine's
+// call then computes it or reports it. `r_ret` holds nothing that needs
+// releasing (a new local).
+inline bool is_number(const godot::Variant &p_value) {
+	return type_of(p_value) == godot::Variant::INT || type_of(p_value) == godot::Variant::FLOAT;
+}
+inline double number_as_float(const godot::Variant &p_value) {
+	const uint8_t *data = reinterpret_cast<const uint8_t *>(p_value._native_ptr()) + 8;
+	if (type_of(p_value) == godot::Variant::INT) {
+		int64_t value;
+		std::memcpy(&value, data, sizeof(value));
+		return double(value);
+	}
+	double value;
+	std::memcpy(&value, data, sizeof(value));
+	return value;
+}
+inline bool number_less(const godot::Variant &p_left, const godot::Variant &p_right) {
+	if (type_of(p_left) == godot::Variant::INT && type_of(p_right) == godot::Variant::INT) {
+		int64_t left;
+		int64_t right;
+		std::memcpy(&left, reinterpret_cast<const uint8_t *>(p_left._native_ptr()) + 8, sizeof(left));
+		std::memcpy(&right, reinterpret_cast<const uint8_t *>(p_right._native_ptr()) + 8, sizeof(right));
+		return left < right;
+	}
+	return number_as_float(p_left) < number_as_float(p_right);
+}
+inline void write_number(godot::Variant &r_ret, const godot::Variant &p_value) {
+	std::memcpy(r_ret._native_ptr(), p_value._native_ptr(), sizeof(godot::Variant));
+}
+inline bool all_numbers(const void *const *p_args, int p_argc) {
+	for (int i = 0; i < p_argc; i++) {
+		if (!is_number(*static_cast<const godot::Variant *>(p_args[i]))) {
+			return false;
+		}
+	}
+	return true;
+}
+// `p_greater`: min(), whose test is OP_GREATER (`base > arg`, the same as `arg < base`).
+inline bool max_numbers(const void *const *p_args, int p_argc, bool p_greater, godot::Variant &r_ret) {
+	if (p_argc < 2 || !all_numbers(p_args, p_argc)) {
+		return false;
+	}
+	const godot::Variant *base = static_cast<const godot::Variant *>(p_args[0]);
+	for (int i = 1; i < p_argc; i++) {
+		const godot::Variant *arg = static_cast<const godot::Variant *>(p_args[i]);
+		if (p_greater ? number_less(*arg, *base) : number_less(*base, *arg)) {
+			base = arg;
+		}
+	}
+	write_number(r_ret, *base);
+	return true;
+}
+inline bool clamp_numbers(const void *const *p_args, godot::Variant &r_ret) {
+	if (!all_numbers(p_args, 3)) {
+		return false;
+	}
+	const godot::Variant *value = static_cast<const godot::Variant *>(p_args[0]);
+	const godot::Variant *low = static_cast<const godot::Variant *>(p_args[1]);
+	const godot::Variant *high = static_cast<const godot::Variant *>(p_args[2]);
+	if (number_less(*value, *low)) {
+		value = low;
+	}
+	if (number_less(*high, *value)) {
+		value = high;
+	}
+	write_number(r_ret, *value);
+	return true;
+}
+inline bool abs_number(const void *const *p_args, godot::Variant &r_ret) {
+	const godot::Variant &value = *static_cast<const godot::Variant *>(p_args[0]);
+	if (type_of(value) == godot::Variant::INT) {
+		write_trivial(r_ret, godot::Variant::INT, absi(to_int(value)));
+	} else if (type_of(value) == godot::Variant::FLOAT) {
+		write_trivial(r_ret, godot::Variant::FLOAT, absf(to_float(value)));
+	} else {
+		return false;
+	}
+	return true;
+}
+inline bool sign_number(const void *const *p_args, godot::Variant &r_ret) {
+	const godot::Variant &value = *static_cast<const godot::Variant *>(p_args[0]);
+	if (type_of(value) == godot::Variant::INT) {
+		write_trivial(r_ret, godot::Variant::INT, signi(to_int(value)));
+	} else if (type_of(value) == godot::Variant::FLOAT) {
+		write_trivial(r_ret, godot::Variant::FLOAT, signf(to_float(value)));
+	} else {
+		return false;
+	}
+	return true;
 }
 } // namespace utility
 

@@ -15,11 +15,7 @@ using namespace godot;
 extern const gdnc::ClassInfo class_info;
 
 // extends RefCounted
-struct Instance {
-	gdnc::Owner owner;
-	// The project index of the instance's own class, for calls that
-	// dispatch to overrides.
-	int32_t gdnc_class = -1;
+struct Instance : gdnc::InstanceHeader {
 	int64_t m0 = 0; // total: int
 };
 

@@ -744,7 +744,7 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 		return true;
 	}
 	const String message = vformat("gdnc::operator_error(Variant::%s, gdnc::as_variant(%s), gdnc::as_variant(%s))", OPERATOR_ENUMS[op], a, b);
-	emit_operator_at_place(target, op, message, vformat("gdnc::as_variant(%s)", a), vformat("gdnc::as_variant(%s)", b));
+	emit_operator_at_place(target, op, message, variant_operand(left), variant_operand(right));
 	return true;
 }
 
@@ -926,7 +926,7 @@ bool ScriptEmitter::emit_unary_operator(const IROp &p_op) {
 		depth++;
 		declare_storage("Variant", "result");
 		line("bool valid = false;");
-		line(vformat("gdnc::evaluate_not(gdnc::as_variant(%s), result, valid);", a));
+		line(vformat("gdnc::evaluate_not(%s, result, valid);", variant_operand(operand)));
 		line("if (!valid) {");
 		depth++;
 		line(fail_runtime(vformat("gdnc::operator_error(Variant::OP_NOT, gdnc::as_variant(%s), gdnc::nil_variant.get())", a)));
@@ -939,7 +939,7 @@ bool ScriptEmitter::emit_unary_operator(const IROp &p_op) {
 	}
 	// As a binary operator, its second operand nil.
 	const String nil = "gdnc::nil_variant.get()";
-	emit_operator_at_place(target, op, vformat("gdnc::operator_error(Variant::%s, gdnc::as_variant(%s), %s)", OPERATOR_ENUMS[op], a, nil), vformat("gdnc::as_variant(%s)", a), nil);
+	emit_operator_at_place(target, op, vformat("gdnc::operator_error(Variant::%s, gdnc::as_variant(%s), %s)", OPERATOR_ENUMS[op], a, nil), variant_operand(operand), nil);
 	return true;
 }
 

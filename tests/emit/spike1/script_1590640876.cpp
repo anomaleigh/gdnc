@@ -98,7 +98,7 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 			gdnc::clear(*r_ret); return;
 			#endif
 		}
-		gdnc::assign(t0_v, std::move(ret));
+		gdnc::assign_to_counted(t0_v, std::move(ret));
 	}
 	// assign
 	gdnc::assign(self->m2.get(), std::move(t0_v));
@@ -116,7 +116,7 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 		}
 		gdnc::LocalVariant object;
 		gdnc::object_result(ret, false, object.get());
-		gdnc::assign(t0_v, std::move(object.get()));
+		gdnc::assign_to_counted(t0_v, std::move(object.get()));
 	}
 	// binary_operator
 	gdnc::format_validated(gdnc::as_variant(string_3()), gdnc::as_variant(self->m0), t1_v);
@@ -145,7 +145,7 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 		}
 		gdnc::LocalVariant object;
 		gdnc::object_result(ret, false, object.get());
-		gdnc::assign(t2_v, std::move(object.get()));
+		gdnc::assign_to_counted(t2_v, std::move(object.get()));
 	}
 	// get_named
 	{
@@ -162,7 +162,12 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 		gdnc::assign(t0_v, std::move(value));
 	}
 	// call_utility
-	UtilityFunctions::print(string_5(), t0_v);
+	{
+		static gdnc::UtilityCache cache = { "print", INT64_C(2648703342), nullptr };
+		const Variant &a0 = gdnc::as_variant(string_5());
+		const void *args[] = { &a0, &t0_v };
+		gdnc::call_utility(cache, args, 2, nullptr);
+	}
 	// clear_temporaries
 	gdnc::clear(t2_v);
 	gdnc::clear(t0_v);
@@ -250,7 +255,15 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		// L25: print("frames=", frames, " total=", total)
 		GDNC_CALL_LINE(25, gdnc_locals(gdnc_frame.refresh_locals(), p0, l4_i));
 		// call_utility
-		UtilityFunctions::print(string_7(), self->m1, string_8(), l4_i);
+		{
+			static gdnc::UtilityCache cache = { "print", INT64_C(2648703342), nullptr };
+			const Variant &a0 = gdnc::as_variant(string_7());
+			const gdnc::LocalVariant a1{ int64_t(self->m1) };
+			const Variant &a2 = gdnc::as_variant(string_8());
+			const gdnc::LocalVariant a3{ int64_t(l4_i) };
+			const void *args[] = { &a0, &a1.get(), &a2, &a3.get() };
+			gdnc::call_utility(cache, args, 4, nullptr);
+		}
 		// L26: get_tree().quit()
 		GDNC_CALL_LINE(26, gdnc_locals(gdnc_frame.refresh_locals(), p0, l4_i));
 		// call_method_bind_validated
@@ -262,7 +275,7 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 			}
 			gdnc::LocalVariant object;
 			gdnc::object_result(ret, false, object.get());
-			gdnc::assign(t1_v, std::move(object.get()));
+			gdnc::assign_to_counted(t1_v, std::move(object.get()));
 		}
 		// call_method_bind
 		{

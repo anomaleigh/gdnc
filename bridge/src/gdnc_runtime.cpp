@@ -775,17 +775,15 @@ String method_bind_error(const MethodBindCache &p_cache, const Variant &p_base) 
 	return vformat(is_freed(p_base) ? "Cannot call method '%s' on a previously freed instance." : "Cannot call method '%s' on a null value.", p_cache.method);
 }
 
-Variant call_utility(UtilityCache &p_cache, const Variant **p_args, int p_argc) {
+void call_utility(UtilityCache &p_cache, const void *const *p_args, int p_argc, void *r_ret) {
 	GDExtensionPtrUtilityFunction function = p_cache.function.load(std::memory_order_relaxed);
 	if (function == nullptr) {
 		const StringName name(p_cache.name);
 		function = gdextension_interface::variant_get_ptr_utility_function(name._native_ptr(), p_cache.hash);
 		p_cache.function.store(function, std::memory_order_relaxed);
-		ERR_FAIL_NULL_V_MSG(function, Variant(), vformat("Utility function '%s' not found (hash %d); was the code generated for this Godot version?", p_cache.name, p_cache.hash));
+		ERR_FAIL_NULL_MSG(function, vformat("Utility function '%s' not found (hash %d); was the code generated for this Godot version?", p_cache.name, p_cache.hash));
 	}
-	Variant ret;
-	function(&ret, reinterpret_cast<GDExtensionConstTypePtr *>(p_args), p_argc);
-	return ret;
+	function(r_ret, p_args, p_argc);
 }
 
 bool call_static_method_bind(MethodBindCache &p_cache, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
@@ -2676,6 +2674,45 @@ static const bool destroy_variant_filled = [] {
 	}
 	return true;
 }();
+
+void release_counted(Variant &r_target) {
+	if (is_trivial(type_of(r_target))) {
+		write_nil(r_target); // Vectors, colors...: nothing to release.
+		return;
+	}
+	release(r_target);
+}
+
+// assign() for values with reference counts: in place when the only counts
+// involved are objects' and containers' (try_copy_reference()), or Strings',
+// StringNames', NodePaths' and packed arrays' (assign_other()). As the
+// engine's assignment: the same object or container again changes nothing;
+// the new value is referenced before the old one is released.
+void assign_counted(Variant &r_target, const Variant &p_value) {
+	const Variant::Type target_type = type_of(r_target);
+	const Variant::Type value_type = type_of(p_value);
+	if (is_trivial(target_type) && is_trivial(value_type)) {
+		std::memcpy(r_target._native_ptr(), p_value._native_ptr(), sizeof(Variant)); // Vectors, colors...: a plain copy too.
+		return;
+	}
+	// An object's ID, or a container's data pointer. Likewise a String's,
+	// StringName's, NodePath's or packed array's data: the same value, which
+	// the engine's assignment would unreference and reference again.
+	if (target_type == value_type && (value_type == Variant::OBJECT || is_container(value_type)) && object_id_of(r_target) == object_id_of(p_value)) {
+		return;
+	}
+	if (target_type == value_type && is_shared_counted(value_type) && held_pointer(r_target) == held_pointer(p_value)) {
+		return;
+	}
+	if (try_copy_reference(p_value, value_type)) {
+		alignas(Variant) uint8_t old[sizeof(Variant)];
+		std::memcpy(old, r_target._native_ptr(), sizeof(old));
+		std::memcpy(r_target._native_ptr(), p_value._native_ptr(), sizeof(old));
+		release(*reinterpret_cast<Variant *>(old));
+		return;
+	}
+	assign_other(r_target, p_value);
+}
 
 void assign_other(Variant &r_target, const Variant &p_value) {
 	const Variant::Type type = type_of(p_value);
