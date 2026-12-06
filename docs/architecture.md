@@ -103,7 +103,10 @@ The same library, loaded in the editor, adds:
   out;
 - `gdnc_toolchain.*`: finds the toolchain or downloads it (a host pack,
   then a runtime pack for each target as exports need it);
-- `gdnc_editor_plugin.*`: the **Run Compiled** button.
+- `gdnc_editor_plugin.*`: the **Run Compiled** button;
+- `gdnc_progress.*`: runs an export's or Run Compiled's download and
+  compile on a thread, with a small progress window, so the editor never
+  stops responding.
 
 ### The toolchain (`tools/package_toolchain.py`, `tools/zig_build.py`)
 

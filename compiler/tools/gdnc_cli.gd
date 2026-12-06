@@ -813,7 +813,7 @@ func _link_with_symbols(cc: String, link: PackedStringArray, target: String, con
 ## Runs `program` once per argument list in `jobs`, one at a time per
 ## processor but one, at low priority where the system has `nice`, so an
 ## export leaves the editor and the rest of the machine responsive while
-## it compiles (requirements.md, Phase 8). Returns the output of the first
+## it compiles (requirements.md, export). Returns the output of the first
 ## failure, or "".
 func _run_parallel(program: String, jobs: Array[PackedStringArray]) -> String:
 	if FileAccess.file_exists(NICE):

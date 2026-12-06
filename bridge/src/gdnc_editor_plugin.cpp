@@ -2,17 +2,25 @@
 
 #include "gdnc_editor_plugin.h"
 
+#include "gdnc_progress.h"
 #include "gdnc_toolchain.h"
 
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/display_server.hpp>
+#include <godot_cpp/classes/editor_interface.hpp>
 #include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
+#include <godot_cpp/classes/time.hpp>
+#include <godot_cpp/classes/timer.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 using namespace godot;
+
+static const char *const RUN_COMPILED_TOOLTIP = "Run Compiled (GDNC): compile the project and run the compiled build.";
 
 GDNCEditorPlugin::GDNCEditorPlugin() {
 	// Here rather than in _enter_tree(): extension editor plugins are created
@@ -32,10 +40,17 @@ void GDNCEditorPlugin::_enter_tree() {
 	gdnc::start_prefetch();
 
 	button = memnew(Button);
-	button->set_text("Run Compiled");
-	button->set_tooltip_text("Compile the project with GDNC and run the compiled build.");
+	button->set_theme_type_variation("RunBarButton");
+	button->set_tooltip_text(RUN_COMPILED_TOOLTIP);
 	button->connect("pressed", callable_mp(this, &GDNCEditorPlugin::run_compiled));
+	button->connect("theme_changed", callable_mp(this, &GDNCEditorPlugin::update_icon));
 	add_control_to_container(CONTAINER_TOOLBAR, button);
+	update_icon();
+	Timer *timer = memnew(Timer);
+	timer->set_wait_time(0.5);
+	timer->set_autostart(true);
+	timer->connect("timeout", callable_mp(this, &GDNCEditorPlugin::update_progress));
+	button->add_child(timer);
 	UtilityFunctions::print_verbose("GDNC: Run Compiled button added");
 }
 
@@ -58,23 +73,72 @@ void GDNCEditorPlugin::_exit_tree() {
 	}
 }
 
+// Godot's play icon (MainPlay.svg) with a lightning bolt: FG and BG become
+// the editor's text and background colours (update_icon()).
+static const char *const RUN_COMPILED_ICON = R"(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="FG" stroke="FG" stroke-linejoin="round" stroke-width="2" d="M3 12V4l7 4z"/><path fill="FG" stroke="BG" stroke-width="1" d="M13 5 9 11h2.2l-1 4.5L15.5 9h-2.3l1.8-4z"/></svg>)";
+
+void GDNCEditorPlugin::update_icon() {
+	const Color text = button->get_theme_color("font_color", "Label");
+	const Color background = button->get_theme_color("base_color", "Editor");
+	const String svg = String(RUN_COMPILED_ICON).replace("FG", "#" + text.to_html(false)).replace("BG", "#" + background.to_html(false));
+	Ref<Image> image;
+	image.instantiate();
+	if (image->load_svg_from_string(svg, EditorInterface::get_singleton()->get_editor_scale()) == OK) {
+		button->set_button_icon(ImageTexture::create_from_image(image));
+	}
+}
+
+// Twice a second: while the toolchain downloads in the background, the
+// button is dimmed and its tooltip says how far it has got (Run Compiled
+// still works; it waits for the download in its progress window).
+void GDNCEditorPlugin::update_progress() {
+	const String progress = gdnc::progress_window_open() ? String() : gdnc::progress_text();
+	if (progress == shown_progress) {
+		return;
+	}
+	shown_progress = progress;
+	button->set_modulate(Color(1, 1, 1, progress.is_empty() ? 1.0 : 0.5));
+	button->set_tooltip_text(progress.is_empty() ? String(RUN_COMPILED_TOOLTIP) : String(RUN_COMPILED_TOOLTIP) + "\n\nGDNC toolchain: " + progress);
+}
+
 void GDNCEditorPlugin::run_compiled() {
 	String error;
 	const String target = gdnc::target_for(OS::get_singleton()->get_name(), Engine::get_singleton()->get_architecture_name());
 	const String library = target.is_empty() ? String() : gdnc::library_path(target, "template_debug", error, "editor_runtime");
-	const String toolchain = library.is_empty() ? String() : gdnc::find_toolchain(target, error);
-	UtilityFunctions::print("GDNC: compiling the project");
-	// shortcut: the editor waits for the build (seconds; minutes on the first
-	// download); a background thread with progress would avoid that.
-	if (toolchain.is_empty() || !gdnc::build_library(toolchain, target, "template_debug", PackedByteArray(), String(), PackedStringArray(), ProjectSettings::get_singleton()->globalize_path(library), error)) {
-		UtilityFunctions::push_error("GDNC: Run Compiled failed: ", target.is_empty() ? String("no GDNC build for this machine") : error);
+	bool built = false;
+	const bool ran = gdnc::run_with_progress("Run Compiled", true, [&]() {
+		gdnc::set_progress("Getting the GDNC toolchain");
+		const String toolchain = library.is_empty() ? String() : gdnc::find_toolchain(target, error);
+		if (toolchain.is_empty()) {
+			return;
+		}
+		UtilityFunctions::print("GDNC: compiling the project...");
+		gdnc::set_progress("Compiling scripts...");
+		const uint64_t start = Time::get_singleton()->get_ticks_msec();
+		built = gdnc::build_library(toolchain, target, "template_debug", PackedByteArray(), String(), PackedStringArray(), ProjectSettings::get_singleton()->globalize_path(library), error);
+		if (built) {
+			UtilityFunctions::print(vformat("GDNC: compiled the project in %.1f s", (Time::get_singleton()->get_ticks_msec() - start) / 1000.0));
+		}
+	});
+	if (!ran) {
+		UtilityFunctions::push_error("GDNC: Run Compiled: GDNC is already compiling the project; try again once it has finished.");
+		return;
+	}
+	// The work thread's lines reach the Output panel through deferred calls
+	// (EditorLog), so this one is deferred too, to come after them.
+	callable_mp(this, &GDNCEditorPlugin::start_compiled).call_deferred(built, error, target, library);
+}
+
+void GDNCEditorPlugin::start_compiled(bool p_built, const String &p_error, const String &p_target, const String &p_library) {
+	if (!p_built) {
+		UtilityFunctions::push_error("GDNC: Run Compiled failed: ", p_target.is_empty() ? String("no GDNC build for this machine") : p_error);
 		// A failed build deletes the library games run from the editor load;
 		// with the addon, put the editor's own (the plain bridge) back, so
 		// playing the project interpreted still finds one.
 		String unused;
-		const String editor = library.is_empty() ? String() : gdnc::library_path(target, "template_debug", unused, "editor_hint");
-		if (!editor.is_empty() && editor != library) {
-			DirAccess::copy_absolute(ProjectSettings::get_singleton()->globalize_path(editor), ProjectSettings::get_singleton()->globalize_path(library));
+		const String editor = p_library.is_empty() ? String() : gdnc::library_path(p_target, "template_debug", unused, "editor_hint");
+		if (!editor.is_empty() && editor != p_library) {
+			DirAccess::copy_absolute(ProjectSettings::get_singleton()->globalize_path(editor), ProjectSettings::get_singleton()->globalize_path(p_library));
 		}
 		return;
 	}

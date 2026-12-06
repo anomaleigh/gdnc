@@ -40,10 +40,28 @@ struct Instance : InstanceHead {
 	// Not a Ref: for RefCounted owners the owner already references this
 	// instance, and a Ref back would keep both alive forever.
 	GDExtensionObjectPtr owner = nullptr;
-	// Keeps the script alive while any instance of it exists, as GDScript does.
-	Ref<GDNCScript> script;
+	// Keeps the script alive while any instance of it exists, as GDScript
+	// does: one reference, taken and released as a Ref<GDNCScript> would,
+	// natively while the count allows (hold_script(), release_script()).
+	GDNCScript *script = nullptr;
 	const CompiledClass *compiled = nullptr;
 };
+
+// The instance's member storage (ClassInfo::create()) follows it in the
+// same allocation, at this offset.
+constexpr size_t STORAGE_OFFSET = (sizeof(Instance) + alignof(std::max_align_t) - 1) / alignof(std::max_align_t) * alignof(std::max_align_t);
+
+void hold_script(GDNCScript *p_script) {
+	if (!try_reference(p_script->_owner)) {
+		p_script->reference();
+	}
+}
+
+void release_script(GDNCScript *p_script) {
+	if (!try_unreference(p_script->_owner) && p_script->unreference()) {
+		memdelete(p_script);
+	}
+}
 
 // The live instances, newest first, as GDScript keeps each script's
 // (GDScript::instances, also under a lock).
@@ -119,10 +137,10 @@ bool name_value(const Instance *p_instance, const ScriptLevel::Name &p_found, GD
 			static_cast<const PropertyDesc *>(p_found.found)->get(nullptr, &r_ret);
 			return true;
 		case ScriptLevel::SIGNAL:
-			r_ret = object_signal(static_cast<InstanceHeader *>(p_instance->self)->owner.object(), as_name(p_name));
+			object_signal(static_cast<InstanceHeader *>(p_instance->self)->owner.object(), as_name(p_name), r_ret);
 			return true;
 		case ScriptLevel::METHOD:
-			r_ret = object_callable(static_cast<InstanceHeader *>(p_instance->self)->owner.object(), as_name(p_name));
+			object_callable(static_cast<InstanceHeader *>(p_instance->self)->owner.object(), as_name(p_name), r_ret);
 			return true;
 		case ScriptLevel::INNER:
 			r_ret = *intern_compiled_script(static_cast<const CompiledClass *>(p_found.found)->info);
@@ -630,7 +648,9 @@ void instance_free(GDExtensionScriptInstanceDataPtr p_instance) {
 	unlink_instance(instance);
 	clear_suspended(instance->self);
 	instance->compiled->info->destroy(instance->self);
-	memdelete(instance);
+	release_script(instance->script);
+	instance->~Instance();
+	memfree(instance);
 }
 
 // Optional callbacks are left null: the engine then uses its default behaviour.
@@ -871,11 +891,13 @@ void *create_script_instance(GDNCScript *p_script, GDExtensionObjectPtr p_owner)
 	pending_init = nullptr;
 
 	const CompiledClass *compiled = p_script->get_compiled_class();
-	Instance *instance = memnew(Instance);
+	Instance *instance = new (memalloc(STORAGE_OFFSET + compiled->info->size)) Instance;
 	instance->owner = p_owner;
-	instance->script = Ref<GDNCScript>(p_script); // The one reference the instance keeps.
+	hold_script(p_script);
+	instance->script = p_script;
 	instance->compiled = compiled;
-	instance->self = compiled->info->create(p_owner);
+	instance->self = reinterpret_cast<uint8_t *>(instance) + STORAGE_OFFSET;
+	compiled->info->create(instance->self, p_owner);
 	link_instance(instance);
 	const GDExtensionScriptInstanceInfo3 *info = instance_info_for(compiled);
 	void *script_instance = gdextension_interface::script_instance_create3(info, static_cast<InstanceHead *>(instance));
@@ -947,7 +969,7 @@ void *instance_storage(GDExtensionObjectPtr p_object, const CompiledClass *&r_cl
 bool has_instances(const GDNCScript *p_script) {
 	std::lock_guard<std::mutex> lock(live_mutex);
 	for (const Instance *instance = live_instances; instance != nullptr; instance = instance->next) {
-		if (instance->script.ptr() == p_script) {
+		if (instance->script == p_script) {
 			return true;
 		}
 	}

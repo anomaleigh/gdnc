@@ -1,4 +1,4 @@
-# Script inheritance (Phase 4b): inherited members and methods, an override
+# Script inheritance: inherited members and methods, an override
 # reached from base code, super calls, constructors at every level, `is`/`as`
 # across the chain, base-typed parameters, base statics through the derived
 # name, a base signal, notifications at every level, inner classes extending

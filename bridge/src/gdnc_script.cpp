@@ -67,10 +67,12 @@ namespace {
 // The script instance of a compiled script object (set_compiled_class()):
 // its data is the CompiledClass. Calls of anything but a static function
 // fall through to the script object's own methods; the other callbacks are
-// left out, so the engine treats the object as having no script.
+// left out, so the engine treats the object as having no script. Looked up
+// by the name's identity: every call on the script object comes here
+// first, `new()` included.
 void static_call(GDExtensionScriptInstanceDataPtr p_data, GDExtensionConstStringNamePtr p_method, const GDExtensionConstVariantPtr *p_args, GDExtensionInt p_argc, GDExtensionVariantPtr r_ret, GDExtensionCallError *r_error) {
 	const gdnc::CompiledClass *compiled = static_cast<const gdnc::CompiledClass *>(p_data);
-	const gdnc::MethodDesc *const *method = compiled->methods.getptr(*static_cast<const StringName *>(p_method));
+	const gdnc::MethodDesc *const *method = compiled->methods_by_id.getptr(gdnc::name_id(p_method));
 	if (method == nullptr || ((*method)->flags & METHOD_FLAG_STATIC) == 0) {
 		r_error->error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
 		return;

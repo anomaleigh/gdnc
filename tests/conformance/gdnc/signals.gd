@@ -1,4 +1,4 @@
-# Script signals (Phase 3a): declared with and without typed arguments,
+# Script signals: declared with and without typed arguments,
 # emitted from inside and from another script, connected to compiled
 # methods, visible to the engine (has_signal, get_signal_list,
 # emit_signal, is_connected).

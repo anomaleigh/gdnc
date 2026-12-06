@@ -43,16 +43,18 @@ KINDS = [
     ("compiled call, native entry", r"fn\d+_\w+_native\(", False),
     # An engine property through its getter or setter, and an engine method
     # by pointer call; either may keep a guarded call by name or by Variants.
-    ("engine property, direct", r"gdnc::(get|set)_native_property\(", False),
+    ("engine property, direct", r"gdnc::(get|set)_(native|indexed)_property\(", False),
     ("engine call, pointer", r"gdnc::ptrcall_method_bind\(", False),
-    ("property by name", r"(\.|gdnc::)(get|set)_named\(", True),
+    ("property by name", r"(\.|gdnc::)(get|set)_named(_not_member)?\(", True),
     ("call by name", r"\.callp\(", True),
     ("compiled call, Variant arguments", r"fn\d+_\w+\((nullptr|self|p_self|callee), args", True),
     ("object creation", r"gdnc::script_new\(", True),
     ("for loop, generic iteration", r"\.iter_init\(", True),
-    # Native for Arrays and packed arrays held in the Variant; the engine's
+    # An int index on a typed Array, Dictionary or packed array: in place.
+    ("index of a typed value", r"gdnc::((get|set)_indexed|array_element)\(|gdnc::packed_(get|set)<", False),
+    # Native for Arrays and Dictionaries held in the Variant; the engine's
     # for anything else.
-    ("index of an untyped value", r"gdnc::(get|set)_indexed\(", True),
+    ("index or key, generic", r"gdnc::(get|set)_keyed\(", True),
     ("operator, generic", r"gdnc::evaluate(_at)?\(", True),
     ("constructor, generic", r"gdnc::construct_call\(", True),
     ("engine call, Variant arguments", r"gdnc::call_method_bind\(", True),
@@ -88,18 +90,22 @@ def count(emit_dir):
 
 def self_test():
     """Each kind's pattern against the code the emitter writes today."""
-    samples = {
-        "property, direct": "self4 = gdnc::compiled_self(gdnc::as_variant(l3_v)); ... valid = gdnc::get_named(",
-        "call, direct on a script-typed value": "void *callee = gdnc::compiled_self(gdnc::as_variant(l4_v));",
-        "compiled call, native entry": "gdnc_script_1::fn1_check_eq_native(p_self, a0.get(), &ret);",
-        "engine property, direct": "if (gdnc::get_native_property(cache, object, &direct)) {",
-        "engine call, pointer": "if (!gdnc::ptrcall_method_bind(cache, o, args, &ret)) { ... gdnc::call_method_bind(",
-        "property by name": "valid = gdnc::get_named(gdnc::as_variant(l3_v), name_7(), value);",
-        "call by name": "l4_v.callp(name_57(), args, 1, ret.get(), call_error);",
-        "operator, generic": "if (!gdnc::evaluate_at(Variant::OP_ADD, gdnc::as_variant(l5_v), b, t0_v, place)) {",
-        "engine call, Variant arguments": "if (!gdnc::call_method_bind(cache, self->owner.object(), args, 1, ret, error)) {",
-    }
-    for kind, block in samples.items():
+    samples = [
+        ("property, direct", "self4 = gdnc::compiled_self(gdnc::as_variant(l3_v)); ... valid = gdnc::get_named("),
+        ("call, direct on a script-typed value", "void *callee = gdnc::compiled_self(gdnc::as_variant(l4_v));"),
+        ("compiled call, native entry", "gdnc_script_1::fn1_check_eq_native(p_self, a0.get(), &ret);"),
+        ("engine property, direct", "if (gdnc::get_native_property(cache, object, &direct)) {"),
+        ("engine call, pointer", "if (!gdnc::ptrcall_method_bind(cache, o, args, &ret)) { ... gdnc::call_method_bind("),
+        ("engine property, direct", "if (gdnc::get_indexed_property(cache, object, 1, &direct)) {"),
+        ("property by name", "valid = gdnc::get_named(gdnc::as_variant(l3_v), name_7(), value);"),
+        ("property by name", "valid = gdnc::get_named_not_member(gdnc::as_variant(l3_v), name_7(), value);"),
+        ("index of a typed value", "if (!gdnc::get_indexed(gdnc::as_variant(l4_v), l12_i, value)) {"),
+        ("index or key, generic", "if (!gdnc::get_keyed(gdnc::as_variant(l4_v), key, value)) {"),
+        ("call by name", "l4_v.callp(name_57(), args, 1, ret.get(), call_error);"),
+        ("operator, generic", "if (!gdnc::evaluate_at(Variant::OP_ADD, gdnc::as_variant(l5_v), b, t0_v, place)) {"),
+        ("engine call, Variant arguments", "if (!gdnc::call_method_bind(cache, self->owner.object(), args, 1, ret, error)) {"),
+    ]
+    for kind, block in samples:
         found = next(name for name, pattern, _ in KINDS if re.search(pattern, block))
         assert found == kind, (kind, found)
     print("PASS self-test")

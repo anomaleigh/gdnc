@@ -154,7 +154,7 @@ def check_interpreted():
 def check_run_compiled():
     """`-- --gdnc` runs the project compiled, without exporting it.
 
-    This is how the conformance tests (tools/conformance.py) and Phase 3's
+    This is how the conformance tests (tools/conformance.py) and the
     "Run compiled" editor action run compiled code in a stock Godot.
     """
     result = run([GODOT, "--headless", "--path", str(PROJECT), "--", "--gdnc"])

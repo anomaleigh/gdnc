@@ -2,6 +2,8 @@
 
 #include "gdnc_toolchain.h"
 
+#include "gdnc_progress.h"
+
 #include <godot_cpp/classes/config_file.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/editor_interface.hpp>
@@ -35,11 +37,11 @@ static const char *const URL_SETTING = "gdnc/toolchain/download_url";
 // means that release, so the default follows the running Godot.
 static const char *const RELEASES_URL = "https://github.com/anomaleigh/gdnc/releases/download/godot-";
 static const int MAX_REDIRECTS = 5;
-// A download gives up after this long without progress: an export blocks
-// the editor while it downloads, and a stalled connection never ends.
+// A download gives up after this long without progress: an export waits
+// for it, and a stalled connection never ends.
 static const uint64_t STALL_MSEC = 30000;
 
-// find_toolchain() runs on the main thread (exports, Run Compiled) and on
+// find_toolchain() runs for exports and Run Compiled (gdnc_progress.h) and on
 // the prefetch thread: one at a time, so the cache is never written twice.
 static std::mutex toolchain_mutex;
 static Ref<Thread> prefetch_thread;
@@ -185,9 +187,11 @@ bool remove_library(const String &p_path) {
 // Downloads p_url to the file p_dest, following redirects (GitHub release
 // assets redirect to a storage host), never from HTTPS to plain HTTP: the
 // checksum comes from the same server, so only TLS keeps both genuine.
-// Blocks: exports run synchronously; STALL_MSEC without progress fails it,
+// Blocks: exports wait for it; STALL_MSEC without progress fails it,
 // and so does the editor closing (prefetch_stopping).
-static bool download(String p_url, const String &p_dest, String &r_error) {
+// p_report: the step's bytes go to set_progress_bytes() (a pack, not its
+// checksum).
+static bool download(String p_url, const String &p_dest, String &r_error, bool p_report = false) {
 	const auto stalled = [](uint64_t p_since) { return prefetch_stopping || Time::get_singleton()->get_ticks_msec() - p_since > STALL_MSEC; };
 	for (int redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
 		const bool tls = p_url.begins_with("https://");
@@ -270,6 +274,9 @@ static bool download(String p_url, const String &p_dest, String &r_error) {
 				file->store_buffer(chunk);
 				received += chunk.size();
 				progress = Time::get_singleton()->get_ticks_msec();
+				if (p_report) {
+					set_progress_bytes(received, MAX(length, int64_t(0)));
+				}
 			}
 		}
 		// A body that ends early leaves the connection failed, or short of
@@ -398,7 +405,8 @@ static bool unzip(const String &p_zip, const String &p_dest, String &r_error) {
 // Downloads the pack p_name (<p_name>.zip from the download URL), checks it
 // against the .sha256 file published beside it, and unpacks it into p_dest,
 // replacing whatever is there.
-static bool install_pack(const String &p_name, const String &p_dest, String &r_error) {
+// Where packs are downloaded from, without a trailing slash.
+static String download_base() {
 	String base = OS::get_singleton()->get_environment("GDNC_DOWNLOAD_URL");
 	if (base.is_empty()) {
 		base = settings()->get_setting(URL_SETTING);
@@ -406,13 +414,22 @@ static bool install_pack(const String &p_name, const String &p_dest, String &r_e
 	if (base.is_empty()) {
 		base = RELEASES_URL + godot_version();
 	}
-	const String url = base.trim_suffix("/") + "/" + p_name + ".zip";
+	return base.trim_suffix("/");
+}
+
+// The SHA-256 an installed pack was checked against (install_pack()), kept
+// in its folder so an update check can tell whether a newer one is out.
+static const char *const PACK_CHECKSUM = "PACK.sha256";
+
+static bool install_pack(const String &p_name, const String &p_dest, String &r_error) {
+	const String url = download_base() + "/" + p_name + ".zip";
 	const String parent = p_dest.get_base_dir();
 	DirAccess::make_dir_recursive_absolute(parent);
 	const String zip = parent.path_join(p_name + String(".zip"));
 	const String sums = zip + String(".sha256");
 	UtilityFunctions::print("GDNC: downloading ", url);
-	if (!download(url + String(".sha256"), sums, r_error) || !download(url, zip, r_error)) {
+	set_progress("Downloading " + p_name);
+	if (!download(url + String(".sha256"), sums, r_error) || !download(url, zip, r_error, true)) {
 		DirAccess::remove_absolute(sums);
 		DirAccess::remove_absolute(zip);
 		r_error = "could not download " + p_name + ".zip: " + r_error + ". Set Editor Settings > " + PATH_SETTING + " to a local toolchain instead.";
@@ -431,6 +448,7 @@ static bool install_pack(const String &p_name, const String &p_dest, String &r_e
 	const String partial = p_dest + String(".partial");
 	remove_tree(partial);
 	UtilityFunctions::print("GDNC: unpacking ", p_name);
+	set_progress("Unpacking " + p_name);
 	const bool unpacked = unzip(zip, partial, r_error);
 	DirAccess::remove_absolute(zip);
 	if (!unpacked) {
@@ -446,6 +464,11 @@ static bool install_pack(const String &p_name, const String &p_dest, String &r_e
 				FileAccess::set_unix_permissions(partial.path_join(program), FileAccess::UNIX_READ_OWNER | FileAccess::UNIX_WRITE_OWNER | FileAccess::UNIX_EXECUTE_OWNER | FileAccess::UNIX_READ_GROUP | FileAccess::UNIX_EXECUTE_GROUP | FileAccess::UNIX_READ_OTHER | FileAccess::UNIX_EXECUTE_OTHER);
 			}
 		}
+	}
+	Ref<FileAccess> checksum = FileAccess::open(partial.path_join(PACK_CHECKSUM), FileAccess::WRITE);
+	if (checksum.is_valid()) {
+		checksum->store_string(expected);
+		checksum.unref();
 	}
 	remove_tree(p_dest); // A damaged earlier install, if any: a rename cannot replace a folder.
 	if (DirAccess::rename_absolute(partial, p_dest) != OK) {
@@ -463,8 +486,35 @@ static String local_toolchain() {
 	return local.is_empty() ? String(settings()->get_setting(PATH_SETTING)) : local;
 }
 
-String find_toolchain(const String &p_target, String &r_error) {
-	std::lock_guard<std::mutex> lock(toolchain_mutex);
+static String cache_dir() {
+	return EditorInterface::get_singleton()->get_editor_paths()->get_data_dir().path_join("gdnc").path_join(host_pack_name());
+}
+
+// A newer release, downloaded complete by check_for_update() (UPDATE_READY
+// written last) and waiting for the next export or Run Compiled to take its
+// place: never while a build may be using the cache.
+static String update_dir() {
+	return EditorInterface::get_singleton()->get_editor_paths()->get_data_dir().path_join("gdnc").path_join("update").path_join(host_pack_name());
+}
+
+static const char *const UPDATE_READY = "UPDATE_READY";
+
+static void apply_update(const String &p_cache) {
+	const String update = update_dir();
+	if (!FileAccess::file_exists(update.path_join(UPDATE_READY))) {
+		return;
+	}
+	remove_tree(p_cache);
+	if (DirAccess::rename_absolute(update, p_cache) != OK) {
+		UtilityFunctions::push_warning("GDNC: could not move the newer GDNC release from ", update, " to ", p_cache, "; downloading it again.");
+		remove_tree(update);
+		return;
+	}
+	DirAccess::remove_absolute(p_cache.path_join(UPDATE_READY));
+	UtilityFunctions::print("GDNC: now using the newer GDNC release");
+}
+
+static String find_toolchain_locked(const String &p_target, bool p_apply_update, String &r_error) {
 	String local = local_toolchain();
 	if (!local.is_empty()) {
 		if (!is_toolchain(local)) {
@@ -490,7 +540,10 @@ String find_toolchain(const String &p_target, String &r_error) {
 		r_error = "GDNC has no toolchain for this machine.";
 		return String();
 	}
-	const String cache = EditorInterface::get_singleton()->get_editor_paths()->get_data_dir().path_join("gdnc").path_join(host_pack_name());
+	const String cache = cache_dir();
+	if (p_apply_update) {
+		apply_update(cache);
+	}
 	// The host pack once, then each target's runtime the first time an
 	// export needs it. A runtime from another release than the cached host
 	// pack means a newer GDNC was published: everything is fetched again. A
@@ -521,11 +574,135 @@ String find_toolchain(const String &p_target, String &r_error) {
 	return String();
 }
 
-static void prefetch() {
-	String error;
-	if (find_toolchain(host_target(), error).is_empty() && !prefetch_stopping) {
-		UtilityFunctions::push_warning("GDNC: could not download the toolchain in advance: ", error, " The next export tries again.");
+String find_toolchain(const String &p_target, String &r_error) {
+	std::lock_guard<std::mutex> lock(toolchain_mutex);
+	return find_toolchain_locked(p_target, true, r_error);
+}
+
+// The SHA-256 published beside p_name's zip, or empty with r_error.
+static String published_checksum(const String &p_name, const String &p_folder, String &r_error) {
+	DirAccess::make_dir_recursive_absolute(p_folder);
+	const String file = p_folder.path_join(p_name + String(".zip.sha256"));
+	const bool downloaded = download(download_base() + "/" + p_name + ".zip.sha256", file, r_error);
+	const String checksum = downloaded ? FileAccess::get_file_as_string(file).strip_edges().get_slice(" ", 0) : String();
+	DirAccess::remove_absolute(file);
+	if (downloaded && checksum.is_empty()) {
+		r_error = p_name + String(".zip.sha256 is empty");
 	}
+	return checksum;
+}
+
+// Whether the published packs differ from the cached ones (the host pack and
+// each runtime in it); if so, downloads them all into update_dir(), where
+// the next export finds them. Exports meanwhile use the cache: nothing here
+// holds toolchain_mutex or writes to the cache.
+static void check_for_update(const String &p_cache) {
+	const String update = update_dir();
+	if (FileAccess::file_exists(update.path_join(UPDATE_READY))) {
+		return;
+	}
+	remove_tree(update); // An update the editor closed during.
+	PackedStringArray targets;
+	for (const String &target : DirAccess::get_directories_at(p_cache.path_join("runtime"))) {
+		if (runtime_state(p_cache, target) == RUNTIME_MATCHING) {
+			targets.push_back(target);
+		}
+	}
+	String error;
+	bool current = true;
+	for (int64_t i = -1; i < targets.size() && current; i++) {
+		const String name = i < 0 ? host_pack_name() : runtime_pack_name(targets[i]);
+		const String folder = i < 0 ? p_cache : runtime_dir(p_cache, targets[i]);
+		const String published = published_checksum(name, update.get_base_dir(), error);
+		if (published.is_empty()) {
+			UtilityFunctions::print_verbose("GDNC: could not check for a newer GDNC release: ", error);
+			return;
+		}
+		current = published == FileAccess::get_file_as_string(folder.path_join(PACK_CHECKSUM));
+	}
+	if (current) {
+		UtilityFunctions::print_verbose("GDNC: no newer GDNC release");
+		return;
+	}
+	UtilityFunctions::print("GDNC: a newer GDNC release is out; downloading it in the background");
+	bool complete = install_pack(host_pack_name(), update, error) && is_toolchain(update);
+	for (int64_t i = 0; i < targets.size() && complete; i++) {
+		complete = install_pack(runtime_pack_name(targets[i]), runtime_dir(update, targets[i]), error) && runtime_state(update, targets[i]) == RUNTIME_MATCHING;
+	}
+	if (!complete) {
+		remove_tree(update);
+		if (!prefetch_stopping) {
+			UtilityFunctions::print("GDNC: could not download the newer GDNC release", error.is_empty() ? String(" (its packs are from different releases)") : ": " + error, "; the editor tries again when it next opens.");
+		}
+		return;
+	}
+	Ref<FileAccess> ready = FileAccess::open(update.path_join(UPDATE_READY), FileAccess::WRITE);
+	if (ready.is_null()) {
+		remove_tree(update);
+		return;
+	}
+	ready.unref();
+	UtilityFunctions::print("GDNC: the newer GDNC release is downloaded; the next export or Run Compiled uses it");
+}
+
+// Says once in the Output panel when the project's addon was built from
+// other bridge sources than p_toolchain (BRIDGE, tools/package_toolchain.py;
+// the addon's .gdextension records its own): a library the editor has loaded
+// cannot replace itself, so the addon is updated by hand.
+static void check_addon(const String &p_toolchain) {
+	const String bridge = FileAccess::get_file_as_string(p_toolchain.path_join("BRIDGE")).strip_edges();
+	for (const String &extension : GDExtensionManager::get_singleton()->get_loaded_extensions()) {
+		Ref<ConfigFile> config;
+		config.instantiate();
+		if (config->load(extension) != OK || String(config->get_value("configuration", "entry_symbol", "")) != "gdnc_library_init") {
+			continue;
+		}
+		const String own = config->get_value("gdnc", "bridge", "");
+		// Either unknown: a development build, or packs from before BRIDGE.
+		if (!bridge.is_empty() && !own.is_empty() && own != bridge) {
+			UtilityFunctions::print("GDNC: this project's GDNC addon (", extension.get_base_dir(), ") is from another GDNC release than the toolchain. Download ",
+					download_base(), "/gdnc-addon-", godot_version(), ".zip, replace the addon's folder with the one in it, and restart the editor.");
+		}
+		return;
+	}
+}
+
+// Background downloads report through set_progress() (the Run Compiled
+// button shows them); cleared when the prefetch thread ends, unless an
+// export's window is showing its own step.
+static void prefetch_work();
+
+static void prefetch() {
+	prefetch_work();
+	if (!progress_window_open()) {
+		set_progress(String());
+	}
+}
+
+static void prefetch_work() {
+	String error;
+	String toolchain;
+	{
+		std::lock_guard<std::mutex> lock(toolchain_mutex);
+		toolchain = find_toolchain_locked(host_target(), false, error);
+	}
+	if (toolchain.is_empty()) {
+		if (!prefetch_stopping) {
+			UtilityFunctions::push_warning("GDNC: could not download the toolchain in advance: ", error, " The next export tries again.");
+		}
+		return;
+	}
+	// A command-line export (CI) runs once and quits: an update downloaded
+	// beside it would never be used, and it gets a newer release anyway when
+	// it needs a target's runtime (find_toolchain()).
+	for (const String &argument : OS::get_singleton()->get_cmdline_args()) {
+		if (argument.begins_with("--export-")) {
+			return;
+		}
+	}
+	check_for_update(toolchain);
+	const String update = update_dir();
+	check_addon(FileAccess::file_exists(update.path_join(UPDATE_READY)) ? update : toolchain);
 }
 
 void start_prefetch() {

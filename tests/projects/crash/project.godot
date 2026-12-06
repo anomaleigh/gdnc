@@ -1,4 +1,4 @@
-; GDNC crash test project (Phase 6a).
+; GDNC crash test project.
 ; Its compiled code fails on purpose: with `-- --null-call` it calls a method
 ; on null, which must report res://main.gd and the line even in a release
 ; build; otherwise it crashes the engine with OS.crash(). tools/phase6_check.py

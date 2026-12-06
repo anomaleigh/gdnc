@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end check for GDNC Phase 3a: scripts as classes.
+"""End-to-end check for GDNC: scripts as classes.
 
 Runs tests/projects/phase3, a small multi-script project (class_name
 references, statics, signals across scripts, setters and getters, an
@@ -101,6 +101,10 @@ def check_plugin_export(release):
     # Godot reuses a scene it customized before (until the scene changes), so the plugins would not see it.
     shutil.rmtree(PROJECT / ".godot" / "exported", ignore_errors=True)
     exported = export("macOS-gdnc", app, project=PROJECT, release=release)
+    # Saving main.tscn with its stand-in built-in script asks the script for its exports.
+    errors = [line for line in (exported.stdout + exported.stderr).splitlines() if line.startswith("ERROR:")]
+    if errors:
+        raise CheckFailed(f"{label}: the export printed errors\n" + "\n".join(errors))
     # addons/export_witness, the project's own export plugin, was handed main.tscn with its built-in
     # script and the scene's value (the original or GDNC's stand-in, as it ran before or after GDNC's).
     if not re.search(r"export witness: res://main\.tscn BuiltIn has a (GDScript|GDNCScript), greeting hi\n", exported.stdout):

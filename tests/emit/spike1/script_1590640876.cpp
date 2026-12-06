@@ -352,20 +352,21 @@ extern const gdnc::ClassInfo class_info = {
 	/* base_script */ nullptr,
 	/* global_name */ "",
 	/* is_abstract */ false,
-	/* create */ [](GDExtensionObjectPtr p_owner) -> void * {
-		Instance *self = memnew(Instance);
+	/* size */ sizeof(Instance),
+	/* create */ [](void *p_self, GDExtensionObjectPtr p_owner) {
+		static_assert(alignof(Instance) <= alignof(std::max_align_t));
+		Instance *self = new (p_self) Instance;
 		self->owner = p_owner;
 		self->gdnc_class = 1590640876;
-		return self;
 	},
-	/* destroy */ [](void *p_self) { memdelete(static_cast<Instance *>(p_self)); },
+	/* destroy */ [](void *p_self) { static_cast<Instance *>(p_self)->~Instance(); },
 	/* construct */ [](void *p_self, const Variant *const *, GDExtensionInt, Variant *r_ret, GDExtensionCallError &r_error) {
 		gdnc_script_1590640876::fn2_implicit_new(p_self, nullptr, 0, r_ret, r_error);
 	},
 	/* initializer */ nullptr,
 	/* properties */ {
-		{ "speed", Variant::Type(2) /* int */, 4102, [](void *p_self, Variant *r_ret) { gdnc::assign(*r_ret, static_cast<int64_t>(static_cast<Instance *>(p_self)->m0)); }, [](void *p_self, const Variant &p_value) -> bool { gdnc::LocalVariant value; if (!gdnc::construct(Variant::Type(2) /* int */, p_value, value.get())) { return false; } static_cast<Instance *>(p_self)->m0 = gdnc::to_int(value.get()); return true; }, []() -> Variant { return INT64_C(3); }, 0, "", "" },
-		{ "frames", Variant::Type(2) /* int */, 4096, [](void *p_self, Variant *r_ret) { gdnc::assign(*r_ret, static_cast<int64_t>(static_cast<Instance *>(p_self)->m1)); }, [](void *p_self, const Variant &p_value) -> bool { gdnc::LocalVariant value; if (!gdnc::construct(Variant::Type(2) /* int */, p_value, value.get())) { return false; } static_cast<Instance *>(p_self)->m1 = gdnc::to_int(value.get()); return true; }, []() -> Variant { return Variant(); }, 0, "", "" },
+		{ "speed", Variant::Type(2) /* int */, 4102, [](void *p_self, Variant *r_ret) { gdnc::assign(*r_ret, static_cast<int64_t>(static_cast<Instance *>(p_self)->m0)); }, [](void *p_self, const Variant &p_value) -> bool { if (gdnc::type_of(p_value) == Variant::Type(2) /* int */) { static_cast<Instance *>(p_self)->m0 = gdnc::to_int(p_value); return true; } gdnc::LocalVariant value; if (!gdnc::construct(Variant::Type(2) /* int */, p_value, value.get())) { return false; } static_cast<Instance *>(p_self)->m0 = gdnc::to_int(value.get()); return true; }, []() -> Variant { return INT64_C(3); }, 0, "", "" },
+		{ "frames", Variant::Type(2) /* int */, 4096, [](void *p_self, Variant *r_ret) { gdnc::assign(*r_ret, static_cast<int64_t>(static_cast<Instance *>(p_self)->m1)); }, [](void *p_self, const Variant &p_value) -> bool { if (gdnc::type_of(p_value) == Variant::Type(2) /* int */) { static_cast<Instance *>(p_self)->m1 = gdnc::to_int(p_value); return true; } gdnc::LocalVariant value; if (!gdnc::construct(Variant::Type(2) /* int */, p_value, value.get())) { return false; } static_cast<Instance *>(p_self)->m1 = gdnc::to_int(value.get()); return true; }, []() -> Variant { return Variant(); }, 0, "", "" },
 		{ "counter", Variant::Type(0) /* Nil */, 135168, [](void *p_self, Variant *r_ret) { gdnc::assign(*r_ret, static_cast<Instance *>(p_self)->m2.get()); }, [](void *p_self, const Variant &p_value) -> bool { gdnc::assign(static_cast<Instance *>(p_self)->m2.get(), p_value); return true; }, []() -> Variant { return Variant(); }, 0, "", "" },
 	},
 	/* methods */ {

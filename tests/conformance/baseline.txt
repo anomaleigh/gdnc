@@ -115,10 +115,12 @@ PASS res://gdnc/builtin_heap_results.gd
 PASS res://gdnc/builtin_operands.gd
 PASS res://gdnc/builtin_variant_parameters.gd
 PASS res://gdnc/call_boundary.gd
+PASS res://gdnc/callable_values.gd
 PASS res://gdnc/cast_results.gd
 PASS res://gdnc/component_constructors.gd
 PASS res://gdnc/conditions.gd
 PASS res://gdnc/constant_nested_read_only.gd
+PASS res://gdnc/constructor_conversions.gd
 PASS res://gdnc/container_lifetimes.gd
 PASS res://gdnc/coroutine_frame_values.gd
 PASS res://gdnc/default_argument_skipped.gd
@@ -129,6 +131,7 @@ PASS res://gdnc/dictionary_literals.gd
 PASS res://gdnc/dictionary_overwrites.gd
 PASS res://gdnc/dictionary_sizes.gd
 PASS res://gdnc/empty_constructors.gd
+PASS res://gdnc/empty_locals.gd
 PASS res://gdnc/engine_ptrcall.gd
 PASS res://gdnc/export_annotations.gd
 PASS res://gdnc/float_negative_zero_constant.gd
@@ -152,6 +155,7 @@ PASS res://gdnc/inner_classes.gd
 PASS res://gdnc/inst_to_dict.gd
 PASS res://gdnc/inst_to_dict_groups.gd
 PASS res://gdnc/instance_lookup.gd
+PASS res://gdnc/instance_script_refs.gd
 PASS res://gdnc/int_vector_overflow.gd
 PASS res://gdnc/is_instance_of_gdscript.gd
 PASS res://gdnc/is_instance_of_scripts.gd
@@ -162,6 +166,7 @@ PASS res://gdnc/lambda_lifetimes.gd
 PASS res://gdnc/lambdas.gd
 PASS res://gdnc/leaked_at_exit.gd
 PASS res://gdnc/lent_arguments.gd
+PASS res://gdnc/lent_array_elements.gd
 PASS res://gdnc/lent_member_reads.gd
 PASS res://gdnc/lifecycle.gd
 PASS res://gdnc/match_and_logic.gd
@@ -181,13 +186,16 @@ PASS res://gdnc/native_property_direct.gd
 PASS res://gdnc/new_virtual_base.gd
 PASS res://gdnc/node_path_constants.gd
 PASS res://gdnc/null_comparisons.gd
+PASS res://gdnc/object_member_sets.gd
 PASS res://gdnc/object_properties.gd
 PASS res://gdnc/object_results_ptrcall.gd
 PASS res://gdnc/objects_by_pointer.gd
 PASS res://gdnc/operator_place_types.gd
 PASS res://gdnc/operators_and_keywords.gd
+PASS res://gdnc/overridden_calls.gd
 PASS res://gdnc/own_signal_emit.gd
 PASS res://gdnc/packed_for_loops.gd
+PASS res://gdnc/pointer_call_defaults.gd
 PASS res://gdnc/property_by_name.gd
 PASS res://gdnc/property_get_then_set.gd
 PASS res://gdnc/property_list_fixed.gd
@@ -198,6 +206,7 @@ PASS res://gdnc/reflection_calls.gd
 PASS res://gdnc/replaced_script_state.gd
 PASS res://gdnc/rpc_config.gd
 PASS res://gdnc/scalar_conversions.gd
+PASS res://gdnc/script_argument_classes.gd
 PASS res://gdnc/script_constant_map.gd
 PASS res://gdnc/script_extension_case.gd
 PASS res://gdnc/script_hooks_per_level.gd
@@ -214,6 +223,7 @@ PASS res://gdnc/script_value_static_call.gd
 PASS res://gdnc/script_values.gd
 PASS res://gdnc/scripts_as_gdscript.gd
 PASS res://gdnc/self_arguments.gd
+PASS res://gdnc/self_references.gd
 PASS res://gdnc/set_script_native_type.gd
 PASS res://gdnc/setters_getters.gd
 PASS res://gdnc/shared_value_copies.gd
@@ -241,13 +251,16 @@ PASS res://gdnc/typed_literal_refused.gd
 PASS res://gdnc/typed_literals_built.gd
 PASS res://gdnc/typed_local_initial_value.gd
 PASS res://gdnc/typed_loop_elements.gd
+PASS res://gdnc/typed_sets_by_name.gd
 PASS res://gdnc/unary_operator_errors.gd
+PASS res://gdnc/untyped_arguments.gd
 PASS res://gdnc/untyped_array_for.gd
 PASS res://gdnc/untyped_array_index.gd
 PASS res://gdnc/untyped_compiled_calls.gd
 PASS res://gdnc/untyped_dictionary_calls.gd
 PASS res://gdnc/untyped_in_place.gd
 PASS res://gdnc/untyped_numbers.gd
+PASS res://gdnc/untyped_property_values.gd
 PASS res://gdnc/untyped_shift_negative.gd
 PASS res://gdnc/utility_argument_errors.gd
 PASS res://gdnc/utility_argument_errors_variant.gd

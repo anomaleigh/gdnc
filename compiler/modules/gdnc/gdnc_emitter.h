@@ -14,9 +14,9 @@
 // variables; everything else is a Variant (§6.1). A reference to another
 // script of the project (a constant holding its GDScript) is resolved at
 // compile time to that script's generated code: static calls are direct
-// C++ calls, static variables are read in place (Phase 3 design, approach
-// A). A construct the emitter does not support yet is a compile error,
-// never silently skipped (§2.2).
+// C++ calls, static variables are read in place (requirements.md's
+// design for scripts as classes). A construct the emitter does not
+// support yet is a compile error, never silently skipped (§2.2).
 
 #pragma once
 

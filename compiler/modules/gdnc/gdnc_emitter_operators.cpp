@@ -304,9 +304,17 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 	if (!can_pass_defaults(args.size(), count, Variant::get_builtin_method_default_arguments(type, name), parameter)) {
 		return false;
 	}
+	// An untyped argument passes where it holds the parameter's type (an
+	// int too for a float, converted as the call by name converts it);
+	// anything else makes the call by name (emit_dynamic_call()).
+	Vector<String> guards;
 	for (int i = 0; i < args.size(); i++) {
 		const Kind kind = kind_of(args[i].type);
-		if (!is_native(kind) || builtin_type_of(kind) != Variant::get_builtin_method_argument_type(type, name, i)) {
+		const Kind to = kind_of_builtin(parameter(i));
+		if (kind == Kind::VARIANT && !args[i].type.has_type() && is_native(to)) {
+			const String value = vformat("gdnc::as_variant(%s)", read(args[i]));
+			guards.push_back(to == Kind::FLOAT ? vformat("gdnc::is_number(%s)", value) : vformat("gdnc::type_of(%s) == %s", value, type_enum(parameter(i))));
+		} else if (!is_native(kind) || builtin_type_of(kind) != parameter(i)) {
 			return false;
 		}
 	}
@@ -315,6 +323,32 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 	if (returns ? !is_native(return_kind) : target.mode != Address::NIL) {
 		return false; // A Variant result, or the value of a void method (an error, reported by the dynamic call).
 	}
+	// Argument `p_index`, natively: an untyped one converted (guarded above).
+	const auto native_argument = [&](int p_index) {
+		const String name = vformat("a%d", p_index);
+		if (kind_of(args[p_index].type) != Kind::VARIANT) {
+			return native_lvalue(args[p_index], kind_of(args[p_index].type), name);
+		}
+		const Kind to = kind_of_builtin(parameter(p_index));
+		const String value = vformat("gdnc::as_variant(%s)", read(args[p_index]));
+		line(vformat("const %s %s = %s;", cpp_type(to), name, to == Kind::FLOAT ? vformat("gdnc::number_of(%s)", value) : read_local_variant_expr(value, to)));
+		return name;
+	};
+	if (!guards.is_empty()) {
+		line(vformat("if (%s) {", String(" && ").join(guards)));
+		depth++;
+	}
+	const auto finish = [&]() {
+		if (!guards.is_empty()) {
+			depth--;
+			line("} else {");
+			depth++;
+			emit_dynamic_call(p_op, p_name);
+			depth--;
+			line("}");
+		}
+		return true;
+	};
 	// Inline where godot-cpp's method is the engine's code, line for line
 	// (see inline_operator(); tests/conformance/gdnc/inline_math.gd and
 	// inline_methods.gd hash their results): arithmetic, Math::sqrt()
@@ -346,7 +380,7 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 		const String self_value = native_lvalue(base, base_kind, "base");
 		Vector<String> arguments;
 		for (int i = 0; i < args.size(); i++) {
-			arguments.push_back(native_lvalue(args[i], kind_of(args[i].type), vformat("a%d", i)));
+			arguments.push_back(native_argument(i));
 		}
 		// The scalar of minf()/mini() as the engine's method gets it (real_t, int32_t).
 		if (name == StringName("minf") || name == StringName("maxf")) {
@@ -359,7 +393,7 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 		line(store(target, through_variant("ret", return_kind, kind_of(target.type))));
 		depth--;
 		line("}");
-		return true;
+		return finish();
 	}
 	line("{");
 	depth++;
@@ -367,7 +401,7 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 	const String self_value = native_lvalue(base, base_kind, "base");
 	Vector<String> pointers;
 	for (int i = 0; i < args.size(); i++) {
-		pointers.push_back("&" + native_lvalue(args[i], kind_of(args[i].type), vformat("a%d", i)));
+		pointers.push_back("&" + native_argument(i));
 	}
 	const Vector<Variant> defaults = Variant::get_builtin_method_default_arguments(type, name);
 	for (int i = args.size(); i < count; i++) {
@@ -387,7 +421,7 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 	}
 	depth--;
 	line("}");
-	return true;
+	return finish();
 }
 
 // The same validated call (CALL_BUILTIN_TYPE_VALIDATED) on a base held as
@@ -1087,6 +1121,55 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 		line(store(target, through_variant(value, value_kind(type), kind)));
 		return true;
 	}
+	// A math value of a known type (a constant is held as a Variant:
+	// Color.WHITE, read in place).
+	const auto value_operand = [&](const IRAddress &p_arg) {
+		return p_arg.mode == Address::CONSTANT ? vformat("gdnc::to_value<%s>(%s)", cpp_type(kind_of(p_arg.type)), read(p_arg)) : read(p_arg);
+	};
+	// One math value as another, as the engine's constructors make it:
+	// a copy (Vector2(v), Color(c)); Color(c, alpha), alpha a float
+	// (color.h, godot-cpp's the same); Vector2(v2i), each component
+	// converted to real_t from int32 (Vector2i::operator Vector2()); and
+	// Vector2i(v2), each converted to int32 as the engine's compiled
+	// conversion does (float_to_int32()). The same for 3 and 4 components.
+	static const struct {
+		Variant::Type to;
+		Variant::Type from;
+		int components;
+	} VECTOR_CONVERSIONS[] = {
+		{ Variant::VECTOR2, Variant::VECTOR2I, 2 },
+		{ Variant::VECTOR2I, Variant::VECTOR2, 2 },
+		{ Variant::VECTOR3, Variant::VECTOR3I, 3 },
+		{ Variant::VECTOR3I, Variant::VECTOR3, 3 },
+		{ Variant::VECTOR4, Variant::VECTOR4I, 4 },
+		{ Variant::VECTOR4I, Variant::VECTOR4, 4 },
+	};
+	if (args.size() == 1 && is_value(from) && from == value_kind(type) && has_constructor_from(type, type)) {
+		line(store(target, through_variant(value_operand(args[0]), value_kind(type), kind)));
+		return true;
+	}
+	if (type == Variant::COLOR && args.size() == 2 && from == value_kind(Variant::COLOR) && (kind_of(args[1].type) == Kind::FLOAT || kind_of(args[1].type) == Kind::INT)) {
+		const String alpha = vformat("static_cast<float>(static_cast<double>(%s))", read(args[1]));
+		line(store(target, through_variant(vformat("Color(%s, %s)", value_operand(args[0]), alpha), value_kind(Variant::COLOR), kind)));
+		return true;
+	}
+	for (const auto &conversion : VECTOR_CONVERSIONS) {
+		if (args.size() == 1 && conversion.to == type && from == kind_of_builtin(conversion.from)) {
+			static const char *const COMPONENTS[] = { "x", "y", "z", "w" };
+			const bool to_int = component_type(type, conversion.components) == Variant::INT;
+			Vector<String> values;
+			for (int i = 0; i < conversion.components; i++) {
+				values.push_back(vformat(to_int ? "gdnc::float_to_int32(from.%s)" : "static_cast<real_t>(from.%s)", COMPONENTS[i]));
+			}
+			line("{");
+			depth++;
+			line(vformat("const %s from = %s;", Variant::get_type_name(conversion.from), value_operand(args[0])));
+			line(store(target, through_variant(vformat("%s(%s)", Variant::get_type_name(type), String(", ").join(values)), value_kind(type), kind)));
+			depth--;
+			line("}");
+			return true;
+		}
+	}
 	// A math value from math values (Transform3D(basis, origin),
 	// AABB(position, size), Basis(x, y, z)...): the engine's
 	// constructors copy each into its field, as godot-cpp's, the same
@@ -1127,6 +1210,42 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 			return true;
 		}
 	}
+	// Components some of which are untyped (Vector2(v, 0.5), Color(r, g,
+	// b) from untyped values): where each holds an int or a float (an int
+	// for an int component), as the typed components above, since the
+	// engine has one constructor of that many components and converts
+	// each to its double or int64_t (Variant::construct()); anything else
+	// goes to the engine below.
+	bool untyped_components = component != Variant::NIL;
+	bool any_untyped = false;
+	for (int i = 0; untyped_components && i < args.size(); i++) {
+		const Kind arg_kind = kind_of(args[i].type);
+		any_untyped = any_untyped || arg_kind == Kind::VARIANT;
+		untyped_components = arg_kind == Kind::VARIANT || arg_kind == Kind::INT || (arg_kind == Kind::FLOAT && component == Variant::FLOAT);
+	}
+	const bool numbers_first = untyped_components && any_untyped;
+	if (numbers_first) {
+		const char *cast = component == Variant::INT ? "int32_t" : (type == Variant::COLOR ? "float" : "real_t");
+		Vector<String> tests;
+		Vector<String> values;
+		for (const IRAddress &arg : args) {
+			const Kind arg_kind = kind_of(arg.type);
+			if (arg_kind == Kind::VARIANT) {
+				const String value = vformat("gdnc::as_variant(%s)", read(arg));
+				tests.push_back(component == Variant::INT ? vformat("gdnc::type_of(%s) == Variant::INT", value) : vformat("gdnc::is_number(%s)", value));
+				values.push_back(vformat(component == Variant::INT ? "static_cast<%s>(gdnc::to_int(%s))" : "static_cast<%s>(gdnc::number_of(%s))", cast, value));
+			} else {
+				const bool widen = component == Variant::FLOAT && arg_kind == Kind::INT;
+				values.push_back(vformat(widen ? "static_cast<%s>(static_cast<double>(%s))" : "static_cast<%s>(%s)", cast, read(arg)));
+			}
+		}
+		line(vformat("if (%s) {", String(" && ").join(tests)));
+		depth++;
+		line(store(target, through_variant(vformat("%s(%s)", Variant::get_type_name(type), String(", ").join(values)), value_kind(type), kind)));
+		depth--;
+		line("} else {");
+		depth++;
+	}
 	line("{");
 	depth++;
 	// int(), float() and bool() of an untyped value: the same casts as
@@ -1165,6 +1284,10 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 	}
 	depth--;
 	line("}");
+	if (numbers_first) {
+		depth--;
+		line("}");
+	}
 	return true;
 }
 

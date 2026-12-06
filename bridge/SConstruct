@@ -19,6 +19,13 @@ import sys
 sys.path.insert(0, Dir("#../tools").abspath)
 import godot_version  # noqa: E402
 
+# This machine's architecture, not godot-cpp's default on macOS (universal):
+# the library only runs here, and clang compiling for two architectures in
+# one call leaves an empty temporary folder behind per file and architecture.
+if sys.platform == "darwin":
+    import platform
+    ARGUMENTS.setdefault("arch", platform.machine())
+
 env = SConscript("../thirdparty/godot-cpp/SConstruct", {"api_version": godot_version.api_version()})
 
 env.Append(CPPPATH=["src/"])

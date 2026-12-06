@@ -1,0 +1,5 @@
+Variant::Variant(const Signal &p_callable) :
+		type(SIGNAL) {
+	memnew_placement(_data._mem, Signal(p_callable));
+	static_assert(sizeof(Signal) <= sizeof(_data._mem));
+}

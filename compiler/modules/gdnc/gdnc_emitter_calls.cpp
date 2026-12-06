@@ -57,7 +57,10 @@ String ScriptEmitter::property_storage(const MethodBind *p_bind, bool p_set, con
 	const Kind kind = type == Variant::NIL ? Kind::VARIANT : kind_of_builtin(type);
 	const Kind value_kind = kind_of(p_value.type);
 	if (is_native(kind)) {
-		const bool exact = p_set ? value_kind == kind : (p_value.mode == Address::NIL || value_kind == Kind::VARIANT || value_kind == kind);
+		// A set takes a value of the setter's type, an int for a float
+		// (converted as the setter's VariantCaster converts it), or an
+		// untyped value, which property_argument() checks at run time.
+		const bool exact = p_set ? (value_kind == kind || (value_kind == Kind::VARIANT && !p_value.type.has_type()) || (kind == Kind::FLOAT && value_kind == Kind::INT)) : (p_value.mode == Address::NIL || value_kind == Kind::VARIANT || value_kind == kind);
 		return exact ? cpp_type(kind) : String();
 	}
 	if (type == Variant::OBJECT) {
@@ -74,18 +77,37 @@ String ScriptEmitter::property_storage(const MethodBind *p_bind, bool p_set, con
 	return exact ? String(Variant::get_type_name(type)) : String();
 }
 
+// The kind of the value setter `p_bind` takes (after an indexed
+// property's index).
+Kind ScriptEmitter::setter_kind(const MethodBind *p_bind) {
+	const Variant::Type type = p_bind->get_argument_type(p_bind->get_argument_count() - 1);
+	return type == Variant::NIL ? Kind::VARIANT : kind_of_builtin(type);
+}
+
 // A pointer to setter argument `p_value`, held as property_storage()
 // `p_storage` says. An object's pointer is null until the caller's
 // gdnc::object_argument() check sets it.
-String ScriptEmitter::property_argument(const IRAddress &p_value, const String &p_storage) {
+String ScriptEmitter::property_argument(const IRAddress &p_value, const String &p_storage, Kind p_kind) {
 	if (p_storage == "GDExtensionObjectPtr") {
 		line("GDExtensionObjectPtr direct = nullptr;");
 		return "&direct";
 	}
-	if (!is_native(kind_of(p_value.type))) {
+	const Kind value_kind = kind_of(p_value.type);
+	if (value_kind == Kind::VARIANT && !p_value.type.has_type() && p_kind != Kind::VARIANT) {
+		// An untyped value: direct only where it holds the setter's type
+		// (an int too for a float); `property_typed` false takes the
+		// lookup by name, which converts or reports it.
+		const String value = vformat("gdnc::as_variant(%s)", read(p_value));
+		const String test = p_kind == Kind::FLOAT ? vformat("gdnc::is_number(%s)", value) : vformat("gdnc::type_of(%s) == %s", value, type_enum(builtin_type_of(p_kind)));
+		const String converted = p_kind == Kind::FLOAT ? vformat("gdnc::number_of(%s)", value) : read_local_variant_expr(value, p_kind);
+		line(vformat("const bool property_typed = %s;", test));
+		line(vformat("const %s direct = property_typed ? %s : %s;", p_storage, converted, zero_value(p_kind)));
+		return "&direct";
+	}
+	if (!is_native(value_kind)) {
 		return heap_argument(p_value, 0);
 	}
-	line(vformat("const %s direct = %s;", p_storage, read(p_value)));
+	line(vformat("const %s direct = %s;", p_storage, p_kind == Kind::FLOAT && value_kind == Kind::INT ? vformat("static_cast<double>(%s)", read(p_value)) : read(p_value)));
 	return "&direct";
 }
 
@@ -110,7 +132,7 @@ void ScriptEmitter::emit_variant_method_call(const IROp &p_op, const String &p_c
 	line(vformat("if (!gdnc::call_method_bind(cache, %s, %s, %d, ret, error)) {", receiver, arguments, args.size()));
 	depth++;
 	// Release: OPCODE_CALL_METHOD_BIND goes on with the call's value; on
-	// null or a freed object it crashes, so that still stops here.
+	// null it crashes, so that still stops here.
 	const String no_object = vformat("if (gdnc::validated_object(gdnc::as_variant(%s)) == nullptr) { %s return; }", read(base), set_empty_result());
 	line(fail_runtime_or("error", base.mode == Address::SELF ? String() : no_object));
 	depth--;
@@ -659,10 +681,10 @@ bool ScriptEmitter::emit_untyped_dictionary_read(const IROp &p_op, const String 
 	return true;
 }
 
-// A call on a value of a project script's type (`var e: Enemy; e.hit()`)
-// of a method no class of the project overrides below that script: a
-// direct call when the object is an instance of the script or one of its
-// subclasses (its script may have been replaced since), the dynamic call
+// A call on a value of a project script's type (`var e: Enemy; e.hit()`):
+// a direct call, to the override of the object's class if it has one, when
+// the object is an instance of the script or one of its subclasses (its
+// script may have been replaced since), the dynamic call
 // otherwise, which also reports null and freed objects as the
 // interpreter does. Release builds only: in debug builds the engine's
 // call by name locks the object (OBJ_DEBUG_LOCK in Object::callp), so a
@@ -689,10 +711,6 @@ bool ScriptEmitter::emit_devirtualized_call(const IROp &p_op, const String &p_na
 		if (candidate != declared && !inherits(candidate, declared)) {
 			continue;
 		}
-		int found = -1;
-		if (find_function(candidate, StringName(p_name), found) != owner || found != function) {
-			return false; // Overridden below the declared type.
-		}
 		classes.push_back(vformat("callee_class == %d", project.ids[candidate]));
 	}
 	line("{");
@@ -705,7 +723,7 @@ bool ScriptEmitter::emit_devirtualized_call(const IROp &p_op, const String &p_na
 	line(vformat("if (%s) {", String(" || ").join(classes)));
 	line("#endif");
 	depth++;
-	if (!emit_resolved_call(p_op, declared, "callee", false)) {
+	if (!emit_resolved_call(p_op, declared, "callee", true)) {
 		return false;
 	}
 	depth--;
@@ -876,6 +894,7 @@ bool ScriptEmitter::emit_resolved_call(const IROp &p_op, int p_from, const Strin
 	// The overrides an instance of a descendant reaches: symbol -> classes.
 	Vector<String> override_symbols;
 	Vector<Vector<int>> override_classes;
+	Vector<Vector2i> override_functions; // (owner, function) per symbol.
 	if (p_dispatch && !project.classes[owner].functions[function].is_static) {
 		for (int descendant = 0; descendant < project.classes.size(); descendant++) {
 			if (descendant == p_from || !inherits(descendant, p_from)) {
@@ -892,6 +911,7 @@ bool ScriptEmitter::emit_resolved_call(const IROp &p_op, int p_from, const Strin
 				slot = override_symbols.size();
 				override_symbols.push_back(symbol);
 				override_classes.push_back(Vector<int>());
+				override_functions.push_back(Vector2i(override_owner, override_function));
 			}
 			override_classes.write[slot].push_back(descendant);
 			if (!extra_includes.has(override_owner)) {
@@ -903,27 +923,57 @@ bool ScriptEmitter::emit_resolved_call(const IROp &p_op, int p_from, const Strin
 		extra_includes.push_back(owner);
 	}
 	const Vector<IRAddress> &args = list(p_op, "args");
+	// Through the native entry points where the function and every
+	// override reached have one taking these arguments with the same check.
 	String guard;
-	if (override_symbols.is_empty() && native_call_possible(owner, function, args, guard)) {
-		if (guard.is_empty()) {
-			emit_native_call(p_op, owner, function, p_self, args);
-			return true;
-		}
+	bool native = native_call_possible(owner, function, args, guard);
+	for (const Vector2i &override : override_functions) {
+		String override_guard;
+		native = native && native_call_possible(override.x, override.y, args, override_guard) && override_guard == guard;
+	}
+	if (!native) {
+		emit_method_call(p_op, owner, function, p_self, args, override_symbols, override_classes);
+		return true;
+	}
+	if (!guard.is_empty()) {
 		// An object argument the callee would refuse (a freed object, or
 		// one of another class) takes the MethodFn, which reports it.
 		line(vformat("if (%s) {", guard));
 		depth++;
+	}
+	if (override_symbols.is_empty()) {
 		emit_native_call(p_op, owner, function, p_self, args);
+	} else {
+		line(vformat("switch (%s) {", instance_class(p_self)));
+		for (int i = 0; i < override_symbols.size(); i++) {
+			for (int descendant : override_classes[i]) {
+				line(vformat("\tcase %d: // %s", project.ids[descendant], project.classes[descendant].path));
+			}
+			depth += 2;
+			emit_native_call(p_op, override_functions[i].x, override_functions[i].y, p_self, args);
+			line("break;");
+			depth -= 2;
+		}
+		line("\tdefault:");
+		depth += 2;
+		emit_native_call(p_op, owner, function, p_self, args);
+		depth -= 2;
+		line("}");
+	}
+	if (!guard.is_empty()) {
 		depth--;
 		line("} else {");
 		depth++;
 		emit_method_call(p_op, owner, function, p_self, args, override_symbols, override_classes);
 		depth--;
 		line("}");
-		return true;
 	}
-	emit_method_call(p_op, owner, function, p_self, args, override_symbols, override_classes);
 	return true;
+}
+
+// The class of the compiled instance whose storage is `p_self`.
+String ScriptEmitter::instance_class(const String &p_self) {
+	return vformat("static_cast<gdnc::InstanceHeader *>(%s)->gdnc_class", p_self);
 }
 
 // The call of emit_resolved_call() through the callee's MethodFn (or the
@@ -940,7 +990,7 @@ void ScriptEmitter::emit_method_call(const IROp &p_op, int p_owner, int p_functi
 	if (p_override_symbols.is_empty()) {
 		line(qualified_symbol(p_owner, p_function) + call_args);
 	} else {
-		line("switch (self->gdnc_class) {");
+		line(vformat("switch (%s) {", instance_class(p_self)));
 		for (int i = 0; i < p_override_symbols.size(); i++) {
 			for (int descendant : p_override_classes[i]) {
 				line(vformat("\tcase %d: // %s", project.ids[descendant], project.classes[descendant].path));
@@ -990,6 +1040,41 @@ bool ScriptEmitter::same_builtin_type(const GDScriptDataType &p_value, const GDS
 	return true;
 }
 
+// The run-time test that `p_value`, a Variant, holds what a variable of
+// object type `p_type` (an engine class, or a project script's class)
+// takes, as the interpreter checks it (GDScriptDataType::is_type()): a
+// MethodFn's arguments, a member's set by name. False, with no test,
+// where `p_type` is not such a type.
+bool ScriptEmitter::object_value_check(const IRAddress &p_value, const GDScriptDataType &p_type, String &r_check) {
+	const String variable = read(p_value);
+	if (p_type.kind == GDScriptDataType::NATIVE) {
+		const StringName value_class = engine_class_of(p_value.type);
+		// Of the type's class or a subclass, as the value's type shows (a
+		// script's instances are of its engine class): only a freed object
+		// fails.
+		r_check = value_class != StringName() && ClassDB::is_parent_class(value_class, p_type.native_type)
+				? vformat("!gdnc::is_freed(gdnc::as_variant(%s))", variable)
+				: vformat("gdnc::is_native_argument(gdnc::as_variant(%s), %s)", variable, native_class_name(p_type.native_type));
+		return true;
+	}
+	const int declared = script_type_index(p_type);
+	if (!is_script_type(p_type) || declared < 0) {
+		return false;
+	}
+	// An instance of the class or a subclass passes without the call, its
+	// class read from the kept lookup if there is one.
+	String classes;
+	for (int candidate = 0; candidate < project.classes.size(); candidate++) {
+		if (candidate == declared || inherits(candidate, declared)) {
+			classes += vformat(", %d", project.ids[candidate]);
+		}
+	}
+	const int *cached = self_cache.getptr(variable);
+	const String value_class = cached != nullptr ? vformat("class%d", *cached) : vformat("gdnc::compiled_class(gdnc::as_variant(%s))", variable);
+	r_check = vformat("(gdnc::is_class_in(%s%s) || gdnc::is_script_argument(gdnc::as_variant(%s), %s))", value_class, classes, variable, script_class(p_type));
+	return true;
+}
+
 // Whether a call of function `p_function` of script `p_owner` with
 // `p_args` can use its native entry point (has_native_entry()): each
 // argument already has its parameter's kind (or is an int for a float
@@ -1011,12 +1096,22 @@ bool ScriptEmitter::native_call_possible(int p_owner, int p_function, const Vect
 		const GDScriptDataType &param = callee.params[i].type;
 		const Kind from = kind_of(p_args[i].type);
 		const Kind to = kind_of(param);
-		if (is_native(to)) {
+		// An untyped argument for a typed builtin parameter passes where it
+		// holds the parameter's type (an int too for a float, converted as
+		// the MethodFn converts it); anything else takes the MethodFn, which
+		// converts or reports it.
+		const bool untyped = from == Kind::VARIANT && !p_args[i].type.has_type();
+		if (is_native(to) && untyped) {
+			const String value = vformat("gdnc::as_variant(%s)", read(p_args[i]));
+			guards.push_back(to == Kind::FLOAT ? vformat("gdnc::is_number(%s)", value) : vformat("gdnc::type_of(%s) == %s", value, type_enum(builtin_type_of(to))));
+		} else if (is_native(to)) {
 			if (from != to && !(from == Kind::INT && to == Kind::FLOAT)) {
 				return false;
 			}
 		} else if (param.kind == GDScriptDataType::VARIANT) {
 			// Untyped: any value.
+		} else if (param.kind == GDScriptDataType::BUILTIN && untyped && !is_typed_container(param)) {
+			guards.push_back(vformat("gdnc::type_of(gdnc::as_variant(%s)) == %s", read(p_args[i]), type_enum(param.builtin_type)));
 		} else if (param.kind == GDScriptDataType::BUILTIN) {
 			if (!same_builtin_type(p_args[i].type, param)) {
 				return false;
@@ -1028,18 +1123,8 @@ bool ScriptEmitter::native_call_possible(int p_owner, int p_function, const Vect
 			// be freed while its function runs (`self->` would be gone).
 		} else if (p_args[i].mode == Address::SELF && is_script_type(param) && script_type_index(param) >= 0 && (script_type_index(param) == index || inherits(index, script_type_index(param)))) {
 			// The function's own object, of the parameter's script.
-		} else if (param.kind == GDScriptDataType::NATIVE) {
-			const StringName arg_class = engine_class_of(p_args[i].type);
-			if (arg_class != StringName() && ClassDB::is_parent_class(arg_class, param.native_type)) {
-				// Of the parameter's class or a subclass, as its type shows
-				// (a script's instances are of its engine class): only a
-				// freed object fails the check.
-				guards.push_back(vformat("!gdnc::is_freed(gdnc::as_variant(%s))", read(p_args[i])));
-			} else {
-				guards.push_back(vformat("gdnc::is_native_argument(gdnc::as_variant(%s), %s)", read(p_args[i]), native_class_name(param.native_type)));
-			}
-		} else if (is_script_type(param) && script_type_index(param) >= 0) {
-			guards.push_back(vformat("gdnc::is_script_argument(gdnc::as_variant(%s), %s)", read(p_args[i]), script_class(param)));
+		} else if (String check; object_value_check(p_args[i], param, check)) {
+			guards.push_back(check);
 		} else {
 			return false;
 		}
@@ -1071,6 +1156,13 @@ void ScriptEmitter::emit_native_call(const IROp &p_op, int p_owner, int p_functi
 			continue;
 		}
 		const IRAddress &arg = p_args[i];
+		if (is_native(kind) && kind_of(arg.type) == Kind::VARIANT) {
+			// An untyped argument native_call_possible()'s guard checked.
+			const String value = vformat("gdnc::as_variant(%s)", read(arg));
+			line(vformat("%s %s = %s;", cpp_type(kind), name, kind == Kind::FLOAT ? vformat("gdnc::number_of(%s)", value) : read_local_variant_expr(value, kind)));
+			arguments += name + ", ";
+			continue;
+		}
 		if (is_native(kind)) {
 			arguments += native_lvalue(arg, kind, name) + ", ";
 			continue;

@@ -16,9 +16,9 @@ version.
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports, typed code doing heavy
   computation runs up to 17× faster than interpreted. Untyped logic runs
-  1.9–4.5× faster, and engine-heavy code 1.2–1.6× faster, since most of its
+  3.4–4.9× faster, and engine-heavy code 1.2–1.6× faster, since most of its
   time is spent in the engine. A real game's computer-against-computer
-  matches run 4.9× faster ([benchmarks](docs/benchmarks.md)).
+  matches run 5.5× faster ([benchmarks](docs/benchmarks.md)).
 - **Nothing new to learn.** No annotations, no special subset, no changes
   to your scripts. You write, run and debug GDScript as usual: F5 still
   runs interpreted, with hot reload.
@@ -65,6 +65,9 @@ version.
 GDNC is pre-release. It exports for every platform Godot exports to:
 macOS (arm64, x86-64, universal), Linux and Windows (x86-64, arm64, x86-32;
 Linux also arm32), Android (arm64, arm32, x86-64, x86), iOS and visionOS.
+It supports single-precision Godot, as the official builds are; a
+double-precision engine build (`precision=double`) disables GDNC with an
+error.
 Scripts a game creates at run time (`GDScript.new()`) run
 interpreted, as mods do. Evaluating expressions in Godot's debugger is not
 supported in compiled builds. Compiled scripts are `GDScript`s to
@@ -74,7 +77,7 @@ inspector call them `GDNCScript`. Containers typed `GDScript` are typed
 the engine's type check would refuse a compiled script. In a few places
 GDScript behaves differently in the editor than in exported games;
 compiled exports behave like interpreted exports, not like the editor
-(requirements.md, Phase 7: editor-only GDScript semantics). The sign of a
+(requirements.md, editor-only GDScript semantics). The sign of a
 NaN can differ in a few cases, which only binary serialisation can see
 (requirements.md, the sign of a NaN).
 
@@ -104,7 +107,7 @@ test suites compiled as they do interpreted.
    xattr -dr com.apple.quarantine addons/gdnc
    ```
 2. Export. When the editor opens, GDNC downloads its toolchain for your
-   machine in the background, about 100 MB, into Godot's editor data
+   machine in the background, about 160 MB, into Godot's editor data
    folder next to the export templates; an export started before that
    finishes waits for it. Each other platform you export to adds a
    runtime pack (20–35 MB) on its first export.

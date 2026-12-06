@@ -1,4 +1,4 @@
-# await (Phase 4d): awaiting signals with zero, one and several arguments,
+# await: awaiting signals with zero, one and several arguments,
 # awaiting a coroutine (one that suspends and one that returns at once),
 # awaits inside loops and branches with state kept across suspensions,
 # coroutines started without awaiting them (result unused), a lambda that

@@ -37,7 +37,7 @@
 # `as`, str() and Dictionary.size(), game_coroutines a coroutine called
 # where it does not suspend, and game_duplicate a scripted node duplicated.
 #
-# The patterns the second audit of the compiled output found no benchmark
+# The patterns a second look at the compiled output found no benchmark
 # for: game_lambdas lambdas made and passed to filter(), map(), any() and
 # sort_custom(), game_self_lambdas a lambda reading its object's members,
 # game_variant_utilities the utility functions that take Variants (max,
@@ -49,7 +49,11 @@
 # and branches, game_untyped_values literals, fields, constructors and
 # calls with untyped values, and game_setters members holding objects and
 # typed arrays set directly and by name, scripted objects made through an
-# untyped class, and methods overridden in a subclass.
+# untyped class, and methods overridden in a subclass, game_instances
+# objects of the script's own classes made and dropped, and
+# game_script_values static functions and new() called on a class held in
+# a variable, and engine_defaults engine methods given only some arguments,
+# the rest their defaults (a vector, a StringName).
 #
 # The grit_* benchmarks are Grit's (grit_compute.gd, grit_simulation.gd),
 # with Grit's inputs: integer and float loops, particles, string building,
@@ -127,6 +131,9 @@ class Token:
 
 	func callback() -> Callable:
 		return ping
+
+	static func doubled(p_value: int) -> int:
+		return p_value * 2
 
 
 class Ship extends Node2D:
@@ -260,6 +267,12 @@ func _ready() -> void:
 	report("game_untyped_values", game_untyped_values(N, pieces), start)
 	start = Time.get_ticks_usec()
 	report("game_setters", game_setters(N, pieces), start)
+	start = Time.get_ticks_usec()
+	report("game_instances", game_instances(N), start)
+	start = Time.get_ticks_usec()
+	report("game_script_values", game_script_values(N), start)
+	start = Time.get_ticks_usec()
+	report("engine_defaults", engine_defaults(N), start)
 	run_grit()
 	get_tree().quit()
 
@@ -1190,4 +1203,45 @@ func game_setters(n: int, pieces: Array[Piece]) -> int:
 		total += shapes[i & 1].area()
 		if (i & 255) == 0:
 			total += made_by.new().health
+	return total
+
+
+# Objects of the script's own classes made and dropped, as a game makes
+# its pieces, moves and nodes: a RefCounted one and a Node one, freed.
+func game_instances(n: int) -> int:
+	var total := 0
+	for i in range(n / 64):
+		var token := Token.new()
+		token.value = i
+		total += token.ping()
+	for i in range(n / 256):
+		var ship := Ship.new()
+		total += int(ship.fuel)
+		ship.free()
+	return total
+
+
+# A class held in a variable, as code choosing what to make does: its
+# static functions and new() called through it.
+func game_script_values(n: int) -> int:
+	var token_class = Token
+	var total := 0
+	for i in range(n / 16):
+		total += token_class.doubled(i)
+	for i in range(n / 256):
+		var plain: Token = token_class.new()
+		total += plain.value
+	return total
+
+
+# Engine methods given only some arguments: look_at()'s up vector and
+# tr()'s context left to their defaults, as 3D and UI code calls them.
+func engine_defaults(n: int) -> int:
+	var node := Node3D.new()
+	add_child(node)
+	var total := 0
+	for i in range(n / 64):
+		node.look_at(Vector3(i % 7 + 1, 1, 2))
+		total += tr("bench").length()
+	node.free()
 	return total

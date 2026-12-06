@@ -114,6 +114,12 @@ public:
 	// Must be a Dictionary: the engine reports an error for a null RPC config.
 	godot::Variant _get_rpc_config() const override;
 
+	// Asked by the editor when it reads a property's default value
+	// (PropertyUtils::get_property_default_value()), as when an export saves
+	// a scene holding a stand-in built-in script. A compiled script's
+	// exports never change, so there is nothing to refresh.
+	void _update_exports() override {}
+
 	// Editor documentation: never needed at runtime.
 	godot::StringName _get_doc_class_name() const override { return {}; }
 	godot::TypedArray<godot::Dictionary> _get_documentation() const override { return {}; }

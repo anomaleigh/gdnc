@@ -54,10 +54,13 @@ bool ScriptEmitter::open_native_property(const StringName &p_class, const String
 	depth++;
 	line(vformat("static gdnc::PropertyCache cache = { { %s, %s, INT64_C(%d), nullptr }, -1 };", c_string(p_class), c_string(accessor), (int64_t)bind->get_hash()));
 	if (p_set) {
-		const String argument = property_argument(p_value, storage);
+		const Kind kind = setter_kind(bind);
+		const String argument = property_argument(p_value, storage, kind);
 		const String set = vformat("gdnc::%s%s)", call, argument);
 		if (storage == "GDExtensionObjectPtr") {
 			line(vformat("if (!(gdnc::object_argument(gdnc::as_variant(%s), direct) && %s)) {", read(p_value), set));
+		} else if (is_native(kind) && kind_of(p_value.type) == Kind::VARIANT && !p_value.type.has_type()) {
+			line(vformat("if (!(property_typed && %s)) {", set));
 		} else {
 			line(vformat("if (!%s) {", set));
 		}
@@ -121,8 +124,9 @@ StringName ScriptEmitter::engine_class_of(const GDScriptDataType &p_type) {
 // interpreter's GET_NAMED/SET_NAMED: a GDExtension's lookup by name
 // crosses into the engine and back, which made such code slower than
 // interpreted. A set is direct only for a value of the member's exact
-// kind, which needs no conversion or check. Returns false, emitting
-// nothing, where it does not apply.
+// kind or typed container type, which needs no conversion or check, or an
+// object passing the check the set by name makes (object_value_check()).
+// Returns false, emitting nothing, where it does not apply.
 bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 	const IRAddress &base = address(p_op, p_set ? "target" : "source");
 	const StringName name = text(p_op, "name");
@@ -133,10 +137,12 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 	}
 	const Kind member_kind = kind_of(member->type);
 	const IRAddress &value = address(p_op, p_set ? "source" : "target");
+	String check;
 	if (p_set) {
 		const bool untyped = !member->type.has_type();
 		const bool exact = member->type.kind == GDScriptDataType::BUILTIN && !is_typed_container(member->type) && kind_of(value.type) == member_kind && value.type.kind == GDScriptDataType::BUILTIN;
-		if (!untyped && !exact) {
+		const bool container = is_typed_container(member->type) && same_builtin_type(value.type, member->type);
+		if (!untyped && !exact && !container && !(kind_of(value.type) == Kind::VARIANT && object_value_check(value, member->type, check))) {
 			return false;
 		}
 	}
@@ -182,7 +188,7 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 	for (String &test : classes) {
 		test = test.replace("object_class", object_class);
 	}
-	line(vformat("if (%s) {", String(" || ").join(classes)));
+	line(check.is_empty() ? vformat("if (%s) {", String(" || ").join(classes)) : vformat("if ((%s) && %s) {", String(" || ").join(classes), check));
 	depth++;
 	const String field = member_field(vformat("static_cast<gdnc_script_%d::Instance *>(%s)", project.ids[declared], object_self), *member);
 	if (p_set) {
@@ -256,9 +262,10 @@ const IRMember *ScriptEmitter::compiled_member(const IRAddress &p_base, const St
 	return member != nullptr && !member->has_accessors ? member : nullptr;
 }
 
-// Whether the Variant member read into temporary `p_temporary` by the
-// current op can be lent to the next one instead (`e.def.x`): a pointer
-// to the member, not a copy (a reference count up and down, and a call).
+// Whether the Variant member (or Array element) read into temporary
+// `p_temporary` by the current op can be lent to the next one instead
+// (`e.def.x`, `pieces[i].x`): a pointer to the member, not a copy (a
+// reference count up and down, and a call).
 // The next op reads a member of it in place into a plain value, with no
 // code run (its lookup by name copies the value first); then up to the
 // temporary's clearing, on the same line, only arithmetic and copies of
@@ -343,7 +350,7 @@ bool ScriptEmitter::emit_object_named(const IROp &p_op, bool p_set) {
 	if (!p_set && (emit_own_signal(p_op) || emit_own_method_callable(p_op))) {
 		return true;
 	}
-	if (emit_value_member(p_op, p_set)) {
+	if (emit_value_member(p_op, p_set) || (!p_set && emit_untyped_field(p_op))) {
 		return true;
 	}
 	const String name = text(p_op, "name");
@@ -383,6 +390,58 @@ bool ScriptEmitter::emit_object_named(const IROp &p_op, bool p_set) {
 	if (direct) {
 		close_native_property();
 	}
+	return true;
+}
+
+// A field of an untyped value (`v.x`, `c.a`, `r.position`): read in place,
+// as emit_value_member() reads it from a typed one, where the value holds
+// a type with that plain field (Variant::get_named() reads the same
+// member); anything else goes by name. Returns false, emitting nothing,
+// where no type has that field.
+bool ScriptEmitter::emit_untyped_field(const IROp &p_op) {
+	const IRAddress &base = address(p_op, "source");
+	const IRAddress &target = address(p_op, "target");
+	const StringName name = text(p_op, "name");
+	if (base.type.has_type()) {
+		return false; // A typed value's fields and properties have their own paths.
+	}
+	const Kind target_kind = kind_of(target.type);
+	Vector<Variant::Type> types;
+	for (int type = Variant::NIL + 1; type < Variant::VARIANT_MAX; type++) {
+		if (!is_value(value_kind(Variant::Type(type))) || !Variant::has_member(Variant::Type(type), name) || !is_plain_field(Variant::Type(type), name)) {
+			continue;
+		}
+		const Kind member_kind = kind_of_builtin(Variant::get_member_type(Variant::Type(type), name));
+		if (is_native(member_kind) && (target_kind == Kind::VARIANT || target_kind == member_kind)) {
+			types.push_back(Variant::Type(type));
+		}
+	}
+	if (types.is_empty()) {
+		return false;
+	}
+	line("{");
+	depth++;
+	line(vformat("const Variant &field_base = gdnc::as_variant(%s);", read(base)));
+	line("switch (gdnc::type_of(field_base)) {");
+	for (const Variant::Type type : types) {
+		const Kind member_kind = kind_of_builtin(Variant::get_member_type(type, name));
+		line(vformat("\tcase %s: {", type_enum(type)));
+		depth += 2;
+		line(vformat("const %s value = static_cast<%s>(gdnc::to_value<%s>(field_base).%s);", cpp_type(member_kind), cpp_type(member_kind), Variant::get_type_name(type), String(name)));
+		line(store(target, through_variant("value", member_kind, target_kind)));
+		line("break;");
+		depth -= 2;
+		line("\t}");
+	}
+	line("\tdefault: {");
+	depth += 2;
+	emit_named_lookup(p_op, false);
+	line("break;");
+	depth -= 2;
+	line("\t}");
+	line("}");
+	depth--;
+	line("}");
 	return true;
 }
 
@@ -469,7 +528,7 @@ bool ScriptEmitter::emit_own_signal(const IROp &p_op) {
 		own_signal_emits[emit] = name;
 		return true;
 	}
-	line(store(address(p_op, "target"), vformat("gdnc::object_signal(self->owner.object(), %s)", cached_name(name))));
+	emit_self_and_name(p_op, "object_signal", name);
 	return true;
 }
 
@@ -595,8 +654,28 @@ bool ScriptEmitter::emit_own_method_callable(const IROp &p_op) {
 		return false;
 	}
 	note_used(name, "function used as a Callable");
-	line(store(address(p_op, "target"), vformat("gdnc::object_callable(self->owner.object(), %s)", cached_name(name))));
+	emit_self_and_name(p_op, "object_callable", name);
 	return true;
+}
+
+// gdnc::object_signal() or object_callable() (`p_function`) of `self`'s
+// object and `p_name`, built in the op's target where that is a Variant
+// no script code can reach while its old value is destroyed (anything but
+// a member); else built in a Variant of its own, then stored.
+void ScriptEmitter::emit_self_and_name(const IROp &p_op, const char *p_function, const StringName &p_name) {
+	const IRAddress &target = address(p_op, "target");
+	const String call = vformat("gdnc::%s(self->owner.object(), %s, ", p_function, cached_name(p_name));
+	if (is_variant_variable(target) && target.mode != Address::MEMBER) {
+		line(call + write(target) + ");");
+		return;
+	}
+	line("{");
+	depth++;
+	line("gdnc::LocalVariant value;");
+	line(call + "value.get());");
+	line(store(target, "std::move(value.get())"));
+	depth--;
+	line("}");
 }
 
 // After a set or method call on a copy (`receiver`) of a value-type
@@ -641,9 +720,10 @@ bool ScriptEmitter::emit_member_direct(const IROp &p_op, bool p_set) {
 		line(vformat("const int64_t index = INT64_C(%d);", index));
 		index_argument = "&index, ";
 	}
+	const Kind kind = p_set ? setter_kind(bind) : Kind::VARIANT;
 	if (p_set && storage == "GDExtensionObjectPtr") {
 		// A freed object takes the lookup, which reports it.
-		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage)));
+		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage, kind)));
 		line(vformat("if (gdnc::object_argument(gdnc::as_variant(%s), direct)) {", read(value)));
 		depth++;
 		line("gdnc::ptrcall_method_bind(cache, self->owner.object(), args, nullptr);");
@@ -653,8 +733,21 @@ bool ScriptEmitter::emit_member_direct(const IROp &p_op, bool p_set) {
 		emit_member_lookup(p_op, true);
 		depth--;
 		line("}");
+	} else if (p_set && is_native(kind) && kind_of(value.type) == Kind::VARIANT && !value.type.has_type()) {
+		// An untyped value of another type takes the lookup, which
+		// converts or reports it.
+		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage, kind)));
+		line("if (property_typed) {");
+		depth++;
+		line("gdnc::ptrcall_method_bind(cache, self->owner.object(), args, nullptr);");
+		depth--;
+		line("} else {");
+		depth++;
+		emit_member_lookup(p_op, true);
+		depth--;
+		line("}");
 	} else if (p_set) {
-		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage)));
+		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage, kind)));
 		line("gdnc::ptrcall_method_bind(cache, self->owner.object(), args, nullptr);");
 	} else {
 		declare_property_result(storage);

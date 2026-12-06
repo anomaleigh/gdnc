@@ -2,6 +2,7 @@
 
 #include "gdnc_export_plugin.h"
 
+#include "gdnc_progress.h"
 #include "gdnc_script.h"
 #include "gdnc_toolchain.h"
 
@@ -101,8 +102,8 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 	context.keep_symbols = bool(get_option(KEEP_SYMBOLS));
 	context.preset = get_export_preset()->get_preset_name();
 	context.path = p_path;
-	if (context.error.is_empty()) {
-		gdnc::compile_scripts(context);
+	if (context.error.is_empty() && !gdnc::run_with_progress("Exporting", false, [&]() { gdnc::compile_scripts(context); })) {
+		context.error = "GDNC is already compiling the project (Run Compiled or another export); export again once it has finished.";
 	}
 	if (!context.error.is_empty()) {
 		// The editor's export dialog shows the message; the command line

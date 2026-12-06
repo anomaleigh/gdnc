@@ -8,7 +8,7 @@ in exported games made with Godot's official export template, not in the
 editor: the project is exported twice, as is and marked as a GDNC export
 (the `gdnc` feature tag), and each test runs in both (`<game> -- <test>`).
 A few GDScript behaviours exist only in the editor, and compiled code
-follows exported games (requirements.md, Phase 7). A test passes when the
+follows exported games (requirements.md, editor-only GDScript semantics). A test passes when the
 compiled run prints the same lines, reports the same runtime errors with
 the same messages at the same source lines and the same engine errors
 (`ERROR:` lines, without their C++ locations), exits with the same code

@@ -260,6 +260,7 @@ class ScriptEmitter {
 	bool rest_used() const;
 	String rest_name() const;
 	bool emit_prologue();
+	String self_reference() const;
 	bool line_leaves_function(int p_start) const;
 	// Per op of the function: whether it is in a loop iterating a value that
 	// may be an object (find_object_loops()).
@@ -370,7 +371,9 @@ class ScriptEmitter {
 	static bool is_heap_parameter(Variant::Type p_type, const PropertyInfo &p_info);
 	static bool takes_heap_result(const IRAddress &p_target, Variant::Type p_type);
 	String property_storage(const MethodBind *p_bind, bool p_set, const IRAddress &p_value);
-	String property_argument(const IRAddress &p_value, const String &p_storage);
+	String property_argument(const IRAddress &p_value, const String &p_storage, Kind p_kind);
+	static Kind setter_kind(const MethodBind *p_bind);
+	bool emit_untyped_field(const IROp &p_op);
 	bool is_object_argument(const IRAddress &p_arg, const PropertyInfo &p_info) const;
 	void emit_variant_method_call(const IROp &p_op, const String &p_class, const String &p_method);
 	bool emit_method_bind(const IROp &p_op);
@@ -392,8 +395,10 @@ class ScriptEmitter {
 	bool emit_native_super_call(const IROp &p_op);
 	bool emit_script_call(const IROp &p_op, int p_script);
 	bool emit_resolved_call(const IROp &p_op, int p_from, const String &p_self, bool p_dispatch);
+	static String instance_class(const String &p_self);
 	void emit_method_call(const IROp &p_op, int p_owner, int p_function, const String &p_self, const Vector<IRAddress> &p_args, const Vector<String> &p_override_symbols, const Vector<Vector<int>> &p_override_classes);
 	bool same_builtin_type(const GDScriptDataType &p_value, const GDScriptDataType &p_param) const;
+	bool object_value_check(const IRAddress &p_value, const GDScriptDataType &p_type, String &r_check);
 	bool native_call_possible(int p_owner, int p_function, const Vector<IRAddress> &p_args, String &r_guard);
 	void emit_native_call(const IROp &p_op, int p_owner, int p_function, const String &p_self, const Vector<IRAddress> &p_args);
 	static bool passed_twice(const Vector<IRAddress> &p_args, int p_index);
@@ -433,6 +438,7 @@ class ScriptEmitter {
 	int own_signal_emit_call(int p_index);
 	bool emit_own_signal_emit(const IROp &p_op, const StringName &p_signal);
 	bool emit_own_method_callable(const IROp &p_op);
+	void emit_self_and_name(const IROp &p_op, const char *p_function, const StringName &p_name);
 	void write_back(const IRAddress &p_base);
 	bool emit_member(const IROp &p_op, bool p_set);
 	bool emit_member_direct(const IROp &p_op, bool p_set);
@@ -484,9 +490,8 @@ class ScriptEmitter {
 	// the heap (is_heap_parameter()) held in a Variant of that exact type,
 	// or (arguments only) an object of the parameter's class
 	// (is_object_argument()), each with exactly the method's types, or any
-	// value for a Variant parameter or result, and
-	// every argument is given or has an int, float or bool default
-	// (can_pass_defaults()). A freed object takes the Variant call
+	// value for a Variant parameter or result, and every argument is given
+	// or has a default can_pass_defaults() passes. A freed object takes the Variant call
 	// (`p_variant_call`), which reports it. Emits the call inside the
 	// caller's block and returns true; otherwise emits nothing and returns
 	// false, and the Variant call is used.
@@ -505,15 +510,15 @@ class ScriptEmitter {
 		if (!can_pass_defaults(args.size(), count, bind->get_default_arguments(), parameter)) {
 			return false;
 		}
-		for (int i = 0; i < count; i++) {
+		for (int i = 0; i < args.size(); i++) { // The defaults were checked above.
 			const Variant::Type type = parameter(i);
 			const bool native = type != Variant::NIL && is_native(kind_of_builtin(type));
-			const bool heap = i < args.size() && is_heap_parameter(type, bind->get_argument_info(i)) && is_heap_builtin(args[i]) && args[i].type.builtin_type == type;
-			const bool object = i < args.size() && is_object_argument(args[i], bind->get_argument_info(i));
+			const bool heap = is_heap_parameter(type, bind->get_argument_info(i)) && is_heap_builtin(args[i]) && args[i].type.builtin_type == type;
+			const bool object = is_object_argument(args[i], bind->get_argument_info(i));
 			// A Variant parameter takes any value, as the Variant call's does,
 			// by its address (PtrToArg<Variant>).
 			const bool variant = type == Variant::NIL;
-			if (!(native && (i >= args.size() || kind_of(args[i].type) == kind_of_builtin(type))) && !heap && !object && !variant) {
+			if (!(native && kind_of(args[i].type) == kind_of_builtin(type)) && !heap && !object && !variant) {
 				return false;
 			}
 		}

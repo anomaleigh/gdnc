@@ -954,18 +954,27 @@ String ScriptEmitter::read_local_variant(const String &p_name, Kind p_kind, bool
 
 // Whether default value `p_value` of a parameter of type `p_parameter`
 // (NIL: a Variant parameter) is one default_argument() passes: an int,
-// float or bool of the parameter's own type, or nil or one of those for
-// a Variant parameter.
+// float, bool, math value, String or StringName of the parameter's own
+// type, null for an object parameter, or nil, an int, float or bool for a
+// Variant parameter.
 bool ScriptEmitter::can_pass_default(Variant::Type p_parameter, const Variant &p_value) {
 	const Variant::Type type = p_value.get_type();
 	const bool scalar = type == Variant::INT || type == Variant::FLOAT || type == Variant::BOOL;
-	return p_parameter == Variant::NIL ? (type == Variant::NIL || scalar) : (scalar && type == p_parameter);
+	if (p_parameter == Variant::NIL) {
+		return type == Variant::NIL || scalar;
+	}
+	if (p_parameter == Variant::OBJECT) {
+		return type == Variant::NIL;
+	}
+	const bool plain = scalar || is_value(kind_of_builtin(type)) || type == Variant::STRING || type == Variant::STRING_NAME;
+	return plain && type == p_parameter;
 }
 
 // Declares argument `aN` (`p_index`) holding default `p_value` for a
 // parameter of type `p_parameter`, as can_pass_default() allows, and
 // returns a pointer to it for the engine's pointer calls: the plain
-// value, or a Variant for a Variant parameter.
+// value, the interned String or StringName, a null object pointer, or a
+// Variant for a Variant parameter.
 String ScriptEmitter::default_argument(Variant::Type p_parameter, const Variant &p_value, int p_index) {
 	if (p_parameter == Variant::NIL) {
 		if (p_value.get_type() == Variant::NIL) {
@@ -974,7 +983,16 @@ String ScriptEmitter::default_argument(Variant::Type p_parameter, const Variant 
 		line(vformat("const gdnc::LocalVariant a%d{ %s(%s) };", p_index, cpp_type(kind_of_builtin(p_value.get_type())), constant_expr(p_value)));
 		return vformat("&a%d.get()", p_index);
 	}
-	line(vformat("const %s a%d = %s;", cpp_type(kind_of_builtin(p_parameter)), p_index, constant_expr(p_value)));
+	if (p_parameter == Variant::OBJECT) {
+		line(vformat("const GDExtensionObjectPtr a%d = nullptr;", p_index));
+	} else if (p_parameter == Variant::STRING || p_parameter == Variant::STRING_NAME) {
+		line(vformat("const %s &a%d = %s;", Variant::get_type_name(p_parameter), p_index, constant_expr(p_value)));
+	} else if (is_value(kind_of_builtin(p_parameter))) {
+		// The value's constant is a Variant (embedded_constant()).
+		line(vformat("const %s a%d = %s;", cpp_type(kind_of_builtin(p_parameter)), p_index, read_local_variant_expr(constant_expr(p_value), kind_of_builtin(p_parameter))));
+	} else {
+		line(vformat("const %s a%d = %s;", cpp_type(kind_of_builtin(p_parameter)), p_index, constant_expr(p_value)));
+	}
 	return vformat("&a%d", p_index);
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end check for GDNC Phase 6a: release builds and symbol maps.
+"""End-to-end check for GDNC: release builds and symbol maps.
 
 Uses tests/projects/phase3, a copy of tests/projects/crash in build/phase6,
 and the development toolchain bundle (tools/package_toolchain.py

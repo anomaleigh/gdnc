@@ -119,9 +119,11 @@ struct ClassInfo {
 	const char *base_script;
 	const char *global_name; // The class_name, UTF-8, or "" if it has none.
 	bool is_abstract; // Declared @abstract: new() and set_script() refuse it.
-	// Allocates member storage for one instance, with each member's type's
-	// default value.
-	void *(*create)(GDExtensionObjectPtr p_owner);
+	// Member storage for one instance: its size, made at `p_self` (allocated
+	// with the instance's other data) with each member's type's default
+	// value, and destroyed there.
+	size_t size;
+	void (*create)(void *p_self, GDExtensionObjectPtr p_owner);
 	void (*destroy)(void *p_self);
 	// Runs the member initialisers (each class's @implicit_new, from the
 	// base down), or nullptr if there are none. Runs once the instance is

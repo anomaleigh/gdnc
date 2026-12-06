@@ -1,4 +1,4 @@
-; GDNC Phase 3 test project.
+; GDNC test project: scripts as classes.
 ; Scripts talking to each other the way a real game's do: class_name
 ; references, static variables and functions, signals across scripts,
 ; setters and getters, an autoload, script-typed variables, `is`/`as`,

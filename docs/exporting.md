@@ -148,7 +148,7 @@ Downloads come in packs, so an export fetches only what it needs:
 
 | Pack | Holds | Size |
 | --- | --- | ---: |
-| `gdnc-host-<version>-<host>.zip` | `gdnc`, zig, the runtime headers, licences | 87 MB (macOS arm64) |
+| `gdnc-host-<version>-<host>.zip` | `gdnc`, zig, the runtime headers, licences | 154 MB (macOS arm64) |
 | `gdnc-runtime-<version>-macos-arm64.zip` | the runtime for macOS games | 20 MB |
 | `gdnc-runtime-<version>-linux-x86_64.zip` | … for Linux x86-64 games | 28 MB |
 | `gdnc-runtime-<version>-linux-arm64.zip` | … for Linux arm64 games | 32 MB |
@@ -160,10 +160,14 @@ each need their device and simulator packs. Host packs are published for
 macOS, Linux and Windows, each on arm64 and x86-64.
 
 When the editor opens with nothing cached, it downloads the host pack and
-the runtime pack for the machine it runs on in the background (107 MB on
-a Mac), and prints its progress in the Output panel. An export started
-before that finishes waits for it; Godot gives plugins no way to show a
-download in the export's progress window. Closing the editor stops the
+the runtime pack for the machine it runs on in the background (174 MB on
+a Mac), and prints its progress in the Output panel; meanwhile the Run
+Compiled button is dimmed and its tooltip says how far it has got. An export started
+before that finishes waits for it. While an export or Run Compiled
+downloads and compiles, a small GDNC window shows the step (with a
+download's size), the time taken and a moving bar, and the editor stays
+responsive; Godot gives plugins no steps in its own export progress
+window. Closing the editor stops the
 download, and the next start begins it again. Each other target (a
 universal macOS export needs the x86-64 one too) adds its runtime pack on
 its first export. Every pack is checked against the `.sha256` file published
@@ -172,8 +176,17 @@ carries only the parts of zig that GDNC's targets need (a third less to
 download than all of zig), and `gdnc` is built for size.
 
 A runtime pack is only ever used with the host pack of the same release.
-When a newer GDNC is published for your Godot version, the next export for
-a target you have not used yet fetches the host pack again too.
+**Updates:** each time the editor opens, it compares the cached packs with
+the `.sha256` files published beside them. When a newer GDNC is out for
+your Godot version (a bug fix), it downloads the host pack and every
+runtime pack you have into `gdnc/update/` in the background, and the next
+export or Run Compiled switches to them; exports meanwhile use the old
+ones. Command-line exports (`--export-release`) do not check. A local
+toolchain (the setting or `GDNC_TOOLCHAIN`) is never updated. The addon itself cannot be replaced while the editor has it
+loaded: when it is from another release than the toolchain, the Output
+panel says so once per start, with the link to the new
+`gdnc-addon-<version>.zip`; replace `addons/gdnc` with the folder in it and
+restart the editor.
 
 To remove the toolchain, delete its folder. Repeat exports are incremental:
 compiled objects are cached in the project's `.godot/gdnc/`, which is safe
@@ -209,7 +222,8 @@ The editor's own download sets no quarantine flag.
 
 ## Run Compiled
 
-The editor's **Run Compiled** toolbar button builds the project's library
+The editor's **Run Compiled** button (a play icon with a lightning bolt,
+beside Godot's run buttons) builds the project's library
 for your machine with the same toolchain and runs the game compiled,
 without exporting. It asks for the compiled build through the environment
 (`GDNC_RUN_COMPILED=1`), so the game's own command-line arguments are

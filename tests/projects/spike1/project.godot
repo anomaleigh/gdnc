@@ -1,5 +1,5 @@
 ; GDNC Spike 1 test project.
-; The smallest project that covers the Phase 1 deliverable (requirements.md §9):
+; The smallest project that covers the first deliverable (requirements.md §9):
 ; an exported int, _ready/_process, a call into an engine object and a call into
 ; another script. tools/spike1_check.py runs it interpreted and compiled and
 ; compares the output.

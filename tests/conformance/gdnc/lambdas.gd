@@ -1,4 +1,4 @@
-# Lambdas and callables (Phase 4c): captures copied at creation, lambdas
+# Lambdas and callables: captures copied at creation, lambdas
 # using self, lambdas as signal handlers and array callbacks, nested and
 # named lambdas, wrong argument counts, static functions as Callables, and a
 # lambda whose owner was freed.

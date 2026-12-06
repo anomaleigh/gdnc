@@ -1,4 +1,4 @@
-# Calls on values of a script type (Phase 6c): a method no subclass
+# Calls on values of a script type: a method no subclass
 # overrides is called directly, an overridden one by name. The direct call
 # must behave like the call by name, including for a null object and for an
 # object whose script was replaced after it was stored. (A freed object is

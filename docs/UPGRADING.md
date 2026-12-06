@@ -101,7 +101,7 @@ These are descriptive text, not configuration. Update them during step 10:
 ## Editor-only GDScript behaviour
 
 GDNC compiles scripts as exported games run them, not as the editor does
-(requirements.md, Phase 7: editor-only GDScript semantics). Engine patch
+(requirements.md, editor-only GDScript semantics). Engine patch
 `compiler/patches/0003-gdscript-export-semantics.patch` switches off the
 GDScript behaviours that exist only in editor builds. On every upgrade:
 
@@ -193,6 +193,25 @@ a `Ref<T>` (any RefCounted class) leaves one reference in the pointer
 OBJECT even for null. `mirror_check.py` watches all three;
 `object_results_ptrcall.gd` covers them and fails on a leaked or missing
 reference.
+
+**`self` held while a function runs.** The interpreter references a
+RefCounted instance's object for each run of one of its functions (a call,
+or a coroutine's resume; not while it is suspended), so the object
+outlives a call that drops its last other reference and
+`get_reference_count()` counts it. Compiled functions hold the same
+reference (`gdnc::SelfReference` in `bridge/src/gdnc_runtime.h`, from
+`self_reference()` in `compiler/modules/gdnc/gdnc_emitter.cpp`), except
+those whose code can run nothing else. `mirror_check.py` watches the
+interpreter's prologue and its copy of the stack at an await;
+`self_references.gd` covers them.
+
+**A script's methods and signals as values.** `on_ping` or `pinged` read
+as a value builds its Callable or Signal (the engine's constructor from an
+object and a name) straight into the Variant that receives it, then writes
+the Variant's type (`object_and_name()` in `bridge/src/gdnc_runtime.cpp`).
+It relies on a Variant holding either in its own storage, as
+`Variant(const Callable &)` and `Variant(const Signal &)` place it, which
+`mirror_check.py` watches; `callable_values.gd` covers it.
 
 **Numbers written over counted values.** `gdnc::assign()` of an int, float
 or bool into a Variant holding an object, a String or a container
@@ -366,6 +385,31 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   goes to the engine, which reports it. `mirror_check.py` watches the three
   functions (`dictionary_iter_init`, `dictionary_iter_next`,
   `variant_iter_get`).
+- **Constructors made in place** (`emit_construct()` in
+  `gdnc_emitter_operators.cpp`, `float_to_int32()` in `gdnc_runtime.h`;
+  `constructor_conversions.gd`): `Vector2(v2i)` converts each int32
+  component to real_t (`Vector2i::operator Vector2()`), `Vector2i(v2)` each
+  real_t to int32 with the compiled conversion's instruction
+  (`Vector2::operator Vector2i()`), and the same for 3 and 4 components;
+  `Color(c, alpha)` is `color.h`'s constructor. Components held untyped are
+  converted in place where each is an int or a float, because
+  `Variant::construct()` picks the only constructor with that many
+  arguments and converts each to a double; anything else goes to the
+  engine. Color with two arguments always goes to the engine (it also
+  takes a String). `mirror_check.py` watches the conversions
+  (`engine_vector*`), `engine_color_with_alpha` and
+  `engine_variant_construct`; a new constructor with as many arguments
+  as an inlined one means taking that case out.
+- **Untyped values and engine properties** (`emit_untyped_field()` in
+  `gdnc_emitter_members.cpp`, `property_argument()` in
+  `gdnc_emitter_calls.cpp`; `untyped_property_values.gd`): `v.x` on an
+  untyped value holding a vector, Color or Rect2 reads the field in place,
+  as `Variant::get_named()` finds a value type's member before anything
+  else. An untyped value set to an engine property goes to the setter
+  directly when it holds the setter's type, or an int for a float, which
+  `VariantCaster` converts to a double; anything else goes by name.
+  `mirror_check.py` watches `engine_variant_get_named` and
+  `engine_variant_caster`.
 - **Lambda calls** (`CompiledCallable` in `gdnc_callable.cpp`;
   `lambda_lifetimes.gd`): a lambda without `self` is valid without looking
   its script up, as `GDScriptLambdaCallable::is_valid()` is (the script is

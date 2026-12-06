@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end check for GDNC Phase 7: every Godot export platform.
+"""End-to-end check for GDNC: every Godot export platform.
 
 Works on a copy of tests/projects/phase3 in build/phase7, with the
 development toolchain bundle (tools/package_toolchain.py --link-zig). Each

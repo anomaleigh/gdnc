@@ -1,0 +1,3 @@
+Vector3::operator Vector3i() const {
+	return Vector3i(x, y, z);
+}

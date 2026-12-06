@@ -3,7 +3,7 @@ GDNC engine patch 0003: compile scripts as exported games run them.
 Why: a few GDScript behaviours exist only in editor builds (#ifdef
 TOOLS_ENABLED), so an interpreted game behaves one way in the editor and
 another once exported. GDNC's compiler is an editor build, and compiled
-code must match the exported game (requirements.md, Phase 7: editor-only
+code must match the exported game (requirements.md, editor-only
 GDScript semantics). This switches off, in GDNC's compiler only:
 
 - an untyped override taking its parent method's return type (the

@@ -1,4 +1,4 @@
-# Inline vector maths (Phase 6c): compiled code computes these operators and
+# Inline vector maths: compiled code computes these operators and
 # methods with godot-cpp's inline versions instead of the engine's. That is
 # only allowed because the results are bit-identical, which this checks:
 # every result's bytes, for random inputs and for zeros, infinities, NaN

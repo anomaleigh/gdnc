@@ -1,4 +1,4 @@
-# A base class (Phase 4b): Enemy extends it and overrides line(), which
+# A base class: Enemy extends it and overrides line(), which
 # greet() calls.
 class_name Actor
 extends RefCounted

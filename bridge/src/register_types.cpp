@@ -42,7 +42,22 @@ static GDNCLanguage *language = nullptr;
 
 static Ref<GDNCLoader> loader;
 
+// GDNC is built for single-precision engines, as Godot's official builds
+// are; in a double-precision build (precision=double) vectors and Variants
+// have other sizes, so GDNC registers nothing there. Decided at the first
+// level, before anything else runs.
+static bool precision_matches = false;
+
 void initialize_gdnc_module(ModuleInitializationLevel p_level) {
+	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		precision_matches = OS::get_singleton()->has_feature("single");
+		if (!precision_matches) {
+			ERR_PRINT("GDNC: this Godot build uses double precision (precision=double); GDNC supports single-precision builds only, so it is disabled.");
+		}
+	}
+	if (!precision_matches) {
+		return;
+	}
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		// The export plugin and the "Run Compiled" button; the runtime stays
 		// inactive in the editor. Internal (unexposed): the editor's
@@ -136,6 +151,9 @@ void initialize_gdnc_module(ModuleInitializationLevel p_level) {
 }
 
 void uninitialize_gdnc_module(ModuleInitializationLevel p_level) {
+	if (!precision_matches) {
+		return;
+	}
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		EditorPlugins::remove_by_type<GDNCEditorPlugin>();
 		return;

@@ -1,4 +1,4 @@
-# Static members of another script, reached by class_name (Phase 3a): direct
+# Static members of another script, reached by class_name: direct
 # calls with typed and untyped results, static variables read and written from
 # outside and from the helper's own functions, and each script's
 # _static_init() running once, the helper's first, before any use.

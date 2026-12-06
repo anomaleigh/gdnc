@@ -1,0 +1,3 @@
+Vector2::operator Vector2i() const {
+	return Vector2i(x, y);
+}

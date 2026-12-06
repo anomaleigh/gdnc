@@ -244,6 +244,11 @@ One difference remains: a compiled variable typed `int` (or `bool`,
 `Vector2`...) only ever holds that type, where the release interpreter can
 leave null or an error message in it after an error.
 
+The printed error reaches every logger, a script's `Logger` too, which the
+release interpreter never calls there. Compiled code allows for that
+logger's code: anything it frees or changes is seen by the rest of the
+line, through the slower lookup by name.
+
 ## Engine messages
 
 Errors the engine itself prints (`ERROR: ...`, as opposed to script

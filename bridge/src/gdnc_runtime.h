@@ -1432,6 +1432,36 @@ inline int64_t float_to_int(double p_value) {
 }
 #endif
 
+// A vector component converted to int32, as the engine's Vector2i(Vector2),
+// Vector3i(Vector3) and Vector4i(Vector4) convert one (Vector2::operator
+// Vector2i(): an implicit float-to-int32 conversion), with the same
+// instruction (fcvtzs: saturating, NaN 0; cvttss2si: INT32_MIN), or
+// elsewhere the engine's conversion for values outside int32's range.
+static_assert(sizeof(godot::real_t) == sizeof(float), "double precision: convert from double here");
+#if defined(__aarch64__)
+inline int32_t float_to_int32(float p_value) {
+	return vcvts_s32_f32(p_value);
+}
+#elif defined(__x86_64__)
+inline int32_t float_to_int32(float p_value) {
+	return _mm_cvtt_ss2si(_mm_set_ss(p_value));
+}
+#else
+[[gnu::cold]] int32_t float_to_int32_engine(float p_value);
+inline int32_t float_to_int32(float p_value) {
+	return p_value >= -2147483648.0f && p_value < 2147483648.0f ? int32_t(p_value) : float_to_int32_engine(p_value);
+}
+#endif
+
+// Whether `p_value` holds an int or a float, and its value as a double: a
+// component the engine's vector and Color constructors take as a double.
+inline bool is_number(const godot::Variant &p_value) {
+	return type_of(p_value) == godot::Variant::INT || type_of(p_value) == godot::Variant::FLOAT;
+}
+inline double number_of(const godot::Variant &p_value) {
+	return type_of(p_value) == godot::Variant::INT ? static_cast<double>(to_int(p_value)) : to_float(p_value);
+}
+
 // int(), float() or bool() of a Variant into `r_value`: a Variant holding an
 // int, float or bool converts as the engine's constructors convert one (a
 // C++ cast, so bool() is true for anything but zero; float_to_int() for
@@ -2095,14 +2125,43 @@ inline void object_result(GDExtensionObjectPtr p_object, bool p_owned, godot::Va
 		construct(r_value._native_ptr(), &p_object);
 	}
 }
+// The reference GDScriptFunction::call() holds on a RefCounted instance's
+// object while one of its functions runs (stack[ADDR_STACK_SELF], a
+// Variant of the owner): the object outlives a call that drops its last
+// other reference, and get_reference_count() counts it. Taken natively
+// while the count allows (try_reference()); otherwise, and released where
+// the engine must free the object, as that Variant. None for a lambda
+// called without an object (null).
+class SelfReference {
+	GDExtensionObjectPtr object; // Referenced natively, or null: `held` holds it, if anything.
+	LocalVariant held;
+
+public:
+	explicit SelfReference(GDExtensionObjectPtr p_object) :
+			object(p_object) {
+		if (p_object != nullptr && !try_reference(p_object)) {
+			object = nullptr;
+			object_result(p_object, false, held.get());
+		}
+	}
+	SelfReference(const SelfReference &) = delete;
+	SelfReference &operator=(const SelfReference &) = delete;
+	~SelfReference() {
+		if (object != nullptr && !try_unreference(object)) {
+			object_result(object, true, held.get()); // Released by `held`.
+		}
+	}
+};
+
 // Signal(object, name), Callable(object, name), and ClassDB's
 // class_get_property() and class_set_property(), for an engine object given
 // as its pointer. godot-cpp's take an Object *, the object's wrapper, which
 // Owner::get() would make for a script's own object: an instance binding,
 // with which every later reference count change of a reference-counted
-// object from 1 to 2 goes through the engine.
-godot::Variant object_signal(GDExtensionObjectPtr p_object, const godot::StringName &p_name);
-godot::Variant object_callable(GDExtensionObjectPtr p_object, const godot::StringName &p_name);
+// object from 1 to 2 goes through the engine. The Signal and Callable
+// replace `r_target`'s value.
+void object_signal(GDExtensionObjectPtr p_object, const godot::StringName &p_name, godot::Variant &r_target);
+void object_callable(GDExtensionObjectPtr p_object, const godot::StringName &p_name, godot::Variant &r_target);
 godot::Variant class_get_property(GDExtensionObjectPtr p_object, const godot::StringName &p_name);
 godot::Error class_set_property(GDExtensionObjectPtr p_object, const godot::StringName &p_name, const godot::Variant &p_value);
 // A new engine object of `p_class`, as GDScript makes `Base.new()` and a script's base; nil if it cannot be made.
@@ -2117,6 +2176,20 @@ struct InstanceHeader {
 	// gdnc_coroutine.cpp, 0 for none (32 bits, in the padding after gdnc_class).
 	uint32_t waiting = 0;
 };
+
+// The project index of the class of the compiled script instance of the
+// object `p_value` holds, or -1 (compiled_self()).
+inline int32_t compiled_class(const godot::Variant &p_value) {
+	const void *self = compiled_self(p_value);
+	return self != nullptr ? static_cast<const InstanceHeader *>(self)->gdnc_class : -1;
+}
+
+// Whether class index `p_class` is one of `p_classes`: a script-typed
+// argument that passes is_script_argument() without the call.
+template <typename... Classes>
+inline bool is_class_in(int32_t p_class, Classes... p_classes) {
+	return ((p_class == p_classes) || ...);
+}
 
 // The base a direct call between compiled functions names in its error
 // messages: the instance's object, or for a static function its script.
@@ -2173,6 +2246,19 @@ inline void assign_trivial(godot::Variant &r_target, godot::Variant::Type, const
 // With `p_counted`, `r_ret` is typed as an object, a String, an Array...
 // (ScriptEmitter::is_counted_variable()): the element goes straight to
 // assign_counted().
+// The element at `p_index` (negative from the end) of the Array `p_base`
+// holds, in place, as get_indexed() reads it; nullptr for anything else
+// (not an Array, an index out of range), which get_indexed() handles.
+[[gnu::always_inline]] inline const godot::Variant *array_element(const godot::Variant &p_base, int64_t p_index) {
+	if (array_data_offset >= 0 && type_of(p_base) == godot::Variant::ARRAY) {
+		const int64_t size = array_size(p_base);
+		const int64_t index = p_index < 0 ? p_index + size : p_index;
+		if (index >= 0 && index < size) {
+			return &array_data(p_base)[index];
+		}
+	}
+	return nullptr;
+}
 [[gnu::always_inline]] inline bool get_indexed(const godot::Variant &p_base, int64_t p_index, godot::Variant &r_ret, bool p_counted = false) {
 	if (array_data_offset >= 0 && type_of(p_base) == godot::Variant::ARRAY) {
 		const int64_t size = array_size(p_base);

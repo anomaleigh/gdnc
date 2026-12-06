@@ -1,4 +1,4 @@
-; GDNC name-stripping test project (Phase 6b).
+; GDNC name-stripping test project.
 ; Engine features that look GDScript names up at run time. No name they use
 ; appears as a plain string elsewhere, so only the name analysis
 ; (compiler/modules/gdnc/gdnc_names.h) keeps them. tools/phase6_check.py

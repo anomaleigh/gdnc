@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end check for GDNC Phase 5c: Godot's debugger and profiler on compiled code.
+"""End-to-end check for GDNC: Godot's debugger and profiler on compiled code.
 
 Runs tests/projects/debugger twice, interpreted and compiled (a debug
 build, `-- --gdnc`), each time attached to a stand-in for the editor's

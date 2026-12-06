@@ -11,4 +11,5 @@ func test():
 	print(typed.callv(&"twice", [3]))
 	# Engine methods of the script still go to the engine.
 	print(typed.call(&"can_instantiate"))
+	print(script.new().get_script() == script)
 	print("after")

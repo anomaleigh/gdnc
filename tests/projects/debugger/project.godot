@@ -1,4 +1,4 @@
-; GDNC debugger test project (Phase 5c).
+; GDNC debugger test project.
 ; tools/debugger_check.py drives it through Godot's remote debugger,
 ; interpreted and compiled: breakpoints, the stack, locals, stepping and the
 ; script profiler. It runs for 30 frames so the profiler reports frames,

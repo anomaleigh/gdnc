@@ -1,4 +1,4 @@
-# Setters and getters (Phase 3a): inline set/get blocks and named functions.
+# Setters and getters: inline set/get blocks and named functions.
 # Inside the class, assigning the member goes through the setter, except in
 # the setter itself (no recursion); `self.x` goes through it too. From
 # outside, dynamic access and set()/get() go through them as well, with the

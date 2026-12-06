@@ -1,4 +1,4 @@
-# Inner classes (Phase 4a): members, _init arguments, methods, statics with
+# Inner classes: members, _init arguments, methods, statics with
 # _static_init (outer first, then inner classes in declaration order),
 # nesting reached through `Outer.Inner.Deeper`, inner types for locals,
 # parameters, typed arrays, `is`/`as`, an inner Node, and inner classes of a

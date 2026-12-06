@@ -196,7 +196,7 @@ class Host:
     twice: as is (interpreted) and marked as a GDNC export (the "gdnc"
     feature tag; compiled). Tests run in exported games, not in the editor,
     because a few GDScript behaviours exist only in the editor
-    (requirements.md, Phase 7: editor-only GDScript semantics), and compiled
+    (requirements.md, editor-only GDScript semantics), and compiled
     code follows exported games. The library is built with the bridge's
     SCons build (the development build) and ships in both apps, inert in
     the interpreted one."""

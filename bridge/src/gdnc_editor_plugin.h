@@ -2,7 +2,10 @@
 //
 // - Adds the export plugin (gdnc_export_plugin.h), so Godot's normal export
 //   produces a compiled game.
-// - Adds a "Run Compiled" toolbar button: it builds the open project's GDNC
+// - Adds a "Run Compiled" toolbar button, an icon beside Godot's run buttons
+//   and styled as they are (a play triangle with a lightning bolt), dimmed
+//   with the step in its tooltip while the toolchain downloads in the
+//   background: it builds the open project's GDNC
 //   library for this machine with the toolchain (gdnc_toolchain.h) and
 //   launches the game with `-- --gdnc`, which runs it compiled without
 //   exporting. The game's output goes to the terminal the editor was
@@ -26,9 +29,13 @@ class GDNCEditorPlugin : public godot::EditorPlugin {
 	GDCLASS(GDNCEditorPlugin, godot::EditorPlugin)
 
 	godot::Button *button = nullptr;
+	godot::String shown_progress;
 	godot::Ref<GDNCExportPlugin> export_plugin;
 
 	void run_compiled();
+	void start_compiled(bool p_built, const godot::String &p_error, const godot::String &p_target, const godot::String &p_library);
+	void update_icon();
+	void update_progress();
 
 protected:
 	static void _bind_methods() {}

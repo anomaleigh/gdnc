@@ -323,6 +323,13 @@ bool ScriptEmitter::emit_clear_address(const IRAddress &p_address) {
 		line(empty);
 		return true;
 	}
+	// Made by the engine inside the variable (one call), as the
+	// interpreter's construct with no arguments, not built in godot-cpp
+	// and copied there.
+	if (is_variant_variable(p_address)) {
+		line(vformat("gdnc::construct_empty(%s, %s);", write(p_address), type_enum(type.builtin_type)));
+		return true;
+	}
 	line(store(p_address, vformat("Variant(%s())", Variant::get_type_name(type.builtin_type))));
 	return true;
 }
@@ -782,6 +789,31 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 		}
 		depth--;
 		line("}");
+		return true;
+	}
+	// An Array's element lent to the next op (lends_member()) where it is
+	// in place, the temporary first released as storing into it would.
+	if (!p_set && type == Variant::ARRAY && lends_member(value)) {
+		const String lent = vformat("lent%d", current_op);
+		const String base_variant = vformat("gdnc::as_variant(%s)", read(base));
+		if (!nil_temporaries.has(value.slot)) {
+			line(vformat("gdnc::clear(%s);", write(value)));
+		}
+		// Declared, then set: a loop's `continue` may jump past it.
+		line(vformat("const Variant *%s;", lent));
+		line(vformat("%s = gdnc::array_element(%s, %s);", lent, base_variant, read(index)));
+		line(vformat("if (%s == nullptr) {", lent));
+		depth++;
+		line(vformat("%s = &gdnc::as_variant(%s);", lent, write(value)));
+		line(vformat("if (!gdnc::get_indexed(%s, %s, %s)) {", base_variant, read(index), write(value)));
+		depth++;
+		line(fail_runtime_or(vformat("gdnc::indexed_error(%s, %s, false)", base_variant, read(index)), ""));
+		depth--;
+		line("}");
+		depth--;
+		line("}");
+		lent_temporaries[value.slot] = lent;
+		lent_op = current_op;
 		return true;
 	}
 	const bool direct = !p_set && is_variant_variable(value); // Read straight into the variable.

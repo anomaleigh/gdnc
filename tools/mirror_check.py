@@ -291,7 +291,22 @@ MIRRORS = [
     # A number written over a value with reference counts: the old value is
     # released first, as reference() clears its target first.
     ("engine_variant_reference", "core/variant/variant.cpp", "block", r"^void Variant::reference\(", f"{RUNTIME_H}: assign() of an int, float or bool"),
+    # A Callable or Signal of an object and a name built where the Variant holds it, its type written after.
+    ("engine_variant_from_callable", "core/variant/variant.cpp", "block", r"^Variant::Variant\(const Callable &p_callable\)", f"{RUNTIME_CPP}: object_and_name()"),
+    ("engine_variant_from_signal", "core/variant/variant.cpp", "block", r"^Variant::Variant\(const Signal &p_callable\)", f"{RUNTIME_CPP}: object_and_name()"),
     # `x as T` with x already a T copies it (cast_builtin()): each type's constructor from its own type, registered here.
+    # Constructors made in place (ScriptEmitter::emit_construct()): vectors converted between float and int components, Color(c, alpha), and the choice of constructor for untyped components.
+    ("engine_vector2_to_vector2i", "core/math/vector2.cpp", "block", r"^Vector2::operator Vector2i\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS; bridge/src/gdnc_runtime.h: float_to_int32()"),
+    ("engine_vector3_to_vector3i", "core/math/vector3.cpp", "block", r"^Vector3::operator Vector3i\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS; bridge/src/gdnc_runtime.h: float_to_int32()"),
+    ("engine_vector4_to_vector4i", "core/math/vector4.cpp", "block", r"^Vector4::operator Vector4i\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS; bridge/src/gdnc_runtime.h: float_to_int32()"),
+    ("engine_vector2i_to_vector2", "core/math/vector2i.cpp", "block", r"^Vector2i::operator Vector2\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS"),
+    ("engine_vector3i_to_vector3", "core/math/vector3i.cpp", "block", r"^Vector3i::operator Vector3\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS"),
+    ("engine_vector4i_to_vector4", "core/math/vector4i.cpp", "block", r"^Vector4i::operator Vector4\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS"),
+    ("engine_color_with_alpha", "core/math/color.h", "block", r"^\s+constexpr Color\(const Color &p_c, float p_a\)", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_construct()"),
+    ("engine_variant_construct", "core/variant/variant_construct.cpp", "block", r"^void Variant::construct\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_construct(), untyped components"),
+    # Untyped values (ScriptEmitter::emit_untyped_field(), property_argument()): a field read in place as Variant::get_named() reads a value type's member first; an int passed to a float setter as VariantCaster converts it.
+    ("engine_variant_get_named", "core/variant/variant_setget.cpp", "block", r"^Variant Variant::get_named\(", "compiler/modules/gdnc/gdnc_emitter_members.cpp: emit_untyped_field()"),
+    ("engine_variant_caster", "core/variant/variant_caster.h", "block", r"^struct VariantCaster \{", "compiler/modules/gdnc/gdnc_emitter_calls.cpp: property_argument()"),
     ("engine_variant_construct_registered", "core/variant/variant_construct.cpp", "block", r"^void Variant::_register_variant_constructors\(", f"{RUNTIME_CPP}: cast_builtin()"),
     # An indexed engine property's accessor, called with its index first (gdnc::get/set_indexed_property()).
     ("engine_object_get_native", "core/object/object.cpp", "block", r"^bool Object::get_native\(", f"{RUNTIME_CPP}: get_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
@@ -313,6 +328,9 @@ MIRRORS = [
     ("vm_call", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL\)", "bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
     ("vm_call_builtin_static", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_BUILTIN_STATIC\)", "compiler/modules/gdnc/gdnc_emitter_calls.cpp"),
     ("vm_call_gdscript_utility", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_GDSCRIPT_UTILITY\)", "bridge/src/gdnc_utility.cpp"),
+    # `self` referenced while each run of a function lasts (a call, a resume), not while it is suspended.
+    ("vm_call_self_reference", "modules/gdscript/gdscript_vm.cpp", "lines:7", r"^\tif \(p_instance\) \{$", "bridge/src/gdnc_runtime.h: SelfReference; compiler/modules/gdnc/gdnc_emitter.cpp: self_reference()"),
+    ("vm_await_stack_copy", "modules/gdscript/gdscript_vm.cpp", "lines:4", r"First `FIXED_ADDRESSES_MAX` stack addresses are special", "compiler/modules/gdnc/gdnc_emitter.cpp: self_reference() in coroutine bodies"),
     ("vm_call_method_bind", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND\)", "bridge/src/gdnc_runtime.cpp; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_members.cpp"),
     ("vm_call_method_bind_validated_return", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN\)", "bridge/src/gdnc_runtime.cpp"),
     ("vm_call_native_static", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_NATIVE_STATIC\)", "bridge/src/gdnc_runtime.cpp"),

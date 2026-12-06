@@ -265,6 +265,20 @@ def package_host(out, link_zig):
     manifest = json.dumps(flags(zig_build.TARGETS), indent="\t")
     (out / "runtime" / "flags.json").write_text(manifest + "\n")
     (out / "VERSION").write_text(version_text())
+    (out / "BRIDGE").write_text(bridge_digest() + "\n")
+
+
+def bridge_digest():
+    """BRIDGE: a digest of everything the runtime bridge is built from, which
+    the addon built with this toolchain records too (package_addon.py), so
+    the editor can tell an addon older than its toolchain
+    (gdnc_toolchain.cpp)."""
+    digest = hashlib.sha256(version_text().encode())
+    for source in sorted(zig_build.BRIDGE_SRC.iterdir()):
+        if source.is_file():
+            digest.update(source.name.encode())
+            digest.update(source.read_bytes())
+    return digest.hexdigest()
 
 
 def write_zip(folder, archive, skip=()):

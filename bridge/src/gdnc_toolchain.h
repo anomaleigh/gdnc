@@ -19,6 +19,13 @@
 // in the background when it opens (start_prefetch()), so the first export
 // usually finds them cached. A runtime is used only with the host pack it
 // was built with (their VERSION files match); a mismatch fetches both again.
+// After that, the same thread compares each cached pack with the checksum
+// published beside it; when a newer release is out (a bug fix for the same
+// Godot version), it downloads the host pack and every cached runtime into
+// <editor data dir>/gdnc/update/, and the next export or Run Compiled moves
+// them into the cache, so a build never sees half of each. It also says in
+// the Output panel when the project's addon is from another release than
+// the toolchain (the addon cannot replace its own loaded library).
 // Nothing is written anywhere else, so removing GDNC's toolchain means
 // deleting that one folder.
 //

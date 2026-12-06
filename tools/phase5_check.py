@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end check for GDNC Phase 5a: one-click export.
+"""End-to-end check for GDNC: one-click export.
 
 Works on a copy of tests/projects/phase3 in build/phase5, with its own
 export presets, and the development toolchain bundle
@@ -266,19 +266,63 @@ def check_download(toolchain):
         expect_fetched("the Windows export after a new release", result, [runtime_pack_name("windows-x86_64"), host_pack_name(), runtime_pack_name("windows-x86_64")])
         if not (installed / "VERSION").read_text().endswith("release 2\n") or (installed / "runtime" / "macos-arm64").exists():
             raise CheckFailed("download: the cache still holds release 1's packs")
+        check_update(env, fetched, data, toolchain, served, expect_fetched)
     finally:
         server.shutdown()
         shutil.rmtree(home, ignore_errors=True)
     print("PASS download")
 
 
-def open_editor_until(env, text):
-    """Open the project in a headless editor until it prints ``text``, then
-    kill it; return the editor's CompletedProcess (exit code 0 if ``text``
-    came in time)."""
+def check_update(env, fetched, data, toolchain, served, expect_fetched):
+    """Opening the editor checks the cached packs against the published
+    checksums: with nothing newer it downloads nothing; with a newer release
+    it downloads the host pack and every cached runtime into gdnc/update/,
+    and the next export switches the cache to them. An addon from another
+    release than the toolchain is reported."""
+    installed = data / "gdnc" / host_pack_name()
+    update = data / "gdnc" / "update" / host_pack_name()
+    extension = PROJECT / "bin" / "gdnc.gdextension"
+    original = extension.read_text()
+    try:
+        # This machine's runtime (the Windows export left only Windows's), then nothing newer.
+        opened = open_editor_until(env, "GDNC: no newer GDNC release", verbose=True)
+        expect_fetched("opening the editor with release 2 cached", opened, [runtime_pack_name("macos-arm64")])
+        if update.exists():
+            raise CheckFailed(f"update: the editor found an update where there is none\n{opened.stdout[-3000:]}")
+        fetched.clear()
+        serve_packs(toolchain, served, "release 3")
+        extension.write_text(original + '\n[gdnc]\n\nbridge = "from another release"\n')
+        # The addon is checked last, against the update.
+        opened = open_editor_until(env, "GDNC: this project's GDNC addon")
+        zips = sorted(path for path in fetched if path.endswith(".zip"))
+        if opened.returncode != 0 or zips != sorted(pack + ".zip" for pack in (host_pack_name(), runtime_pack_name("macos-arm64"), runtime_pack_name("windows-x86_64"))):
+            raise CheckFailed(f"update: opening the editor fetched {zips}\n{opened.stdout[-3000:]}")
+        fetched.clear()
+        if not (installed / "VERSION").read_text().endswith("release 2\n") or not (update / "VERSION").read_text().endswith("release 3\n"):
+            raise CheckFailed("update: the update was not kept apart from the cache until the next export")
+        if "GDNC: the newer GDNC release is downloaded" not in opened.stdout:
+            raise CheckFailed(f"update: the editor did not report the update\n{opened.stdout[-3000:]}")
+        extension.write_text(original)
+        result = export("macOS", OUT / "Update.app", env)
+        expect_fetched("the export after an update", result, [])
+        if "GDNC: now using the newer GDNC release" not in result.stdout or update.exists():
+            raise CheckFailed(f"update: the export did not switch to the update\n{result.stdout[-3000:]}")
+        for version in (installed / "VERSION", installed / "runtime" / "macos-arm64" / "VERSION", installed / "runtime" / "windows-x86_64" / "VERSION"):
+            if not version.read_text().endswith("release 3\n"):
+                raise CheckFailed(f"update: {version} is not release 3's")
+        run_app("update", OUT / "Update.app")
+    finally:
+        extension.write_text(original)
+    print("PASS update")
+
+
+def open_editor_until(env, text, verbose=False):
+    """Open the project in a headless editor (with ``verbose``, --verbose)
+    until it prints ``text``, then kill it; return the editor's
+    CompletedProcess (exit code 0 if ``text`` came in time)."""
     log = WORK / "editor.log"
     with log.open("w") as output:
-        editor = subprocess.Popen([GODOT, "--headless", "--editor", "--path", str(PROJECT)], stdout=output, stderr=subprocess.STDOUT, env=env)
+        editor = subprocess.Popen([GODOT, "--headless", "--editor", "--path", str(PROJECT), *(["--verbose"] if verbose else [])], stdout=output, stderr=subprocess.STDOUT, env=env)
         try:
             deadline = time.monotonic() + 300
             while text not in log.read_text() and editor.poll() is None and time.monotonic() < deadline:

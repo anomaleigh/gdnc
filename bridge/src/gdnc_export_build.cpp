@@ -3,6 +3,7 @@
 #include "gdnc_export_build.h"
 
 #include "class_info.h"
+#include "gdnc_progress.h"
 #include "gdnc_toolchain.h"
 
 #include <godot_cpp/classes/dir_access.hpp>
@@ -84,11 +85,13 @@ void compile_scripts(ExportContext &p_context) {
 	const String symbols = root.path_join(fingerprint);
 	for (int64_t i = 0; i < p_context.targets.size(); i++) {
 		const String &target = p_context.targets[i];
+		set_progress("Getting the GDNC toolchain for " + target);
 		const String toolchain = find_toolchain(target, p_context.error);
 		if (toolchain.is_empty()) {
 			return;
 		}
 		UtilityFunctions::print("GDNC: compiling scripts for ", target, " (", p_context.config, "), build key ", fingerprint);
+		set_progress("Compiling scripts...");
 		const String target_symbols = p_context.targets.size() == 1 ? symbols : symbols.path_join(target);
 		if (!build_library(toolchain, target, p_context.config, p_context.key, target_symbols, p_context.build_options, libraries[i], p_context.error)) {
 			return;

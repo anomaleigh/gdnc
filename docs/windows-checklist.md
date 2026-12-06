@@ -47,10 +47,10 @@ the last step names. The commands are for PowerShell.
 2. **Interpreted run.** Press F5 (Run Project). The game prints its lines
    into the Output panel, ending with `tour: done`, and closes itself.
 3. **Run Compiled.** Press Run Compiled. The first time, it downloads the
-   toolchain (about 100 MB, then 35 MB for Windows games): the Output panel
-   shows `GDNC: downloading` lines, `GDNC: compiling the project`, then
-   `GDNC: running the project compiled; its output goes to the editor's
-   terminal.` The game runs and closes itself; its lines go to
+   toolchain (about 165 MB, then 35 MB for Windows games): the Output panel
+   shows `GDNC: downloading` lines, `GDNC: compiling the project...`,
+   `GDNC: compiled the project in` some seconds, then `GDNC: running the
+   project compiled; its output goes to the editor's terminal.` The game runs and closes itself; its lines go to
    `editor.txt`.
 4. **Run Compiled again.** No `GDNC: downloading` lines this time, and the
    build is quicker.

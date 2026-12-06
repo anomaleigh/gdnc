@@ -1,4 +1,4 @@
-# Another script as a value and a type (Phase 3a): `new()`, `is`, `as`, and
+# Another script as a value and a type: `new()`, `is`, `as`, and
 # parameters, locals, members and return values typed with a script, which
 # must reject an object of another class at runtime, as interpreted.
 var member: ValueHelper

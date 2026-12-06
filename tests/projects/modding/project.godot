@@ -1,4 +1,4 @@
-; GDNC modding test project (Phase 6b, docs/modding.md).
+; GDNC modding test project (docs/modding.md).
 ; A compiled game with a ModAPI autoload. Mods are plain .gd files loaded at
 ; run time from the folder given with `-- --mods <dir>` (a game would use
 ; user://mods); they run on the stock interpreter and reach the game only by

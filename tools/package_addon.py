@@ -60,8 +60,9 @@ def file_name(platform, role, arch, suffix):
     return f"libgdnc.{platform}.{role}{'.' + arch if arch else ''}{suffix}"
 
 
-def gdextension():
-    """The addon's .gdextension text."""
+def gdextension(bridge=""):
+    """The addon's .gdextension text; ``bridge`` is the BRIDGE digest of the
+    toolchain that builds it (package_toolchain.bridge_digest())."""
     source = configparser.ConfigParser()
     source.optionxform = str
     source.read(TEMPLATE_SOURCE)
@@ -85,6 +86,8 @@ def gdextension():
         platform, rest = key.split(".", 1)
         path = value.strip('"').replace("res://bin/", RES)
         lines.append(f'{platform}.template.{rest} = "{path}"')
+    # Not read by Godot: the editor compares it with its toolchain's.
+    lines += ["", "[gdnc]", "", f'bridge = "{bridge}"']
     return "\n".join(lines) + "\n"
 
 
@@ -93,7 +96,8 @@ def build(toolchain, out):
     addon = out / "addons" / "gdnc"
     shutil.rmtree(out / "addons", ignore_errors=True)
     (addon / "bin").mkdir(parents=True)
-    (addon / "gdnc.gdextension").write_text(gdextension())
+    bridge = toolchain / "BRIDGE"
+    (addon / "gdnc.gdextension").write_text(gdextension(bridge.read_text().strip() if bridge.exists() else ""))
     shutil.copy2(REPO / "LICENSE", addon / "LICENSE")
     shutil.copy2(REPO / "THIRD_PARTY_NOTICES.md", addon / "THIRD_PARTY_NOTICES.md")
     gdnc = toolchain / ("gdnc.exe" if sys.platform == "win32" else "gdnc")
@@ -112,7 +116,8 @@ def build(toolchain, out):
 
 
 def self_test():
-    text = gdextension()
+    text = gdextension("0123")
+    assert text.endswith('[gdnc]\n\nbridge = "0123"\n')
     assert 'macos.editor_hint = "res://addons/gdnc/bin/libgdnc.macos.editor.dylib"' in text
     assert 'linux.editor_runtime.arm64 = "res://addons/gdnc/bin/libgdnc.linux.editor_runtime.arm64.so"' in text
     assert 'linux.template.debug.x86_64 = "res://addons/gdnc/bin/libgdnc.linux.template_debug.x86_64.so"' in text

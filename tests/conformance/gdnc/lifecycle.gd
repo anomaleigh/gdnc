@@ -1,4 +1,4 @@
-# Engine hooks of a compiled script (Phase 3a): _notification, _get/_set for
+# Engine hooks of a compiled script: _notification, _get/_set for
 # a virtual property, _get_property_list adding it, _init with arguments
 # through new(), _to_string. Scripts that do not define a hook must not see
 # its calls, and engine properties must still work.

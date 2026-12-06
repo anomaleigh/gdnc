@@ -1,0 +1,5 @@
+Variant::Variant(const Callable &p_callable) :
+		type(CALLABLE) {
+	memnew_placement(_data._mem, Callable(p_callable));
+	static_assert(sizeof(Callable) <= sizeof(_data._mem));
+}

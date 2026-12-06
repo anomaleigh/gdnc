@@ -604,8 +604,26 @@ static bool call_script_static_by_name(const char *p_method, const Variant &p_ba
 	return true;
 }
 
+// The receiver of an engine method call: validated in debug builds; read
+// straight from the Variant in release builds, as the interpreter does
+// (OPCODE_CALL_METHOD_BIND and OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN in
+// gdscript_vm.cpp), so calling a method on a freed object is undefined
+// behaviour there in both. Null for null, which is reported.
+static GDExtensionObjectPtr call_receiver(const Variant &p_base) {
+#ifdef DEBUG_ENABLED
+	return held_object(p_base);
+#else
+	if (type_of(p_base) != Variant::OBJECT) {
+		return nullptr;
+	}
+	GDExtensionObjectPtr object; // Variant::ObjData: the ObjectID, then the Object pointer.
+	std::memcpy(&object, reinterpret_cast<const uint8_t *>(p_base._native_ptr()) + 16, sizeof(object));
+	return object;
+#endif
+}
+
 bool call_method_bind(MethodBindCache &p_cache, const Variant &p_base, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
-	GDExtensionObjectPtr object = held_object(p_base);
+	GDExtensionObjectPtr object = call_receiver(p_base);
 	if (object == nullptr) {
 		r_error = method_bind_error(p_cache, p_base);
 		return false;
@@ -651,23 +669,6 @@ Variant object_variant(GDExtensionObjectPtr p_object) {
 	LocalVariant value;
 	construct(value.get()._native_ptr(), &p_object);
 	return std::move(value.get()); // godot-cpp's move leaves `value` nil (its zeroed bytes).
-}
-
-// The receiver of an engine method call: validated in debug builds; read
-// straight from the Variant in release builds, as the interpreter does
-// (OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN in gdscript_vm.cpp), so calling
-// a method on a freed object is undefined behaviour there in both.
-static GDExtensionObjectPtr call_receiver(const Variant &p_base) {
-#ifdef DEBUG_ENABLED
-	return held_object(p_base);
-#else
-	if (type_of(p_base) != Variant::OBJECT) {
-		return nullptr;
-	}
-	GDExtensionObjectPtr object; // Variant::ObjData: the ObjectID, then the Object pointer.
-	std::memcpy(&object, reinterpret_cast<const uint8_t *>(p_base._native_ptr()) + 16, sizeof(object));
-	return object;
-#endif
 }
 
 bool ptrcall_method_bind(MethodBindCache &p_cache, const Variant &p_base, const void **p_args, void *r_ret) {
@@ -1513,6 +1514,15 @@ int64_t float_to_int_engine(double p_value) {
 	String unused;
 	construct_scalar_engine(Variant(p_value), result, unused);
 	return result;
+}
+
+int32_t float_to_int32_engine(float p_value) {
+	const Variant from = Vector2(p_value, 0);
+	const Variant *args[] = { &from };
+	Variant result;
+	String unused;
+	construct_call(Variant::VECTOR2I, args, 1, result, unused);
+	return Vector2i(result).x;
 }
 #endif
 
@@ -2866,26 +2876,24 @@ void construct_typed_dictionary(Variant &r_target, ElementType p_key, ElementTyp
 
 // A Signal or Callable made by its builtin constructor from an object and a
 // name (constructor 2 of both, as godot-cpp's Signal(Object *, StringName)
-// calls it), held in a Variant.
-template <typename T>
-static Variant object_and_name(GDExtensionPtrConstructor p_construct, GDExtensionObjectPtr p_object, const StringName &p_name) {
-	alignas(T) uint8_t storage[sizeof(T)];
+// calls it), built in `r_target`'s value, where a Variant holds either
+// (Variant(const Callable &)): no copy, no temporary to destroy.
+static void object_and_name(GDExtensionPtrConstructor p_construct, Variant::Type p_type, GDExtensionObjectPtr p_object, const StringName &p_name, Variant &r_target) {
+	release(r_target);
 	const GDExtensionConstTypePtr args[] = { &p_object, p_name._native_ptr() };
-	p_construct(storage, args);
-	T *value = reinterpret_cast<T *>(storage);
-	Variant result = *value;
-	value->~T();
-	return result;
+	p_construct(reinterpret_cast<uint8_t *>(r_target._native_ptr()) + 8, args);
+	const int32_t type = p_type;
+	std::memcpy(r_target._native_ptr(), &type, sizeof(type));
 }
 
-Variant object_signal(GDExtensionObjectPtr p_object, const StringName &p_name) {
+void object_signal(GDExtensionObjectPtr p_object, const StringName &p_name, Variant &r_target) {
 	static const GDExtensionPtrConstructor construct = gdextension_interface::variant_get_ptr_constructor(GDEXTENSION_VARIANT_TYPE_SIGNAL, 2);
-	return object_and_name<Signal>(construct, p_object, p_name);
+	object_and_name(construct, Variant::SIGNAL, p_object, p_name, r_target);
 }
 
-Variant object_callable(GDExtensionObjectPtr p_object, const StringName &p_name) {
+void object_callable(GDExtensionObjectPtr p_object, const StringName &p_name, Variant &r_target) {
 	static const GDExtensionPtrConstructor construct = gdextension_interface::variant_get_ptr_constructor(GDEXTENSION_VARIANT_TYPE_CALLABLE, 2);
-	return object_and_name<Callable>(construct, p_object, p_name);
+	object_and_name(construct, Variant::CALLABLE, p_object, p_name, r_target);
 }
 
 Variant class_get_property(GDExtensionObjectPtr p_object, const StringName &p_name) {
