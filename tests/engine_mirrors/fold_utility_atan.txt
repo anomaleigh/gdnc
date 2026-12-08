@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::atan(double p_arg) {
+	return Math::atan(p_arg);
+}

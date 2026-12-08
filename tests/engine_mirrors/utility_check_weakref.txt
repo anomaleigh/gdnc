@@ -1,0 +1,29 @@
+Variant VariantUtilityFunctions::weakref(const Variant &p_obj, Callable::CallError &r_error) {
+	if (p_obj.get_type() == Variant::OBJECT) {
+		r_error.error = Callable::CallError::CALL_OK;
+		if (p_obj.is_ref_counted()) {
+			Ref<CoreBind::WeakRef> wref = memnew(CoreBind::WeakRef);
+			Ref<RefCounted> r = p_obj;
+			if (r.is_valid()) {
+				wref->set_ref(r);
+			}
+			return wref;
+		} else {
+			Ref<CoreBind::WeakRef> wref = memnew(CoreBind::WeakRef);
+			Object *o = p_obj.get_validated_object();
+			if (o) {
+				wref->set_obj(o);
+			}
+			return wref;
+		}
+	} else if (p_obj.get_type() == Variant::NIL) {
+		r_error.error = Callable::CallError::CALL_OK;
+		Ref<CoreBind::WeakRef> wref = memnew(CoreBind::WeakRef);
+		return wref;
+	} else {
+		r_error.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
+		r_error.argument = 0;
+		r_error.expected = Variant::OBJECT;
+		return Variant();
+	}
+}

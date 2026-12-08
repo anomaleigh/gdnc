@@ -18,6 +18,8 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/vector.h"
 
+#include "gdnc_fold.h"
+
 #include "modules/gdscript/gdscript_codegen.h"
 
 namespace gdnc {
@@ -28,6 +30,7 @@ struct IRAddress {
 	uint32_t slot = 0; // Member index, local/parameter/temporary slot, or constant index.
 	GDScriptDataType type;
 	Variant constant; // The value, for CONSTANT addresses only.
+	Ref<Fold> fold; // How the device computes `constant`, if it depends on the machine (gdnc_fold.h).
 };
 
 // One named operand of an op, e.g. `target=temp[0]:int` or `name=text`.
@@ -95,6 +98,7 @@ struct IRMember {
 struct IRConstant {
 	StringName name;
 	Variant value;
+	Ref<Fold> fold; // As in IRAddress.
 };
 
 struct IRClass {
@@ -115,10 +119,13 @@ struct IRClass {
 	bool is_inner = false; // An inner class: `path` is its fully qualified name, it has no file of its own.
 	Vector<String> inner_classes; // Its direct inner classes' fully qualified names, in declaration order.
 	Vector<IRFunction> functions; // In compile order.
-	// What the engine prints, as errors ("E") or warnings ("W") then the
+	// What the engine prints, as errors ("E") or warnings ("W"; "e" and "w"
+	// for a check only debug builds make, which release builds do not print) then the
 	// code, a unit separator (\x1f) and the message, while Godot compiles the script as an exported game loads
 	// it (a call with constant arguments it folds that fails, such as
-	// posmod(5, 0)): the compiled script prints them when it loads.
+	// posmod(5, 0)): the compiled script prints them when it loads. And,
+	// for a script that names editor classes, "P" and how it fails to load
+	// where they are missing (template_load_failure() in gdnc_compiler.cpp).
 	Vector<String> load_errors;
 };
 

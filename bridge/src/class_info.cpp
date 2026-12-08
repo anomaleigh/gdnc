@@ -5,8 +5,10 @@
 
 #include "gdnc_script.h"
 
+#include <godot_cpp/classes/class_db_singleton.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/resource_uid.hpp>
+#include <godot_cpp/core/gdextension_interface_loader.hpp>
 #include <godot_cpp/core/memory.hpp>
 
 #include <condition_variable>
@@ -86,6 +88,9 @@ void register_class(const ClassInfo *p_info) {
 	builtin_scripts = builtin_scripts || script_path_of(String::utf8(p_info->path)).contains("::");
 	if (p_info->static_create != nullptr) {
 		p_info->static_create();
+	}
+	if (p_info->init_folded != nullptr) {
+		p_info->init_folded();
 	}
 
 	register_uid(p_info);
@@ -331,10 +336,44 @@ static void rerun_static_init(const CompiledClass *p_compiled) {
 	}
 }
 
+bool fails_to_load_here(const CompiledClass *p_compiled, const String &p_path) {
+	for (const char *entry : p_compiled->info->load_errors) {
+		if (entry[0] != 'P') {
+			continue;
+		}
+		const String text = String::utf8(entry + 1);
+		bool missing = false;
+		for (const String &name : text.get_slice("\x1f", 0).split(",", false)) {
+			missing = missing || !ClassDBSingleton::get_singleton()->class_exists(name);
+		}
+		if (!missing) {
+			return false;
+		}
+		// GDScript::reload(): each analysis error, as a script error.
+		for (const String &error : text.get_slice("\x1f", 1).split("\x1d", false)) {
+			const String message = "Parse Error: " + error.get_slice("\x1e", 1);
+			gdextension_interface::print_script_error(message.utf8().get_data(), "GDScript::reload", p_path.utf8().get_data(), int32_t(error.get_slice("\x1e", 0).to_int()), false);
+		}
+		// ResourceFormatLoaderGDScript::load(), which still returns the script.
+		const String failed = vformat("Failed to load script \"%s\" with error \"Parse error\".", p_path);
+		gdextension_interface::print_error(failed.utf8().get_data(), "load", "modules/gdscript/gdscript_resource_format.cpp", 50, true);
+		return true;
+	}
+	return false;
+}
+
 void print_load_errors(const CompiledClass *p_compiled) {
 	for (const char *entry : p_compiled->info->load_errors) {
+		if (entry[0] == 'P') {
+			continue; // fails_to_load_here()'s.
+		}
+#ifndef DEBUG_ENABLED
+		if (entry[0] == 'e' || entry[0] == 'w') {
+			continue; // A check only debug builds make.
+		}
+#endif
 		const String text = String::utf8(entry + 1);
-		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, text.get_slice("\x1f", 0), text.get_slice("\x1f", 1), false, entry[0] == 'W');
+		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, text.get_slice("\x1f", 0), text.get_slice("\x1f", 1), false, entry[0] == 'W' || entry[0] == 'w');
 	}
 }
 

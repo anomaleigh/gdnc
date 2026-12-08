@@ -1,0 +1,109 @@
+GDNC engine patch 0004: which expression a folded constant came from.
+
+Why: Godot's analyser folds constant expressions while it compiles a
+script, and the code generator receives only the value. Some of those
+values depend on the machine that folds them: math functions (sin(),
+pow(), `**`...), whose last bit comes from the platform's math library,
+and invalid operations and conversions, whose result comes from the CPU.
+The interpreter folds them on the player's device; GDNC must compute them
+there too, so it needs the expression behind each constant. Two static
+pointers are called: one just before such a constant goes to the code
+generator, one as a script's constant map gets each value. When they are
+null (always, except while the gdnc module is recording) the engine
+behaves exactly as stock Godot.
+
+Applied only to GDNC's compiler build (tools/build_gdnc.py), never to the
+engine games run on.
+
+--- a/modules/gdscript/gdscript_compiler.cpp
++++ b/modules/gdscript/gdscript_compiler.cpp
+@@ -257,6 +257,9 @@ static bool _can_use_validate_call(const MethodBind *p_method, const Vector<GDSc
+ 
+ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &codegen, Error &r_error, const GDScriptParser::ExpressionNode *p_expression, bool p_root, bool p_initializer) {
+ 	if (p_expression->is_constant && !(p_expression->type_constraint.is_meta_type && p_expression->type_constraint.kind == GDScriptParser::DataType::CLASS)) {
++		if (constant_observer) {
++			constant_observer(p_expression);
++		}
+ 		return codegen.add_constant(p_expression->reduced_value);
+ 	}
+ 
+@@ -371,6 +374,9 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
+ 
+ 						while (scr) {
+ 							if (scr->constants.has(identifier)) {
++								if (constant_observer) {
++									constant_observer(p_expression);
++								}
+ 								return codegen.add_constant(scr->constants[identifier]); // TODO: Get type here.
+ 							}
+ 							if (scr->native.is_valid()) {
+@@ -2255,6 +2261,9 @@ Error GDScriptCompiler::_parse_block(CodeGen &codegen, const GDScriptParser::Sui
+ 					return ERR_PARSE_ERROR;
+ 				}
+ 
++				if (constant_observer) {
++					constant_observer(lc->initializer);
++				}
+ 				codegen.add_local_constant(lc->identifier->name, lc->initializer->reduced_value);
+ 			} break;
+ 			case GDScriptParser::Node::PASS:
+@@ -2935,6 +2944,9 @@ Error GDScriptCompiler::_prepare_compilation(GDScript *p_script, const GDScriptP
+ 				StringName name = constant->identifier->name;
+ 
+ 				p_script->constants.insert(name, constant->initializer->reduced_value);
++				if (named_constant_observer) {
++					named_constant_observer(p_script, name, constant->initializer);
++				}
+ 			} break;
+ 
+ 			case GDScriptParser::ClassNode::Member::ENUM_VALUE: {
+@@ -2942,6 +2954,9 @@ Error GDScriptCompiler::_prepare_compilation(GDScript *p_script, const GDScriptP
+ 				StringName name = enum_value.identifier->name;
+ 
+ 				p_script->constants.insert(name, enum_value.value);
++				if (named_constant_observer) {
++					named_constant_observer(p_script, name, enum_value.parent_enum);
++				}
+ 			} break;
+ 
+ 			case GDScriptParser::ClassNode::Member::SIGNAL: {
+@@ -2956,6 +2971,9 @@ Error GDScriptCompiler::_prepare_compilation(GDScript *p_script, const GDScriptP
+ 				StringName name = enum_n->identifier->name;
+ 
+ 				p_script->constants.insert(name, enum_n->dictionary);
++				if (named_constant_observer) {
++					named_constant_observer(p_script, name, enum_n);
++				}
+ 			} break;
+ 
+ 			case GDScriptParser::ClassNode::Member::GROUP: {
+@@ -3332,5 +3350,9 @@ int GDScriptCompiler::get_error_column() const {
+ 	return err_column;
+ }
+ 
++// GDNC patch 0004: see GDScriptCompiler::constant_observer.
++GDScriptCompiler::ConstantObserver GDScriptCompiler::constant_observer = nullptr;
++GDScriptCompiler::NamedConstantObserver GDScriptCompiler::named_constant_observer = nullptr;
++
+ GDScriptCompiler::GDScriptCompiler() {
+ }
+--- a/modules/gdscript/gdscript_compiler.h
++++ b/modules/gdscript/gdscript_compiler.h
+@@ -188,5 +188,17 @@ public:
+ 	int get_error_line() const;
+ 	int get_error_column() const;
+ 
++	// GDNC patch 0004: told, just before a value Godot folded from an
++	// expression goes to the code generator as a constant, which expression
++	// that was, so the GDNC compiler can tell what the value depends on.
++	// Null, the default, changes nothing.
++	using ConstantObserver = void (*)(const GDScriptParser::ExpressionNode *p_expression);
++	static ConstantObserver constant_observer;
++	// Likewise as a script's constant map gets `p_name`: `p_source` is the
++	// constant's initializer, or the enum the value or dictionary of values
++	// is of (an EnumNode).
++	using NamedConstantObserver = void (*)(const GDScript *p_script, const StringName &p_name, const GDScriptParser::Node *p_source);
++	static NamedConstantObserver named_constant_observer;
++
+ 	GDScriptCompiler();
+ };

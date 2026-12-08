@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <type_traits>
 #include <utility>
 
@@ -277,6 +278,24 @@ void object_script(GDExtensionObjectPtr p_object, godot::Variant &r_script);
 // the emitter builds element by element (they hold resources or other
 // values var_to_bytes() cannot carry), built once on first use.
 const godot::Variant *intern_value(const godot::Variant &p_value);
+
+// A constant whose folded value depends on the machine (the compiler's
+// gdnc_fold.h), computed on the device with the engine calls the analyser
+// made on the build machine: Variant::construct(), Variant::evaluate(),
+// get_named(), get(), and an Array or Dictionary filled element by element
+// (make_expression_reduced_value()). fold_read_only() makes an Array or
+// Dictionary read-only, as the analyser makes a constant's.
+godot::Variant fold_construct(godot::Variant::Type p_type, std::initializer_list<godot::Variant> p_args);
+godot::Variant fold_operator(godot::Variant::Operator p_op, const godot::Variant &p_a, const godot::Variant &p_b);
+godot::Variant fold_get_named(const godot::Variant &p_base, const godot::StringName &p_name);
+godot::Variant fold_get_indexed(const godot::Variant &p_base, const godot::Variant &p_index);
+godot::Variant fold_array(const godot::Variant &p_empty, std::initializer_list<godot::Variant> p_elements);
+godot::Variant fold_dictionary(const godot::Variant &p_empty, std::initializer_list<godot::Variant> p_pairs);
+godot::Variant fold_read_only(const godot::Variant &p_value);
+// A constant the bytecode generator would put in one slot with earlier ones:
+// the first of `p_earlier` equal to `p_own` as the generator compares
+// constants (Variant::hash_compare()), else `p_own`.
+godot::Variant fold_merged(const godot::Variant &p_own, std::initializer_list<godot::Variant> p_earlier);
 
 // A constant of a builtin type (Vector2, Array, Dictionary, ...), embedded by
 // the emitter as var_to_bytes() data. Decoded on first use and kept until
@@ -1277,6 +1296,30 @@ inline void release(godot::Variant &r_target) {
 	destroy_variant[type](r_target._native_ptr());
 	write_nil(r_target);
 }
+// release() where it runs no code, then true; else false, with `r_target`
+// untouched: an object or container whose last reference it holds (its
+// release may free it, running its predelete, or free what it holds), or a
+// Callable (which may hold the last reference to an object). For a lent
+// member or element (ScriptEmitter::lends_member()).
+inline bool release_quietly(godot::Variant &r_target) {
+	const godot::Variant::Type type = type_of(r_target);
+	if (type == godot::Variant::OBJECT) {
+		if ((object_id_of(r_target) >> 63) != 0 && !try_unreference(object_pointer_of(r_target))) {
+			return false;
+		}
+	} else if (is_container(type)) {
+		if (!container_refcount_native || !add_if_at_least(container_refcount(r_target), 2u, -1)) {
+			return false;
+		}
+	} else if (type == godot::Variant::CALLABLE) {
+		return false;
+	} else if (!is_trivial(type)) {
+		destroy_variant[type](r_target._native_ptr()); // A String, a packed array...: no code.
+	}
+	write_nil(r_target);
+	return true;
+}
+
 // release() out of line (gdnc_runtime.cpp), for a value other than nil or
 // a number: inline, its 90 instructions made LocalVariant's destructor a
 // function every temporary called, even one holding an int.
@@ -1431,6 +1474,35 @@ inline int64_t float_to_int(double p_value) {
 	return p_value >= -9223372036854775808.0 && p_value < 9223372036854775808.0 ? int64_t(p_value) : float_to_int_engine(p_value);
 }
 #endif
+
+// Whether this is a debug build, whose engine makes the checks debug builds
+// make (MATH_CHECKS): a folded constant one of them refuses has another
+// value in a release build (gdnc_fold.h, Fold::debug_check).
+#ifdef DEBUG_ENABLED
+inline constexpr bool DEBUG_BUILD = true;
+#else
+inline constexpr bool DEBUG_BUILD = false;
+#endif
+
+// A NaN constant with its exact bits (sign and payload), which NAN, a
+// positive quiet NaN, cannot give.
+inline double double_from_bits(uint64_t p_bits) {
+	double value;
+	std::memcpy(&value, &p_bits, sizeof(value));
+	return value;
+}
+
+// An argument of a folded utility call as the engine's
+// typed parameter takes it: Variant::call_utility_function() converts it
+// with VariantCaster, the Variant's own conversion to float or int.
+inline double fold_float(const godot::Variant &p_value) {
+	const godot::Variant::Type type = type_of(p_value);
+	return type == godot::Variant::INT ? static_cast<double>(to_int(p_value)) : type == godot::Variant::BOOL ? (to_bool(p_value) ? 1.0 : 0.0) : to_float(p_value);
+}
+inline int64_t fold_int(const godot::Variant &p_value) {
+	const godot::Variant::Type type = type_of(p_value);
+	return type == godot::Variant::FLOAT ? float_to_int(to_float(p_value)) : type == godot::Variant::BOOL ? (to_bool(p_value) ? 1 : 0) : to_int(p_value);
+}
 
 // A vector component converted to int32, as the engine's Vector2i(Vector2),
 // Vector3i(Vector3) and Vector4i(Vector4) convert one (Vector2::operator

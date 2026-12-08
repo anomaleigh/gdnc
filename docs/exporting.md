@@ -11,8 +11,17 @@ Every export preset (macOS, Linux, Windows, Android, iOS, visionOS) gains a
 The main one, **Compile Scripts** (`gdnc/compile_scripts`), is on by
 default; the others are below. With it on, the export:
 
-1. compiles every script of the project with `gdnc build`. Debug or release
-   follows the preset's "Export With Debug";
+1. compiles every script the preset exports with `gdnc build`. Debug or
+   release follows the preset's "Export With Debug". Files the preset
+   leaves out (its export filter, selected files, and include and exclude
+   filters) are not in the game, so they are not compiled, and the
+   scripts that are compiled cannot see them, as the interpreter cannot in
+   an interpreted export: a script left out cannot be loaded, its
+   `class_name` does not exist, and an error in it does not matter. A
+   `load()` of one returns null with the interpreter's errors. A script
+   the export ships that preloads one, extends one or names its class
+   would fail to load in the exported game, so the export fails with the
+   interpreter's error for it, as for any script that cannot be compiled;
 2. writes the game's GDNC library to the path the project's GDNC
    `.gdextension` lists for the platform (in the addon,
    `addons/gdnc/bin/libgdnc.<platform>.template_<debug|release>...`).
@@ -143,6 +152,8 @@ this order:
    editor setting `gdnc/toolchain/download_url`. Left empty, as it is
    by default, that is the GitHub release `godot-<Godot version>` for the
    running Godot, which holds the newest GDNC for that Godot version.
+   Downloads go through the editor's proxy (Editor Settings > Network >
+   HTTP Proxy) when one is set, as Godot's Asset Library's do.
 
 Downloads come in packs, so an export fetches only what it needs:
 
@@ -167,7 +178,10 @@ before that finishes waits for it. While an export or Run Compiled
 downloads and compiles, a small GDNC window shows the step (with a
 download's size), the time taken and a moving bar, and the editor stays
 responsive; Godot gives plugins no steps in its own export progress
-window. Closing the editor stops the
+window. Its **Cancel** button (or Escape) stops the work: a download at
+once, a compile once the files already compiling finish (a second or
+two). The export then fails as cancelled, or Run Compiled runs nothing,
+and no library is left behind. Closing the editor stops the
 download, and the next start begins it again. Each other target (a
 universal macOS export needs the x86-64 one too) adds its runtime pack on
 its first export. Every pack is checked against the `.sha256` file published
@@ -228,7 +242,11 @@ for your machine with the same toolchain and runs the game compiled,
 without exporting. It asks for the compiled build through the environment
 (`GDNC_RUN_COMPILED=1`), so the game's own command-line arguments are
 unchanged; running the game from a terminal with `-- --gdnc` does the same.
-Its output goes to the terminal the editor was started from. The build replaces the library games run from the editor
+It runs the game as the editor's Play button does: its output goes to the
+Output panel, the Stop button stops it, and the debugger stops at
+breakpoints ([debugging](debugging.md)). It needs a main scene: in a
+project without one (or whose main scene is missing), it says so and runs
+nothing, where Play would ask for one and then run it interpreted. The build replaces the library games run from the editor
 load; if it fails, the plain bridge is put back, so the project still
 plays interpreted. In a project with built-in scripts, the build also
 writes `.godot/gdnc/builtin_scripts.pck`: their scenes and resources with
@@ -242,8 +260,9 @@ gets the order the file system keeps; Godot leaves the order of
 `DirAccess.list_dir_begin()` unspecified, and `get_files()` is always
 sorted.
 
-Scripts in a folder Godot ignores (one with a `.gdignore` file) are not
-part of the project, so they are not compiled and do not load in a
+Scripts in a folder Godot ignores (one with a `.gdignore` file, one
+holding another project's `project.godot`, or one whose name starts with
+a dot) are not part of the project, so they are not compiled and do not load in a
 compiled run; a test script started with `--script` from such a folder
 reports `GDNC: no compiled script`. Remove the `.gdignore` to compile
 it with the project.

@@ -1,0 +1,26 @@
+Variant GDScriptAnalyzer::make_dictionary_reduced_value(GDScriptParser::DictionaryNode *p_dictionary, bool &r_is_reduced) {
+	Dictionary dictionary = p_dictionary->type_constraint.has_container_element_types()
+			? make_dictionary_from_element_datatype(p_dictionary->type_constraint.get_container_element_type_or_variant(0), p_dictionary->type_constraint.get_container_element_type_or_variant(1))
+			: Dictionary();
+
+	for (const GDScriptParser::DictionaryNode::Pair &element : p_dictionary->elements) {
+		bool is_element_key_reduced = false;
+		Variant element_key = make_expression_reduced_value(element.key, is_element_key_reduced);
+		if (!is_element_key_reduced) {
+			return Variant();
+		}
+
+		bool is_element_value_reduced = false;
+		Variant element_value = make_expression_reduced_value(element.value, is_element_value_reduced);
+		if (!is_element_value_reduced) {
+			return Variant();
+		}
+
+		dictionary[element_key] = element_value;
+	}
+
+	dictionary.make_read_only();
+
+	r_is_reduced = true;
+	return dictionary;
+}

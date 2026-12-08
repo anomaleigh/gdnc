@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::tanh(double p_arg) {
+	return Math::tanh(p_arg);
+}

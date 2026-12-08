@@ -218,6 +218,9 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		const Variant *args[] = { &a0.get() };
 		gdnc::LocalVariant ret;
 		GDExtensionCallError call_error;
+		#ifdef DEBUG_ENABLED
+		const Variant::Type base_type = gdnc::type_of(self->m2.get());
+		#endif
 		#ifndef DEBUG_ENABLED
 		if (!gdnc::call_named(self->m2.get(), name_6(), args, 1, ret.get(), call_error))
 		#endif
@@ -229,6 +232,11 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 			gdnc::clear(*r_ret); return;
 			#endif
 		}
+		#ifdef DEBUG_ENABLED
+		if (gdnc::type_of(ret.get()) == Variant::NIL && ((base_type == Variant::OBJECT && gdnc::is_void_method(self->m2.get(), "add")))) {
+			gdnc::runtime_error(SCRIPT_PATH, 23, String("Trying to get a return value of a method that returns \"void\"")); gdnc::clear(*r_ret); return;
+		}
+		#endif
 		#ifdef DEBUG_ENABLED
 		if (gdnc::is_function_state(ret.get())) {
 			gdnc::runtime_error(SCRIPT_PATH, 23, String("Trying to call an async function without \"await\".")); gdnc::clear(*r_ret); return;
@@ -377,6 +385,7 @@ extern const gdnc::ClassInfo class_info = {
 	/* static_create */ nullptr,
 	/* static_free */ nullptr,
 	/* static_init */ nullptr,
+	/* init_folded */ nullptr,
 	/* dependencies */ { "res://counter.gd" },
 	/* static_properties */ {
 	},

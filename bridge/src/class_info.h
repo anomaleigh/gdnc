@@ -149,6 +149,12 @@ struct ClassInfo {
 	// values, then _static_init()), or nullptr if it has none. Called once,
 	// by ensure_static_init().
 	void (*static_init)() = nullptr;
+	// Computes the script's folded int, float and bool constants whose
+	// value depends on the machine, into globals that its code reads, or
+	// nullptr if it has none. Called once, at registration, before any of
+	// its code runs: the interpreter computes them when it compiles the
+	// script, on the device.
+	void (*init_folded)() = nullptr;
 	// The paths of the other compiled scripts this one refers to. Godot loads
 	// those, and so initialises their statics, before this script.
 	std::vector<const char *> dependencies;
@@ -172,10 +178,14 @@ struct ClassInfo {
 	const godot::Variant &(*rpc_config)() = nullptr;
 	// What the engine prints while Godot compiles the script as an exported
 	// game loads it, recorded when GDNC compiled it ("E" for an error, "W"
-	// for a warning, then the code, a unit separator (\x1f) and the
+	// for a warning, "e" and "w" for one of a check only debug builds make,
+	// then the code, a unit separator (\x1f) and the
 	// message, UTF-8): printed when it loads
 	// (GDNCLoader::_load()). Typically a call with constant arguments
-	// Godot folds that fails, such as posmod(5, 0).
+	// Godot folds that fails, such as posmod(5, 0). A "P" entry, for a
+	// script naming editor classes: the classes, comma-separated, \x1f, then
+	// the analyser's errors where they are missing, each its line, \x1e and
+	// its message, separated by \x1d (fails_to_load_here()).
 	std::vector<const char *> load_errors;
 	// intern_compiled_script()'s answer once known (never in the generated
 	// initialiser): read without its lock, as code creating typed Arrays or
@@ -363,6 +373,11 @@ void ensure_static_init(const CompiledClass *p_compiled);
 // Prints what Godot printed compiling the script (ClassInfo::load_errors),
 // as it does each time it loads or reloads it.
 void print_load_errors(const CompiledClass *p_compiled);
+// Whether the script `p_compiled` fails to load in this engine, as
+// GDScript fails a script naming a class it lacks (an editor class, in an
+// export template): if so, prints GDScript's errors for `p_path`, as
+// GDScript::reload() and its loader print them, and returns true.
+bool fails_to_load_here(const CompiledClass *p_compiled, const godot::String &p_path);
 
 // What GDScript::reload() does to static variables in an exported game:
 // every static variable of the class and its inner classes back to its

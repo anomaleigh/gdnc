@@ -79,7 +79,7 @@ MIRRORS = [
     ("operator_StringFormat", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorStringFormat<S, void>", "bridge/src/gdnc_runtime.cpp: format_validated(), validated_result()"),
     # Which operators the interpreter evaluates with OPCODE_OPERATOR (operands not both built-in types, int division and modulo).
     ("codegen_binary_operator", "modules/gdscript/gdscript_byte_codegen.cpp", "block", r"^void GDScriptByteCodeGenerator::write_binary_operator\(",
-     "bridge/src/gdnc_runtime.h: evaluate_numbers(), evaluate_at(); bridge/src/gdnc_runtime.cpp: evaluate_at_place()"),
+     "bridge/src/gdnc_runtime.h: evaluate_numbers(), evaluate_at(); bridge/src/gdnc_runtime.cpp: evaluate_at_place(); compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_value_operator()"),
     # Conditions and `not` read in place (booleanize(), evaluate_not()).
     ("variant_booleanize", "core/variant/variant_op.cpp", "block", r"^bool Variant::booleanize\(\) const", f"{RUNTIME_H}: booleanize(); {EMITTER}: condition()"),
     ("variant_is_zero", "core/variant/variant.cpp", "block", r"^bool Variant::is_zero\(\) const", f"{RUNTIME_H}: booleanize()"),
@@ -221,6 +221,17 @@ MIRRORS = [
     ("engine_classdb_get_property", "core/object/class_db.cpp", "block", r"^\S[^;]*\bClassDB::get_property\(", "compiler/modules/gdnc/gdnc_emitter_members.cpp"),
     ("engine_classdb_has_property", "core/object/class_db.cpp", "block", r"^\S[^;]*\bClassDB::has_property\(", "bridge/src/gdnc_runtime.cpp"),
     ("engine_classdb_instantiate_no_placeholders", "core/object/class_db.cpp", "block", r"^\S[^;]*\bClassDB::instantiate_no_placeholders\(", "bridge/src/gdnc_runtime.cpp"),
+    ("engine_editorexportplatform_export_project_files", "editor/export/editor_export_platform.cpp", "lines:56", r"^Error EditorExportPlatform::export_project_files\(", "bridge/src/gdnc_export_files.cpp: left_out_files()"),
+    ("engine_editorexportplatform__export_find_resources", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_export_find_resources\(", "bridge/src/gdnc_export_files.cpp: find_resources()"),
+    ("engine_editorexportplatform__export_find_customized_resources", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_export_find_customized_resources\(", "bridge/src/gdnc_export_files.cpp: find_customized_resources()"),
+    ("engine_editorexportplatform__export_find_dependencies", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_export_find_dependencies\(", "bridge/src/gdnc_export_files.cpp: find_dependencies()"),
+    ("engine_editorexportplatform__edit_files_with_filter", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_edit_files_with_filter\(", "bridge/src/gdnc_export_files.cpp: edit_files_with_filter()"),
+    ("engine_editorexportplatform__edit_filter_list", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_edit_filter_list\(", "bridge/src/gdnc_export_files.cpp: edit_filter_list()"),
+    ("engine_editorfilesystemdirectory_get_file_deps", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystemDirectory::get_file_deps\(", "bridge/src/gdnc_export_files.cpp: file_deps()"),
+    ("engine_editorfilesystem__get_dependencies", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystem::_get_dependencies\(", "bridge/src/gdnc_export_files.cpp: file_deps()"),
+    ("engine_editorfilesystem__should_skip_directory", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystem::_should_skip_directory\(", "bridge/src/gdnc_export_files.cpp: should_skip_directory()"),
+    ("engine_editorfilesystem__find_file", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystem::_find_file\(", "bridge/src/gdnc_export_files.cpp: find_dependencies()"),
+    ("engine_projectsettings_project_data_dir_name", "core/config/project_settings.cpp", "lines:2", r'bool use_hidden_directory = GLOBAL_GET\("application/config/use_hidden_project_data_directory"\);', "bridge/src/gdnc_export_files.cpp: should_skip_directory()"),
     ("engine_editorexportplatform__get_filtered_cache", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_get_filtered_cache\(", "bridge/src/gdnc_export_plugin.h"),
     ("engine_editorexportplugin_add_file", "editor/export/editor_export_plugin.cpp", "block", r"^\S[^;]*\bEditorExportPlugin::add_file\(", "bridge/src/gdnc_export_plugin.cpp"),
     ("engine_enginedebugger_script_debug", "core/core_bind.cpp", "block", r"^\S[^;]*\bEngineDebugger::script_debug\(", "bridge/src/gdnc_debugger.h"),
@@ -236,7 +247,26 @@ MIRRORS = [
     ("engine_gdscript_debug_get_script_name", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::debug_get_script_name\(", "bridge/src/gdnc_runtime.h"),
     ("engine_gdscript_get_property_default_value", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::get_property_default_value\(", "bridge/src/gdnc_script.cpp"),
     ("engine_gdscript_get_rpc_config", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::get_rpc_config\(", "bridge/src/class_info.h; compiler/modules/gdnc/gdnc_ir.h"),
-    ("engine_gdscript_reload", "modules/gdscript/gdscript.cpp", "lines:1", r'_err_print_error\("GDScript::reload", path\.is_empty\(\) \? "built-in" : \(const char \*\)path\.utf8\(\)\.get_data\(\), parser\.get_errors\(\)\.front\(\)', "compiler/modules/gdnc/gdnc_compiler.cpp"),
+    ("engine_gdscript_reload", "modules/gdscript/gdscript.cpp", "lines:1", r'_err_print_error\("GDScript::reload", path\.is_empty\(\) \? "built-in" : \(const char \*\)path\.utf8\(\)\.get_data\(\), parser\.get_errors\(\)\.front\(\)', "compiler/modules/gdnc/gdnc_compiler.cpp: first_reload_error(), compile_failure()"),
+    # The types a Variant holds without heap storage (a private table).
+    ("variant_needs_deinit", "core/variant/variant.h", "block", r"static constexpr bool needs_deinit\[Variant::VARIANT_MAX\] = \{", f"{EMITTER}: is_trivial_type(); {RUNTIME_H}: is_trivial()"),
+    # Which utility calls the interpreter validates at compile time.
+    ("codegen_write_call_utility", "modules/gdscript/gdscript_byte_codegen.cpp", "lines:16", r"^void GDScriptByteCodeGenerator::write_call_utility\(", "compiler/modules/gdnc/gdnc_emitter_calls.cpp: emit_utility_argument_check()"),
+    # The members a builtin type's getter and setter read and write as plain fields.
+    ("setget_struct_members", "core/variant/variant_setget.h", "lines:67", r"^SETGET_NUMBER_STRUCT\(Vector2, double, x\)$", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: is_plain_field()"),
+    # The argument checks and messages of the utility functions taking Variants.
+    *[(f"utility_check_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(", "bridge/src/gdnc_runtime.cpp: variant_utility_checks()")
+      for name in ("floor", "ceil", "round", "snapped", "lerp", "wrap", "weakref")],
+    # Which library of a .gdextension a game loads, and which an export ships.
+    ("gdextension_find_extension_library", "core/extension/gdextension_library_loader.cpp", "block", r"^String GDExtensionLibraryLoader::find_extension_library\(", "bridge/src/gdnc_toolchain.cpp: library_path()"),
+    # Whether Play starts the main scene at once (Run Compiled refuses where it would not).
+    ("editor_ensure_main_scene", "editor/editor_node.cpp", "block", r"^bool EditorNode::ensure_main_scene\(", "bridge/src/gdnc_editor_plugin.cpp: main_scene_problem()"),
+    ("gdextension_export_all_archs", "editor/export/gdextension_export_plugin.h", "lines:10", r"^\tHashSet<String> all_archs;$", "bridge/src/gdnc_toolchain.cpp: export_features()"),
+    # A script that fails to load: GDScript::reload()'s analysis errors, and its loader's error.
+    ("engine_gdscript_reload_analysis_errors", "modules/gdscript/gdscript.cpp", "lines:5", r"^\t\tconst List<GDScriptParser::ParserError>::Element \*e = parser\.get_errors\(\)\.front\(\);", "bridge/src/class_info.cpp: fails_to_load_here()"),
+    ("engine_resourceformatloadergdscript_load", "modules/gdscript/gdscript_resource_format.cpp", "lines:8", r"^Ref<Resource> ResourceFormatLoaderGDScript::load\(", "bridge/src/class_info.cpp: fails_to_load_here()"),
+    # The compile error GDScript::reload() prints, which gdnc reports as its own (first_reload_error()).
+    ("engine_gdscript_reload_compile_error", "modules/gdscript/gdscript.cpp", "lines:1", r'_err_print_error\("GDScript::reload", .*"Compile Error: "', "compiler/modules/gdnc/gdnc_compiler.cpp: first_reload_error()"),
     ("engine_gdscriptbytecodegenerator_clear_address", "modules/gdscript/gdscript_byte_codegen.cpp", "block", r"^\S[^;]*\bGDScriptByteCodeGenerator::clear_address\(", "compiler/modules/gdnc/gdnc_emitter_flow.cpp"),
     ("engine_gdscriptbytecodegenerator_write_assign", "modules/gdscript/gdscript_byte_codegen.cpp", "block", r"^\S[^;]*\bGDScriptByteCodeGenerator::write_assign\(", "compiler/modules/gdnc/gdnc_emitter.cpp"),
     ("engine_gdscriptcompiler__parse_function", "modules/gdscript/gdscript_compiler.cpp", "lines:3", r"if \(p_func->is_vararg\(\)\) \{", "compiler/modules/gdnc/gdnc_compiler.cpp"),
@@ -368,12 +398,45 @@ MIRRORS = [
                    "core/math/transform_3d.cpp", "core/math/basis.h", "core/math/basis.cpp", "core/math/aabb.h", "core/math/aabb.cpp",
                    "core/math/color.h", "core/math/color.cpp", "core/math/rect2.h", "core/math/rect2.cpp")],
     ("file_gdscript_utility_functions", "modules/gdscript/gdscript_utility_functions.cpp", "file", None, "bridge/src/gdnc_utility.cpp"),
+    # Constants the analyser folds whose value depends on the machine: the reductions whose steps a fold's recipe
+    # follows, which the device replays; the utility functions, `**` and constructors whose result comes from the
+    # math library; rotation lerp() (slerp()).
+    *[(f"fold_{name}", "modules/gdscript/gdscript_analyzer.cpp", "block", rf"^\S.* GDScriptAnalyzer::{name}\(", "compiler/modules/gdnc/gdnc_fold.cpp")
+      for name in ("reduce_call", "reduce_binary_op", "reduce_unary_op", "reduce_ternary_op", "reduce_subscript", "reduce_cast",
+                   "reduce_identifier_from_base", "update_const_expression_builtin_type", "make_expression_reduced_value",
+                   "make_array_reduced_value", "make_dictionary_reduced_value", "make_subscript_reduced_value", "make_call_reduced_value",
+                   "make_binary_op_reduced_value", "make_ternary_op_reduced_value", "make_cast_reduced_value", "resolve_class_member")],
+    *[(f"fold_utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^\S.* VariantUtilityFunctions::{name}\(",
+       "compiler/modules/gdnc/gdnc_fold.cpp: uses_math_library(), lerp_uses_math_library()")
+      for name in ("sin", "cos", "tan", "sinh", "cosh", "tanh", "asin", "acos", "atan", "atan2", "asinh", "acosh", "atanh", "exp", "log",
+                   "pow", "ease", "linear_to_db", "db_to_linear", "lerp")],
+    ("fold_operator_Pow", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorPow\b", "compiler/modules/gdnc/gdnc_fold.cpp: Builder::build_node()"),
+    ("fold_transform2d_rotation", "core/math/transform_2d.cpp", "block", r"^Transform2D::Transform2D\(real_t p_rot, const Vector2 &p_pos\)",
+     "compiler/modules/gdnc/gdnc_fold.cpp: constructor_uses_math_library()"),
+    ("fold_transform2d_rotation_scale", "core/math/transform_2d.cpp", "block", r"^Transform2D::Transform2D\(real_t p_rot, const Size2 &p_scale",
+     "compiler/modules/gdnc/gdnc_fold.cpp: constructor_uses_math_library()"),
+    ("fold_quaternion_axis_angle", "core/math/quaternion.cpp", "block", r"^Quaternion::Quaternion\(const Vector3 &p_axis, real_t p_angle\)",
+     "compiler/modules/gdnc/gdnc_fold.cpp: constructor_uses_math_library()"),
+    # Shifts by 64 or more, Color's OKHSL and 8-bit members (and the list of Color's members).
+    *[(f"fold_operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b",
+       "compiler/modules/gdnc/gdnc_fold.cpp: shifts_out_of_range()") for name in ("ShiftLeft", "ShiftRight")],
+    *[(f"fold_color_get_ok_hsl_{part}", "core/math/color.cpp", "block", rf"^float Color::get_ok_hsl_{part}\(",
+       "compiler/modules/gdnc/gdnc_fold.cpp: color_member_uses_cpu()") for part in ("h", "s", "l")],
+    ("fold_color_8bit", "core/math/color.h", "lines:8", r"_FORCE_INLINE_ void set_r8\(", "compiler/modules/gdnc/gdnc_fold.cpp: color_member_uses_cpu()"),
+    ("fold_color_members", "core/variant/variant_setget.h", "lines:12", r"^SETGET_NUMBER_STRUCT_FUNC\(Color, int64_t, r8,",
+     "compiler/modules/gdnc/gdnc_fold.cpp: color_member_uses_cpu()"),
 ]
 
 # Engine functions GDNC's sources name without reproducing them: called, or
 # named for context. Every other engine function or interpreter opcode
 # named in a comment must be watched above (cited()).
 NOT_COPIES = {
+    "GDScriptAnalyzer::class_exists": "hooked by engine patch 0006, not copied",
+    "LipO::create_file": "called",
+    "ClassDB::instantiate_without_postinitialization_with_refcount": "named as why construct_object() calls the deprecated construct; nothing copied",
+    "OS::get_ticks_usec": "named as the engine profiler's clock; GDNC reads its own monotonic clock",
+    "ProjectSettings::get_project_data_path": "watched as engine_projectsettings_project_data_dir_name",
+    "ResourceLoader::get_resource_type": "not offered to extensions: the editor's recorded type is used (gdnc_export_files.cpp)",
     "Array::size": "called",
     "Object::cast_to": "called",
     "String::utf8": "called",
@@ -388,6 +451,7 @@ NOT_COPIES = {
 }
 # Engine functions watched under other names: entries starting with these.
 WATCHED_AS = {
+    "GDExtensionExportPlugin::_export_file": "gdextension_export_all_archs",
     "Math::abs": "math_abs_",
     "Math::sqrt": "math_sqrt_",
     "HashMap::_hash": "dictionary_hashmap_hash",
@@ -577,9 +641,55 @@ def current(entry):
     return extract(file.read_text(), selector, pattern) if file.exists() else None
 
 
+# Engine errors that exist only in debug builds: those inside `#ifdef MATH_CHECKS`
+# or `#ifdef DEBUG_ENABLED` in core/ (every line of the macro call, as the
+# compiler's __LINE__ may name any). The compiler (gdnc_fold.cpp) tells them
+# from errors every build prints, by the file and line the engine reports.
+DEBUG_CHECKS_HEADER = REPO / "compiler" / "modules" / "gdnc" / "gdnc_debug_checks.gen.h"
+DEBUG_CONDITION = re.compile(r"#\s*(ifdef\s+(MATH_CHECKS|DEBUG_ENABLED)\b|if\s+defined\(?\s*(MATH_CHECKS|DEBUG_ENABLED)\b)")
+ERROR_MACRO = re.compile(r"\b(ERR_\w+|WARN_\w+)\s*\(")
+
+
+def debug_check_sites(godot=GODOT):
+    """[(path, line)]: the lines of every error macro call in core/ that only debug builds compile."""
+    sites = []
+    for path in sorted(godot.glob("core/**/*")):
+        if path.suffix not in (".h", ".cpp"):
+            continue
+        lines = path.read_text(errors="ignore").splitlines()
+        debug = []  # Per open #if: whether its branch compiles only in debug builds.
+        for n, line in enumerate(lines):
+            text = line.strip()
+            if text.startswith("#if"):
+                debug.append(bool(DEBUG_CONDITION.match(text)))
+            elif text.startswith("#el") and debug:
+                debug[-1] = False
+            elif text.startswith("#endif") and debug:
+                debug.pop()
+            elif any(debug) and not text.startswith("#") and ERROR_MACRO.search(text):
+                end = n
+                while not lines[end].rstrip().endswith(";") and end + 1 < len(lines) and end - n < 10:
+                    end += 1
+                sites.extend((str(path.relative_to(godot)), m + 1) for m in range(n, end + 1))
+    return sites
+
+
+def debug_checks_header():
+    rows = "".join(f'\t{{ "{path}", {line} }},\n' for path, line in debug_check_sites())
+    return ("// Generated by tools/mirror_check.py --update from the pinned Godot: the\n"
+            "// engine's error macro calls that only debug builds compile (MATH_CHECKS,\n"
+            "// DEBUG_ENABLED), by file and line. Do not edit.\n\n"
+            "#pragma once\n\n"
+            "struct GDNCDebugCheck {\n\tconst char *file;\n\tint line;\n};\n\n"
+            "inline constexpr GDNCDebugCheck GDNC_DEBUG_CHECKS[] = {\n" + rows + "};\n")
+
+
 def check():
     """Print every changed or missing snippet with its diff; return how many."""
     failures = 0
+    if not DEBUG_CHECKS_HEADER.exists() or DEBUG_CHECKS_HEADER.read_text() != debug_checks_header():
+        failures += 1
+        print(f"CHANGED debug checks: {DEBUG_CHECKS_HEADER.relative_to(REPO)} differs from the pinned engine's debug-only errors; run --update and rebuild the compiler")
     for entry in MIRRORS:
         name, path, _, _, copy = entry
         reviewed_file = REVIEWED / f"{name}.txt"
@@ -611,6 +721,8 @@ def update(names):
     if unknown:
         raise SystemExit(f"unknown snippets: {', '.join(sorted(unknown))}")
     REVIEWED.mkdir(parents=True, exist_ok=True)
+    if not names:
+        DEBUG_CHECKS_HEADER.write_text(debug_checks_header())
     for entry in MIRRORS:
         if names and entry[0] not in names:
             continue
@@ -635,6 +747,8 @@ def self_test():
     assert macro_call('ERR_CONTINUE(!d.has("n,"));', 0) == ("ERR_CONTINUE", ['!d.has("n,")'])
     assert first_text('R"*(x "y")*"') == 'x \\"y\\"' and first_text('vformat("a\\"b %s", c)') == 'a\\"b %s'
     assert engine_error_mismatches() == [], engine_error_mismatches()
+    assert ("core/math/basis.cpp", next(n for n, line in enumerate((GODOT / "core/math/basis.cpp").read_text().splitlines(), 1)
+                                        if "The axis Vector3" in line)) in debug_check_sites(), "the axis check not found"
     assert entry_key("OPCODE_AWAIT") == "vm_await" and entry_key("GDScript::_new") == "engine_gdscript__new"
     assert "GDScript::_new" in cited() and "OPCODE_AWAIT" in cited(), "citations not found"
     print("PASS self-test")

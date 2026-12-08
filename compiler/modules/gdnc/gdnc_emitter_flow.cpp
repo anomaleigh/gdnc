@@ -792,16 +792,22 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 		return true;
 	}
 	// An Array's element lent to the next op (lends_member()) where it is
-	// in place, the temporary first released as storing into it would.
+	// in place, the temporary emptied first where that runs no code, else
+	// (it holds the last reference to an earlier value of the line) the
+	// element copied into it, as GDScript reads it.
 	if (!p_set && type == Variant::ARRAY && lends_member(value)) {
 		const String lent = vformat("lent%d", current_op);
 		const String base_variant = vformat("gdnc::as_variant(%s)", read(base));
-		if (!nil_temporaries.has(value.slot)) {
-			line(vformat("gdnc::clear(%s);", write(value)));
-		}
 		// Declared, then set: a loop's `continue` may jump past it.
 		line(vformat("const Variant *%s;", lent));
-		line(vformat("%s = gdnc::array_element(%s, %s);", lent, base_variant, read(index)));
+		if (nil_temporaries.has(value.slot)) {
+			line(vformat("%s = gdnc::array_element(%s, %s);", lent, base_variant, read(index)));
+		} else {
+			line(vformat("%s = nullptr;", lent));
+			line(vformat("if (gdnc::release_quietly(%s)) {", write(value)));
+			line(vformat("\t%s = gdnc::array_element(%s, %s);", lent, base_variant, read(index)));
+			line("}");
+		}
 		line(vformat("if (%s == nullptr) {", lent));
 		depth++;
 		line(vformat("%s = &gdnc::as_variant(%s);", lent, write(value)));

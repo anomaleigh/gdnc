@@ -15,10 +15,10 @@ version.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports, typed code doing heavy
-  computation runs up to 17× faster than interpreted. Untyped logic runs
-  3.4–4.9× faster, and engine-heavy code 1.2–1.6× faster, since most of its
+  computation runs up to 18× faster than interpreted. Untyped logic runs
+  3.4–4.8× faster, and engine-heavy code 1.2–1.7× faster, since most of its
   time is spent in the engine. A real game's computer-against-computer
-  matches run 5.5× faster ([benchmarks](docs/benchmarks.md)).
+  matches run 5.4× faster ([benchmarks](docs/benchmarks.md)).
 - **Nothing new to learn.** No annotations, no special subset, no changes
   to your scripts. You write, run and debug GDScript as usual: F5 still
   runs interpreted, with hot reload.
@@ -77,11 +77,9 @@ inspector call them `GDNCScript`. Containers typed `GDScript` are typed
 the engine's type check would refuse a compiled script. In a few places
 GDScript behaves differently in the editor than in exported games;
 compiled exports behave like interpreted exports, not like the editor
-(requirements.md, editor-only GDScript semantics). The sign of a
-NaN can differ in a few cases, which only binary serialisation can see
-(requirements.md, the sign of a NaN), and so can a float constant too
-large for an int converted to one (requirements.md, out-of-range
-conversions of constants).
+(requirements.md, editor-only GDScript semantics). On Windows, the sign
+of a NaN can differ where two NaNs meet in a sum, which only binary
+serialisation can see (requirements.md, the sign of a NaN).
 
 The [conformance suite](tools/conformance.py) runs Godot's own GDScript
 tests compiled and interpreted, and requires the same output and the same
@@ -157,25 +155,25 @@ It includes code from [Godot](https://godotengine.org) and
 
 Every platform Godot's official export templates support. "Run here" means a
 compiled export was run there and matched the interpreted game; the
-conformance suite (Godot's GDScript tests and GDNC's, 440 of them) passes
+conformance suite (Godot's GDScript tests and GDNC's, 481 of them) passes
 where a count is given, each test compared between a compiled and an
-interpreted export made with Godot's official template. Checked 2026-12-04
+interpreted export made with Godot's official template. Checked 2026-12-06
 against Godot 4.8 rc2.
 
 | Platform | Architecture | Built | Run here | Conformance | Status |
 | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 440/440 | done |
+| macOS | arm64 | yes | yes | 481/481 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | done |
 | Linux | x86-64 | yes | yes (Docker) | — | done |
 | Linux | arm64 | yes | yes (Docker) | — | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 440/440 | done |
-| Linux | arm32 | yes | yes (Docker, emulated) | 440/440 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 439/440 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 481/481 | done |
+| Linux | arm32 | yes | yes (Docker, emulated) | 481/481 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 480/481 | done |
 | Windows | arm64 | yes | not yet | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 439/440 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 480/481 | done |
 | Android | arm64, arm32, x86-64, x86 | yes | no (no emulator installed) | — | built only |
-| iOS | arm64 | device and simulator | yes (simulator) | 440/440 | done |
+| iOS | arm64 | device and simulator | yes (simulator) | 481/481 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | built only |
 
 "Built only" means the GDNC library is checked for its format,

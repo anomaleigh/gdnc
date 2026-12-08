@@ -1,0 +1,10 @@
+class OperatorEvaluatorPow : public CommonEvaluate<OperatorEvaluatorPow<R, A, B>> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		VariantInternalAccessor<R>::get(r_ret) = R(Math::pow((double)VariantInternalAccessor<A>::get(p_left), (double)VariantInternalAccessor<B>::get(p_right)));
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<R>::encode(R(Math::pow((double)PtrToArg<A>::convert(p_left), (double)PtrToArg<B>::convert(p_right))), r_ret);
+	}
+	using ReturnType = R;
+};

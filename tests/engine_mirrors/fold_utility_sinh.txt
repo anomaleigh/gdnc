@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::sinh(double p_arg) {
+	return Math::sinh(p_arg);
+}

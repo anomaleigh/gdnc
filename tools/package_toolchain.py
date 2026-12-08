@@ -280,8 +280,10 @@ def bridge_digest():
     the editor can tell an addon older than its toolchain
     (gdnc_toolchain.cpp)."""
     digest = hashlib.sha256(version_text().encode())
+    # Sources only: scons leaves its objects (.os) beside them, which would
+    # make the digest depend on what was built in this checkout.
     for source in sorted(zig_build.BRIDGE_SRC.iterdir(), key=lambda path: path.name):
-        if source.is_file():
+        if source.is_file() and source.suffix in (".cpp", ".h"):
             digest.update(source.name.encode())
             digest.update(source.read_bytes())
     return digest.hexdigest()

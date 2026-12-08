@@ -1,0 +1,340 @@
+void GDScriptAnalyzer::reduce_identifier_from_base(GDScriptParser::IdentifierNode *p_identifier, GDScriptParser::DataType *p_base) {
+	if (!p_identifier->type_constraint.has_no_type()) {
+		return;
+	}
+
+	GDScriptParser::DataType base;
+	if (p_base == nullptr) {
+		base = type_from_metatype(parser->current_class->self_type);
+	} else {
+		base = *p_base;
+	}
+
+	StringName name = p_identifier->name;
+
+	if (base.kind == GDScriptParser::DataType::ENUM) {
+		if (base.is_meta_type) {
+			if (base.enum_values.has(name)) {
+				p_identifier->type_constraint = type_from_metatype(base);
+				p_identifier->is_constant = true;
+				p_identifier->reduced_value = base.enum_values[name];
+				return;
+			}
+
+			// Enum does not have this value, return.
+			return;
+		} else {
+			push_error(R"(Cannot get property from enum value.)", p_identifier);
+			return;
+		}
+	}
+
+	if (base.kind == GDScriptParser::DataType::BUILTIN) {
+		if (base.is_meta_type) {
+			bool valid = false;
+
+			if (Variant::has_constant(base.builtin_type, name)) {
+				valid = true;
+
+				const Variant constant_value = Variant::get_constant_value(base.builtin_type, name);
+
+				p_identifier->is_constant = true;
+				p_identifier->reduced_value = constant_value;
+				p_identifier->type_constraint = type_from_variant(constant_value, p_identifier);
+			}
+
+			if (!valid) {
+				const StringName enum_name = Variant::get_enum_for_enumeration(base.builtin_type, name);
+				if (enum_name != StringName()) {
+					valid = true;
+
+					p_identifier->is_constant = true;
+					p_identifier->reduced_value = Variant::get_enum_value(base.builtin_type, enum_name, name);
+					p_identifier->type_constraint = make_builtin_enum_type(enum_name, base.builtin_type, false);
+				}
+			}
+
+			if (!valid && Variant::has_enum(base.builtin_type, name)) {
+				valid = true;
+
+				p_identifier->type_constraint = make_builtin_enum_type(name, base.builtin_type, true);
+			}
+
+			if (!valid && base.is_hard_type()) {
+#ifdef SUGGEST_GODOT4_RENAMES
+				String rename_hint;
+				if (GLOBAL_GET_CACHED(bool, "debug/gdscript/warnings/renamed_in_godot_4_hint")) {
+					const char *renamed_identifier_name = check_for_renamed_identifier(name, p_identifier->type);
+					if (renamed_identifier_name) {
+						rename_hint = " " + vformat(R"(Did you mean to use "%s"?)", renamed_identifier_name);
+					}
+				}
+				push_error(vformat(R"(Cannot find member "%s" in base "%s".%s)", name, base.to_string(), rename_hint), p_identifier);
+#else
+				push_error(vformat(R"(Cannot find member "%s" in base "%s".)", name, base.to_string()), p_identifier);
+#endif // SUGGEST_GODOT4_RENAMES
+			}
+		} else {
+			switch (base.builtin_type) {
+				case Variant::NIL: {
+					if (base.is_hard_type()) {
+						push_error(vformat(R"(Cannot get property "%s" on a null object.)", name), p_identifier);
+					}
+					return;
+				}
+				case Variant::DICTIONARY: {
+					GDScriptParser::DataType dummy;
+					dummy.kind = GDScriptParser::DataType::VARIANT;
+					p_identifier->type_constraint = dummy;
+					return;
+				}
+				default: {
+					Callable::CallError temp;
+					Variant dummy;
+					Variant::construct(base.builtin_type, dummy, nullptr, 0, temp);
+					List<PropertyInfo> properties;
+					dummy.get_property_list(&properties);
+					for (const PropertyInfo &prop : properties) {
+						if (prop.name == name) {
+							p_identifier->type_constraint = type_from_property(prop, false, p_identifier);
+							return;
+						}
+					}
+					if (Variant::has_builtin_method(base.builtin_type, name)) {
+						p_identifier->type_constraint = make_callable_type(Variant::get_builtin_method_info(base.builtin_type, name));
+						return;
+					}
+					if (base.is_hard_type()) {
+#ifdef SUGGEST_GODOT4_RENAMES
+						String rename_hint;
+						if (GLOBAL_GET_CACHED(bool, "debug/gdscript/warnings/renamed_in_godot_4_hint")) {
+							const char *renamed_identifier_name = check_for_renamed_identifier(name, p_identifier->type);
+							if (renamed_identifier_name) {
+								rename_hint = " " + vformat(R"(Did you mean to use "%s"?)", renamed_identifier_name);
+							}
+						}
+						push_error(vformat(R"(Cannot find member "%s" in base "%s".%s)", name, base.to_string(), rename_hint), p_identifier);
+#else
+						push_error(vformat(R"(Cannot find member "%s" in base "%s".)", name, base.to_string()), p_identifier);
+#endif // SUGGEST_GODOT4_RENAMES
+					}
+				}
+			}
+		}
+		return;
+	}
+
+	GDScriptParser::ClassNode *base_class = base.class_type;
+	List<GDScriptParser::ClassNode *> script_classes;
+	bool is_base = true;
+
+	if (base_class != nullptr) {
+		get_class_node_current_scope_classes(base_class, &script_classes, p_identifier);
+	}
+
+	bool is_constructor = base.is_meta_type && p_identifier->name == SNAME("new");
+
+	for (GDScriptParser::ClassNode *script_class : script_classes) {
+		if (p_base == nullptr && script_class->identifier && script_class->identifier->name == name) {
+			reduce_identifier_from_base_set_class(p_identifier, script_class->self_type);
+			if (script_class->outer != nullptr) {
+				p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_CLASS;
+			}
+			return;
+		}
+
+		if (is_constructor) {
+			name = "_init";
+		}
+
+		if (script_class->has_member(name)) {
+			resolve_class_member(script_class, name, p_identifier);
+
+			GDScriptParser::ClassNode::Member member = script_class->get_member(name);
+			switch (member.type) {
+				case GDScriptParser::ClassNode::Member::CONSTANT: {
+					p_identifier->type_constraint = member.get_datatype();
+					p_identifier->is_constant = true;
+					p_identifier->reduced_value = member.constant->initializer->reduced_value;
+					p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_CONSTANT;
+					p_identifier->constant_source = member.constant;
+					return;
+				}
+
+				case GDScriptParser::ClassNode::Member::ENUM_VALUE: {
+					p_identifier->type_constraint = member.get_datatype();
+					p_identifier->is_constant = true;
+					p_identifier->reduced_value = member.enum_value.value;
+					p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_CONSTANT;
+					return;
+				}
+
+				case GDScriptParser::ClassNode::Member::ENUM: {
+					p_identifier->type_constraint = member.get_datatype();
+					p_identifier->is_constant = true;
+					p_identifier->reduced_value = member.m_enum->dictionary;
+					p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_CONSTANT;
+					return;
+				}
+
+				case GDScriptParser::ClassNode::Member::VARIABLE: {
+					if (is_base && (!base.is_meta_type || member.variable->is_static)) {
+						p_identifier->type_constraint = member.get_datatype();
+						p_identifier->source = member.variable->is_static ? GDScriptParser::IdentifierNode::STATIC_VARIABLE : GDScriptParser::IdentifierNode::MEMBER_VARIABLE;
+						p_identifier->variable_source = member.variable;
+						member.variable->usages += 1;
+						return;
+					}
+				} break;
+
+				case GDScriptParser::ClassNode::Member::SIGNAL: {
+					if (is_base && !base.is_meta_type) {
+						p_identifier->type_constraint = member.get_datatype();
+						p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_SIGNAL;
+						p_identifier->signal_source = member.signal;
+						member.signal->usages += 1;
+						return;
+					}
+				} break;
+
+				case GDScriptParser::ClassNode::Member::FUNCTION: {
+					if (is_base && (!base.is_meta_type || member.function->is_static || is_constructor)) {
+						p_identifier->type_constraint = make_callable_type(member.function->info);
+						p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_FUNCTION;
+						p_identifier->function_source = member.function;
+						p_identifier->function_source_is_static = member.function->is_static;
+						return;
+					}
+				} break;
+
+				case GDScriptParser::ClassNode::Member::CLASS: {
+					reduce_identifier_from_base_set_class(p_identifier, member.get_datatype());
+					p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_CLASS;
+					return;
+				}
+
+				default: {
+					// Do nothing
+				}
+			}
+		}
+
+		if (is_base) {
+			is_base = script_class->base_type.class_type != nullptr;
+			if (!is_base && p_base != nullptr) {
+				break;
+			}
+		}
+	}
+
+	// Check non-GDScript scripts.
+	Ref<Script> script_type = base.script_type;
+
+	if (base_class == nullptr && script_type.is_valid()) {
+		List<PropertyInfo> property_list;
+		script_type->get_script_property_list(&property_list);
+
+		for (const PropertyInfo &property_info : property_list) {
+			if (property_info.name != p_identifier->name) {
+				continue;
+			}
+
+			const GDScriptParser::DataType property_type = GDScriptAnalyzer::type_from_property(property_info, false, p_identifier);
+
+			p_identifier->type_constraint = property_type;
+			p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_VARIABLE;
+			return;
+		}
+
+		MethodInfo method_info = script_type->get_method_info(p_identifier->name);
+
+		if (method_info.name == p_identifier->name) {
+			p_identifier->type_constraint = make_callable_type(method_info);
+			p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_FUNCTION;
+			p_identifier->function_source_is_static = method_info.flags & METHOD_FLAG_STATIC;
+			return;
+		}
+
+		List<MethodInfo> signal_list;
+		script_type->get_script_signal_list(&signal_list);
+
+		for (const MethodInfo &signal_info : signal_list) {
+			if (signal_info.name != p_identifier->name) {
+				continue;
+			}
+
+			const GDScriptParser::DataType signal_type = make_signal_type(signal_info);
+
+			p_identifier->type_constraint = signal_type;
+			p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_SIGNAL;
+			return;
+		}
+
+		HashMap<StringName, Variant> constant_map;
+		script_type->get_constants(&constant_map);
+
+		if (constant_map.has(p_identifier->name)) {
+			Variant constant = constant_map.get(p_identifier->name);
+
+			p_identifier->type_constraint = make_builtin_meta_type(constant.get_type());
+			p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_CONSTANT;
+			return;
+		}
+	}
+
+	// Check native members. No need for native class recursion because Node exposes all Object's properties.
+	const StringName &native = base.native_type;
+
+	if (class_exists(native)) {
+		if (is_constructor) {
+			name = "_init";
+		}
+
+		MethodInfo method_info;
+		if (ClassDB::has_property(native, name)) {
+			StringName getter_name = ClassDB::get_property_getter(native, name);
+			const MethodBind *getter = ClassDB::get_method(native, getter_name);
+			if (getter != nullptr) {
+				bool has_setter = ClassDB::get_property_setter(native, name) != StringName();
+				GDScriptParser::DataType ptype = type_from_property(getter->get_return_info(), false, p_identifier);
+				ptype.is_read_only = !has_setter;
+				p_identifier->type_constraint = ptype;
+				p_identifier->source = GDScriptParser::IdentifierNode::INHERITED_VARIABLE;
+			}
+			return;
+		}
+		if (ClassDB::get_method_info(native, name, &method_info)) {
+			// Method is callable.
+			p_identifier->type_constraint = make_callable_type(method_info);
+			p_identifier->source = GDScriptParser::IdentifierNode::INHERITED_VARIABLE;
+			return;
+		}
+		if (ClassDB::get_signal(native, name, &method_info)) {
+			// Signal is a type too.
+			p_identifier->type_constraint = make_signal_type(method_info);
+			p_identifier->source = GDScriptParser::IdentifierNode::INHERITED_VARIABLE;
+			return;
+		}
+		if (ClassDB::has_enum(native, name)) {
+			p_identifier->type_constraint = make_native_enum_type(name, native);
+			p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_CONSTANT;
+			return;
+		}
+		bool valid = false;
+
+		int64_t int_constant = ClassDB::get_integer_constant(native, name, &valid);
+		if (valid) {
+			p_identifier->is_constant = true;
+			p_identifier->reduced_value = int_constant;
+			p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_CONSTANT;
+
+			// Check whether this constant, which exists, belongs to an enum
+			StringName enum_name = ClassDB::get_integer_constant_enum(native, name);
+			if (enum_name != StringName()) {
+				p_identifier->type_constraint = make_native_enum_type(enum_name, native, false);
+			} else {
+				p_identifier->type_constraint = type_from_variant(int_constant, p_identifier);
+			}
+		}
+	}
+}

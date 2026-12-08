@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::exp(double p_x) {
+	return Math::exp(p_x);
+}

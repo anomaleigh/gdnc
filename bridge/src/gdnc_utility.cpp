@@ -166,7 +166,7 @@ void inst_to_dict(const Variant **p_args, int p_argc, Variant &r_ret, GDExtensio
 	// A built-in script ("res://a.tscn::GDScript_x1") has no file of its own.
 	const String class_path = String::utf8(compiled->info->path);
 	const String path = script_path_of(class_path);
-	if (bad_argument((!path.begins_with("res://") && !path.begins_with("user://") && !path.begins_with("uid://")) || path.contains("::"), 0, Variant::OBJECT, "Not based on a resource file.", r_ret, r_error)) {
+	if (bad_argument(!path.begins_with("res://") || path.contains("::"), 0, Variant::OBJECT, "Not based on a resource file.", r_ret, r_error)) { // !String::is_resource_file().
 		return;
 	}
 	// After the first "::": a class_name script's inner class is "Name::Inner".

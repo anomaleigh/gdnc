@@ -7,12 +7,15 @@
 
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/display_server.hpp>
+#include <godot_cpp/classes/editor_file_system.hpp>
 #include <godot_cpp/classes/editor_interface.hpp>
+#include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
+#include <godot_cpp/classes/resource_uid.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/timer.hpp>
@@ -101,25 +104,55 @@ void GDNCEditorPlugin::update_progress() {
 	button->set_tooltip_text(progress.is_empty() ? String(RUN_COMPILED_TOOLTIP) : String(RUN_COMPILED_TOOLTIP) + "\n\nGDNC toolchain: " + progress);
 }
 
+// Why the editor's Play would not start the main scene at once, or empty:
+// the checks of EditorNode::ensure_main_scene() (editor/editor_node.cpp),
+// where Play asks for a scene instead, then runs it without
+// GDNC_RUN_COMPILED, interpreted.
+static String main_scene_problem() {
+	const String main_scene = ProjectSettings::get_singleton()->get_setting_with_override("application/run/main_scene");
+	if (main_scene.is_empty()) {
+		return "the project has no main scene";
+	}
+	const String path = ResourceUID::ensure_path(main_scene);
+	if (!FileAccess::file_exists(path)) {
+		return vformat("its main scene '%s' does not exist", main_scene);
+	}
+	// ResourceLoader::get_resource_type(), which the API does not offer: the type the editor found.
+	if (EditorInterface::get_singleton()->get_resource_filesystem()->get_file_type(path) != "PackedScene") {
+		return vformat("its main scene '%s' is not a scene file", main_scene);
+	}
+	return String();
+}
+
 void GDNCEditorPlugin::run_compiled() {
+	const String problem = main_scene_problem();
+	if (!problem.is_empty()) {
+		UtilityFunctions::push_error("GDNC: Run Compiled: ", problem, ". Set one in Project Settings > Application > Run > Main Scene, then press Run Compiled again.");
+		return;
+	}
 	String error;
 	const String target = gdnc::target_for(OS::get_singleton()->get_name(), Engine::get_singleton()->get_architecture_name());
-	const String library = target.is_empty() ? String() : gdnc::library_path(target, "template_debug", error, "editor_runtime");
+	const String library = target.is_empty() ? String() : gdnc::library_path(gdnc::editor_runtime_features(), error);
 	bool built = false;
 	const bool ran = gdnc::run_with_progress("Run Compiled", true, [&]() {
+		// Until the build is done: no other editor changes the toolchain meanwhile.
+		const gdnc::ToolchainLock lock;
 		gdnc::set_progress("Getting the GDNC toolchain");
-		const String toolchain = library.is_empty() ? String() : gdnc::find_toolchain(target, error);
-		if (toolchain.is_empty()) {
-			return;
+		const String toolchain = library.is_empty() ? String() : gdnc::find_toolchain(PackedStringArray({ target }), error);
+		if (!toolchain.is_empty()) {
+			UtilityFunctions::print("GDNC: compiling the project...");
+			gdnc::set_progress("Compiling scripts...");
+			const uint64_t start = Time::get_singleton()->get_ticks_msec();
+			built = gdnc::build_library(toolchain, target, "template_debug", PackedByteArray(), String(), PackedStringArray(), ProjectSettings::get_singleton()->globalize_path(library), error);
+			if (built) {
+				UtilityFunctions::print(vformat("GDNC: compiled the project in %.1f s", (Time::get_singleton()->get_ticks_msec() - start) / 1000.0));
+			}
 		}
-		UtilityFunctions::print("GDNC: compiling the project...");
-		gdnc::set_progress("Compiling scripts...");
-		const uint64_t start = Time::get_singleton()->get_ticks_msec();
-		built = gdnc::build_library(toolchain, target, "template_debug", PackedByteArray(), String(), PackedStringArray(), ProjectSettings::get_singleton()->globalize_path(library), error);
-		if (built) {
-			UtilityFunctions::print(vformat("GDNC: compiled the project in %.1f s", (Time::get_singleton()->get_ticks_msec() - start) / 1000.0));
+		if (gdnc::work_cancelled()) { // At any step: the toolchain's download, its lock, the build.
+			built = false;
+			error = "cancelled";
 		}
-	});
+	}, gdnc::stop_build);
 	if (!ran) {
 		UtilityFunctions::push_error("GDNC: Run Compiled: GDNC is already compiling the project; try again once it has finished.");
 		return;
@@ -131,26 +164,34 @@ void GDNCEditorPlugin::run_compiled() {
 
 void GDNCEditorPlugin::start_compiled(bool p_built, const String &p_error, const String &p_target, const String &p_library) {
 	if (!p_built) {
-		UtilityFunctions::push_error("GDNC: Run Compiled failed: ", p_target.is_empty() ? String("no GDNC build for this machine") : p_error);
+		if (p_error == "cancelled") {
+			UtilityFunctions::print("GDNC: Run Compiled cancelled.");
+		} else {
+			UtilityFunctions::push_error("GDNC: Run Compiled failed: ", p_target.is_empty() ? String("no GDNC build for this machine") : p_error);
+		}
 		// A failed build deletes the library games run from the editor load;
 		// with the addon, put the editor's own (the plain bridge) back, so
 		// playing the project interpreted still finds one.
 		String unused;
-		const String editor = p_library.is_empty() ? String() : gdnc::library_path(p_target, "template_debug", unused, "editor_hint");
+		const String editor = p_library.is_empty() ? String() : gdnc::library_path(gdnc::editor_features(), unused);
 		if (!editor.is_empty() && editor != p_library) {
 			DirAccess::copy_absolute(ProjectSettings::get_singleton()->globalize_path(editor), ProjectSettings::get_singleton()->globalize_path(p_library));
 		}
 		return;
 	}
-	// Asked for through the environment the game inherits, not a `--gdnc`
-	// argument the game would see among its own (OS.get_cmdline_user_args()).
-	const PackedStringArray args({ "--path", ProjectSettings::get_singleton()->globalize_path("res://") });
+	// Started as the editor's own Play button starts it (EditorRun::run()),
+	// so the game connects to the editor's debugger, prints to the Output
+	// panel and stops with the Stop button. Compiled is asked for through
+	// the environment the game inherits (EditorRun starts it before
+	// play_main_scene() returns), not a `--gdnc` argument the game would see
+	// among its own (OS.get_cmdline_user_args()).
 	OS::get_singleton()->set_environment("GDNC_RUN_COMPILED", "1");
-	const int64_t pid = OS::get_singleton()->create_process(OS::get_singleton()->get_executable_path(), args);
+	EditorInterface::get_singleton()->play_main_scene();
 	OS::get_singleton()->unset_environment("GDNC_RUN_COMPILED");
-	if (pid < 0) {
-		UtilityFunctions::push_error("GDNC: could not start the game");
-		return;
+	if (EditorInterface::get_singleton()->is_playing_scene()) {
+		UtilityFunctions::print("GDNC: running the project compiled.");
+	} else {
+		const String problem = main_scene_problem();
+		UtilityFunctions::push_error("GDNC: Run Compiled: the editor did not start the project", problem.is_empty() ? String() : ": " + problem, ".");
 	}
-	UtilityFunctions::print("GDNC: running the project compiled; its output goes to the editor's terminal.");
 }

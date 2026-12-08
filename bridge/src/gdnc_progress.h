@@ -17,6 +17,7 @@
 
 #include <godot_cpp/variant/string.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 
@@ -28,10 +29,25 @@ namespace gdnc {
 // the editor's input meanwhile; an export leaves that to Godot's own
 // export dialog, which already does it. Returns false, without running
 // p_work, while other work is still running.
-bool run_with_progress(const godot::String &p_title, bool p_exclusive, const std::function<void()> &p_work);
+//
+// The window has no title bar, and a Cancel button (Escape too), as
+// Godot's export progress dialog (ProgressDialog) has: pressed, it calls
+// p_on_cancel on the main thread, once, and work_cancelled() turns true
+// for p_work, which then stops at its next check.
+bool run_with_progress(const godot::String &p_title, bool p_exclusive, const std::function<void()> &p_work, void (*p_on_cancel)());
+
+// Whether the progress window's work was cancelled: true only on the
+// thread running that work, so a background download carries on.
+bool work_cancelled();
+// The flag work_cancelled() reads, for waits that take one
+// (ToolchainLock); null off the work's thread.
+const std::atomic<bool> *work_cancel_flag();
 
 // The step the window shows; callable from any thread.
 void set_progress(const godot::String &p_step);
+// Makes this thread's steps the background download's, which the Run
+// Compiled button shows when no export or Run Compiled has one of its own.
+void set_background_progress();
 // Bytes done of p_total for the current step (p_total 0: not known).
 void set_progress_bytes(int64_t p_done, int64_t p_total);
 // The step as shown ("Downloading x: 3.0 of 70.1 MB"), empty when nothing

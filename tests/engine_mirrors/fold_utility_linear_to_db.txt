@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::linear_to_db(double p_linear) {
+	return Math::linear_to_db(p_linear);
+}

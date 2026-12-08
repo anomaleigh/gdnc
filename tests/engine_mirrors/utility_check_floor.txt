@@ -1,0 +1,35 @@
+Variant VariantUtilityFunctions::floor(const Variant &p_x, Callable::CallError &r_error) {
+	r_error.error = Callable::CallError::CALL_OK;
+	switch (p_x.get_type()) {
+		case Variant::INT: {
+			return VariantInternalAccessor<int64_t>::get(&p_x);
+		} break;
+		case Variant::FLOAT: {
+			return Math::floor(VariantInternalAccessor<double>::get(&p_x));
+		} break;
+		case Variant::VECTOR2: {
+			return VariantInternalAccessor<Vector2>::get(&p_x).floor();
+		} break;
+		case Variant::VECTOR2I: {
+			return VariantInternalAccessor<Vector2i>::get(&p_x);
+		} break;
+		case Variant::VECTOR3: {
+			return VariantInternalAccessor<Vector3>::get(&p_x).floor();
+		} break;
+		case Variant::VECTOR3I: {
+			return VariantInternalAccessor<Vector3i>::get(&p_x);
+		} break;
+		case Variant::VECTOR4: {
+			return VariantInternalAccessor<Vector4>::get(&p_x).floor();
+		} break;
+		case Variant::VECTOR4I: {
+			return VariantInternalAccessor<Vector4i>::get(&p_x);
+		} break;
+		default: {
+			r_error.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
+			r_error.argument = 0;
+			r_error.expected = Variant::NIL;
+			return R"(Argument "x" must be "int", "float", "Vector2", "Vector2i", "Vector3", "Vector3i", "Vector4", or "Vector4i".)";
+		} break;
+	}
+}

@@ -2,12 +2,16 @@
 
 #include "gdnc_export_plugin.h"
 
+#include "gdnc_export_files.h"
 #include "gdnc_progress.h"
 #include "gdnc_script.h"
 #include "gdnc_toolchain.h"
 
 #include <godot_cpp/classes/crypto.hpp>
+#include <godot_cpp/classes/dir_access.hpp>
+#include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/node.hpp>
+#include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/script.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -86,7 +90,9 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 			break;
 		}
 		context.targets.push_back(target);
+		context.archs.push_back(arch);
 	}
+	context.features = p_features;
 	if (archs.is_empty()) {
 		context.error = "GDNC found no architecture in the " + os + " export's features.";
 	}
@@ -99,10 +105,29 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 			context.build_options.push_back(build_option.flag);
 		}
 	}
+	// The files this export does not ship, which the compile must not see.
+	const PackedStringArray left_out = gdnc::left_out_files(get_export_preset());
+	if (!left_out.is_empty()) {
+		const String list = ProjectSettings::get_singleton()->globalize_path("res://.godot/gdnc/left_out.txt");
+		DirAccess::make_dir_recursive_absolute(list.get_base_dir());
+		const Ref<FileAccess> file = FileAccess::open(list, FileAccess::WRITE);
+		if (file.is_null()) {
+			context.error = "cannot write " + list;
+		} else {
+			file->store_string(String("\n").join(left_out) + "\n");
+			context.build_options.append_array({ "--leave-out", list });
+		}
+	}
 	context.keep_symbols = bool(get_option(KEEP_SYMBOLS));
 	context.preset = get_export_preset()->get_preset_name();
 	context.path = p_path;
-	if (context.error.is_empty() && !gdnc::run_with_progress("Exporting", false, [&]() { gdnc::compile_scripts(context); })) {
+	const auto work = [&]() {
+		gdnc::compile_scripts(context);
+		if (gdnc::work_cancelled()) {
+			context.error = "the export was cancelled.";
+		}
+	};
+	if (context.error.is_empty() && !gdnc::run_with_progress("Exporting", false, work, gdnc::stop_build)) {
 		context.error = "GDNC is already compiling the project (Run Compiled or another export); export again once it has finished.";
 	}
 	if (!context.error.is_empty()) {

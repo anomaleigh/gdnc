@@ -21,6 +21,8 @@ namespace gdnc {
 // symbol files of an export not marked are replaced by the next export for
 // the same target and configuration, so they do not pile up while a game is
 // developed; those of a shipped build stay until deleted.
+// Plain `key=value` lines rather than a ConfigFile: people read it
+// (docs/debugging.md); only the first `=` of a line splits it.
 static const char *const EXPORT_RECORD = "export.txt";
 
 static void write_export_record(const String &p_symbols, const ExportContext &p_context) {
@@ -63,8 +65,8 @@ static void remove_unshipped_symbols(const String &p_root, const String &p_curre
 
 void compile_scripts(ExportContext &p_context) {
 	PackedStringArray libraries;
-	for (const String &target : p_context.targets) {
-		const String library = library_path(target, p_context.config, p_context.error);
+	for (int64_t i = 0; i < p_context.targets.size(); i++) {
+		const String library = library_path(export_features(p_context.features, p_context.archs[i]), p_context.error);
 		if (library.is_empty()) {
 			return;
 		}
@@ -83,13 +85,15 @@ void compile_scripts(ExportContext &p_context) {
 	// of several architectures keeps a folder per target in it.
 	const String root = ProjectSettings::get_singleton()->globalize_path("res://.godot/gdnc/symbols");
 	const String symbols = root.path_join(fingerprint);
+	// Until the builds are done: no other editor changes the toolchain meanwhile.
+	const ToolchainLock lock;
+	set_progress("Getting the GDNC toolchain");
+	const String toolchain = find_toolchain(p_context.targets, p_context.error);
+	if (toolchain.is_empty()) {
+		return;
+	}
 	for (int64_t i = 0; i < p_context.targets.size(); i++) {
 		const String &target = p_context.targets[i];
-		set_progress("Getting the GDNC toolchain for " + target);
-		const String toolchain = find_toolchain(target, p_context.error);
-		if (toolchain.is_empty()) {
-			return;
-		}
 		UtilityFunctions::print("GDNC: compiling scripts for ", target, " (", p_context.config, "), build key ", fingerprint);
 		set_progress("Compiling scripts...");
 		const String target_symbols = p_context.targets.size() == 1 ? symbols : symbols.path_join(target);

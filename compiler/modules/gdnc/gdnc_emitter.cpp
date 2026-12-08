@@ -16,8 +16,10 @@ namespace emitter_internal {
 // The builtin types stored as godot-cpp values: fixed size, no heap data,
 // the same layout in godot-cpp as in the engine.
 // The types a Variant holds without heap storage (the engine's
-// Variant::needs_deinit is false), which gdnc::is_trivial() in
-// bridge/src/gdnc_runtime.h writes in place. Keep the two lists equal.
+// Variant::needs_deinit is false; a copy, as that table is private), which
+// gdnc::is_trivial() in bridge/src/gdnc_runtime.h writes in place. Keep
+// the two lists equal; mirror_check.py watches the table
+// (variant_needs_deinit).
 bool is_trivial_type(Variant::Type p_type) {
 	switch (p_type) {
 		case Variant::NIL:
@@ -209,16 +211,6 @@ Variant::Operator operator_from_name(const String &p_name) {
 		}
 	}
 	return Variant::OP_MAX;
-}
-
-// Maps a builtin type's name (Variant::get_type_name) back to the enum.
-Variant::Type variant_type_from_name(const String &p_name) {
-	for (int i = 0; i < Variant::VARIANT_MAX; i++) {
-		if (Variant::get_type_name(Variant::Type(i)) == p_name) {
-			return Variant::Type(i);
-		}
-	}
-	return Variant::NIL;
 }
 
 // A C++ string literal holding `p_text` as UTF-8. Every byte outside
@@ -941,7 +933,7 @@ bool ScriptEmitter::emit_op(const IROp &p_op) {
 	if (op == "type_adjust") {
 		const IRAddress &target = address(p_op, "target");
 		if (!is_native(kind_of(target.type))) {
-			line(vformat("gdnc::type_adjust(%s, %s);", write(target), type_enum(variant_type_from_name(text(p_op, "type")))));
+			line(vformat("gdnc::type_adjust(%s, %s);", write(target), type_enum(Variant::get_type_by_name(text(p_op, "type")))));
 		}
 		return true;
 	}
@@ -1670,7 +1662,7 @@ String ScriptEmitter::self_reference() const {
 			const Variant::Operator operation = operator_from_name(text(op, "operator"));
 			const IRAddress &left = address(op, "left");
 			const IRAddress &right = address(op, "right");
-			if ((operation == Variant::OP_DIVIDE || operation == Variant::OP_MODULE) && right.mode != Address::CONSTANT && !(kind_of(left.type) == Kind::FLOAT && kind_of(right.type) == Kind::FLOAT)) {
+			if ((operation == Variant::OP_DIVIDE || operation == Variant::OP_MODULE) && (right.mode != Address::CONSTANT || right.fold.is_valid()) && !(kind_of(left.type) == Kind::FLOAT && kind_of(right.type) == Kind::FLOAT)) {
 				return "gdnc::SelfReference self_reference(self != nullptr ? self->owner.object() : nullptr);";
 			}
 		}
@@ -1767,6 +1759,20 @@ bool ScriptEmitter::line_leaves_function(int p_start) const {
 
 // The function's ops.
 bool ScriptEmitter::emit_ops() {
+	const int start = out.length();
+	divisor_copies.clear();
+	const bool done = emit_ops_body();
+	if (!divisor_copies.is_empty()) {
+		String test;
+		for (const Pair<String, String> &divisor : divisor_copies) {
+			test += String(test.is_empty() ? "" : " && ") + vformat("%s == %s", divisor.first, divisor.second);
+		}
+		out = out.insert(start, vformat("\tconst bool divisors_here = %s;\n", test));
+	}
+	return done;
+}
+
+bool ScriptEmitter::emit_ops_body() {
 	// Each default argument's code runs only when that argument was not
 	// passed: the interpreter jumps over it (OPCODE_JUMP_TO_DEF_ARGUMENT).
 	// The code for parameter n runs from the previous default's
@@ -2277,7 +2283,7 @@ Error ScriptEmitter::emit(String &r_cpp, String &r_header, String &r_error) {
 				continue;
 			}
 			listed_constants.push_back(constant.name);
-			const String value = constant_expr(constant.value);
+			const String value = constant.fold.is_valid() ? folded_value(constant.fold, constant.value) : constant_expr(constant.value);
 			if (!value.is_empty()) {
 				constants += vformat("\t\t{ %s, []() -> Variant { return %s; } },\n", c_string(constant.name), value);
 			}
@@ -2426,6 +2432,7 @@ Error ScriptEmitter::emit(String &r_cpp, String &r_header, String &r_error) {
 	} else {
 		cpp += "\t/* static_init */ nullptr,\n";
 	}
+	cpp += folded_inits.is_empty() ? String("\t/* init_folded */ nullptr,\n") : vformat("\t/* init_folded */ []() {\n\t\t%s\n\t},\n", String("\n\t\t").join(folded_inits));
 	Vector<String> static_dependencies;
 	for (int dependency : dependencies) {
 		if (!is_own_inner_class(dependency)) {

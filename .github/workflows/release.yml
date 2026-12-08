@@ -289,6 +289,29 @@ jobs:
             done
             exit 1
           fi
+      - name: Check the host packs and the addon have the same BRIDGE
+        run: |
+          set -euo pipefail
+          # An editor whose addon's bridge digest differs from its toolchain's
+          # asks for the addon to be updated, and keeps an update from being
+          # used (gdnc_toolchain.cpp); the host packs come from different
+          # machines.
+          python3 - packs/gdnc-host-*.zip packs/gdnc-addon-*.zip <<'PY'
+          import re, sys, zipfile
+          found = {}
+          for pack in sys.argv[1:]:
+              with zipfile.ZipFile(pack) as z:
+                  for name in z.namelist():
+                      if name.rsplit("/", 1)[-1] == "BRIDGE":
+                          found[f"{pack} {name}"] = z.read(name).decode().strip()
+                      elif name.endswith("gdnc.gdextension"):
+                          match = re.search(r'^bridge = "(.*)"$', z.read(name).decode(), re.MULTILINE)
+                          found[f"{pack} {name}"] = match[1] if match else ""
+          for where, digest in sorted(found.items()):
+              print(digest or "(none)", where)
+          if len(found) < 2 or len(set(found.values())) != 1 or "" in found.values():
+              sys.exit("The host packs' BRIDGE and the addon's bridge digest differ (or one is missing).")
+          PY
       - name: Publish to godot-<Godot version>, and a final version to its tag's release
         env:
           GH_TOKEN: ${{ github.token }}

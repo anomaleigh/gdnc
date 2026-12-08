@@ -17,7 +17,9 @@ scripts in main.tscn and the binary binary_part.scn):
 
 It also checks the fallback report (`gdnc report`, requirements.md §6.6),
 which must list the project's untyped variables, and strict mode, in which
-they fail the compile.
+they fail the compile, and `gdnc build` into a folder named with an
+apostrophe and a space, with zig's and clang's own variables set, and
+while another process holds the project's build lock.
 
 Every run must print exactly the expected output, with no errors, warnings
 or leaks. tools/linux_check.py --project phase3 runs the same project in the
@@ -30,11 +32,12 @@ Usage:
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from spike1_check import EXPORTS, GODOT, CheckFailed, app_binary, build_bridge, expect_in_output, expect_no_sources, expect_output, export, remove_exports, run, import_project  # noqa: E402
+from spike1_check import CLI, EXPORTS, GDNC, GODOT, CheckFailed, app_binary, build_bridge, expect_in_output, expect_no_sources, expect_output, export, remove_exports, run, import_project  # noqa: E402
 from spike2_check import gdnc_command  # noqa: E402
 from package_toolchain import package  # noqa: E402
 
@@ -92,6 +95,45 @@ def check_report():
     if strict.returncode != 1 or "untyped variable 'maybe'" not in strict.stderr + strict.stdout or "[strict]" not in strict.stderr + strict.stdout:
         raise CheckFailed(f"report: strict mode did not refuse untyped code (exit code {strict.returncode})\n{strict.stdout}\n{strict.stderr}")
     print("PASS report")
+
+
+SAVE_COMPRESSED = """extends SceneTree
+
+
+func _initialize() -> void:
+	var script := GDScript.new()
+	script.source_code = "extends Node\\n\\n\\nfunc _ready() -> void:\\n\\tprint(\\"compressed\\")\\n"
+	script.reload()
+	var node := Node.new()
+	node.set_script(script)
+	var scene := PackedScene.new()
+	scene.pack(node)
+	ResourceSaver.save(scene, "res://compressed.scn", ResourceSaver.FLAG_COMPRESS)
+	node.free()
+	quit()
+"""
+
+
+def check_compressed_scene():
+    """The built-in script of a compressed binary scene, as the editor saves binary scenes by default
+    (filesystem/on_save/compress_binary_resources), is found and compiled."""
+    project = EXPORTS / "Compressed"
+    shutil.rmtree(project, ignore_errors=True)
+    project.mkdir(parents=True)
+    try:
+        (project / "project.godot").write_text("config_version=5\n")
+        (project / "save.gd").write_text(SAVE_COMPRESSED)
+        run([GODOT, "--headless", "--path", str(project), "--script", "res://save.gd"])
+        (project / "save.gd").unlink()
+        scene = project / "compressed.scn"
+        if not scene.exists() or scene.read_bytes()[:4] != b"RSCC":
+            raise CheckFailed("compressed-scene: could not save a compressed scene")
+        report = gdnc_command(project, "report")
+        if report.returncode != 0 or "res://compressed.scn::" not in report.stdout:
+            raise CheckFailed(f"compressed-scene: the built-in script was not found (exit code {report.returncode})\n{report.stdout}\n{report.stderr}")
+    finally:
+        shutil.rmtree(project, ignore_errors=True)
+    print("PASS compressed-scene")
 
 
 def check_plugin_export(release):
@@ -155,17 +197,221 @@ def check_library_folder_kept():
     print("PASS library-folder")
 
 
+def check_apostrophe_path():
+    """`gdnc build` into a folder named with an apostrophe and a space, and of a project in one, linked through a response file: zig's response files cannot hold an apostrophe."""
+    folder = EXPORTS / "Sam's Game"
+    folder.mkdir(parents=True, exist_ok=True)
+    library = folder / "libgame.dylib"
+    built = gdnc_command(PROJECT, "build", "--toolchain", os.environ["GDNC_TOOLCHAIN"], "--target", "macos-arm64", "--config", "template_debug", str(library))
+    if built.returncode != 0 or not library.exists():
+        raise CheckFailed(f"apostrophe-path: the build failed (exit code {built.returncode})\n{built.stdout}\n{built.stderr}")
+    # The project itself in such a folder, linked through a response file
+    # (as a big project's link is): its objects are named from the project's
+    # folder, so the file holds no apostrophe.
+    project = EXPORTS / "Sam's Project"
+    shutil.rmtree(project, ignore_errors=True)
+    shutil.copytree(PROJECT, project, ignore=shutil.ignore_patterns(".godot"))
+    try:
+        import_project(project)
+        library = project / "libgame.dylib"
+        built = subprocess.run([str(GDNC), "--headless", "--path", str(project), "--script", str(CLI), "--", "build", "--toolchain", os.environ["GDNC_TOOLCHAIN"],
+                                "--target", "macos-arm64", "--config", "template_debug", str(library)],
+                               capture_output=True, text=True, timeout=600, env=dict(os.environ, GDNC_TEST_LONGEST_COMMAND="1"))
+        if built.returncode != 0 or not library.exists() or "through a response file" not in built.stdout:
+            raise CheckFailed(f"apostrophe-path: the project's build failed or did not use a response file (exit code {built.returncode})\n{built.stdout}\n{built.stderr}")
+    finally:
+        shutil.rmtree(project, ignore_errors=True)
+    print("PASS apostrophe-path")
+
+
+EXCLUDING_PRESET = """\
+[preset.{index}]
+
+name="{name}"
+platform="macOS"
+runnable=true
+export_filter="all_resources"
+include_filter=""
+exclude_filter="tools/*"
+export_path=""
+
+[preset.{index}.options]
+
+binary_format/architecture="arm64"
+application/bundle_identifier="org.gdnc.excluded"
+codesign/codesign=1
+notarization/notarization=0
+gdnc/compile_scripts={compile}
+"""
+EXCLUDING_FILES = {
+    "project.godot": 'config_version=5\n\n[application]\n\nrun/main_scene="res://main.tscn"\n\n[autoload]\n\nToolbox="*res://tools/toolbox.gd"\n\n'
+                     "[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n",
+    "main.tscn": '[gd_scene format=3]\n\n[ext_resource type="Script" path="res://main.gd" id="1"]\n\n[node name="Main" type="Node"]\nscript = ExtResource("1")\n',
+    "main.gd": """extends Node
+
+
+func _ready() -> void:
+	print(ResourceLoader.exists("res://tools/helper.gd"), " ", ResourceLoader.exists("res://shipped.gd"))
+	print(load("res://tools/helper.gd"))
+	var names := PackedStringArray()
+	for entry: Dictionary in ProjectSettings.get_global_class_list():
+		names.append(entry["class"])
+	print(names)
+	print(Shipped.new().value(), " ", get_node_or_null("/root/Toolbox"))
+	get_tree().quit()
+""",
+    "shipped.gd": "class_name Shipped\nextends RefCounted\n\n\nfunc value() -> int:\n\treturn 7\n",
+    "tools/helper.gd": "class_name Helper\nextends RefCounted\n\n\nfunc value() -> int:\n\treturn 1\n",
+    "tools/toolbox.gd": "extends Node\n",
+    "tools/broken.gd": "extends Node\n\nfunc broken(:\n",
+    # Another project inside this one: the editor skips its folder, so no export ships it.
+    "demo/project.godot": "config_version=5\n",
+    "demo/broken.gd": "extends Node\n\nfunc broken(:\n",
+}
+
+
+SAVE_LEFT_OUT_SCENE = """extends SceneTree
+
+
+func _initialize() -> void:
+	var script := GDScript.new()
+	script.source_code = "extends Node\\n\\nfunc broken(:\\n"
+	var node := Node.new()
+	node.set_script(script)
+	node.set_meta("helper", load("res://tools/helper.gd"))
+	var scene := PackedScene.new()
+	scene.pack(node)
+	ResourceSaver.save(scene, "res://tools/broken_scene.scn")
+	node.free()
+	quit()
+"""
+
+
+def check_excluded_scripts():
+    """Scripts an export preset leaves out, or in a folder the editor skips (another project's), are neither
+    compiled nor in the game: a broken one does not fail the export, loading one fails as in the interpreted export of the same preset, with the same output and errors,
+    and a shipped script that needs one fails the export with the interpreter's error for it."""
+    project = EXPORTS / "Excluding"
+    shutil.rmtree(project, ignore_errors=True)
+    try:
+        for name, text in EXCLUDING_FILES.items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(text)
+        # A binary scene the preset leaves out, with a built-in script and a reference to the left-out
+        # tools/helper.gd: loading it while finding built-in scripts would put helper.gd in the cache,
+        # where uses_helper.gd's preload below would find it.
+        (project / "save_scene.gd").write_text(SAVE_LEFT_OUT_SCENE)
+        run([GODOT, "--headless", "--path", str(project), "--script", "res://save_scene.gd"])
+        (project / "save_scene.gd").unlink()
+        if not (project / "tools" / "broken_scene.scn").exists():
+            raise CheckFailed("excluded-scripts: could not save the left-out binary scene")
+        shutil.copytree(PROJECT / "bin", project / "bin", ignore=shutil.ignore_patterns("*.dSYM"))
+        (project / "export_presets.cfg").write_text(EXCLUDING_PRESET.format(index=0, name="Interpreted", compile="false")
+                                                    + "\n" + EXCLUDING_PRESET.format(index=1, name="Compiled", compile="true"))
+        import_project(project)
+        runs = {}
+        for preset in ("Interpreted", "Compiled"):
+            app = EXPORTS / f"Excluding{preset}.app"
+            export(preset, app, project=project)
+            result = run([str(app_binary(app)), "--headless"])
+            # Each message with its indented lines. Compiled, a failed load() adds one engine message (docs/debugging.md,
+            # "Engine messages"), and backtraces have their own heading (requirements.md §2.3).
+            messages = []
+            for line in result.stderr.replace("GDNC backtrace", "GDScript backtrace").splitlines():
+                if line.startswith(" ") and messages:
+                    messages[-1] += "\n" + line
+                else:
+                    messages.append(line)
+            runs[preset] = (result.stdout.splitlines()[1:], [message for message in messages if not message.startswith("ERROR: Error loading resource:")])
+        if runs["Compiled"] != runs["Interpreted"]:
+            raise CheckFailed(f"excluded-scripts: the compiled export differs from the interpreted one\ninterpreted: {runs['Interpreted']}\ncompiled: {runs['Compiled']}")
+        # Neither the left-out script nor its class name exists; the shipped one does.
+        if not {"false true", "<Object#null>", '["Shipped"]'} <= set(runs["Compiled"][0]):
+            raise CheckFailed(f"excluded-scripts: a left-out script was found\n{runs['Compiled']}")
+        # A shipped script that preloads one, and one that names one's class.
+        (project / "uses_helper.gd").write_text('extends RefCounted\n\nconst HELPER = preload("res://tools/helper.gd")\n')
+        (project / "uses_class.gd").write_text("extends RefCounted\n\n\nfunc make() -> Helper:\n\treturn null\n")
+        import_project(project)
+        app = EXPORTS / "ExcludingBroken.app"
+        failed = run([GODOT, "--headless", "--path", str(project), "--export-debug", "Compiled", str(app)], timeout=600)
+        output = failed.stdout + failed.stderr
+        expected = ('res://uses_helper.gd:3: Preload file "res://tools/helper.gd" does not exist.', 'res://uses_class.gd:4: Could not find type "Helper" in the current scope.', "leaves out")
+        if failed.returncode == 0 or not all(text in output for text in expected):
+            raise CheckFailed(f"excluded-scripts: the export of scripts needing left-out ones did not fail with the interpreter's errors (exit code {failed.returncode})\n{output[-3000:]}")
+    finally:
+        shutil.rmtree(project, ignore_errors=True)
+    print("PASS excluded-scripts")
+
+
+def check_build_environment():
+    """`gdnc build` with the C and zig toolchains' own variables set in the environment (a developer's own zig or
+    clang setup): the build must not use them."""
+    poisoned = EXPORTS / "poisoned"
+    (poisoned / "include").mkdir(parents=True, exist_ok=True)
+    (poisoned / "include" / "stdint.h").write_text("#error a header from CPATH\n")
+    variables = {"ZIG_LIB_DIR": str(poisoned / "zig-lib"), "ZIG_LIBC": str(poisoned / "libc.txt"), "CPATH": str(poisoned / "include"),
+                 "CPLUS_INCLUDE_PATH": str(poisoned / "include"), "LIBRARY_PATH": str(poisoned), "CCC_OVERRIDE_OPTIONS": "+-DGDNC_POISONED=1"}
+    # Compiled again, not taken from the build cache, so that the compiles meet the variables too.
+    shutil.rmtree(PROJECT / ".godot" / "gdnc" / "obj" / "macos-arm64-template_debug", ignore_errors=True)
+    saved = {name: os.environ.get(name) for name in variables}
+    os.environ.update(variables)
+    try:
+        library = poisoned / "libgame.dylib"
+        built = gdnc_command(PROJECT, "build", "--toolchain", os.environ["GDNC_TOOLCHAIN"], "--target", "macos-arm64", "--config", "template_debug", str(library))
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    if built.returncode != 0 or not library.exists():
+        raise CheckFailed(f"build-environment: the build failed (exit code {built.returncode})\n{built.stdout}\n{built.stderr}")
+    print("PASS build-environment")
+
+
+def check_build_lock():
+    """`gdnc build` waits while another process holds the project's build lock, and takes over a lock whose process
+    is gone (a killed build); it leaves no lock behind."""
+    lock = PROJECT / ".godot" / "gdnc" / "build.lock"
+    library = EXPORTS / "locked" / "libgame.dylib"
+    library.parent.mkdir(parents=True, exist_ok=True)
+    build = ["build", "--toolchain", os.environ["GDNC_TOOLCHAIN"], "--target", "macos-arm64", "--config", "template_debug", str(library)]
+    try:
+        finished = subprocess.Popen(["true"])
+        finished.wait()
+        lock.mkdir(parents=True, exist_ok=True)
+        (lock / "pid").write_text(str(finished.pid))
+        built = gdnc_command(PROJECT, *build)
+        if built.returncode != 0 or "waiting for another build" in built.stdout or lock.exists():
+            raise CheckFailed(f"build-lock: a lock left by a finished process was not taken over (exit code {built.returncode})\n{built.stdout}\n{built.stderr}")
+        # Not this process's child, which would stay a zombie (and run, to `kill -0`) until waited for.
+        holder = run(["sh", "-c", "sleep 3 > /dev/null 2>&1 & echo $!"]).stdout.strip()
+        lock.mkdir(parents=True, exist_ok=True)
+        (lock / "pid").write_text(holder)
+        built = gdnc_command(PROJECT, *build)
+        if built.returncode != 0 or "waiting for another build of this project to finish" not in built.stdout or lock.exists():
+            raise CheckFailed(f"build-lock: the build did not wait for the lock's process (exit code {built.returncode})\n{built.stdout}\n{built.stderr}")
+    finally:
+        shutil.rmtree(lock, ignore_errors=True)
+    print("PASS build-lock")
+
+
 def main():
     try:
         check_interpreted()
         check_run_compiled()
         check_report()
+        check_compressed_scene()
         # The editor exporting loads the bridge check_run_compiled built,
         # which carries the export plugin.
         os.environ["GDNC_TOOLCHAIN"] = str(package(link_zig=True, targets=["macos-arm64"]))
         check_plugin_export(release=False)
         check_plugin_export(release=True)
         check_library_folder_kept()
+        check_apostrophe_path()
+        check_excluded_scripts()
+        check_build_environment()
+        check_build_lock()
     except CheckFailed as failure:
         print(f"FAIL {failure}")
         return 1

@@ -1,0 +1,55 @@
+GDNC engine patch 0006: a hook to hide classes from GDScript's analyser.
+
+Why: an export template has no editor classes (EditorInterface,
+EditorPlugin...), so a script naming one fails to load in an exported
+game, with the analyser's own error ("Identifier "EditorInterface" not
+declared in the current scope."), while the compiler, an editor build,
+has them. GDNC compiles each script a second time with
+GDScriptAnalyzer::class_hidden set to hide the editor's classes, so that
+the analyser itself says whether, and with which errors, the script fails
+where they are missing; the compiled game then fails to load it, with
+those errors, wherever its engine lacks them. Every class check of the
+analyser goes through class_exists(). GDScript's globals also name every
+class (GDScriptLanguage::init()), so an identifier skips the global of a
+hidden class too, as a template, which has neither, does. While the hook
+is null, nothing changes.
+
+Applied only to GDNC's compiler build (tools/build_gdnc.py), never to the
+engine games run on.
+
+--- a/modules/gdscript/gdscript_analyzer.cpp	2026-12-08 00:36:08
++++ b/modules/gdscript/gdscript_analyzer.cpp	2026-12-08 00:36:13
+@@ -4702,7 +4702,7 @@
+ 		return;
+ 	}
+ 
+-	if (GDScriptLanguage::get_singleton()->has_any_global_constant(name)) {
++	if (GDScriptLanguage::get_singleton()->has_any_global_constant(name) && (class_hidden == nullptr || !class_hidden(name))) { // GDNC patch 0006: a hidden class's global too.
+ 		Variant constant = GDScriptLanguage::get_singleton()->get_any_global_constant(name);
+ 		p_identifier->type_constraint = type_from_variant(constant, p_identifier);
+ 		p_identifier->is_constant = true;
+@@ -6683,7 +6683,12 @@
+ 	static_context = previous_static_context;
+ }
+ 
++bool (*GDScriptAnalyzer::class_hidden)(const StringName &p_class) = nullptr; // GDNC patch 0006.
++
+ bool GDScriptAnalyzer::class_exists(const StringName &p_class) {
++	if (class_hidden != nullptr && class_hidden(p_class)) { // GDNC patch 0006.
++		return false;
++	}
+ 	return ClassDB::class_exists(p_class) && ClassDB::is_class_exposed(p_class);
+ }
+ 
+--- a/modules/gdscript/gdscript_analyzer.h	2026-12-08 00:36:08
++++ b/modules/gdscript/gdscript_analyzer.h	2026-12-08 00:36:08
+@@ -177,6 +177,9 @@
+ 	static bool check_type_compatibility(const GDScriptParser::DataType &p_target, const GDScriptParser::DataType &p_source, bool p_allow_implicit_conversion = false, const GDScriptParser::Node *p_source_node = nullptr);
+ 	static GDScriptParser::DataType type_from_metatype(const GDScriptParser::DataType &p_meta_type);
+ 	static bool class_exists(const StringName &p_class);
++	// GDNC patch 0006: when set, the classes it names are taken not to
++	// exist, as in an export template, which has no editor classes.
++	static bool (*class_hidden)(const StringName &p_class);
+ 
+ 	GDScriptAnalyzer(GDScriptParser *p_parser);
+ };

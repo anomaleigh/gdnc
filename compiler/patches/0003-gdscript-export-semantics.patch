@@ -11,7 +11,9 @@ GDScript semantics). This switches off, in GDNC's compiler only:
   checks themselves stay, as the editor reports them to the developer);
 - @export_tool_button (an editor-only annotation; exported games treat
   the variable as an ordinary one);
-- the editor's named globals in identifier lookup.
+- the editor's named globals in identifier lookup (only the editor's
+  autoload settings fill them, which gdnc, run without the editor, never
+  makes: a safeguard, should Godot fill them anywhere else).
 
 Applied only to GDNC's compiler build (tools/build_gdnc.py), never to the
 engine games run on. On each Godot upgrade, check whether these blocks are

@@ -30,6 +30,12 @@ struct IRSession {
 	// compiler made of it, so a `lambda` op can name the function it creates
 	// (lambdas all share the name "<anonymous lambda>").
 	HashMap<const void *, int> function_ids;
+	// The constants of each script whose value depends on the machine, by
+	// name: how the device computes them (gdnc_fold.h).
+	HashMap<const void *, HashMap<StringName, Ref<Fold>>> named_folds;
+	// Constants GDNC cannot compute on the device as Godot computed them
+	// here, as "path:line: message". The compile fails on the first.
+	Vector<String> errors;
 };
 
 class GDNCRecordingGenerator : public GDScriptCodeGenerator {
@@ -41,7 +47,32 @@ class GDNCRecordingGenerator : public GDScriptCodeGenerator {
 	// the bytecode generator's bookkeeping, which decides what it clears.
 	Vector<Pair<uint32_t, GDScriptDataType>> used_temporaries;
 	Vector<Pair<uint32_t, GDScriptDataType>> temporaries_pending_clear;
-	HashMap<uint32_t, Variant> constants; // Constant index -> value, for readable operands.
+	// The constants the compiler added to one constant slot, in order: the
+	// bytecode generator gives a constant the slot of an earlier one that
+	// compares equal here, which may not on the device (gdnc_fold.h,
+	// fold_slot_use()). `unused`: the adds no op has read yet, oldest first,
+	// as ops read constants in the order the compiler adds them;
+	// `last_used`: the add the slot's last read was of.
+	struct SlotConstants {
+		Vector<Variant> values; // values[0] is the slot's value here.
+		Vector<Ref<Fold>> folds; // How the device computes each, if it depends on the machine.
+		Vector<int> unused;
+		int last_used = 0;
+		bool uniform = true; // All the same on every machine, so which one a read is of cannot matter.
+		int read_after = -1; // How many constants had been added when the slot was last read.
+		Vector<int> read_now; // The adds read since the statement began.
+	};
+	static bool reads_agree(const SlotConstants &p_slot, const Vector<int> &p_adds);
+	HashMap<uint32_t, SlotConstants> slots;
+	int constants_added = 0;
+
+	// The expression whose folded value the compiler adds next as a
+	// constant, from GDScriptCompiler::constant_observer (patch 0004).
+	static const GDScriptParser::ExpressionNode *pending_constant;
+	void keep_constant(uint32_t p_index, const Variant &p_constant, bool p_read_next);
+	void attach_fold(IRAddress &r_address);
+	void check_reads(const char *p_op, const Vector<IRField> &p_fields);
+	void uncertain_read();
 
 	void record(const char *p_op, const Vector<IRField> &p_fields = Vector<IRField>(), uint32_t p_method_hash = 0);
 	IRAddress ir_address(const Address &p_address) const;
@@ -57,6 +88,10 @@ public:
 
 	// Factory for GDScriptCompiler::generator_factory.
 	static GDScriptCodeGenerator *create();
+
+	// For GDScriptCompiler::constant_observer and named_constant_observer.
+	static void observe_constant(const GDScriptParser::ExpressionNode *p_expression);
+	static void observe_named_constant(const GDScript *p_script, const StringName &p_name, const GDScriptParser::Node *p_source);
 
 	uint32_t add_parameter(const StringName &p_name, bool p_is_optional, const GDScriptDataType &p_type) override;
 	uint32_t add_local(const StringName &p_name, const GDScriptDataType &p_type) override;

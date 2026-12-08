@@ -7,12 +7,32 @@
 #include "gdnc_recorder.h"
 
 #include "core/object/method_bind.h"
+#include "core/templates/hash_set.h"
 
 #include "modules/gdscript/gdscript.h"
 
 namespace gdnc {
 
 IRSession *GDNCRecordingGenerator::session = nullptr;
+const GDScriptParser::ExpressionNode *GDNCRecordingGenerator::pending_constant = nullptr;
+
+void GDNCRecordingGenerator::observe_constant(const GDScriptParser::ExpressionNode *p_expression) {
+	pending_constant = p_expression;
+}
+
+void GDNCRecordingGenerator::observe_named_constant(const GDScript *p_script, const StringName &p_name, const GDScriptParser::Node *p_source) {
+	if (session == nullptr) {
+		return;
+	}
+	const Variant *value = p_script->get_constants().getptr(p_name);
+	String error;
+	const Ref<Fold> fold = value != nullptr ? fold_named_constant(p_name, p_source, *value, error) : Ref<Fold>();
+	if (!error.is_empty()) {
+		session->errors.push_back(vformat("%s:%d: %s", p_script->get_script_path(), p_source->start_line, error));
+	} else if (fold.is_valid()) {
+		session->named_folds[p_script][p_name] = fold;
+	}
+}
 
 GDScriptCodeGenerator *GDNCRecordingGenerator::create() {
 	return memnew(GDNCRecordingGenerator);
@@ -32,7 +52,96 @@ void GDNCRecordingGenerator::record(const char *p_op, const Vector<IRField> &p_f
 	op.line = line;
 	op.fields = p_fields;
 	op.method_hash = p_method_hash;
+	check_reads(p_op, op.fields);
+	for (IRField &field : op.fields) {
+		if (field.kind == IRField::ADDRESS) {
+			attach_fold(field.address);
+		}
+		for (IRAddress &address : field.list) {
+			attach_fold(address);
+		}
+	}
 	function.ops.push_back(op);
+}
+
+// Stops the build where it is not certain which constant an op's reads of
+// a slot holding constants that differ on the device are of: ops read
+// constants in the order the compiler adds them, except where it parses an
+// operand after one recorded before it (a method call's base, after its
+// arguments). Certain: the op reads every constant added to the slot and
+// not read yet, and reads one, or reads them from one list (arguments,
+// elements), or is a binary operator (left operand parsed first); or it
+// reads again the constant the slot's last read was of, its newest, with no
+// constant added since (a `match` pattern's value, read for its type, then
+// compared).
+void GDNCRecordingGenerator::check_reads(const char *p_op, const Vector<IRField> &p_fields) {
+	HashMap<uint32_t, int> reads;
+	HashMap<uint32_t, int> fields_reading;
+	for (const IRField &field : p_fields) {
+		HashSet<uint32_t> in_field;
+		Vector<IRAddress> addresses = field.list;
+		if (field.kind == IRField::ADDRESS) {
+			addresses.push_back(field.address);
+		}
+		for (const IRAddress &address : addresses) {
+			const SlotConstants *slot = address.mode == Address::CONSTANT ? slots.getptr(address.slot) : nullptr;
+			if (slot != nullptr && !slot->uniform) {
+				reads[address.slot]++;
+				if (!in_field.has(address.slot)) {
+					in_field.insert(address.slot);
+					fields_reading[address.slot]++;
+				}
+			}
+		}
+	}
+	for (const KeyValue<uint32_t, int> &read : reads) {
+		const SlotConstants &slot = slots[read.key];
+		const int unread = slot.unused.size();
+		if (unread == 0 ? !(slot.last_used == slot.values.size() - 1 && slot.read_after == constants_added) : (read.value != unread || (read.value > 1 && fields_reading[read.key] > 1 && String(p_op) != "binary_operator"))) {
+			// Out of order (a `match` pattern's type constants, added before
+			// the pattern and read after it), or not all read: certain all
+			// the same if every add it may be of reads the same.
+			if (unread == 0 || !reads_agree(slot, slot.unused)) {
+				uncertain_read();
+			}
+		}
+	}
+}
+
+// Whether the adds `p_adds` to `p_slot`, and those read in this statement,
+// all read the same on every machine (same_slot_use()).
+bool GDNCRecordingGenerator::reads_agree(const SlotConstants &p_slot, const Vector<int> &p_adds) {
+	Vector<int> adds = p_adds;
+	adds.append_array(p_slot.read_now);
+	for (int i = 1; i < adds.size(); i++) {
+		if (!same_slot_use(p_slot.folds, p_slot.values, adds[0], adds[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void GDNCRecordingGenerator::uncertain_read() {
+	if (session != nullptr) {
+		session->errors.push_back(vformat("%s:%d: a constant GDNC cannot compute on the device: Godot keeps it with another constant equal to it here, which may not be equal on the device, and GDNC cannot tell which of them this line reads. Put one of them in a variable (`var value := ...`) on a line of its own.", function.script_path, line));
+	}
+}
+
+// Gives a constant operand the Fold of the constant this read is of: the
+// oldest add to its slot not read yet, else (an operand read again) the one
+// the slot's last read was of.
+void GDNCRecordingGenerator::attach_fold(IRAddress &r_address) {
+	SlotConstants *slot = r_address.mode == Address::CONSTANT ? slots.getptr(r_address.slot) : nullptr;
+	if (slot == nullptr) {
+		return;
+	}
+	if (!slot->unused.is_empty()) {
+		slot->last_used = slot->unused[0];
+		slot->unused.remove_at(0);
+		slot->read_now.push_back(slot->last_used);
+	}
+	slot->read_after = constants_added;
+	r_address.fold = fold_slot_use(slot->folds, slot->values, slot->last_used);
 }
 
 IRAddress GDNCRecordingGenerator::ir_address(const Address &p_address) const {
@@ -41,9 +150,9 @@ IRAddress GDNCRecordingGenerator::ir_address(const Address &p_address) const {
 	address.slot = p_address.address;
 	address.type = p_address.type;
 	if (p_address.mode == Address::CONSTANT) {
-		const Variant *constant = constants.getptr(p_address.address);
-		if (constant != nullptr) {
-			address.constant = *constant;
+		const SlotConstants *slot = slots.getptr(p_address.address);
+		if (slot != nullptr) {
+			address.constant = slot->values[0];
 		}
 	}
 	return address;
@@ -107,9 +216,9 @@ uint32_t GDNCRecordingGenerator::add_local(const StringName &p_name, const GDScr
 uint32_t GDNCRecordingGenerator::add_local_constant(const StringName &p_name, const Variant &p_constant) {
 	// Merged like any constant (see add_or_get_constant()).
 	const uint32_t index = inner.add_local_constant(p_name, p_constant);
-	if (!constants.has(index)) {
-		constants[index] = p_constant;
-	}
+	// Read through its uses, which the analyser reduces to their value, and
+	// the compiler adds again.
+	keep_constant(index, p_constant, false);
 	return index;
 }
 
@@ -119,10 +228,32 @@ uint32_t GDNCRecordingGenerator::add_or_get_constant(const Variant &p_constant) 
 	// 0.0 and any NaN with any other (Variant::hash_compare()), and the slot
 	// keeps the first value. Record that value, so compiled code reads what
 	// the interpreter reads.
-	if (!constants.has(index)) {
-		constants[index] = p_constant;
-	}
+	keep_constant(index, p_constant, true);
 	return index;
+}
+
+// Records a constant added to slot `p_index` and, if the compiler folded it
+// from an expression whose value depends on the machine, how the device
+// computes it. `p_read_next`: an op reads it next (see SlotConstants).
+void GDNCRecordingGenerator::keep_constant(uint32_t p_index, const Variant &p_constant, bool p_read_next) {
+	const GDScriptParser::ExpressionNode *expression = pending_constant;
+	pending_constant = nullptr;
+	Ref<Fold> fold;
+	if (expression != nullptr && session != nullptr) {
+		String error;
+		fold = fold_expression(expression, error);
+		if (!error.is_empty()) {
+			session->errors.push_back(vformat("%s:%d: %s", function.script_path, expression->start_line, error));
+		}
+	}
+	constants_added++;
+	SlotConstants &slot = slots[p_index];
+	if (p_read_next) {
+		slot.unused.push_back(slot.values.size());
+	}
+	slot.values.push_back(p_constant);
+	slot.folds.push_back(fold);
+	slot.uniform = slot.uniform && same_constant(slot.folds, slot.values, 0, slot.values.size() - 1);
 }
 
 // Names and dirtiness are bytecode bookkeeping with no meaning of their own
@@ -170,6 +301,14 @@ void GDNCRecordingGenerator::clear_temporaries() {
 		}
 		record("clear_temporaries", { addresses });
 		temporaries_pending_clear.clear();
+	}
+	// A statement's end: any constant still unread was added for no read.
+	for (KeyValue<uint32_t, SlotConstants> &slot : slots) {
+		if (!slot.value.uniform && !slot.value.unused.is_empty() && !reads_agree(slot.value, slot.value.unused)) {
+			uncertain_read(); // Read later, or never: the reads before may have been of it.
+		}
+		slot.value.unused.clear();
+		slot.value.read_now.clear();
 	}
 	inner.clear_temporaries();
 }

@@ -6,6 +6,7 @@
 #include "gdnc_script.h"
 
 #include <godot_cpp/classes/dir_access.hpp>
+#include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 
@@ -58,11 +59,14 @@ PackedStringArray GDNCLoader::_get_recognized_extensions() const {
 // exported `.gdc` files. Any of them reaching the interpreter would mix
 // interpreted and compiled code, which GDNC never allows (requirements.md
 // §2). Scripts from outside the project (mods in user://, §7.1) are left to
-// the stock GDScript loader: they talk to compiled code only by name.
+// the stock GDScript loader: they talk to compiled code only by name. So
+// is a path with neither a compiled script nor a file, such as a script the
+// export preset leaves out: GDScript's loader fails on it as it fails in an
+// interpreted game, with the same errors.
 bool GDNCLoader::_recognize_path(const String &p_path, const StringName &p_type) const {
 	// In any case, as GDScript's loader (ResourceFormatLoaderGDScript) reads it.
 	const String extension = p_path.get_extension().to_lower();
-	return (extension == "gd" || extension == "gdc") && p_path.begins_with("res://");
+	return (extension == "gd" || extension == "gdc") && p_path.begins_with("res://") && (gdnc::find_class(p_path) != nullptr || FileAccess::file_exists(p_path));
 }
 
 bool GDNCLoader::_handles_type(const StringName &p_type) const {
@@ -83,6 +87,11 @@ Variant GDNCLoader::_load(const String &p_path, const String &p_original_path, b
 
 	Ref<GDNCScript> script;
 	script.instantiate();
+	// A script naming a class this engine lacks fails to load, as GDScript
+	// fails it: an invalid script, which the loader still returns.
+	if (compiled != nullptr && gdnc::fails_to_load_here(compiled, path)) {
+		return script;
+	}
 	script->set_compiled_class(compiled);
 
 	if (compiled != nullptr) {

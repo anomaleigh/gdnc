@@ -18,6 +18,8 @@ export presets, and the development toolchain bundle
   game reports (with --verbose) the key fingerprint its export logged.
 - windows: an export for Windows contains the x86-64 DLL and no sources.
   (It cannot be run here.)
+- stop-file: a build stopped mid-compile (the editor's Cancel) leaves no
+  library, lock or broken object behind.
 
 Linux and Windows export templates are not installed; the Linux exports use
 the official Linux Godot binary (tools/linux_check.py downloads it) as
@@ -41,11 +43,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 import threading
 import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import godot_version  # noqa: E402
 import zig_build  # noqa: E402
 from linux_check import ARCHITECTURES, RUN_TIMEOUT_SECONDS, godot_binary  # noqa: E402
 from package_toolchain import host_pack_name, package, runtime_pack_name, write_packs  # noqa: E402
@@ -241,10 +245,14 @@ def check_download(toolchain):
         installed = data / "gdnc" / host_pack_name()
         check_bad_downloads(env, faults, data)
         check_closing_editor(env, faults, fetched, data)
+        check_closing_editor_unpacking(env, faults, fetched, data)
+        check_proxy(env, fetched, data)
         fetched.clear()
         # The host pack and its checksum redirect, relatively, to where they are.
         faults.update({host_pack_name() + ".zip": MOVED, host_pack_name() + ".zip.sha256": MOVED})
-        opened = open_editor_until(env, "GDNC: installed " + runtime_pack_name("macos-arm64"))
+        # Until its check for a newer release is done too: closing the editor
+        # during it would leave its checksum file for the next check to remove.
+        opened = open_editor_until(env, "GDNC: no newer GDNC release", verbose=True)
         expect_fetched("opening the editor", opened, [host_pack_name(), runtime_pack_name("macos-arm64")])
         for step in ("downloading", "unpacking", "installed"):
             if f"GDNC: {step} " + runtime_pack_name("macos-arm64") not in opened.stdout.replace(f"downloading {env['GDNC_DOWNLOAD_URL']}/", "downloading "):
@@ -253,8 +261,9 @@ def check_download(toolchain):
         expect_fetched("the macOS export after opening the editor", export("macOS", app, env), [])
         if not (installed / "runtime" / "flags.json").exists() or not os.access(installed / "zig" / "zig", os.X_OK):
             raise CheckFailed("download: the host pack is not installed, or zig is not executable")
-        if list(data.glob("gdnc/**/*.zip*")) or list(data.glob("gdnc/**/*.partial")):
-            raise CheckFailed("download: the download left files behind")
+        left = list(data.glob("gdnc/**/*.zip*")) + list(data.glob("gdnc/**/*.partial"))
+        if left:
+            raise CheckFailed(f"download: the download left files behind: {sorted(str(path.relative_to(data)) for path in left)}")
         run_app("download", app)
         expect_fetched("the second macOS export", export("macOS", app, env), [])
 
@@ -276,8 +285,10 @@ def check_download(toolchain):
 def check_update(env, fetched, data, toolchain, served, expect_fetched):
     """Opening the editor checks the cached packs against the published
     checksums: with nothing newer it downloads nothing; with a newer release
-    it downloads the host pack and every cached runtime into gdnc/update/,
-    and the next export switches the cache to them. An addon from another
+    it downloads the host pack and every cached runtime into a staging
+    folder of its own, moved to gdnc/update/ when complete (an old staging
+    folder of another editor is removed), and the next export switches the
+    cache to them. An addon from another
     release than the toolchain is reported."""
     installed = data / "gdnc" / host_pack_name()
     update = data / "gdnc" / "update" / host_pack_name()
@@ -292,8 +303,24 @@ def check_update(env, fetched, data, toolchain, served, expect_fetched):
         fetched.clear()
         serve_packs(toolchain, served, "release 3")
         extension.write_text(original + '\n[gdnc]\n\nbridge = "from another release"\n')
+        # Staging folders of other editors: one closed during its download
+        # two days ago (removed, with its checksum file), one downloading now
+        # (kept).
+        stale = update.parent / (host_pack_name() + ".99999998")
+        current = update.parent / (host_pack_name() + ".99999999")
+        stale_checksum = update.parent / (host_pack_name() + ".99999998.zip.sha256")
+        for folder in (stale, current):
+            folder.mkdir(parents=True)
+        stale_checksum.write_text("left by that editor\n")
+        old = time.time() - 2 * 24 * 3600
+        for path in (stale, stale_checksum):
+            os.utime(path, (old, old))
         # The addon is checked last, against the update.
         opened = open_editor_until(env, "GDNC: this project's GDNC addon")
+        staging = sorted(path.name for path in update.parent.glob(host_pack_name() + ".*"))
+        shutil.rmtree(current)
+        if staging != [current.name]:
+            raise CheckFailed(f"update: the staging folders left are {staging}, not only the other editor's")
         zips = sorted(path for path in fetched if path.endswith(".zip"))
         if opened.returncode != 0 or zips != sorted(pack + ".zip" for pack in (host_pack_name(), runtime_pack_name("macos-arm64"), runtime_pack_name("windows-x86_64"))):
             raise CheckFailed(f"update: opening the editor fetched {zips}\n{opened.stdout[-3000:]}")
@@ -353,6 +380,72 @@ def check_closing_editor(env, faults, fetched, data):
         raise CheckFailed("closing editor: the stopped download left files behind")
     faults.clear()
     print("PASS closing-editor")
+
+
+def check_closing_editor_unpacking(env, faults, fetched, data):
+    """Closing the editor while it unpacks a pack in the background stops the
+    unpack at once too and leaves nothing behind: no pack installed, no
+    half-unpacked folder, no download."""
+    host = host_pack_name() + ".zip"
+    # A pack of many small files, which takes far longer to unpack than the
+    # editor stays open; unstopped, the editor would wait and install it.
+    pack = io.BytesIO()
+    with zipfile.ZipFile(pack, "w", zipfile.ZIP_STORED) as archive:
+        for index in range(150_000):
+            archive.writestr(f"many/{index // 1000}/{index}.txt", b"x")
+    pack = pack.getvalue()
+    faults.clear()
+    faults.update({host: pack, host + ".sha256": hashlib.sha256(pack).hexdigest().encode()})
+    fetched.clear()
+    try:
+        result = subprocess.run([GODOT, "--headless", "--editor", "--path", str(PROJECT), "--quit-after", "300"], capture_output=True, text=True, timeout=60, env=env)
+    except subprocess.TimeoutExpired as expired:
+        raise CheckFailed(f"closing editor while unpacking: the editor did not close\n{expired.stdout}") from None
+    if host not in fetched or "GDNC: unpacking" not in result.stdout:
+        raise CheckFailed(f"closing editor while unpacking: the editor did not unpack in the background (fetched {fetched})\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
+    left = [path for path in (data / "gdnc").glob("*") if path.name.startswith(host_pack_name())] if (data / "gdnc").exists() else []
+    if left:
+        raise CheckFailed(f"closing editor while unpacking: the stopped unpack left {[path.name for path in left]}\n{result.stdout[-3000:]}")
+    faults.clear()
+    print("PASS closing-editor-unpacking")
+
+
+def check_proxy(env, fetched, data):
+    """With a proxy set in the editor settings (Network > HTTP Proxy), the
+    editor downloads its packs through it, as Godot's asset library does."""
+    proxied = []
+
+    class Proxy(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            # A request to a proxy names the whole URL.
+            proxied.append(self.path)
+            with urllib.request.urlopen(self.path) as answer:
+                body = answer.read()
+                self.send_response(answer.status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+    proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    settings = data / f"editor_settings-{godot_version.api_version()}.tres"
+    settings.write_text('[gd_resource type="EditorSettings" format=3]\n\n[resource]\n'
+                        f'network/http_proxy/host = "127.0.0.1"\nnetwork/http_proxy/port = {proxy.server_port}\n')
+    fetched.clear()
+    try:
+        opened = open_editor_until(env, "GDNC: no newer GDNC release", verbose=True)
+    finally:
+        proxy.shutdown()
+        settings.unlink(missing_ok=True)
+        shutil.rmtree(data / "gdnc", ignore_errors=True)
+    host = host_pack_name() + ".zip"
+    if opened.returncode != 0 or not any(url.endswith("/" + host) for url in proxied) or host not in fetched:
+        raise CheckFailed(f"proxy: the editor did not download through the proxy (proxied {proxied})\n{opened.stdout[-3000:]}")
+    fetched.clear()
+    print("PASS proxy")
 
 
 def check_bad_downloads(env, faults, data):
@@ -416,7 +509,9 @@ def run_app(label, app):
 def check_failure(toolchain):
     """A script the compiler refuses fails the export and leaves no library."""
     broken = PROJECT / "broken.gd"
-    broken.write_text("extends Node\n\n\nfunc _ready() -> void:\n\tvar script = load(\"res://not_in_the_project.gd\")\n\tprint(script)\n")
+    # Two constants that may differ on the device, read in an order GDNC
+    # cannot be certain of (tests/emit/unsupported/uncertain_constant.gd).
+    broken.write_text("extends Node\n\nconst TURNED := Quaternion(Vector3(0, 2, 0), 0.5)\n\n\nfunc _ready() -> void:\n\tvar other := Quaternion(1, 0, 0, 0)\n\tprint(TURNED.slerp(Quaternion(), other.x))\n")
     try:
         env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
         result = export("macOS", OUT / "Broken.app", env, release=True)
@@ -427,6 +522,129 @@ def check_failure(toolchain):
     finally:
         broken.unlink()
     print("PASS failure")
+
+
+PRESS_RUN_COMPILED = """@tool
+extends EditorPlugin
+# For tools/phase5_check.py: presses GDNC's Run Compiled button once the
+# editor is up, waits for the game it starts to end, then quits.
+
+
+func _enter_tree() -> void:
+	_press.call_deferred()
+
+
+func _press() -> void:
+	await get_tree().create_timer(1.0).timeout
+	var button := _find(EditorInterface.get_base_control())
+	if button == null:
+		print("press-run-compiled: no Run Compiled button")
+		get_tree().quit(1)
+		return
+	# Compiles (a headless editor does it before pressed returns), then
+	# starts the game on the next frame.
+	button.pressed.emit()
+	await get_tree().create_timer(1.0).timeout
+	while EditorInterface.is_playing_scene():
+		await get_tree().create_timer(0.2).timeout
+	get_tree().quit()
+
+
+func _find(node: Node) -> Button:
+	if node is Button and node.tooltip_text.begins_with("Run Compiled (GDNC)"):
+		return node
+	for child in node.get_children():
+		var found := _find(child)
+		if found != null:
+			return found
+	return null
+"""
+
+
+def check_run_compiled_button(toolchain, main_scene=True):
+    """The editor's Run Compiled button runs the game compiled as the editor's
+    Play button runs it (EditorRun, which prints the command under
+    --verbose), connected to the editor's debugger. Without a main scene,
+    where Play would ask for one and then run it interpreted, it says so and
+    runs nothing."""
+    plugin = PROJECT / "addons" / "press_run_compiled"
+    settings = PROJECT / "project.godot"
+    original = settings.read_text()
+    plugin.mkdir(parents=True, exist_ok=True)
+    (plugin / "plugin.cfg").write_text('[plugin]\n\nname="Press Run Compiled"\ndescription="For tools/phase5_check.py."\nauthor="GDNC"\nversion="1"\nscript="plugin.gd"\n')
+    (plugin / "plugin.gd").write_text(PRESS_RUN_COMPILED)
+    # The game the editor runs stays headless too (editor/run/main_run_args).
+    changed = original.replace('enabled=PackedStringArray("res://addons/export_witness/plugin.cfg")',
+                               'enabled=PackedStringArray("res://addons/export_witness/plugin.cfg", "res://addons/press_run_compiled/plugin.cfg")')
+    if not main_scene:
+        changed = re.sub(r'(?m)^run/main_scene="[^"]*"\n', "", changed, count=1)
+        assert changed.count("run/main_scene") == 0, "the phase3 project has other main scene settings"
+    settings.write_text(changed + '\n[editor]\n\nrun/main_run_args="--headless"\n')
+    try:
+        env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
+        result = subprocess.run([GODOT, "--headless", "--editor", "--verbose", "--path", str(PROJECT)], capture_output=True, text=True, timeout=600, env=env)
+    finally:
+        settings.write_text(original)
+        shutil.rmtree(plugin)
+    output = result.stdout + result.stderr
+    started = [line for line in output.splitlines() if line.startswith("Running: ")]
+    if not main_scene:
+        if started or "GDNC: compiling the project" in output or "GDNC: Run Compiled: the project has no main scene." not in output:
+            raise CheckFailed(f"run-compiled-no-main-scene: Run Compiled did not refuse a project with no main scene (exit code {result.returncode})\n{output[-4000:]}")
+        print("PASS run-compiled-no-main-scene")
+        return
+    expected = ("GDNC: running the project compiled.", "Remote Debugger: Connected!", "GDNC: bridge active")
+    if result.returncode != 0 or len(started) != 1 or "--remote-debug" not in started[0] or not all(text in output for text in expected):
+        raise CheckFailed(f"run-compiled-button: the game did not run compiled under the editor's debugger (exit code {result.returncode})\n{output[-4000:]}")
+    print("PASS run-compiled-button")
+
+
+def check_stop_file(toolchain):
+    """`gdnc build --stop-file`, which the progress window's Cancel uses:
+    the file made once compiling has begun stops the build, failing, with no
+    library and no build lock left, and the objects it did compile whole, so
+    the next build links from them."""
+    obj = PROJECT / ".godot" / "gdnc" / "obj"
+    shutil.rmtree(obj, ignore_errors=True)  # Everything compiles again.
+    stop = WORK / "build.stop"
+    stop.unlink(missing_ok=True)
+    library = WORK / "stopped" / "libgdnc.macos.template_debug.dylib"
+    command = [str(toolchain / "gdnc"), "--headless", "--path", str(PROJECT), "--script", str(toolchain / "gdnc_cli.gd"), "--",
+               "build", "--target", "macos-arm64", "--config", "template_debug", "--stop-file", str(stop), str(library)]
+    build = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    deadline = time.monotonic() + 300
+    # The precompiled header comes first; the scripts compile after it.
+    while build.poll() is None and not list(obj.rglob("*.pch")) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    stop.touch()
+    output = build.communicate(timeout=300)[0]
+    stop.unlink(missing_ok=True)
+    if build.returncode == 0 or "gdnc: stopped" not in output or library.exists() or (PROJECT / ".godot" / "gdnc" / "build.lock").exists():
+        raise CheckFailed(f"stop-file: the build did not stop cleanly (exit code {build.returncode})\n{output[-3000:]}")
+    again = run(command[:-3] + [str(library)], timeout=600)
+    if "gdnc: built" not in again.stdout or not library.exists():
+        raise CheckFailed(f"stop-file: the build after a stopped one failed\n{again.stdout[-3000:]}\n{again.stderr[-3000:]}")
+    shutil.rmtree(library.parent)
+    print("PASS stop-file")
+
+
+def check_library_key(toolchain):
+    """The export builds the library Godot's GDExtension export ships, picked
+    from the .gdextension as Godot picks it: here a key GDNC's own .gdextension
+    does not use, macos.template_release."""
+    extension = PROJECT / "bin" / "gdnc.gdextension"
+    original = extension.read_text()
+    library = PROJECT / "bin" / "libgdnc.macos.keyed.dylib"
+    extension.write_text(original.replace("macos.release = ", 'macos.template_release = "res://bin/libgdnc.macos.keyed.dylib"\nmacos.release.unused = '))
+    try:
+        env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
+        result = export("macOS", OUT / "Keyed.app", env, release=True)
+        if result.returncode != 0 or not library.exists() or not list((OUT / "Keyed.app").rglob(library.name)):
+            raise CheckFailed(f"library-key: the export did not build and ship the library Godot picks (exit code {result.returncode})\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
+    finally:
+        extension.write_text(original)
+        library.unlink(missing_ok=True)
+    print("PASS library-key")
 
 
 def check_linux(toolchain):
@@ -498,7 +716,11 @@ def main():
         check_missing_runtime(toolchain)
         check_failure(toolchain)
         check_build_key(toolchain)
+        check_library_key(toolchain)
         check_windows(toolchain)
+        check_run_compiled_button(toolchain)
+        check_run_compiled_button(toolchain, main_scene=False)
+        check_stop_file(toolchain)
         if not args.skip_linux:
             check_linux(toolchain)
     except CheckFailed as failure:

@@ -19,11 +19,28 @@ protected:
 public:
 	String version() const;
 
+	// Makes the project files `p_paths` (res:// paths) missing for the rest
+	// of this run, as they are in an export that leaves them out
+	// (`gdnc build --leave-out`): files no script can open, global classes
+	// (class_name) that do not exist. A file imported from a source
+	// (a texture, a model) goes with its .import file.
+	void leave_out(const PackedStringArray &p_paths);
+
 	// The built-in scripts (GDScript sub-resources) of the scene or resource
 	// file `p_file`, as the paths compiling takes: "res://a.tscn::GDScript_x1".
 	// Binary files (.scn, .res) cannot have theirs compiled; one with any gives
 	// "<file>::", which compiling reports as an error.
 	static PackedStringArray find_builtin_scripts(const String &p_file);
+
+	// Whether the editor's file system skips the folder `p_path` (another
+	// project, a .gdignore, the project's data folder), so that its files
+	// are neither in the editor nor in any export.
+	static bool skips_folder(const String &p_path);
+
+	// Writes the universal (fat) Mach-O file `p_out` holding the thin
+	// libraries `p_slices`, as Godot's macOS export writes one
+	// (LipO::create_file()); returns an error, or an empty string.
+	static String write_fat(const String &p_out, const PackedStringArray &p_slices);
 
 	// Compiles the script at `p_path` with Godot's own GDScript compiler while
 	// recording its code generation, and returns the IR as text (gdnc_ir.h).

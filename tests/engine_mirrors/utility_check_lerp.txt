@@ -1,0 +1,64 @@
+Variant VariantUtilityFunctions::lerp(const Variant &p_from, const Variant &p_to, double p_weight, Callable::CallError &r_error) {
+	switch (p_from.get_type()) {
+		case Variant::INT:
+		case Variant::FLOAT:
+		case Variant::VECTOR2:
+		case Variant::VECTOR3:
+		case Variant::VECTOR4:
+		case Variant::QUATERNION:
+		case Variant::BASIS:
+		case Variant::COLOR:
+		case Variant::TRANSFORM2D:
+		case Variant::TRANSFORM3D:
+			break;
+		default:
+			r_error.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
+			r_error.argument = 0;
+			r_error.expected = Variant::NIL;
+			return R"(Argument "from" must be "int", "float", "Vector2", "Vector3", "Vector4", "Color", "Quaternion", "Basis", "Transform2D", or "Transform3D".)";
+	}
+
+	if (p_from.get_type() != p_to.get_type()) {
+		r_error.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
+		r_error.argument = 1;
+		r_error.expected = p_from.get_type();
+		return Variant();
+	}
+
+	r_error.error = Callable::CallError::CALL_OK;
+	switch (p_from.get_type()) {
+		case Variant::INT: {
+			return lerpf(VariantInternalAccessor<int64_t>::get(&p_from), p_to, p_weight);
+		} break;
+		case Variant::FLOAT: {
+			return lerpf(VariantInternalAccessor<double>::get(&p_from), p_to, p_weight);
+		} break;
+		case Variant::VECTOR2: {
+			return VariantInternalAccessor<Vector2>::get(&p_from).lerp(VariantInternalAccessor<Vector2>::get(&p_to), p_weight);
+		} break;
+		case Variant::VECTOR3: {
+			return VariantInternalAccessor<Vector3>::get(&p_from).lerp(VariantInternalAccessor<Vector3>::get(&p_to), p_weight);
+		} break;
+		case Variant::VECTOR4: {
+			return VariantInternalAccessor<Vector4>::get(&p_from).lerp(VariantInternalAccessor<Vector4>::get(&p_to), p_weight);
+		} break;
+		case Variant::QUATERNION: {
+			return VariantInternalAccessor<Quaternion>::get(&p_from).slerp(VariantInternalAccessor<Quaternion>::get(&p_to), p_weight);
+		} break;
+		case Variant::BASIS: {
+			return VariantInternalAccessor<Basis>::get(&p_from).slerp(VariantInternalAccessor<Basis>::get(&p_to), p_weight);
+		} break;
+		case Variant::TRANSFORM2D: {
+			return VariantInternalAccessor<Transform2D>::get(&p_from).interpolate_with(VariantInternalAccessor<Transform2D>::get(&p_to), p_weight);
+		} break;
+		case Variant::TRANSFORM3D: {
+			return VariantInternalAccessor<Transform3D>::get(&p_from).interpolate_with(VariantInternalAccessor<Transform3D>::get(&p_to), p_weight);
+		} break;
+		case Variant::COLOR: {
+			return VariantInternalAccessor<Color>::get(&p_from).lerp(VariantInternalAccessor<Color>::get(&p_to), p_weight);
+		} break;
+		default: {
+			return Variant(); // Already handled.
+		} break;
+	}
+}

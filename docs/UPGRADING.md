@@ -117,6 +117,41 @@ GDScript behaviours that exist only in editor builds. On every upgrade:
 - `conformance.py` compares against exported games, so a difference shows
   up as a failing test either way.
 
+## The editor's documentation threads
+
+Engine patch `compiler/patches/0005-editor-help-shutdown-thread.patch`
+stops a documentation thread that finishes as the editor quits from
+starting another while the engine shuts down; the compiler would crash on
+exit (the patch header has the details). On every upgrade, check whether
+Godot has fixed this itself in `editor/doc/editor_help.cpp`; if so, drop
+the patch.
+
+## Which library a .gdextension names
+
+The export builds the library Godot's GDExtension export ships, and Run
+Compiled the one a game run from the editor loads: `library_path()` in
+`bridge/src/gdnc_toolchain.cpp` picks it from the project's GDNC
+`.gdextension` as `GDExtensionLibraryLoader::find_extension_library()`
+does, with the export's features without its other architectures
+(`export_features()`, Godot's `all_archs`). `mirror_check.py` watches both
+(`gdextension_*`); `phase5_check.py` (library-key) exports with a key
+GDNC's own `.gdextension` does not use.
+
+## Scripts naming editor classes
+
+Engine patch `compiler/patches/0006-gdscript-analyzer-class-hook.patch`
+lets the compiler hide the editor's classes from
+`GDScriptAnalyzer::class_exists()`, through which the analyser checks every
+class, and from the global constants an identifier can name
+(`GDScriptLanguage::init()` adds one for every class). On every upgrade,
+check that it still does: a new direct `ClassDB::class_exists()` or global
+lookup in `modules/gdscript/` would bypass the hook.
+The compiled script prints the errors `GDScript::reload()` and
+`ResourceFormatLoaderGDScript::load()` print (`fails_to_load_here()` in
+`bridge/src/class_info.cpp`, which names that loader's line: update it if
+the line moves); `mirror_check.py` watches both prints, and
+`res://gdnc/editor_only_class.gd` compares them with an interpreted export.
+
 ## Code that mirrors the engine
 
 For speed, and to behave exactly as the interpreter does, GDNC does some
@@ -135,6 +170,17 @@ watched (`vm_*` entries watch the interpreter's opcodes, `engine_*` the
 functions named), unless `NOT_COPIES` says why it is not a copy. The second half, the
 layouts read from memory, is checked by the library itself when it loads,
 and `conformance.py` fails if any native path reports that it fell back.
+
+**Small rules copied for the compiler.** Which types a Variant holds
+without heap storage (`variant_needs_deinit`, the engine's private
+`needs_deinit` table: `is_trivial_type()` in the emitter, `is_trivial()` in
+the runtime), which utility calls the interpreter validates at compile time
+(`codegen_write_call_utility`: `emit_utility_argument_check()`), which
+builtin members are plain fields (`setget_struct_members`:
+`is_plain_field()`), and the argument checks and messages of the utility
+functions taking Variants (`utility_check_*`: `variant_utility_checks()`
+in `bridge/src/gdnc_runtime.cpp`). Bring each in line with the engine's
+change; the conformance suite covers their behaviour.
 
 **Vector, transform and colour maths.** Some operators and methods of
 vectors (float and integer), Transform3D, Basis, Rect2, AABB and Color use
@@ -307,10 +353,44 @@ with `Variant::get_call_error_text()`'s text (`engine_call_error_text()`),
 and the engine errors Godot prints while compiling a script at load (a
 folded constant call such as `posmod(5, 0)`) are recorded by the compiler
 (`load_errors()` in `gdnc_compiler.cpp`) and printed when the compiled
-script loads, and again at each `reload()` (`print_load_errors()`). `mirror_check.py` watches each (`engine_gdscript_*`,
+script loads, and again at each `reload()` (`print_load_errors()`). A script
+that fails to compile is reported with the error `GDScript::reload()`
+prints for it, its "Parse Error: " or "Compile Error: " taken off
+(`first_reload_error()`). `mirror_check.py` watches each (`engine_gdscript_*`,
 `vm_construct_typed_*`, `engine_variant_get_call_error_text`); the
 conformance tool compares the engine's own error messages, which shows a
 change.
+
+**Constants folded on the device.** The analyser folds constant
+expressions while it compiles a script, and some of the values depend on
+the machine: math functions (`sin()`, `pow()`, `ease()`...), `**`,
+constructors taking an angle, `lerp()` of rotations, a NaN an invalid
+operation makes, a float converted to an int out of range (also where the
+analyser converts a constant to the type it is assigned to), a shift by 64
+or more, Color's OKHSL members and its 8-bit members of a NaN. The compiler
+learns which expression each folded constant came from (patch 0004) and
+describes how to compute it with the engine calls the analyser made
+(`gdnc_fold.cpp`), following the analyser's reductions step for step;
+compiled code makes those calls on the device (`fold_*()` in the runtime).
+The compiler replays each recipe and refuses a script ("GDNC bug") where it
+does not give Godot's value bit for bit, so a missed reduction fails the
+build instead of computing another value. `mirror_check.py` watches the
+reductions, the math-library utility functions and constructors, `**`,
+the shifts and those Color members (`fold_*`);
+`tests/conformance/gdnc/folded_*.gd` show a change, run
+with `--target linux-x86_32` (another CPU and math library than macOS).
+The engine's debug-only checks (`ERR_`/`WARN_` macros under `MATH_CHECKS`
+or `DEBUG_ENABLED` in `core/`) are listed by file and line in
+`compiler/modules/gdnc/gdnc_debug_checks.gen.h`, which `mirror_check.py`
+generates and checks: on a new pin it fails with "CHANGED debug checks";
+`mirror_check.py --update` rewrites the table, and
+`tests/conformance/gdnc/folded_debug_checks.gd` (debug and `--release`)
+shows whether folding still meets them. A folded step that meets one gives
+Godot's value in debug builds and is computed in release builds, and the
+load errors it caused print in debug builds only (`print_load_errors()`).
+The bytecode generator stores constants equal here in one slot; the
+recorder gives each read the constant it is of (`SlotConstants` in
+`gdnc_recorder.h`) and refuses a script where it cannot be certain.
 
 **Built-in scripts.** The compiler finds GDScript sub-resources of `.tscn`
 and `.tres` files by their headers, and those of binary files by loading

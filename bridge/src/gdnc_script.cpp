@@ -12,6 +12,9 @@
 using namespace godot;
 
 // A parameter or return value in the Dictionary format of PropertyInfo.
+// Built here rather than with godot-cpp's PropertyInfo, which leaves out a
+// `usage` of 0, which the engine's PropertyInfo::from_dict() then reads as
+// PROPERTY_USAGE_DEFAULT.
 static Dictionary arg_to_dict(const gdnc::ArgDesc &p_arg) {
 	Dictionary dict;
 	dict["name"] = gdnc::to_name(p_arg.name);

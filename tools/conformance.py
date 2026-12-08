@@ -38,8 +38,10 @@ set aside), against the interpreter in a release template. Release builds
 leave out the debug checks, on both sides, so this covers the code paths
 debug runs never take, and what a release build does after a runtime
 error. RELEASE_CRASHES, the tests that crash Godot's release interpreter,
-are set aside, and so is RELEASE_DIFFERS. Errors are not compared: Godot's
-release interpreter reports none.
+are set aside, and so is RELEASE_DIFFERS. Script errors are not compared:
+Godot's release interpreter reports none. The engine's own errors are (a
+constant a debug build refuses with an error when the script loads is
+computed silently in release).
 
 With --target the tests run elsewhere (tools/test_targets.py): in a Linux
 container of another architecture, in the iOS simulator, or on a Windows PC
@@ -129,8 +131,9 @@ def find_tests(project):
     return tests
 
 
-def runtime_errors(stderr, test):
-    """The ordered (path, line, message) of the runtime errors in ``stderr`` that point into ``test``.
+def runtime_errors(stderr, test, helpers=()):
+    """The ordered (path, line, message) of the runtime errors in ``stderr`` that point into ``test``
+    or one of its ``helpers`` (a helper's own errors, like its parse errors when it fails to load).
 
     Both the interpreter and compiled debug builds report `SCRIPT ERROR:
     message` with the location on the following `at: function
@@ -149,8 +152,8 @@ def runtime_errors(stderr, test):
             message = text[found.end():].lstrip(": ").strip() if found else ""
         else:
             continue
-        if found and found.group(1) == test:
-            errors.append((test, int(found.group(2)), message))
+        if found and (found.group(1) == test or found.group(1) in helpers):
+            errors.append((found.group(1), int(found.group(2)), message))
     return errors
 
 
@@ -161,6 +164,12 @@ def runtime_errors(stderr, test):
 # none where the interpreter's shows `<anonymous lambda>`). Documented in
 # docs/debugging.md, "Engine messages".
 ENGINE_TEXT_LIMITS = ((re.compile(r"'GDNCScript'"), "'GDScript'"), (re.compile(r"::<anonymous lambda>'"), "::'"))
+# The line the engine adds after a failed load through the ResourceLoader
+# class (core_bind.cpp), the only loader an extension can call; the
+# interpreter's load() calls the engine's own, which does not add it.
+# Left out on both sides (docs/debugging.md, "Engine messages").
+# On iOS the line goes on with the C++ condition ("... Condition ...").
+ENGINE_LINE_LIMITS = (re.compile(r"^Error loading resource: '[^']*'\.(?: |$)"),)
 
 
 def engine_errors(stderr):
@@ -176,13 +185,14 @@ def engine_errors(stderr):
             message = text.removeprefix("ERROR:").strip()
             for pattern, replacement in ENGINE_TEXT_LIMITS:
                 message = pattern.sub(replacement, message)
-            messages.append(message)
+            if not any(pattern.match(message) for pattern in ENGINE_LINE_LIMITS):
+                messages.append(message)
     return messages
 
 
-def error_locations(stderr, test):
-    """The ordered (path, line) locations of the runtime errors in ``stderr`` that point into ``test``."""
-    return [(path, line) for path, line, _ in runtime_errors(stderr, test)]
+def error_locations(stderr, test, helpers=()):
+    """The ordered (path, line) locations of runtime_errors()."""
+    return [(path, line) for path, line, _ in runtime_errors(stderr, test, helpers)]
 
 
 # An object as print() writes it, "<Node#123>": its ID differs from run to run.
@@ -194,22 +204,28 @@ ENGINE_ERROR_LINE = "GDNC: engine error "
 
 
 def printed(stdout):
-    """game_lines() with object IDs masked, and ENGINE_TEXT_LIMITS applied to runner.gd's engine error lines."""
+    """game_lines() with object IDs masked, and ENGINE_TEXT_LIMITS applied
+    to runner.gd's engine error lines, ENGINE_LINE_LIMITS left out."""
     lines = []
     for line in game_lines(stdout):
         if line.startswith(ENGINE_ERROR_LINE):
             for pattern, replacement in ENGINE_TEXT_LIMITS:
                 line = pattern.sub(replacement, line)
+            rationale = re.search(r" rationale \[(.*)\]$", line)
+            if rationale and any(pattern.match(rationale.group(1)) for pattern in ENGINE_LINE_LIMITS):
+                continue
+        elif any(pattern.match(line) for pattern in ENGINE_LINE_LIMITS):
+            continue  # iOS prints the engine's errors among the game's lines, message first.
         lines.append(OBJECT_ID.sub(r"\1id>", line))
     return lines
 
 
-def compare(test, interpreted, compiled, release=False):
+def compare(test, interpreted, compiled, release=False, helpers=()):
     """Return None if the two runs match, else a short reason.
 
-    In ``release`` builds the errors are not compared: Godot's release
+    In ``release`` builds script errors are not compared: Godot's release
     interpreter reports none of its own, and GDNC's release builds report
-    them with their location (docs/debugging.md).
+    them with their location (docs/debugging.md). The engine's are.
     """
     if compiled is None:
         return "timed out"
@@ -229,11 +245,11 @@ def compare(test, interpreted, compiled, release=False):
         return "GDNC reported a bug"
     if printed(interpreted.stdout) != printed(compiled.stdout):
         return "output differs"
-    if not release and error_locations(interpreted.stderr, test) != error_locations(compiled.stderr, test):
+    if not release and error_locations(interpreted.stderr, test, helpers) != error_locations(compiled.stderr, test, helpers):
         return "error locations differ"
-    if not release and runtime_errors(interpreted.stderr, test) != runtime_errors(compiled.stderr, test):
+    if not release and runtime_errors(interpreted.stderr, test, helpers) != runtime_errors(compiled.stderr, test, helpers):
         return "error messages differ"
-    if not release and engine_errors(interpreted.stderr) != engine_errors(compiled.stderr):
+    if engine_errors(interpreted.stderr) != engine_errors(compiled.stderr):
         return "engine errors differ"
     # What the engine finds still alive at exit: compiled scripts must be
     # released as interpreted ones are, even from objects a test leaks.
@@ -526,7 +542,7 @@ def run_all(tests, target, strip_names=False, show_diff=False):
             if target.name.startswith("windows-") and test in WINDOWS_NAN_BLIND:
                 interpreted, compiled = (run if run is None else subprocess.CompletedProcess(run.args, run.returncode, BYTES_HASH.sub("", run.stdout), run.stderr)
                                          for run in (interpreted, compiled))
-            reason = compare(test, interpreted, compiled, release=getattr(target, "config", None) == "template_release")
+            reason = compare(test, interpreted, compiled, release=getattr(target, "config", None) == "template_release", helpers=needed_helpers(test))
             if reason is not None and show_diff and compiled is not None:
                 for label, a, b in (("output", game_lines(interpreted.stdout), game_lines(compiled.stdout)),
                                     ("engine errors", engine_errors(interpreted.stderr), engine_errors(compiled.stderr)),
@@ -570,6 +586,7 @@ def self_test():
     assert error_locations(interpreted_err, "res://errors/a.gd") == [("res://errors/a.gd", 5)]
     assert error_locations(gdnc_err, "res://errors/a.gd") == [("res://errors/a.gd", 5)]
     assert error_locations("ERROR: res://errors/b.gd:3: x", "res://errors/a.gd") == []
+    assert error_locations("ERROR: res://errors/b.gd:3: x", "res://errors/a.gd", ["res://errors/b.gd"]) == [("res://errors/b.gd", 3)]
     assert runtime_errors(interpreted_err, "res://errors/a.gd") == [("res://errors/a.gd", 5, "Out of bounds get index '4' (on base: 'Array')")]
     assert runtime_errors(gdnc_err, "res://errors/a.gd") == [("res://errors/a.gd", 5, "Out of bounds get index '4'")]
 

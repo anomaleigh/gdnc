@@ -118,6 +118,7 @@ extern const gdnc::ClassInfo class_info = {
 	/* static_create */ nullptr,
 	/* static_free */ nullptr,
 	/* static_init */ nullptr,
+	/* init_folded */ nullptr,
 	/* dependencies */ {},
 	/* static_properties */ {
 	},

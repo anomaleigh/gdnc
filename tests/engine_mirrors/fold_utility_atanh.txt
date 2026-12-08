@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::atanh(double p_arg) {
+	return Math::atanh(p_arg);
+}

@@ -19,6 +19,10 @@ struct ExportContext {
 	// `gdnc build` targets, e.g. linux-x86_64: one, or one per architecture
 	// of an Android export, which can hold several.
 	godot::PackedStringArray targets;
+	// The export's features, and each target's architecture among them,
+	// which pick its library as Godot's GDExtension export picks it.
+	godot::PackedStringArray features;
+	godot::PackedStringArray archs;
 	godot::String config; // template_debug or template_release.
 	godot::PackedByteArray key;
 	// `gdnc build` flags from the preset's options (gdnc_export_plugin.cpp).

@@ -5,6 +5,10 @@
 // `gdnc report` prints it for a project; `--strict` (on report, emit and
 // emit-all) makes every finding a compile error, for projects that want all
 // their code typed.
+//
+// Its own, not GDScript's UNTYPED_DECLARATION and UNSAFE_* warnings: those
+// follow each project's warning levels and @warning_ignore, and say nothing
+// of untyped operators and indexing.
 
 #pragma once
 

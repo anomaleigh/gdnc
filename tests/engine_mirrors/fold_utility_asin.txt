@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::asin(double p_arg) {
+	return Math::asin(p_arg);
+}

@@ -106,6 +106,9 @@ String address_to_text(const IRAddress &p_address) {
 			break;
 		case Address::CONSTANT:
 			text = vformat("const[%d]=%s", p_address.slot, constant_to_text(p_address.constant));
+			if (p_address.fold.is_valid()) {
+				text += " folded=" + fold_to_text(p_address.fold);
+			}
 			break;
 		case Address::LOCAL_VARIABLE:
 			text = vformat("local[%d]", p_address.slot);

@@ -11,7 +11,9 @@
 // then load()) and never checks that the file exists on disk first.
 //
 // Scripts with no compiled version get an invalid GDNCScript and an error
-// naming the script, never the interpreter (see GDNCLoader::_load()).
+// naming the script, never the interpreter (see GDNCLoader::_load()); a path
+// with no file either (a script the export left out) fails in GDScript's
+// loader, as in an interpreted game.
 //
 // Built-in scripts (GDScript sub-resources of a scene or resource, known as
 // "res://a.tscn::GDScript_x1") are compiled too. Their text would make the

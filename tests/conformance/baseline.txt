@@ -130,6 +130,7 @@ PASS res://gdnc/dictionary_get_default.gd
 PASS res://gdnc/dictionary_literals.gd
 PASS res://gdnc/dictionary_overwrites.gd
 PASS res://gdnc/dictionary_sizes.gd
+PASS res://gdnc/editor_only_class.gd
 PASS res://gdnc/empty_constructors.gd
 PASS res://gdnc/empty_locals.gd
 PASS res://gdnc/engine_ptrcall.gd
@@ -137,6 +138,12 @@ PASS res://gdnc/export_annotations.gd
 PASS res://gdnc/float_negative_zero_constant.gd
 PASS res://gdnc/float_no_fused_multiply_add.gd
 PASS res://gdnc/float_to_int.gd
+PASS res://gdnc/folded_conversions.gd
+PASS res://gdnc/folded_debug_checks.gd
+PASS res://gdnc/folded_match_pattern.gd
+PASS res://gdnc/folded_math_constants.gd
+PASS res://gdnc/folded_math_lookup.gd
+PASS res://gdnc/folded_math_nested.gd
 PASS res://gdnc/foreign_script_instances.gd
 PASS res://gdnc/function_state_methods.gd
 PASS res://gdnc/generic_for_loops.gd
@@ -168,7 +175,9 @@ PASS res://gdnc/leaked_at_exit.gd
 PASS res://gdnc/lent_arguments.gd
 PASS res://gdnc/lent_array_elements.gd
 PASS res://gdnc/lent_member_reads.gd
+PASS res://gdnc/lent_release_order.gd
 PASS res://gdnc/lifecycle.gd
+PASS res://gdnc/load_missing.gd
 PASS res://gdnc/match_and_logic.gd
 PASS res://gdnc/match_known_types.gd
 PASS res://gdnc/member_bypasses_hooks.gd
@@ -251,6 +260,7 @@ PASS res://gdnc/typed_literal_refused.gd
 PASS res://gdnc/typed_literals_built.gd
 PASS res://gdnc/typed_local_initial_value.gd
 PASS res://gdnc/typed_loop_elements.gd
+PASS res://gdnc/typed_member_conversion.gd
 PASS res://gdnc/typed_sets_by_name.gd
 PASS res://gdnc/unary_operator_errors.gd
 PASS res://gdnc/untyped_arguments.gd

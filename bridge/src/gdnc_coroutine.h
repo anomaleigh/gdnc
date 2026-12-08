@@ -18,6 +18,8 @@ class GDNCFunctionState : public godot::RefCounted {
 
 	gdnc::CoroutineFrame *frame = nullptr;
 
+	gdnc::CoroutineFrame *claim_frame();
+
 protected:
 	static void _bind_methods();
 

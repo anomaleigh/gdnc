@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::log(double p_x) {
+	return Math::log(p_x);
+}

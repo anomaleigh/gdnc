@@ -55,6 +55,18 @@
 # a variable, and engine_defaults engine methods given only some arguments,
 # the rest their defaults (a vector, a StringName).
 #
+# game_folded_constants reads constants Godot folds to a value that depends
+# on the machine (sin(), cos(), pow(), `**`, a rotation), which compiled
+# code computes once on the device, in a loop; game_folded_divisors divides
+# integers by such constants (`i / 2 ** 10`).
+#
+# game_packed_temporaries reads a packed array through a function and then
+# appends to it, as a game keeps a list it also hands out. GDScript drops
+# the statement's temporary at the statement's end; compiled code keeps it
+# until the slot is reused, which costs nothing while it shares the
+# Variant's array (no copy-on-write copy at the append), and would make
+# every append copy the array if it held its own copy of it.
+#
 # The grit_* benchmarks are Grit's (grit_compute.gd, grit_simulation.gd),
 # with Grit's inputs: integer and float loops, particles, string building,
 # an untyped Dictionary, node creation, and node properties.
@@ -64,6 +76,8 @@ const GritCompute = preload("res://grit_compute.gd")
 const GritSimulation = preload("res://grit_simulation.gd")
 const Spawned = preload("res://spawned.tscn")
 const N := 4_000_000
+const SLOPE := sin(deg_to_rad(30.0))
+const SPIN := Transform2D(PI / 8, Vector2.ZERO)
 
 signal pinged(value: int)
 
@@ -145,6 +159,7 @@ class Ship extends Node2D:
 		fuel = MAX_FUEL
 
 var counter := 0
+var packed_store := PackedInt32Array()
 var bonus := 3
 
 
@@ -273,6 +288,12 @@ func _ready() -> void:
 	report("game_script_values", game_script_values(N), start)
 	start = Time.get_ticks_usec()
 	report("engine_defaults", engine_defaults(N), start)
+	start = Time.get_ticks_usec()
+	report("game_folded_constants", game_folded_constants(N), start)
+	start = Time.get_ticks_usec()
+	report("game_folded_divisors", game_folded_divisors(N), start)
+	start = Time.get_ticks_usec()
+	report("game_packed_temporaries", game_packed_temporaries(N), start)
 	run_grit()
 	get_tree().quit()
 
@@ -1234,6 +1255,28 @@ func game_script_values(n: int) -> int:
 	return total
 
 
+# Constants Godot folds from math functions and `**` (cos(PI / 8),
+# pow(2.0, 0.5), 2 ** 10), which compiled code computes on the device.
+func game_folded_constants(n: int) -> float:
+	var total := 0.0
+	var point := Vector2(1.0, 0.0)
+	for i in range(n):
+		var f := float(i & 1023)
+		total += f * SLOPE + cos(PI / 8) * f - pow(2.0, 0.5) + (i & 7) * 2 ** 10
+		if i & 63 == 0:
+			point = SPIN * point
+	return total + point.x
+
+
+# Integer division and modulo by `**` constants, which compiled code
+# computes once on the device: a grid's cells and pages of 2 ** n.
+func game_folded_divisors(n: int) -> int:
+	var total := 0
+	for i in range(n):
+		total += i / 2 ** 10 + i % 2 ** 6
+	return total
+
+
 # Engine methods given only some arguments: look_at()'s up vector and
 # tr()'s context left to their defaults, as 3D and UI code calls them.
 func engine_defaults(n: int) -> int:
@@ -1244,4 +1287,19 @@ func engine_defaults(n: int) -> int:
 		node.look_at(Vector3(i % 7 + 1, 1, 2))
 		total += tr("bench").length()
 	node.free()
+	return total
+
+
+func stored_packed() -> PackedInt32Array:
+	return packed_store
+
+
+func game_packed_temporaries(n: int) -> int:
+	var total := 0
+	packed_store = PackedInt32Array()
+	for i in n / 20:
+		total += stored_packed().size()
+		packed_store.append(i)
+		if packed_store.size() >= 2000:
+			packed_store = PackedInt32Array()
 	return total

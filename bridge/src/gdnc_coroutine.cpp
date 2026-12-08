@@ -31,40 +31,37 @@ GDNCFunctionState::~GDNCFunctionState() {
 
 Variant GDNCFunctionState::_signal_callback(const Variant **p_args, GDExtensionInt p_argc, GDExtensionCallError &r_error) {
 	r_error.error = GDEXTENSION_CALL_OK;
-	if (frame == nullptr) {
+	gdnc::CoroutineFrame *running = claim_frame();
+	if (running == nullptr) {
 		return Variant();
 	}
 	// The last argument is this state, bound by await_begin(); the others are
 	// the signal's: none gives null, one its value, more an Array.
 	const GDExtensionInt count = p_argc - 1;
 	if (count == 1) {
-		gdnc::assign(frame->await_result.get(), *p_args[0]);
+		gdnc::assign(running->await_result.get(), *p_args[0]);
 	} else if (count > 1) {
 		Array values;
 		for (GDExtensionInt i = 0; i < count; i++) {
 			values.push_back(*p_args[i]);
 		}
-		gdnc::assign(frame->await_result.get(), Variant(values));
+		gdnc::assign(running->await_result.get(), Variant(values));
 	} else {
-		gdnc::clear(frame->await_result.get());
+		gdnc::clear(running->await_result.get());
 	}
 	// As GDScriptFunctionState::resume(): the instance may be gone (freeing
 	// it normally clears this state first: gdnc::clear_suspended()).
 	// The engine object, not ObjectDB::get_instance(): a godot-cpp wrapper
 	// would slow the object's reference counting from then on.
-	if (frame->owner_id != 0 && gdextension_interface::object_get_instance_from_id(frame->owner_id) == nullptr) {
+	if (running->owner_id != 0 && gdextension_interface::object_get_instance_from_id(running->owner_id) == nullptr) {
 #ifdef DEBUG_ENABLED
 		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "Method/function failed. Returning: Variant()",
-				vformat("Resumed function '%s()' after await, but class instance is gone. At script: %s:%d", String::utf8(frame->function_name), String::utf8(frame->script_path), frame->await_line));
+				vformat("Resumed function '%s()' after await, but class instance is gone. At script: %s:%d", String::utf8(running->function_name), String::utf8(running->script_path), running->await_line));
 #endif
-		memdelete(frame);
+		memdelete(running);
 		frame = nullptr;
 		return Variant();
 	}
-	gdnc::CoroutineFrame *running = frame;
-	// Running, not waiting: freeing the instance from inside the function
-	// leaves its frame alone (resume() takes the state off instances_list).
-	gdnc::forget_suspended(running);
 	running->suspended = false;
 	running->resume(running);
 	if (running->suspended) {
@@ -142,13 +139,12 @@ void remember_suspended(CoroutineFrame *p_frame) {
 	p_frame->waiting = true;
 }
 
-} // namespace
-
-void forget_suspended(CoroutineFrame *p_frame) {
+// Takes `p_frame` off its instance's waiting list, if on it. Called with
+// suspended_mutex held.
+void unlink_suspended(CoroutineFrame *p_frame) {
 	if (!p_frame->waiting) {
 		return;
 	}
-	std::lock_guard<std::mutex> lock(suspended_mutex);
 	InstanceHeader &header = header_of(p_frame);
 	if (p_frame->waiting_previous != nullptr) {
 		p_frame->waiting_previous->waiting_next = p_frame->waiting_next;
@@ -167,6 +163,16 @@ void forget_suspended(CoroutineFrame *p_frame) {
 	p_frame->waiting = false;
 }
 
+} // namespace
+
+void forget_suspended(CoroutineFrame *p_frame) {
+	if (!p_frame->waiting) {
+		return; // Only this frame's own thread puts it on a list.
+	}
+	std::lock_guard<std::mutex> lock(suspended_mutex);
+	unlink_suspended(p_frame);
+}
+
 CoroutineFrame::~CoroutineFrame() {
 	forget_suspended(this);
 }
@@ -177,8 +183,12 @@ void clear_suspended(void *p_instance) {
 		return; // Only this instance's own coroutines add to its list, and none waits.
 	}
 	std::vector<CoroutineFrame *> frames;
+	std::vector<Ref<GDNCFunctionState>> states; // Held while they clear: disconnecting may drop the last reference.
 	{
 		std::lock_guard<std::mutex> lock(suspended_mutex);
+		if (header.waiting == 0) {
+			return; // Its last waiting coroutine was resumed on another thread since.
+		}
 		for (CoroutineFrame *frame = heads[header.waiting]; frame != nullptr; frame = frame->waiting_next) {
 			frames.push_back(frame);
 		}
@@ -186,15 +196,21 @@ void clear_suspended(void *p_instance) {
 			frame->waiting = false;
 			frame->waiting_previous = nullptr;
 			frame->waiting_next = nullptr;
+			// Taken from its state under the lock a resume takes it under
+			// (GDNCFunctionState::claim_frame()), as GDScriptInstance's
+			// destructor clears its states under the language's lock, which
+			// GDScriptFunctionState::resume() checks them under.
+			states.emplace_back(frame->state);
+			frame->state->set_frame(nullptr);
 		}
 		heads[header.waiting] = nullptr;
 		free_slots.push_back(header.waiting);
 		header.waiting = 0;
 	}
-	for (CoroutineFrame *frame : frames) {
-		// Held while it clears: disconnecting may drop its last reference.
-		const Ref<GDNCFunctionState> state(frame->state);
-		state->clear();
+	for (size_t i = 0; i < frames.size(); i++) {
+		// As GDScriptFunctionState::clear(): the connections, then the frame.
+		states[i]->clear();
+		memdelete(frames[i]);
 	}
 }
 
@@ -287,3 +303,16 @@ bool await_begin(CoroutineFrame *p_frame, const Variant &p_operand, String &r_er
 }
 
 } // namespace gdnc
+
+// The frame to resume, taken off its instance's waiting list, or null if
+// it is gone: freed with its instance (gdnc::clear_suspended(), perhaps on
+// another thread) or never there.
+gdnc::CoroutineFrame *GDNCFunctionState::claim_frame() {
+	std::lock_guard<std::mutex> lock(gdnc::suspended_mutex);
+	if (frame != nullptr) {
+		// Running, not waiting: freeing the instance from inside the function
+		// leaves its frame alone (resume() takes the state off instances_list).
+		gdnc::unlink_suspended(frame);
+	}
+	return frame;
+}

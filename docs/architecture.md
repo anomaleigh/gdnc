@@ -28,6 +28,12 @@ game runs on stock Godot export templates.
 
 Using Godot's own front end means GDNC sees exactly what the interpreter
 sees: the same types, the same errors, and the same constant folding.
+Where a folded value depends on the machine that folds it (a math
+function's last bit, `**`, a NaN's sign, a float converted to an int out of
+range), or on the build (a step only debug builds of the engine check and
+refuse, such as a rotation about an axis that is not normalized),
+compiled code computes it on the player's device, as the interpreter does
+(`gdnc_fold.*`).
 [tools/conformance.py](../tools/conformance.py) holds it to that, by running
 Godot's own GDScript tests both ways and comparing the output.
 
@@ -35,7 +41,7 @@ Godot's own GDScript tests both ways and comparing the output.
 
 ### The compiler: `gdnc` (`compiler/`)
 
-`gdnc` is a headless Godot editor build with one extra module and three
+`gdnc` is a headless Godot editor build with one extra module and six
 small engine patches. `tools/build_gdnc.py` builds it from the pinned Godot
 source.
 
@@ -43,12 +49,25 @@ source.
   possible. 0001 lets a module replace GDScript's code generator. 0002
   exposes static variable indices. 0003 switches off the GDScript
   behaviours that exist only in editor builds, so scripts compile as
-  exported games run them. Games never run patched code.
+  exported games run them. 0004 tells the module which expression each
+  folded constant came from. 0005 keeps the editor's documentation
+  threads from starting a thread as the compiler quits, which crashed it.
+  0006 lets the module hide the editor's classes from GDScript's analyser,
+  to learn how a script naming one fails to load in an export template.
+  Games never run patched code.
 - `compiler/modules/gdnc/`:
   - `gdnc_recorder.*`: the recording code generator. It forwards every call
     to the real bytecode generator too, so the script still works in the
     compiler.
   - `gdnc_ir.*`: the IR: per function, a list of operations on typed slots.
+  - `gdnc_fold.*`: for a folded constant whose value depends on the
+    machine, the engine calls that compute it (a recipe), checked here to
+    give Godot's value bit for bit. Compiled code makes those calls on the
+    device, once: when the script registers for an int, float or bool
+    (unless its recipe holds an object, such as a preloaded resource), on
+    first use for anything else. A step the engine checks in debug builds
+    only gives the value Godot gave here in debug builds and is computed in
+    release builds (`gdnc_debug_checks.gen.h`, from `mirror_check.py`).
   - `gdnc_emitter.*`: IR to C++. One translation unit per script, plus a
     header for what other scripts may call directly. Typed values become
     plain C++ values; untyped ones stay `Variant`. Calls between compiled
@@ -106,7 +125,8 @@ The same library, loaded in the editor, adds:
 - `gdnc_editor_plugin.*`: the **Run Compiled** button;
 - `gdnc_progress.*`: runs an export's or Run Compiled's download and
   compile on a thread, with a small progress window, so the editor never
-  stops responding.
+  stops responding. Its Cancel button stops a download at once, and a
+  compile through `gdnc build --stop-file` between compiler runs.
 
 ### The toolchain (`tools/package_toolchain.py`, `tools/zig_build.py`)
 
@@ -135,8 +155,9 @@ Exports write their own `template` libraries beside them.
 1. **Export starts.** `compile_scripts()` (in `gdnc_export_build.cpp`)
    finds the toolchain and runs `gdnc build` for the preset's target and
    configuration.
-2. **Record.** `gdnc` loads the project and compiles every script with
-   Godot's GDScript compiler. The recorder captures each function as IR.
+2. **Record.** `gdnc` loads the project and compiles every script the
+   export ships with Godot's GDScript compiler (the others are hidden
+   from it: `bridge/src/gdnc_export_files.h`). The recorder captures each function as IR.
 3. **Emit.** The emitter writes `script_<n>.cpp` and `.h` for each script
    (`<n>` is an id from the script's path, so adding a script changes no
    other script's files). When symbol files are written (every export

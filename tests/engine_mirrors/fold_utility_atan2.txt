@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::atan2(double p_y, double p_x) {
+	return Math::atan2(p_y, p_x);
+}

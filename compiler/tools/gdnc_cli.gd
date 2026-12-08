@@ -28,7 +28,7 @@
 #
 #   build [--toolchain <dir>] --target <target> --config <config> [--key <hex>]
 #         [--symbols <dir>] [--keep-public-names] [--strip-names-aggressively]
-#         [--protect-strings] <out>
+#         [--protect-strings] [--leave-out <file>] [--stop-file <file>] <out>
 #                        Compile every script and build the game's GDExtension
 #                        library <out> (an absolute path) with the toolchain
 #                        bundle's zig (Xcode's clang for iOS and visionOS)
@@ -52,6 +52,13 @@
 #                        subfolder per slice for universal and .xcframework
 #                        builds.
 #                        Release builds strip names (--strip-names).
+#                        --leave-out names a file listing, one per line, the
+#                        project files an export does not ship: they are not
+#                        compiled, and the scripts that are cannot load them,
+#                        as in the exported game (bridge/src/gdnc_export_files.h).
+#                        --stop-file names a file whose existence stops the
+#                        build, failing, once the compiler runs already
+#                        started finish: the editor's Cancel button makes it.
 #
 #   symbolize [--symbols <dir>] [--library <file>] [<crash.txt>]
 #                        Print a crash log (the file, or standard input) with
@@ -102,6 +109,10 @@ var _versioned_shared_library := RegEx.create_from_string("\\.so\\.\\d+$")
 # A C runtime start object zig builds once per target (crt1.o, crti.o,
 # Scrt1.o, MinGW's crt2.obj and dllcrt2.obj).
 var _start_object := RegEx.create_from_string("^(dll|S)?crt\\w*\\.(o|obj)$")
+
+# `build --stop-file`'s file, or "".
+var _stop_file := ""
+var _stop_said := false
 
 const BUNDLES := {
 	"macos-universal": ["macos-arm64", "macos-x86_64"],
@@ -224,25 +235,29 @@ func _dump_all(compiler: Object, out_dir: String) -> int:
 
 
 ## Every .gd file under `dir`, and every built-in script of its scenes and
-## resources ("res://a.tscn::GDScript_x1"), skipping .godot/ and folders
-## Godot ignores (those containing a .gdignore file), sorted for a stable
-## order.
-func _find_scripts(dir: String) -> PackedStringArray:
+## resources ("res://a.tscn::GDScript_x1"), in the folders the editor's file
+## system scans (EditorFileSystem::_scan_new_dir()), which are those an
+## export can ship: not hidden, not starting with ".", and not skipped by
+## GDNCCompiler.skips_folder() (another project, a .gdignore, the project's
+## data folder). Files in `leaving` (an export leaves them out) are skipped,
+## their scenes not even opened. Sorted for a stable order.
+func _find_scripts(dir: String, leaving: Dictionary = {}) -> PackedStringArray:
 	var scripts := PackedStringArray()
-	if FileAccess.file_exists(dir.path_join(".gdignore")):
-		return scripts
 	var compiler: Object = Engine.get_singleton("GDNCCompiler")
 	for file: String in DirAccess.get_files_at(dir):
+		if leaving.has(dir.path_join(file)):
+			continue
 		# In any case, as Godot loads scripts (ResourceFormatLoaderGDScript).
 		if file.get_extension().to_lower() == "gd":
 			scripts.append(dir.path_join(file))
 		elif file.get_extension().to_lower() in ["tscn", "tres", "scn", "res"]:
 			var builtin: PackedStringArray = compiler.call("find_builtin_scripts", dir.path_join(file))
 			scripts.append_array(builtin)
+	# DirAccess leaves hidden files and folders out, as the editor's scan does.
 	for sub: String in DirAccess.get_directories_at(dir):
-		if sub == ".godot":
+		if sub.begins_with(".") or compiler.call("skips_folder", dir.path_join(sub)):
 			continue
-		scripts.append_array(_find_scripts(dir.path_join(sub)))
+		scripts.append_array(_find_scripts(dir.path_join(sub), leaving))
 	scripts.sort()
 	return scripts
 
@@ -262,6 +277,7 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 	var config := ""
 	var key := ""
 	var symbols := ""
+	var leave_out := ""
 	var name_options := { "strip": true }
 	var out := ""
 	var i := 0
@@ -270,7 +286,7 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 			i += 1
 			continue
 		match args[i]:
-			"--toolchain", "--target", "--config", "--key", "--symbols":
+			"--toolchain", "--target", "--config", "--key", "--symbols", "--leave-out", "--stop-file":
 				if i + 1 >= args.size():
 					printerr("gdnc: %s needs a value" % args[i])
 					return 1
@@ -283,6 +299,10 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 					key = value.to_lower()
 				elif args[i] == "--symbols":
 					symbols = value
+				elif args[i] == "--leave-out":
+					leave_out = value
+				elif args[i] == "--stop-file":
+					_stop_file = value
 				else:
 					config = value
 				i += 2
@@ -290,7 +310,7 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 				out = args[i]
 				i += 1
 	if target.is_empty() or config.is_empty() or out.is_empty():
-		printerr("gdnc: usage: build [--toolchain <dir>] --target <target> --config <config> [--key <hex>] [--symbols <dir>] [--keep-public-names] [--strip-names-aggressively] [--protect-strings] <out>")
+		printerr("gdnc: usage: build [--toolchain <dir>] --target <target> --config <config> [--key <hex>] [--symbols <dir>] [--keep-public-names] [--strip-names-aggressively] [--protect-strings] [--leave-out <file>] [--stop-file <file>] <out>")
 		return 1
 	if not key.is_empty() and (key.length() != 64 or not key.is_valid_hex_number()):
 		printerr("gdnc: --key must be 64 hex digits (32 bytes)")
@@ -331,8 +351,107 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 		printerr("gdnc: warning: no symbol files for macOS: dsymutil and strip (Xcode command line tools) are missing")
 		symbols = ""
 
-	# Generated code: a fresh directory, so a deleted script leaves nothing behind.
+	# A developer's own zig or C setup would change what is built, or break
+	# it: zig's library folder and C library, clang's header and library
+	# paths and command-line edits, lld-link's options. This process only.
+	for variable in BUILD_ENVIRONMENT:
+		OS.unset_environment(variable)
+	var left_out := PackedStringArray()
+	if not leave_out.is_empty():
+		if not FileAccess.file_exists(leave_out):
+			printerr("gdnc: cannot read %s" % leave_out)
+			return 1
+		left_out = FileAccess.get_file_as_string(leave_out).split("\n", false)
 	var cache := ProjectSettings.globalize_path("res://.godot/gdnc")
+	if not _lock_build(cache):
+		return 1
+	var result := _build_in_cache(compiler, cache, target, config, key, symbols, name_options, toolchain, zig, slices, targets, out, left_out)
+	_unlock_build(cache)
+	return result
+
+
+## How long a build lock may stay without its process's id before it counts
+## as left by a build killed while taking it, in milliseconds.
+const UNCLAIMED_LOCK_MSEC := 10000
+
+
+## Takes the project's build lock, `cache`/build.lock (a folder, made
+## atomically on every OS, holding the process id), waiting while another
+## gdnc process builds the project: builds share the generated code, the
+## object files and zig's cache. A lock whose process is gone (a killed
+## build) is taken over.
+func _lock_build(cache: String) -> bool:
+	DirAccess.make_dir_recursive_absolute(cache)
+	var lock := cache.path_join("build.lock")
+	var announced := false
+	var unclaimed_since := -1
+	while true:
+		if DirAccess.make_dir_absolute(lock) == OK:
+			var file := FileAccess.open(lock.path_join("pid"), FileAccess.WRITE)
+			if file == null:
+				DirAccess.remove_absolute(lock)
+				printerr("gdnc: cannot write " + lock.path_join("pid"))
+				return false
+			file.store_string(str(OS.get_process_id()))
+			file.close()
+			return true
+		var owner := FileAccess.get_file_as_string(lock.path_join("pid"))
+		var gone := false
+		if owner.is_valid_int():
+			unclaimed_since = -1
+			gone = not _process_exists(owner.to_int())
+		elif unclaimed_since < 0:
+			unclaimed_since = Time.get_ticks_msec()  # Just made: its id comes next.
+		else:
+			gone = Time.get_ticks_msec() - unclaimed_since > UNCLAIMED_LOCK_MSEC
+		if gone:
+			# Unless another build took it over meanwhile.
+			if FileAccess.get_file_as_string(lock.path_join("pid")) == owner:
+				DirAccess.remove_absolute(lock.path_join("pid"))
+				DirAccess.remove_absolute(lock)
+			unclaimed_since = -1
+			continue
+		if _stopped():
+			return false
+		if not announced:
+			print("gdnc: waiting for another build of this project to finish (%s)" % lock)
+			announced = true
+		OS.delay_msec(250)
+	return false
+
+
+## Whether `build --stop-file`'s file exists: the build stops, failing,
+## between compiler runs, never during one (an object file half written).
+func _stopped() -> bool:
+	if _stop_file.is_empty() or not FileAccess.file_exists(_stop_file):
+		return false
+	if not _stop_said:
+		_stop_said = true
+		printerr("gdnc: stopped (%s)" % _stop_file)
+	return true
+
+
+## Whether process `pid` runs (OS.is_process_running() knows only this
+## process's children).
+func _process_exists(pid: int) -> bool:
+	if OS.get_name() == "Windows":
+		var output := []
+		OS.execute("tasklist", ["/FI", "PID eq %d" % pid, "/NH", "/FO", "CSV"], output)
+		return "".join(output).contains("\"%d\"" % pid)
+	return OS.execute("kill", ["-0", str(pid)]) == 0
+
+
+## Gives back the lock _lock_build() took.
+func _unlock_build(cache: String) -> void:
+	var lock := cache.path_join("build.lock")
+	DirAccess.remove_absolute(lock.path_join("pid"))
+	DirAccess.remove_absolute(lock)
+
+
+## _build() with the project's build lock held: generates the code into
+## `cache` and builds `out`. Returns the exit code.
+func _build_in_cache(compiler: Object, cache: String, target: String, config: String, key: String, symbols: String, name_options: Dictionary, toolchain: String, zig: String, slices: Array, targets: Dictionary, out: String, left_out: PackedStringArray) -> int:
+	# Generated code: a fresh directory, so a deleted script leaves nothing behind.
 	var emit_dir := cache.path_join("emit")
 	_remove_files(emit_dir)
 	# Line-mapped code only with symbols: #line names the .gd files by their
@@ -340,11 +459,21 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 	# Debug builds keep every name, for the debugger and reflection.
 	name_options["strip"] = config == "template_release"
 	_protect_with(name_options, key)
-	var error := str(compiler.call("emit_cpp", _find_scripts("res://"), emit_dir, not symbols.is_empty(), false, name_options))
+	# The scripts the export ships: its files, and the built-in scripts of its scenes and resources.
+	# Left out before the walk, which loads scenes with built-in scripts:
+	# nothing a left-out file holds may reach the caches.
+	var leaving := {}
+	for path: String in left_out:
+		leaving[path] = true
+	compiler.call("leave_out", left_out)
+	var scripts := _find_scripts("res://", leaving)
+	var error := str(compiler.call("emit_cpp", scripts, emit_dir, not symbols.is_empty(), false, name_options))
 	if not error.is_empty():
 		printerr(error)
+		if not left_out.is_empty():
+			printerr("gdnc: the export preset leaves out %d of the project's files, which the exported game cannot load, compiled or interpreted (docs/exporting.md)" % left_out.size())
 		return 1
-	if _write_build_key(emit_dir, key) != 0:
+	if _stopped() or _write_build_key(emit_dir, key) != 0:
 		return 1
 	var texts := {}
 	for file: String in DirAccess.get_files_at(emit_dir):
@@ -399,7 +528,8 @@ func _build_slices(slices: Array, target: String, config: String, targets: Dicti
 		compiled += counts[0]
 		total += counts[1]
 	if slices.size() > 1:
-		var failure := _write_fat(built, out) if target == "macos-universal" else _write_xcframework(built, slices, out)
+		# A universal file as Godot's macOS export writes one (LipO).
+		var failure: String = Engine.get_singleton("GDNCCompiler").call("write_fat", out, built) if target == "macos-universal" else _write_xcframework(built, slices, out)
 		for file in built:
 			DirAccess.remove_absolute(file)
 		if not failure.is_empty():
@@ -495,6 +625,8 @@ func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: S
 			job.append_array(["-include-pch", pch, "-fpch-validate-input-files-content", "-c", emit_dir.path_join(file), "-o", object])
 			jobs.append(job)
 	var failure := _run_parallel(cc, jobs)
+	if _stopped():
+		return []
 	if not failure.is_empty():
 		printerr("gdnc: compiling the generated C++ failed:\n" + failure)
 		return []
@@ -524,9 +656,9 @@ func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: S
 	link.append(runtime)
 	if symbols.is_empty():
 		link.append_array(["-o", out])
-		failure = _execute(cc, link)
+		failure = _link(cc, link, obj_dir)
 	else:
-		failure = _link_with_symbols(cc, link, slice, config, key, out, symbols, emit_dir)
+		failure = _link_with_symbols(cc, link, slice, config, key, out, symbols, emit_dir, obj_dir)
 	if not failure.is_empty():
 		printerr("gdnc: linking %s failed:\n%s" % [out, failure])
 		return []
@@ -537,53 +669,6 @@ func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: S
 ## Whether `target` builds Mach-O code (macOS, iOS, visionOS).
 func _is_mach_o(target: String) -> bool:
 	return target.get_slice("-", 0) in ["macos", "ios", "visionos"]
-
-
-## Writes the universal (fat) Mach-O file `out` holding the thin libraries
-## `slices` (<mach-o/fat.h>): a big-endian header with one fat_arch per
-## slice, each slice at a 16 KB boundary, as lipo places arm64 and x86-64
-## code. Each slice keeps its own code signature. Returns an error, or "".
-func _write_fat(slices: PackedStringArray, out: String) -> String:
-	const ALIGN := 14  # 2^14 bytes.
-	var header := PackedByteArray()
-	header.resize(8 + 20 * slices.size())
-	_encode_be32(header, 0, 0xcafebabe)  # FAT_MAGIC
-	_encode_be32(header, 4, slices.size())
-	var datas: Array[PackedByteArray] = []
-	var offset := header.size()
-	for n in slices.size():
-		var data := FileAccess.get_file_as_bytes(slices[n])
-		if data.size() < 32 or data.decode_u32(0) != 0xfeedfacf:
-			return slices[n] + " is not a 64-bit Mach-O file"
-		offset = (offset + (1 << ALIGN) - 1) & ~((1 << ALIGN) - 1)
-		var entry := 8 + 20 * n
-		_encode_be32(header, entry, data.decode_u32(4))  # cputype
-		_encode_be32(header, entry + 4, data.decode_u32(8))  # cpusubtype
-		_encode_be32(header, entry + 8, offset)
-		_encode_be32(header, entry + 12, data.size())
-		_encode_be32(header, entry + 16, ALIGN)
-		datas.append(data)
-		offset += data.size()
-	var file := FileAccess.open(out, FileAccess.WRITE)
-	if file == null:
-		return "cannot write " + out
-	file.store_buffer(header)
-	for n in datas.size():
-		var start := _decode_be32(header, 8 + 20 * n + 8)
-		var padding := PackedByteArray()
-		padding.resize(start - file.get_position())
-		file.store_buffer(padding)
-		file.store_buffer(datas[n])
-	return ""
-
-
-func _encode_be32(data: PackedByteArray, offset: int, value: int) -> void:
-	for b in 4:
-		data[offset + b] = (value >> (24 - 8 * b)) & 0xff
-
-
-func _decode_be32(data: PackedByteArray, offset: int) -> int:
-	return (data[offset] << 24) | (data[offset + 1] << 16) | (data[offset + 2] << 8) | data[offset + 3]
 
 
 ## Writes the .xcframework folder `out` holding the dynamic libraries
@@ -704,6 +789,85 @@ func _execute(program: String, args: PackedStringArray) -> String:
 	return "%s exited with %d:\n%s" % [program.get_file(), code, "".join(output)]
 
 
+## The environment variables zig, clang and lld-link read that a build
+## must not inherit (_build()).
+const BUILD_ENVIRONMENT: Array[String] = ["ZIG_LIB_DIR", "ZIG_LIBC", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH",
+		"OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "LIBRARY_PATH", "CCC_OVERRIDE_OPTIONS", "LINK", "_LINK_"]
+
+
+## The longest command line a link passes directly: a Windows one holds at
+## most 32767 UTF-16 characters (CreateProcessW, which OS.execute() calls),
+## fewer than the object paths of a few hundred scripts.
+const LONGEST_COMMAND := 30000
+
+
+## Runs the link `args` with `cc`. Its objects (side by side in `args`, in
+## the build cache `obj_dir`) are named from the project's folder, the
+## working directory (Godot's --path), which keeps the command short and the
+## project's own path out of it. A command too long for Windows reads them
+## from a response file, on every host, so that each host links big
+## projects the same way. zig reads an apostrophe there as a quote, with no
+## way to escape it: other arguments stay on the command line, and objects
+## whose name still has one (named in full: the working directory is not
+## the project's) are passed directly where the limit is far higher than
+## Windows'. The file goes after
+## the link; one an interrupted build left is pruned by the next
+## (_prune_cache()).
+func _link(cc: String, args: PackedStringArray, obj_dir: String) -> String:
+	args = args.duplicate()
+	var objects := PackedStringArray()
+	var apostrophe := false
+	var project := ProjectSettings.globalize_path("res://").trim_suffix("/") + "/"
+	for i in args.size():
+		if args[i].begins_with(obj_dir) and args[i].get_extension() == "o":
+			var relative := args[i].trim_prefix(project)
+			if relative != args[i] and FileAccess.file_exists(relative):
+				args[i] = relative
+			objects.append(args[i])
+			apostrophe = apostrophe or args[i].contains("'")
+	var length := cc.length()
+	for arg in args:
+		length += arg.length() + 3  # A space and quotes.
+	# GDNC_TEST_LONGEST_COMMAND: a lower limit, for tools/phase3_check.py.
+	var longest := int(OS.get_environment("GDNC_TEST_LONGEST_COMMAND")) if OS.has_environment("GDNC_TEST_LONGEST_COMMAND") else LONGEST_COMMAND
+	if cc == "xcrun" or length <= longest:
+		return _execute(cc, args)  # xcrun: macOS only, whose limit is a megabyte.
+	if objects.is_empty() or apostrophe:
+		if objects.is_empty() or OS.get_name() != "Windows":
+			return _execute(cc, args)
+		return "linking %d objects needs a response file, and zig cannot read an apostrophe (') in one: move the project to a folder whose path has no apostrophe (%s)" % [objects.size(), ProjectSettings.globalize_path("res://")]
+	print("gdnc: linking %d objects through a response file" % objects.size())
+	var response := obj_dir.path_join("link.rsp")
+	var file := FileAccess.open(response, FileAccess.WRITE)
+	if file == null:
+		return "cannot write " + response
+	for object: String in objects:
+		file.store_string(_response_argument(object) + "\n")
+	file.close()
+	var first := args.find(objects[0])
+	var command := args.slice(0, first)
+	command.append("@" + response)
+	command.append_array(args.slice(first + objects.size()))
+	var failure := _execute(cc, command)
+	DirAccess.remove_absolute(response)
+	return failure
+
+
+## `arg` quoted for a response file as zig reads one, by Windows' rules:
+## backslashes are literal except before a quote, so those are doubled and
+## a quote in the argument is escaped.
+func _response_argument(arg: String) -> String:
+	var quoted := "\""
+	var backslashes := 0
+	for c in arg:
+		if c == "\\":
+			backslashes += 1
+			continue
+		quoted += "\\".repeat(backslashes * 2 + 1) + "\"" if c == "\"" else "\\".repeat(backslashes) + c
+		backslashes = 0
+	return quoted + "\\".repeat(backslashes * 2) + "\""
+
+
 ## Removes `flag` from `args`, if there.
 func _remove_flag(args: PackedStringArray, flag: String) -> void:
 	if args.has(flag):
@@ -729,7 +893,7 @@ func _has_apple_tools() -> bool:
 ## Every platform also gets functions.json, which `gdnc symbolize` reads:
 ## the address range of each compiled function, with its .gd file, name and
 ## first line. Returns the error output of a failed step, or "".
-func _link_with_symbols(cc: String, link: PackedStringArray, target: String, config: String, key: String, out: String, symbols: String, emit_dir: String) -> String:
+func _link_with_symbols(cc: String, link: PackedStringArray, target: String, config: String, key: String, out: String, symbols: String, emit_dir: String, obj_dir: String) -> String:
 	DirAccess.make_dir_recursive_absolute(symbols)
 	# build_library() (bridge/src/gdnc_toolchain.cpp) builds into <library>.new.
 	var name := out.get_file().trim_suffix(".new")
@@ -744,7 +908,7 @@ func _link_with_symbols(cc: String, link: PackedStringArray, target: String, con
 		_remove_flag(link, "-Wl,-x")
 		_remove_flag(link, "-Wl,-S")
 		link.append_array(["-o", out])
-		failure = _execute(cc, link)
+		failure = _link(cc, link, obj_dir)
 		if failure.is_empty():
 			table = _symbol_table(out)
 			debug_file = "%s.dSYM/Contents/Resources/DWARF/%s" % [name, name]
@@ -768,13 +932,13 @@ func _link_with_symbols(cc: String, link: PackedStringArray, target: String, con
 		var full := PackedStringArray(link)
 		_remove_flag(full, "-s")
 		full.append_array(["-Wl,--build-id=0x" + build_id, "-o", symbols.path_join(debug_file)])
-		failure = _execute(cc, full)
+		failure = _link(cc, full, obj_dir)
 		if failure.is_empty():
 			table = _symbol_table(symbols.path_join(debug_file))
 			link.append_array(["-Wl,--build-id=0x" + build_id, "-o", out])
 			if not release:
 				link.append("-Wl,--strip-debug")
-			failure = _execute(cc, link)
+			failure = _link(cc, link, obj_dir)
 	else:
 		# zig turns off unused-section removal when it writes a .pdb (the DLL
 		# then triples in size); lld-link's _LINK_ variable turns it back on.
@@ -787,7 +951,7 @@ func _link_with_symbols(cc: String, link: PackedStringArray, target: String, con
 		OS.set_environment("_LINK_", "/OPT:REF /DEBUG:SYMTAB /PDBALTPATH:%_PDB%")
 		_remove_flag(link, "-s")
 		link.append_array(["-g", "-o", out])
-		failure = _execute(cc, link)
+		failure = _link(cc, link, obj_dir)
 		OS.unset_environment("_LINK_")
 		if failure.is_empty():
 			table = _symbol_table(out)
@@ -832,6 +996,9 @@ func _run_parallel(program: String, jobs: Array[PackedStringArray]) -> String:
 			var index: int = state["next"]
 			state["next"] = index + 1
 			var stop: bool = index >= jobs.size() or not str(state["failure"]).is_empty()
+			if not stop and _stopped():
+				state["failure"] = "stopped"
+				stop = true
 			mutex.unlock()
 			if stop:
 				return

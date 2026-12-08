@@ -51,8 +51,8 @@ the last step names. The commands are for PowerShell.
    toolchain (about 165 MB, then 35 MB for Windows games): the Output panel
    shows `GDNC: downloading` lines, `GDNC: compiling the project...`,
    `GDNC: compiled the project in` some seconds, then `GDNC: running the
-   project compiled; its output goes to the editor's terminal.` The game runs and closes itself; its lines go to
-   `editor.txt`.
+   project compiled.` The game runs and closes itself; its lines go to the
+   Output panel, as with F5.
 4. **Run Compiled again.** No `GDNC: downloading` lines this time, and the
    build is quicker.
 5. **Debug export.** Project > Export > Add... > Windows Desktop. Leave

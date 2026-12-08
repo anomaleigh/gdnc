@@ -1483,6 +1483,70 @@ const Variant *intern_value(const Variant &p_value) {
 	return value;
 }
 
+Variant fold_read_only(const Variant &p_value) {
+	if (p_value.get_type() == Variant::ARRAY) {
+		Array(p_value).make_read_only();
+	} else if (p_value.get_type() == Variant::DICTIONARY) {
+		Dictionary(p_value).make_read_only();
+	}
+	return p_value;
+}
+
+Variant fold_merged(const Variant &p_own, std::initializer_list<Variant> p_earlier) {
+	for (const Variant &earlier : p_earlier) {
+		if (earlier.hash_compare(p_own)) {
+			return earlier;
+		}
+	}
+	return p_own;
+}
+
+Variant fold_construct(Variant::Type p_type, std::initializer_list<Variant> p_args) {
+	std::vector<const Variant *> pointers;
+	for (const Variant &arg : p_args) {
+		pointers.push_back(&arg);
+	}
+	Variant result;
+	GDExtensionCallError error;
+	gdextension_interface::variant_construct(static_cast<GDExtensionVariantType>(p_type), result._native_ptr(), reinterpret_cast<const GDExtensionConstVariantPtr *>(pointers.data()), static_cast<int32_t>(pointers.size()), &error);
+	return result;
+}
+
+Variant fold_operator(Variant::Operator p_op, const Variant &p_a, const Variant &p_b) {
+	Variant result;
+	bool valid = false;
+	Variant::evaluate(p_op, p_a, p_b, result, valid);
+	return result;
+}
+
+Variant fold_get_named(const Variant &p_base, const StringName &p_name) {
+	bool valid = false;
+	return p_base.get_named(p_name, valid);
+}
+
+Variant fold_get_indexed(const Variant &p_base, const Variant &p_index) {
+	bool valid = false;
+	return p_base.get(p_index, &valid);
+}
+
+Variant fold_array(const Variant &p_empty, std::initializer_list<Variant> p_elements) {
+	Array array = Array(p_empty).duplicate();
+	array.resize(p_elements.size());
+	int64_t i = 0;
+	for (const Variant &element : p_elements) {
+		array[i++] = element;
+	}
+	return array;
+}
+
+Variant fold_dictionary(const Variant &p_empty, std::initializer_list<Variant> p_pairs) {
+	Dictionary dictionary = Dictionary(p_empty).duplicate();
+	for (const Variant *pair = p_pairs.begin(); pair + 1 < p_pairs.end(); pair += 2) {
+		dictionary[pair[0]] = pair[1];
+	}
+	return dictionary;
+}
+
 const StringConstant *intern_string(const char *p_utf8) {
 	std::lock_guard<std::mutex> lock(intern_mutex);
 	if (interned_strings == nullptr) {
@@ -2621,6 +2685,10 @@ Variant construct_object(const StringName &p_class) {
 	// ClassDB::instantiate_no_placeholders(), what GDScriptNativeClass::instantiate()
 	// calls for `Base.new()` and a script's base (GDScript::_new()); the bound
 	// ClassDB.instantiate() would add a method call and a Variant round trip.
+	// The deprecated classdb_construct_object, as its replacement
+	// classdb_construct_object3 skips NOTIFICATION_POSTINITIALIZE
+	// (ClassDB::instantiate_without_postinitialization_with_refcount()); an
+	// export template built with deprecated=no lacks it.
 	const GDExtensionObjectPtr object = gdextension_interface::classdb_construct_object(p_class._native_ptr());
 	// Variant(Object *): a RefCounted's first reference (init_ref()), as Ref<RefCounted>(r) takes it.
 	return object != nullptr ? object_variant(object) : Variant();

@@ -4,6 +4,8 @@
 
 #include "gdnc_emitter_internal.h"
 
+#include "core/io/file_access.h"
+
 namespace gdnc::emitter_internal {
 
 // A pointer to the value of heap-stored builtin `p_arg` (a String, Array,
@@ -230,7 +232,7 @@ bool ScriptEmitter::emit_call_builtin_type_static(const IROp &p_op) {
 	const String arguments = argument_array(args);
 	declare_storage("Variant", "ret");
 	declare_storage("String", "error");
-	line(vformat("if (!gdnc::call_builtin_static(%s, %s, %s, %d, ret, error)) {", type_enum(variant_type_from_name(text(p_op, "type"))), cached_name(text(p_op, "method")), arguments, args.size()));
+	line(vformat("if (!gdnc::call_builtin_static(%s, %s, %s, %d, ret, error)) {", type_enum(Variant::get_type_by_name(text(p_op, "type"))), cached_name(text(p_op, "method")), arguments, args.size()));
 	depth++;
 	// Release: OPCODE_CALL_BUILTIN_STATIC goes on with the call's value.
 	line(fail_runtime_or("error", ""));
@@ -252,11 +254,16 @@ bool ScriptEmitter::emit_call_builtin_type_static(const IROp &p_op) {
 // checks. Calls through GDExtension report no errors of their own.
 void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &p_name) {
 	const Vector<IRAddress> &args = list(p_op, "args");
+	// As write_call_utility() decides (watched: codegen_write_call_utility):
+	// a wrong argument count, which the analyser refuses first, counts as
+	// validated there.
 	const bool vararg = Variant::is_utility_function_vararg(p_name);
-	bool validated = !vararg && args.size() == Variant::get_utility_function_argument_count(p_name);
-	for (int i = 0; validated && i < args.size(); i++) {
-		const Variant::Type type = Variant::get_utility_function_argument_type(p_name, i);
-		validated = args[i].type.kind == GDScriptDataType::BUILTIN && args[i].type.builtin_type == type && type != Variant::NIL;
+	bool validated = !vararg;
+	if (!vararg && args.size() == Variant::get_utility_function_argument_count(p_name)) {
+		for (int i = 0; validated && i < args.size(); i++) {
+			const Variant::Type type = Variant::get_utility_function_argument_type(p_name, i);
+			validated = args[i].type.kind == GDScriptDataType::BUILTIN && args[i].type.builtin_type == type && type != Variant::NIL;
+		}
 	}
 	// A variadic function takes any arguments; of those, only max() and
 	// min() have checks of their own (variant_utility_checks() in
@@ -488,12 +495,14 @@ bool ScriptEmitter::emit_call_gdscript_utility(const IROp &p_op) {
 		return fail(p_op.line, vformat("GDScript utility function '%s'", name));
 	}
 	// load() of a script the build does not contain, named by a constant.
-	// (A path built at runtime is refused by the loader, by name.)
-	if (name == "load" && args.size() == 1 && args[0].mode == Address::CONSTANT && args[0].constant.get_type() == Variant::STRING) {
+	// (A path built at runtime is refused by the loader, by name.) A path
+	// with no file, such as a script the export leaves out, fails as it does
+	// interpreted (GDNCLoader::_recognize_path()).
+	if (name == "load" && args.size() == 1 && args[0].mode == Address::CONSTANT && args[0].fold.is_null() && args[0].constant.get_type() == Variant::STRING) {
 		const String path = args[0].constant;
 		const String absolute = path.begins_with("res://") ? path : ir.script_path.get_base_dir().path_join(path).simplify_path();
 		const String extension = absolute.get_extension().to_lower();
-		if ((extension == "gd" || extension == "gdc") && !project.index_of_path.has(absolute)) {
+		if ((extension == "gd" || extension == "gdc") && !project.index_of_path.has(absolute) && FileAccess::exists(absolute)) {
 			return reject(p_op.line, vformat("loading script '%s', which is not part of the build", path), "Add it to the project's scripts (it is not among those GDNC compiled), or remove the load.");
 		}
 	}
@@ -543,10 +552,13 @@ String ScriptEmitter::variable_receiver(const IRAddress &p_base) {
 
 // The interpreter's check, in debug builds, that a dynamic call whose value
 // is used did not call a method returning void (OPCODE_CALL_RETURN): a
-// C++ condition on `ret`, or an empty string when no method of that name
-// returns void. Which builtin types and engine classes have such a method
-// is known here, so only those are tested at runtime. Emits the capture
-// of the base's type, which the call may change (free()).
+// C++ condition on `ret`, as OPCODE_CALL_RETURN's debug check: a nil result
+// of a method that returns void. Which builtin types have one is known
+// here, as Variant's methods are the same in every build; an object's
+// class is asked at run time (gdnc::is_void_method()), as the engine's
+// ClassDB there may have classes the compiler's lacks (a GDExtension with
+// no library for the build machine). Emits the capture of the base's
+// type, which the call may change (free()).
 String ScriptEmitter::void_return_check(const String &p_receiver, const StringName &p_method) {
 	Vector<String> builtin_types;
 	for (int i = 0; i < Variant::VARIANT_MAX; i++) {
@@ -555,37 +567,13 @@ String ScriptEmitter::void_return_check(const String &p_receiver, const StringNa
 			builtin_types.push_back(vformat("base_type == %s", type_enum(type)));
 		}
 	}
-	bool object_void = p_method == StringName("free") || engine_has_void_method(p_method);
-	if (builtin_types.is_empty() && !object_void) {
-		return String();
-	}
+	// Debug builds only, as the check.
+	line("#ifdef DEBUG_ENABLED");
 	line(vformat("const Variant::Type base_type = gdnc::type_of(%s);", p_receiver));
-	String condition = String(" || ").join(builtin_types);
-	if (object_void) {
-		const String object_test = p_method == StringName("free") ? String("base_type == Variant::OBJECT") : vformat("(base_type == Variant::OBJECT && gdnc::is_void_method(%s, %s))", p_receiver, c_string(p_method));
-		condition = condition.is_empty() ? object_test : condition + " || " + object_test;
-	}
-	return vformat("gdnc::type_of(ret.get()) == Variant::NIL && (%s)", condition);
-}
-
-// Whether any engine class has a method `p_method` returning void.
-bool ScriptEmitter::engine_has_void_method(const StringName &p_method) {
-	static HashMap<StringName, bool> cache;
-	if (const bool *known = cache.getptr(p_method)) {
-		return *known;
-	}
-	bool found = false;
-	LocalVector<StringName> classes;
-	ClassDB::get_class_list(classes);
-	for (const StringName &class_name : classes) {
-		const MethodBind *method = ClassDB::get_method(class_name, p_method);
-		if (method != nullptr && !method->has_return()) {
-			found = true;
-			break;
-		}
-	}
-	cache[p_method] = found;
-	return found;
+	line("#endif");
+	const String object_test = p_method == StringName("free") ? String("base_type == Variant::OBJECT") : vformat("(base_type == Variant::OBJECT && gdnc::is_void_method(%s, %s))", p_receiver, c_string(p_method));
+	builtin_types.push_back(object_test);
+	return vformat("gdnc::type_of(ret.get()) == Variant::NIL && (%s)", String(" || ").join(builtin_types));
 }
 
 // A dynamic call by name: GDScript's `base.function(args)` on a value

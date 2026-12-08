@@ -37,6 +37,9 @@
 #include <godot_cpp/variant/packed_string_array.hpp>
 #include <godot_cpp/variant/string.hpp>
 
+#include <atomic>
+#include <functional>
+
 namespace gdnc {
 
 // A `gdnc build` target for an OS name as Godot reports it ("macOS",
@@ -61,9 +64,31 @@ godot::String library_folder_error(const godot::String &p_library);
 // Registers the editor settings above, with their defaults.
 void register_toolchain_settings();
 
-// The toolchain folder with p_target's runtime, downloading what is missing.
-// On failure returns an empty string and says why in r_error.
-godot::String find_toolchain(const godot::String &p_target, godot::String &r_error);
+// Held while this process installs, updates or builds with the downloaded
+// toolchain, which every Godot editor of the user shares: an OS lock on a
+// file in the editor data folder (gone with the process if it dies), so
+// editors open at once never change the cache under each other's builds.
+// Waits for it, saying so as the progress step; with p_stop, gives up
+// waiting once that is set, and held() is false. Where the file cannot be
+// opened it is not held, and nothing waits.
+class ToolchainLock {
+	int fd = -1;
+	bool locked = false;
+
+public:
+	explicit ToolchainLock(const std::atomic<bool> *p_stop = nullptr);
+	~ToolchainLock();
+	ToolchainLock(const ToolchainLock &) = delete;
+	ToolchainLock &operator=(const ToolchainLock &) = delete;
+	bool held() const { return locked; }
+};
+
+// The toolchain folder with the runtime of each of p_targets (one export's),
+// downloading what is missing; a newer release downloaded in the background
+// is taken first, so all come from one release. On failure returns an empty
+// string and says why in r_error. Call with a ToolchainLock held until the
+// builds with it are done.
+godot::String find_toolchain(const godot::PackedStringArray &p_targets, godot::String &r_error);
 
 // Fetches the host pack and this machine's runtime on a background thread
 // if they are not cached and no local toolchain is set; an export meanwhile
@@ -82,10 +107,28 @@ void stop_prefetch();
 // output.
 bool build_library(const godot::String &p_toolchain, const godot::String &p_target, const godot::String &p_config, const godot::PackedByteArray &p_key, const godot::String &p_symbols, const godot::PackedStringArray &p_options, const godot::String &p_library, godot::String &r_error);
 
+// Asks the project's running build_library() to stop (the progress
+// window's Cancel): it fails with "cancelled" once the compiler runs
+// already started finish, leaving no library.
+void stop_build();
+
+// A game's features, as the .gdextension's [libraries] keys name them.
+using HasFeature = std::function<bool(const godot::String &)>;
+
 // The res:// path of the library the project's GDNC .gdextension names for
-// p_target and p_config, or empty (with r_error) if there is none. p_feature
-// is the tag that picks the file: "template" (exports), "editor_runtime" (a
-// game the editor runs) or "editor_hint" (the editor itself).
-godot::String library_path(const godot::String &p_target, const godot::String &p_config, godot::String &r_error, const godot::String &p_feature = "template");
+// a game with the features `p_has_feature`, picked as Godot picks it
+// (GDExtensionLibraryLoader::find_extension_library()), or empty (with
+// r_error) if there is none.
+godot::String library_path(const HasFeature &p_has_feature, godot::String &r_error);
+
+// The features an export's library is picked with, as Godot's GDExtension
+// export picks the one it ships for architecture `p_arch`
+// (GDExtensionExportPlugin::_export_file()): the export's own, without
+// its other architectures.
+HasFeature export_features(const godot::PackedStringArray &p_features, const godot::String &p_arch);
+// The editor's own features, and those of a game the editor runs: the
+// same binary, run as a game (editor_runtime, not editor_hint).
+HasFeature editor_features();
+HasFeature editor_runtime_features();
 
 } // namespace gdnc

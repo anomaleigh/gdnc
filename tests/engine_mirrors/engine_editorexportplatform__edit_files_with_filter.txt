@@ -1,0 +1,47 @@
+void EditorExportPlatform::_edit_files_with_filter(Ref<DirAccess> &da, const Vector<String> &p_filters, HashSet<String> &r_list, bool exclude) {
+	da->list_dir_begin();
+	String cur_dir = da->get_current_dir().replace_char('\\', '/');
+	if (!cur_dir.ends_with("/")) {
+		cur_dir += "/";
+	}
+	String cur_dir_no_prefix = cur_dir.replace("res://", "");
+
+	Vector<String> dirs;
+	String f = da->get_next();
+	while (!f.is_empty()) {
+		if (da->current_is_dir()) {
+			dirs.push_back(f);
+		} else {
+			String fullpath = cur_dir + f;
+			// Test also against path without res:// so that filters like `file.txt` can work.
+			String fullpath_no_prefix = cur_dir_no_prefix + f;
+			for (int i = 0; i < p_filters.size(); ++i) {
+				if (fullpath.matchn(p_filters[i]) || fullpath_no_prefix.matchn(p_filters[i])) {
+					if (!exclude) {
+						r_list.insert(fullpath);
+					} else {
+						r_list.erase(fullpath);
+					}
+				}
+			}
+		}
+		f = da->get_next();
+	}
+
+	da->list_dir_end();
+
+	for (int i = 0; i < dirs.size(); ++i) {
+		const String &dir = dirs[i];
+		if (dir.begins_with(".")) {
+			continue;
+		}
+
+		if (EditorFileSystem::_should_skip_directory(cur_dir + dir)) {
+			continue;
+		}
+
+		da->change_dir(dir);
+		_edit_files_with_filter(da, p_filters, r_list, exclude);
+		da->change_dir("..");
+	}
+}

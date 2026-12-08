@@ -252,8 +252,8 @@ line, through the slower lookup by name.
 ## Engine messages
 
 Errors the engine itself prints (`ERROR: ...`, as opposed to script
-errors) read the same compiled as interpreted, with two exceptions the
-engine's own text imposes, which no extension can change:
+errors) read the same compiled as interpreted, with three exceptions the
+engine's own code imposes, which no extension can change:
 
 - A message naming a script's class says `GDNCScript` where the
   interpreter's says `GDScript` (for example "Attempted to push_back an
@@ -263,6 +263,10 @@ engine's own text imposes, which no extension can change:
   `<anonymous lambda>` (for example a signal calling a lambda with the
   wrong number of arguments): the engine asks the callable for its method,
   which a callable made by an extension cannot give.
+- A `load()` that fails prints one more line compiled, after the same
+  errors: "Error loading resource: 'res://...'.". The engine's
+  ResourceLoader class, the only loader an extension can call, adds it;
+  the interpreter calls the engine's internal loader, which does not.
 
 The C++ location after `at:` differs too, where GDNC reports the error
 from its own code.

@@ -1,0 +1,47 @@
+void GDScriptAnalyzer::reduce_ternary_op(GDScriptParser::TernaryOpNode *p_ternary_op, bool p_is_root) {
+	reduce_expression(p_ternary_op->condition);
+	reduce_expression(p_ternary_op->true_expr, p_is_root);
+	reduce_expression(p_ternary_op->false_expr, p_is_root);
+
+	GDScriptParser::DataType result;
+
+	if (p_ternary_op->condition && p_ternary_op->condition->is_constant && p_ternary_op->true_expr->is_constant && p_ternary_op->false_expr && p_ternary_op->false_expr->is_constant) {
+		p_ternary_op->is_constant = true;
+		if (p_ternary_op->condition->reduced_value.booleanize()) {
+			p_ternary_op->reduced_value = p_ternary_op->true_expr->reduced_value;
+		} else {
+			p_ternary_op->reduced_value = p_ternary_op->false_expr->reduced_value;
+		}
+	}
+
+	GDScriptParser::DataType true_type;
+	if (p_ternary_op->true_expr) {
+		true_type = p_ternary_op->true_expr->type_constraint;
+	} else {
+		true_type.kind = GDScriptParser::DataType::VARIANT;
+	}
+	GDScriptParser::DataType false_type;
+	if (p_ternary_op->false_expr) {
+		false_type = p_ternary_op->false_expr->type_constraint;
+	} else {
+		false_type.kind = GDScriptParser::DataType::VARIANT;
+	}
+
+	if (true_type.is_variant() || false_type.is_variant()) {
+		result.kind = GDScriptParser::DataType::VARIANT;
+	} else {
+		result = true_type;
+		if (!is_type_compatible(true_type, false_type)) {
+			result = false_type;
+			if (!is_type_compatible(false_type, true_type)) {
+				result.kind = GDScriptParser::DataType::VARIANT;
+#ifdef DEBUG_ENABLED
+				parser->push_warning(p_ternary_op, GDScriptWarning::INCOMPATIBLE_TERNARY);
+#endif // DEBUG_ENABLED
+			}
+		}
+	}
+	result.type_source = true_type.is_hard_type() && false_type.is_hard_type() ? GDScriptParser::DataType::ANNOTATED_INFERRED : GDScriptParser::DataType::INFERRED;
+
+	p_ternary_op->type_constraint = result;
+}

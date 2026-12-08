@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::cos(double p_arg) {
+	return Math::cos(p_arg);
+}

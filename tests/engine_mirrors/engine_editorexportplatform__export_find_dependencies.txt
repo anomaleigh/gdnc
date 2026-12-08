@@ -1,0 +1,20 @@
+void EditorExportPlatform::_export_find_dependencies(const String &p_path, HashSet<String> &p_paths) {
+	if (p_paths.has(p_path)) {
+		return;
+	}
+
+	p_paths.insert(p_path);
+
+	EditorFileSystemDirectory *dir;
+	int file_idx;
+	dir = EditorFileSystem::get_singleton()->find_file(p_path, &file_idx);
+	if (!dir) {
+		return;
+	}
+
+	Vector<String> deps = dir->get_file_deps(file_idx);
+
+	for (int i = 0; i < deps.size(); i++) {
+		_export_find_dependencies(deps[i], p_paths);
+	}
+}

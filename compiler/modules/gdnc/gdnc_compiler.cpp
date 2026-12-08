@@ -16,8 +16,11 @@
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
 #include "core/object/class_db.h"
+#include "core/object/script_language.h"
 #include "core/string/print_string.h"
 #include "core/version.h"
+#include "editor/export/lipo.h"
+#include "editor/file_system/editor_file_system.h"
 
 #include "modules/gdscript/gdscript.h"
 #include "modules/gdscript/gdscript_analyzer.h"
@@ -25,7 +28,14 @@
 #include "modules/gdscript/gdscript_compiler.h"
 #include "modules/gdscript/gdscript_parser.h"
 
-#include <algorithm>
+#ifdef WINDOWS_ENABLED
+#include "drivers/windows/file_access_windows.h"
+using HostFileAccess = FileAccessWindows;
+#else
+#include "drivers/unix/file_access_unix.h"
+using HostFileAccess = FileAccessUnix;
+#endif
+
 
 namespace {
 
@@ -37,8 +47,12 @@ public:
 	explicit RecordingScope(gdnc::IRSession *p_session) {
 		gdnc::GDNCRecordingGenerator::session = p_session;
 		GDScriptCompiler::generator_factory = &gdnc::GDNCRecordingGenerator::create;
+		GDScriptCompiler::constant_observer = &gdnc::GDNCRecordingGenerator::observe_constant;
+		GDScriptCompiler::named_constant_observer = &gdnc::GDNCRecordingGenerator::observe_named_constant;
 	}
 	~RecordingScope() {
+		GDScriptCompiler::named_constant_observer = nullptr;
+		GDScriptCompiler::constant_observer = nullptr;
 		GDScriptCompiler::generator_factory = nullptr;
 		gdnc::GDNCRecordingGenerator::session = nullptr;
 	}
@@ -48,10 +62,53 @@ String format_error(const String &p_path, int p_line, const String &p_message) {
 	return vformat("%s:%d: %s", p_path, p_line, p_message);
 }
 
-// The first parser or analyzer error, as Godot's own GDScript::reload() reports it.
-String format_parser_error(const String &p_path, const GDScriptParser &p_parser) {
-	const GDScriptParser::ParserError &error = p_parser.get_errors().front()->get();
-	return format_error(p_path, error.start_line, error.message);
+// Runs `p_compile`, which compiles the script `p_path`, and returns the
+// first error GDScript::reload() prints for it there (a parse, analysis or
+// compile error, which Godot prints as "Parse Error: message" or "Compile
+// Error: message" at the error's line), as "path:line: message"; or an
+// empty string. Errors printed for the scripts it depends on are theirs.
+template <typename Compile>
+String first_reload_error(const String &p_path, const Compile &p_compile) {
+	struct Capture {
+		String path;
+		String error;
+	} capture{ p_path, String() };
+	ErrorHandlerList handler;
+	handler.userdata = &capture;
+	handler.errfunc = [](void *p_userdata, const char *p_function, const char *p_file, int p_line, const char *p_error, const char *, bool, ErrorHandlerType p_type) {
+		Capture &found = *static_cast<Capture *>(p_userdata);
+		if (p_type != ERR_HANDLER_SCRIPT || !found.error.is_empty() || strcmp(p_function, "GDScript::reload") != 0 || String::utf8(p_file) != found.path) {
+			return;
+		}
+		String message = String::utf8(p_error);
+		for (const char *prefix : { "Parse Error: ", "Compile Error: " }) {
+			if (message.begins_with(prefix)) {
+				message = message.substr(strlen(prefix));
+				break;
+			}
+		}
+		found.error = format_error(found.path, p_line, message);
+	};
+	add_error_handler(&handler);
+	p_compile();
+	remove_error_handler(&handler);
+	return capture.error;
+}
+
+// The error a failed compile of `p_path` reports: GDScript::reload()'s own
+// (`p_printed`); should it have printed none for this script, the first
+// parse or analysis error of `p_source`, as reload() would print it.
+String compile_failure(const String &p_path, const String &p_source, const String &p_printed, Error p_error) {
+	if (!p_printed.is_empty()) {
+		return p_printed;
+	}
+	GDScriptParser parser;
+	GDScriptAnalyzer analyzer(&parser);
+	if (parser.parse(p_source, p_path, false) != OK || analyzer.analyze() != OK) {
+		const GDScriptParser::ParserError &error = parser.get_errors().front()->get();
+		return format_error(p_path, error.start_line, error.message);
+	}
+	return format_error(p_path, 0, vformat("compile failed (%s)", error_names[p_error]));
 }
 
 // Fills `r_members` from a GDScript member table (instance or static
@@ -76,7 +133,7 @@ void describe_members(const GDScript &p_script, const MemberTable &p_table, Vect
 
 // The class header: base type and member variables, sorted by index so the
 // text never depends on hash map ordering.
-gdnc::IRClass describe_class(const GDScript &p_script) {
+gdnc::IRClass describe_class(const GDScript &p_script, const gdnc::IRSession &p_session) {
 	gdnc::IRClass ir_class;
 	ir_class.path = p_script.get_fully_qualified_name();
 	ir_class.script_path = p_script.get_script_path();
@@ -100,8 +157,10 @@ gdnc::IRClass describe_class(const GDScript &p_script) {
 	// shows.
 	HashMap<StringName, Variant> constants;
 	const_cast<GDScript &>(p_script).get_constants(&constants);
+	const HashMap<StringName, Ref<gdnc::Fold>> *folds = p_session.named_folds.getptr(&p_script);
 	for (const KeyValue<StringName, Variant> &constant : constants) {
-		ir_class.constants.push_back({ constant.key, constant.value });
+		const Ref<gdnc::Fold> *fold = folds != nullptr ? folds->getptr(constant.key) : nullptr;
+		ir_class.constants.push_back({ constant.key, constant.value, fold != nullptr ? *fold : Ref<gdnc::Fold>() });
 	}
 
 	for (const KeyValue<StringName, GDScriptFunction *> &function : p_script.get_member_functions()) {
@@ -122,7 +181,7 @@ gdnc::IRClass describe_class(const GDScript &p_script) {
 // Functions are matched to classes by fully qualified name; functions of
 // other scripts, compiled as dependencies, are recorded too and skipped here.
 void append_class_text(const GDScript &p_script, const gdnc::IRSession &p_session, String &r_text) {
-	gdnc::IRClass ir_class = describe_class(p_script);
+	gdnc::IRClass ir_class = describe_class(p_script, p_session);
 	for (const gdnc::IRFunction &function : p_session.functions) {
 		if (function.class_name == ir_class.path) {
 			ir_class.functions.push_back(function);
@@ -168,19 +227,17 @@ Ref<GDScript> compile_builtin_script(const String &p_path, gdnc::IRSession &r_se
 		return Ref<GDScript>();
 	}
 	builtin_scripts[p_path] = script;
-	Error err;
-	{
+	Error err = OK;
+	const String printed = first_reload_error(p_path, [&]() {
 		RecordingScope recording(&r_session);
 		err = script->reload(true);
+	});
+	if (!r_session.errors.is_empty()) {
+		r_error = r_session.errors[0];
+		return Ref<GDScript>();
 	}
 	if (err != OK) {
-		GDScriptParser parser;
-		GDScriptAnalyzer analyzer(&parser);
-		if (parser.parse(script->get_source_code(), p_path, false) != OK || analyzer.analyze() != OK) {
-			r_error = format_parser_error(p_path, parser);
-		} else {
-			r_error = format_error(p_path, 0, vformat("compile failed (%s)", error_names[err]));
-		}
+		r_error = compile_failure(p_path, script->get_source_code(), printed, err);
 		return Ref<GDScript>();
 	}
 	return script;
@@ -207,24 +264,16 @@ Ref<GDScript> compile_script(const String &p_path, gdnc::IRSession &r_session, S
 	// `p_update_from_disk` forces a fresh compile even if the script is
 	// already cached, so its code generation is always recorded.
 	Ref<GDScript> script;
-	{
+	const String printed = first_reload_error(p_path, [&]() {
 		RecordingScope recording(&r_session);
 		script = GDScriptCache::get_full_script(p_path, err, String(), true);
+	});
+	if (!r_session.errors.is_empty()) {
+		r_error = r_session.errors[0];
+		return Ref<GDScript>();
 	}
 	if (script.is_null() || err != OK) {
-		// Parse and analyse again, only to report the first error as
-		// "path:line: message" (the same way GDScript::reload() does).
-		GDScriptParser parser;
-		if (parser.parse(source, p_path, false) != OK) {
-			r_error = format_parser_error(p_path, parser);
-			return Ref<GDScript>();
-		}
-		GDScriptAnalyzer analyzer(&parser);
-		if (analyzer.analyze() != OK) {
-			r_error = format_parser_error(p_path, parser);
-			return Ref<GDScript>();
-		}
-		r_error = format_error(p_path, 0, vformat("compile failed (%s)", error_names[err]));
+		r_error = compile_failure(p_path, source, printed, err);
 		return Ref<GDScript>();
 	}
 	return script;
@@ -247,7 +296,7 @@ String compile_and_record(const String &p_path, String &r_error) {
 // classes, recursively, appending each to `r_classes`. Returns false, with
 // r_error set, on a construct the emitter cannot take.
 bool describe_for_emit(const GDScript &p_script, const gdnc::IRSession &p_session, Vector<gdnc::IRClass> &r_classes, String &r_error) {
-	gdnc::IRClass ir_class = describe_class(p_script);
+	gdnc::IRClass ir_class = describe_class(p_script, p_session);
 	ir_class.is_inner = !r_classes.is_empty();
 	for (const gdnc::IRFunction &function : p_session.functions) {
 		if (function.class_name == ir_class.path) {
@@ -296,9 +345,45 @@ bool compile_for_emit(const String &p_path, Vector<gdnc::IRClass> &r_classes, St
 
 } // namespace
 
+// The project's file access (FileAccess::ACCESS_RESOURCES), with the files
+// an export leaves out missing (GDNCCompiler::leave_out()). Every read of a
+// res:// path comes here: a script's source, a scene, an import file.
+class FileAccessLeavingOut : public HostFileAccess {
+public:
+	static inline HashSet<String> left_out;
+
+	static void install() {
+		make_default<FileAccessLeavingOut>(ACCESS_RESOURCES);
+	}
+
+	Error open_internal(const String &p_path, int p_mode_flags) override {
+		return left_out.has(p_path) ? ERR_FILE_NOT_FOUND : HostFileAccess::open_internal(p_path, p_mode_flags);
+	}
+
+	bool file_exists(const String &p_path) override {
+		return !left_out.has(p_path) && HostFileAccess::file_exists(p_path);
+	}
+};
+
+void GDNCCompiler::leave_out(const PackedStringArray &p_paths) {
+	if (p_paths.is_empty()) {
+		return;
+	}
+	for (const String &path : p_paths) {
+		FileAccessLeavingOut::left_out.insert(path);
+		FileAccessLeavingOut::left_out.insert(path + ".import");
+		// As the export's filtered class list (EditorExportPlatform::_get_filtered_cache()).
+		ScriptServer::remove_global_class_by_path(path);
+	}
+	FileAccessLeavingOut::install();
+}
+
 void GDNCCompiler::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("version"), &GDNCCompiler::version);
+	ClassDB::bind_method(D_METHOD("leave_out", "paths"), &GDNCCompiler::leave_out);
 	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("find_builtin_scripts", "file"), &GDNCCompiler::find_builtin_scripts);
+	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("skips_folder", "path"), &GDNCCompiler::skips_folder);
+	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("write_fat", "out", "slices"), &GDNCCompiler::write_fat);
 	ClassDB::bind_method(D_METHOD("dump_ir", "path"), &GDNCCompiler::dump_ir);
 	ClassDB::bind_method(D_METHOD("get_last_error"), &GDNCCompiler::get_last_error);
 	ClassDB::bind_method(D_METHOD("emit_cpp", "paths", "out_dir", "line_map", "strict", "strip_names"), &GDNCCompiler::emit_cpp, DEFVAL(false), DEFVAL(false), DEFVAL(Dictionary()));
@@ -306,13 +391,28 @@ void GDNCCompiler::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("report", "paths"), &GDNCCompiler::report);
 }
 
+bool GDNCCompiler::skips_folder(const String &p_path) {
+	return EditorFileSystem::_should_skip_directory(p_path);
+}
+
+String GDNCCompiler::write_fat(const String &p_out, const PackedStringArray &p_slices) {
+	Vector<String> files;
+	for (const String &slice : p_slices) {
+		files.push_back(slice);
+	}
+	return LipO::create_file(p_out, files) ? String() : String("LipO could not combine the slices");
+}
+
 PackedStringArray GDNCCompiler::find_builtin_scripts(const String &p_file) {
 	PackedStringArray paths;
-	const Vector<uint8_t> data = FileAccess::get_file_as_bytes(p_file);
 	// In any case, as Godot's loaders read extensions.
 	const String extension = p_file.get_extension().to_lower();
 	if (extension == "tscn" || extension == "tres") {
-		// Headers as the text saver writes them, each starting a line.
+		const Vector<uint8_t> data = FileAccess::get_file_as_bytes(p_file);
+		// Headers as the text saver writes them, each starting a line. Read,
+		// not loaded: loading would compile every built-in script, and fill
+		// the resource cache, before leave_out() hides the files an export
+		// leaves out.
 		const String text = String::utf8((const char *)data.ptr(), data.size());
 		const String header = "[sub_resource type=\"GDScript\" id=\"";
 		for (int at = text.find(header); at >= 0; at = text.find(header, at + 1)) {
@@ -322,11 +422,12 @@ PackedStringArray GDNCCompiler::find_builtin_scripts(const String &p_file) {
 			}
 		}
 	} else {
-		// A binary file stores its property names, GDScript's "script/source"
-		// among them: only a file that has it is loaded, to find its scripts.
-		static const char NAME[] = "script/source";
-		const uint8_t *end = data.ptr() + data.size();
-		if (std::search(data.ptr(), end, NAME, NAME + sizeof(NAME) - 1) != end) {
+		// Only a file with a GDScript sub-resource is loaded, to find its
+		// scripts: Godot lists a binary file's sub-resource classes from its
+		// header, compressed (the editor's default) or not.
+		HashSet<StringName> classes;
+		ResourceLoader::get_classes_used(p_file, &classes);
+		if (classes.has(SNAME("GDScript"))) {
 			const Ref<Resource> owner = ResourceLoader::load(p_file);
 			List<Ref<Resource>> cached;
 			ResourceCache::get_cached_resources(&cached);
@@ -383,6 +484,66 @@ String GDNCCompiler::report(const PackedStringArray &p_paths) {
 
 namespace {
 
+// The editor classes the analysis below found the script naming.
+HashSet<StringName> *editor_classes_named = nullptr;
+
+// Whether `p_class` is one of the editor's classes, which export templates
+// never register (ClassDB's API_EDITOR and API_EDITOR_EXTENSION): for
+// GDScriptAnalyzer::class_hidden (engine patch 0006).
+bool editor_class(const StringName &p_class) {
+	if (!ClassDB::class_exists(p_class)) {
+		return false;
+	}
+	const ClassDB::APIType api = ClassDB::get_api_type(p_class);
+	if (api != ClassDB::API_EDITOR && api != ClassDB::API_EDITOR_EXTENSION) {
+		return false;
+	}
+	if (editor_classes_named != nullptr) {
+		editor_classes_named->insert(p_class);
+	}
+	return true;
+}
+
+// How the script `p_path` fails to load in an exported game, whose engine
+// has no editor classes: GDScript's analyser run as there, the editor's
+// classes hidden (engine patch 0006). A load_errors entry (gdnc_ir.h): "P",
+// the editor classes it names, comma-separated, a unit separator (\x1f),
+// then each error GDScript::reload() prints, as its line, a record
+// separator (\x1e) and its message, separated by group separators (\x1d);
+// or an empty string where it loads.
+String template_load_failure(const String &p_path) {
+	GDScriptParser parser;
+	if (parser.parse(script_source(p_path), p_path, false) != OK) {
+		return String();
+	}
+	HashSet<StringName> named;
+	editor_classes_named = &named;
+	GDScriptAnalyzer::class_hidden = &editor_class;
+	// The engine's own prints here are of this analysis only.
+	ErrorHandlerList quiet;
+	quiet.errfunc = [](void *, const char *, const char *, int, const char *, const char *, bool, ErrorHandlerType) {};
+	add_error_handler(&quiet);
+	GDScriptAnalyzer analyzer(&parser);
+	const Error err = analyzer.analyze();
+	remove_error_handler(&quiet);
+	GDScriptAnalyzer::class_hidden = nullptr;
+	editor_classes_named = nullptr;
+	if (err == OK || named.is_empty()) {
+		return String();
+	}
+	PackedStringArray classes;
+	for (const StringName &name : named) {
+		classes.push_back(name);
+	}
+	classes.sort();
+	// GDScript::reload() prints every analysis error, in order.
+	PackedStringArray errors;
+	for (const GDScriptParser::ParserError &error : parser.get_errors()) {
+		errors.push_back(itos(error.start_line) + "\x1e" + error.message);
+	}
+	return "P" + String(",").join(classes) + "\x1f" + String("\x1d").join(errors);
+}
+
 // What the engine prints analysing the script `p_path` (load_errors in
 // gdnc_ir.h): its errors and warnings, as "E" or "W", the error's code, a
 // unit separator and its message. The scripts it depends on are compiled
@@ -391,11 +552,14 @@ Vector<String> load_errors(const String &p_path) {
 	Vector<String> messages;
 	ErrorHandlerList handler;
 	handler.userdata = &messages;
-	handler.errfunc = [](void *p_userdata, const char *, const char *, int, const char *p_error, const char *p_message, bool, ErrorHandlerType p_type) {
+	handler.errfunc = [](void *p_userdata, const char *, const char *p_file, int p_line, const char *p_error, const char *p_message, bool, ErrorHandlerType p_type) {
 		if (p_type == ERR_HANDLER_ERROR || p_type == ERR_HANDLER_WARNING) {
 			// Both parts, as a game's Logger gets them (a log prints the message, or the code without one).
 			const String text = String::utf8(p_error) + "\x1f" + String::utf8(p_message != nullptr ? p_message : "");
-			static_cast<Vector<String> *>(p_userdata)->push_back(String(p_type == ERR_HANDLER_ERROR ? "E" : "W") + text);
+			// Lower case for an error only debug builds have (a check of MATH_CHECKS), which release builds do not print.
+			const bool debug_only = gdnc::is_debug_check(p_file, p_line);
+			const String type = p_type == ERR_HANDLER_ERROR ? (debug_only ? "e" : "E") : (debug_only ? "w" : "W");
+			static_cast<Vector<String> *>(p_userdata)->push_back(type + text);
 		}
 	};
 	GDScriptParser parser;
@@ -405,6 +569,10 @@ Vector<String> load_errors(const String &p_path) {
 		analyzer.analyze();
 	}
 	remove_error_handler(&handler);
+	const String template_failure = template_load_failure(p_path);
+	if (!template_failure.is_empty()) {
+		messages.push_back(template_failure);
+	}
 	return messages;
 }
 

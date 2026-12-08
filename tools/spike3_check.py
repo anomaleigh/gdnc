@@ -93,6 +93,16 @@ def check_emit_unsupported():
         if out_dir.exists():
             raise CheckFailed(f"emit-unsupported: {script} left output in {out_dir}")
 
+    # Constants GDNC cannot compute on the device as the interpreter would:
+    # refused at their line, with what to change.
+    for script, line in (("debug_check_device.gd", 7), ("uncertain_constant.gd", 11)):
+        result = emit(UNSUPPORTED, out_dir, f"res://{script}")
+        output = result.stdout + result.stderr
+        if result.returncode != 1 or f"res://{script}:{line}: a constant GDNC cannot compute on the device" not in output:
+            raise CheckFailed(f"emit-unsupported: {script} was not refused as expected (exit code {result.returncode})\n{output}")
+        if out_dir.exists():
+            raise CheckFailed(f"emit-unsupported: {script} left output in {out_dir}")
+
     # A failed emit must not touch an existing output directory either.
     out_dir.mkdir(parents=True)
     (out_dir / "script_0.cpp").write_text("// earlier output\n")

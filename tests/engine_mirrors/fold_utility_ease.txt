@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::ease(double p_x, double p_curve) {
+	return Math::ease(p_x, p_curve);
+}

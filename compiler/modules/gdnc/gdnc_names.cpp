@@ -133,7 +133,8 @@ void keep_words(const String &p_text, const HashSet<String> &p_names, const Stri
 }
 
 // The text of a binary scene or resource, for keep_words(): its valid UTF-8
-// as characters, every other byte (and NUL) as a space. Names, paths and string values
+// as characters, every other byte (and NUL) as a space (String::utf8()
+// would make them U+FFFD, which keep_words() counts as part of a word). Names, paths and string values
 // are stored as UTF-8, each after a 32-bit length whose high byte is 0 and
 // before a NUL, so no word joins one of them to its neighbours.
 String binary_text(const Vector<uint8_t> &p_data) {

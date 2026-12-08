@@ -1,0 +1,11 @@
+bool EditorFileSystem::_find_file(const String &p_file, EditorFileSystemDirectory **r_d, int &r_file_pos) const {
+	//todo make faster
+
+	if (!filesystem || scanning) {
+		return false;
+	}
+
+	String f = ProjectSettings::get_singleton()->localize_path(p_file);
+	if (!f.begins_with("res://")) {
+		return false;
+	}

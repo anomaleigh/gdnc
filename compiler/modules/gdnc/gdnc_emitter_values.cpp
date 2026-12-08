@@ -24,7 +24,9 @@ String ScriptEmitter::constant_expr(const Variant &p_value) {
 			// (linear_to_db(0.0) is -INF). <cmath>'s macros are floats,
 			// which convert to the same double values.
 			if (Math::is_nan(value)) {
-				return "double(NAN)";
+				uint64_t bits;
+				memcpy(&bits, &value, sizeof(bits));
+				return bits == 0x7ff8000000000000 ? String("double(NAN)") : vformat("gdnc::double_from_bits(UINT64_C(0x%s))", String::num_uint64(bits, 16));
 			}
 			if (Math::is_inf(value)) {
 				return value > 0 ? "double(INFINITY)" : "-double(INFINITY)";
@@ -201,6 +203,144 @@ String ScriptEmitter::built_constant(const Variant &p_value) {
 		interned.push_back(vformat("const Variant &built_%d() { // %s\n\tstatic const Variant *value = gdnc::intern_value([] {\n\t\t%s\n\t\treturn Variant(value);\n\t}());\n\treturn *value;\n}\n", n, text, code));
 	}
 	return vformat("built_%d()", interned_index[key]);
+}
+
+// Whether a Fold holds an object (a resource, a class, a singleton) or a
+// container typed with a script, which may not be loaded or registered yet
+// when the library registers its scripts.
+static bool holds_object(const Ref<Fold> &p_fold) {
+	if (p_fold->value.get_type() == Variant::OBJECT || has_script_typed_container(p_fold->value)) {
+		return true;
+	}
+	for (const Ref<Fold> &arg : p_fold->args) {
+		if (holds_object(arg)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// An expression for a constant Godot folded to `p_value` on this machine,
+// whose value depends on the machine (gdnc_fold.h): computed on the device
+// through the engine calls the analyser made, once, and held as the
+// interpreter holds its constants. Its C++ type is constant_expr()'s for
+// `p_value`: a double, int64_t or bool, else a Variant. An int, float or
+// bool is a global computed when the script registers (ClassInfo::
+// init_folded), before any of its code runs, so reading it costs a load,
+// unless its recipe holds an object (holds_object()); anything else is
+// computed on first use, as an embedded constant is decoded on first use.
+String ScriptEmitter::folded_value(const Ref<Fold> &p_fold, const Variant &p_value) {
+	const String expr = fold_expr(p_fold);
+	if (expr.is_empty()) {
+		return String();
+	}
+	String text = comment_text(fold_to_text(p_fold));
+	if (text.length() > 100) {
+		text = text.substr(0, 100) + "...";
+	}
+	const Variant::Type type = p_value.get_type();
+	const bool scalar = type == Variant::BOOL || type == Variant::INT || type == Variant::FLOAT;
+	const char *convert = type == Variant::BOOL ? "to_bool" : type == Variant::INT ? "to_int" : "to_float";
+	if (scalar && !holds_object(p_fold)) {
+		const char *cpp = type == Variant::BOOL ? "bool" : type == Variant::INT ? "int64_t" : "double";
+		const String key = vformat("folded:%s:%s", cpp, expr);
+		if (!interned_index.has(key)) {
+			const int n = interned.size();
+			interned_index[key] = n;
+			interned.push_back(vformat("%s folded_%d = {}; // %s\n", cpp, n, text));
+			folded_inits.push_back(vformat("folded_%d = gdnc::%s(%s);", n, convert, expr));
+		}
+		return vformat("folded_%d", interned_index[key]);
+	}
+	const String key = "folded:" + expr;
+	if (!interned_index.has(key)) {
+		const int n = interned.size();
+		interned_index[key] = n;
+		interned.push_back(vformat("const Variant &folded_%d() { // %s\n\tstatic const Variant *value = gdnc::intern_value(%s);\n\treturn *value;\n}\n", n, text, expr));
+	}
+	// A scalar out of a recipe holding an object: computed on first use,
+	// then converted at each read.
+	return scalar ? vformat("gdnc::%s(folded_%d())", convert, interned_index[key]) : vformat("folded_%d()", interned_index[key]);
+}
+
+// A Variant expression computing `p_fold` as replay_fold() does, or an
+// empty string (with the emit failed) if unsupported.
+String ScriptEmitter::fold_expr(const Ref<Fold> &p_fold) {
+	Vector<String> args;
+	for (const Ref<Fold> &arg : p_fold->args) {
+		const String expr = fold_expr(arg);
+		if (expr.is_empty()) {
+			return String();
+		}
+		args.push_back(expr);
+	}
+	const String list = String(", ").join(args);
+	String expr;
+	switch (p_fold->kind) {
+		case Fold::VALUE: {
+			const String value = constant_expr(p_fold->value);
+			if (value.is_empty()) {
+				fail(op_line, unsupported_constant(p_fold->value));
+				return String();
+			}
+			return vformat("Variant(%s)", value); // As it is: the analyser's own value.
+		}
+		case Fold::UTILITY: {
+			// Each argument as the function's pointer call takes it, converted
+			// as Variant::call_utility_function() converts it (VariantCaster).
+			const StringName &name = p_fold->name;
+			const bool vararg = Variant::is_utility_function_vararg(name);
+			for (int i = 0; i < args.size(); i++) {
+				const Variant::Type type = vararg ? Variant::NIL : Variant::get_utility_function_argument_type(name, i);
+				if (type == Variant::FLOAT) {
+					args.write[i] = vformat("gdnc::fold_float(%s)", args[i]);
+				} else if (type == Variant::INT) {
+					args.write[i] = vformat("gdnc::fold_int(%s)", args[i]);
+				} else if (type != Variant::NIL) {
+					fail(op_line, vformat("folded call of %s() with a %s argument", name, Variant::get_type_name(type)));
+					return String();
+				}
+			}
+			expr = vformat("Variant(UtilityFunctions::%s(%s))", godot_cpp_identifier(name), String(", ").join(args));
+		} break;
+		case Fold::CONSTRUCT:
+			expr = vformat("gdnc::fold_construct(%s, { %s })", type_enum(p_fold->type), list);
+			break;
+		case Fold::OPERATOR:
+			expr = vformat("gdnc::fold_operator(Variant::Operator(%d), %s, %s)", (int)p_fold->op, args[0], args.size() > 1 ? args[1] : String(NIL_CONSTANT));
+			break;
+		case Fold::GET_NAMED:
+			expr = vformat("gdnc::fold_get_named(%s, %s)", args[0], cached_name(p_fold->name));
+			break;
+		case Fold::GET_INDEXED:
+			expr = vformat("gdnc::fold_get_indexed(%s, %s)", args[0], args[1]);
+			break;
+		case Fold::TERNARY:
+			expr = vformat("(%s.booleanize() ? %s : %s)", args[0], args[1], args[2]);
+			break;
+		case Fold::MERGED:
+			expr = vformat("gdnc::fold_merged(%s, { %s })", args[0], String(", ").join(args.slice(1)));
+			break;
+		case Fold::ARRAY:
+		case Fold::DICTIONARY: {
+			const String empty = constant_expr(p_fold->value);
+			if (empty.is_empty()) {
+				fail(op_line, unsupported_constant(p_fold->value));
+				return String();
+			}
+			expr = vformat("gdnc::fold_%s(%s, { %s })", p_fold->kind == Fold::ARRAY ? "array" : "dictionary", empty, list);
+		} break;
+	}
+	if (p_fold->debug_check) {
+		// The engine's debug builds refuse this step (Fold::debug_check).
+		const String debug_value = constant_expr(p_fold->debug_value);
+		if (debug_value.is_empty()) {
+			fail(op_line, unsupported_constant(p_fold->debug_value));
+			return String();
+		}
+		expr = vformat("(gdnc::DEBUG_BUILD ? Variant(%s) : %s)", debug_value, expr);
+	}
+	return p_fold->read_only ? vformat("gdnc::fold_read_only(%s)", expr) : expr;
 }
 
 // Records `p_text` in `used_names` (see Emitter::emit_script()), with
@@ -769,7 +909,7 @@ String ScriptEmitter::read(const IRAddress &p_address) {
 			fail(op_line, vformat("member %d", p_address.slot));
 			return String();
 		case Address::CONSTANT: {
-			const String expr = constant_expr(p_address.constant);
+			const String expr = p_address.fold.is_valid() ? folded_value(p_address.fold, p_address.constant) : constant_expr(p_address.constant);
 			if (expr.is_empty()) {
 				fail(op_line, unsupported_constant(p_address.constant));
 			}

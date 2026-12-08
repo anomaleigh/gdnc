@@ -188,7 +188,7 @@ String ScriptEmitter::operand_storage(const IRAddress &p_address, bool p_heap, c
 		return native_lvalue(p_address, kind_of(p_address.type), p_name);
 	}
 	const Variant::Type type = p_address.type.builtin_type;
-	if (p_address.mode == Address::CONSTANT && (type == Variant::STRING || type == Variant::STRING_NAME)) {
+	if (p_address.mode == Address::CONSTANT && p_address.fold.is_null() && (type == Variant::STRING || type == Variant::STRING_NAME)) {
 		return vformat("static_cast<const %s &>(%s)", Variant::get_type_name(type), read(p_address));
 	}
 	return vformat("(*gdnc::internal_value<%s>(%s))", Variant::get_type_name(type), read(p_address));
@@ -439,7 +439,7 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 	const IRAddress &base = address(p_op, "base");
 	const IRAddress &target = address(p_op, "target");
 	const Vector<IRAddress> &args = list(p_op, "args");
-	const Variant::Type type = variant_type_from_name(text(p_op, "type"));
+	const Variant::Type type = Variant::get_type_by_name(text(p_op, "type"));
 	const StringName name = p_name;
 	if (kind_of(base.type) != Kind::VARIANT || type == Variant::NIL || type == Variant::OBJECT || type == Variant::VARIANT_MAX) {
 		return false;
@@ -663,7 +663,7 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 	// never fails, as the engine compares every type with nil; no Variant of
 	// null is built and no engine evaluator called.
 	const auto is_null_constant = [](const IRAddress &p_address) {
-		return p_address.mode == Address::CONSTANT && p_address.constant.get_type() == Variant::NIL;
+		return p_address.mode == Address::CONSTANT && p_address.fold.is_null() && p_address.constant.get_type() == Variant::NIL;
 	};
 	if ((op == Variant::OP_EQUAL || op == Variant::OP_NOT_EQUAL) && (is_null_constant(left) || is_null_constant(right)) && (target_kind == Kind::BOOL || target_kind == Kind::VARIANT)) {
 		const String test = vformat("gdnc::is_null(gdnc::as_variant(%s))", is_null_constant(right) ? a : b);
@@ -677,12 +677,36 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 	if (numeric && is_scalar(target_kind)) {
 		const bool ints = left_kind == Kind::INT && right_kind == Kind::INT;
 		if (ints && target_kind == Kind::INT && (op == Variant::OP_DIVIDE || op == Variant::OP_MODULE)) {
-			if (right.mode == Address::CONSTANT && right.constant.get_type() == Variant::INT && int64_t(right.constant) != 0) {
+			if (right.mode == Address::CONSTANT && right.fold.is_null() && right.constant.get_type() == Variant::INT && int64_t(right.constant) != 0) {
 				// A constant divisor other than 0 (`i % 64`): no check to emit.
 				line(store(target, vformat("gdnc::%s(%s, %s)", op == Variant::OP_DIVIDE ? "int_div" : "int_mod", a, b)));
 				return true;
 			}
-			line(vformat("if (%s == 0) {", b));
+			// A divisor computed on the device (`i / 2 ** 10`): where it holds
+			// this machine's value, as wherever the device's maths agrees, C++
+			// divides by that constant (a shift or a multiply); the device's
+			// own value otherwise.
+			if (right.mode == Address::CONSTANT && right.fold.is_valid() && right.constant.get_type() == Variant::INT && int64_t(right.constant) != 0) {
+				const String here = constant_expr(right.constant);
+				// Tested once per call (emit_ops()), so that the compiler can
+				// keep the test out of a loop; not in a coroutine, whose
+				// resume jumps would cross it.
+				String test = vformat("%s == %s", b, here);
+				if (!coroutine && b.begins_with("folded_") && b.is_valid_ascii_identifier()) {
+					const Pair<String, String> divisor(b, here);
+					if (!divisor_copies.has(divisor)) {
+						divisor_copies.push_back(divisor);
+					}
+					test = "divisors_here";
+				}
+				line(vformat("if (%s) {", test));
+				depth++;
+				line(store(target, vformat("gdnc::%s(%s, %s)", op == Variant::OP_DIVIDE ? "int_div" : "int_mod", a, here)));
+				depth--;
+				line(vformat("} else if (%s == 0) {", b));
+			} else {
+				line(vformat("if (%s == 0) {", b));
+			}
 			depth++;
 			// Release: the interpreter's validated evaluator divides in
 			// C++, undefined by zero; ARM gives 0, and the dividend for %.
@@ -1065,7 +1089,7 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 	const IRAddress &target = address(p_op, "target");
 	const Vector<IRAddress> &args = list(p_op, "args");
 	const Kind kind = kind_of(target.type);
-	const Variant::Type type = variant_type_from_name(text(p_op, "type"));
+	const Variant::Type type = Variant::get_type_by_name(text(p_op, "type"));
 	if (args.is_empty()) {
 		if (is_native(kind)) {
 			line(store(target, zero_value(kind)));

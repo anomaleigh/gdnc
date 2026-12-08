@@ -65,7 +65,6 @@ bool is_nil_value(const String &p_value);
 String variant_type_enum(Kind p_kind);
 extern const char *const OPERATOR_ENUMS[Variant::OP_MAX];
 Variant::Operator operator_from_name(const String &p_name);
-Variant::Type variant_type_from_name(const String &p_name);
 String c_string(const String &p_text);
 String godot_cpp_identifier(const String &p_name);
 bool is_typed_container(const GDScriptDataType &p_type);
@@ -94,6 +93,9 @@ class ScriptEmitter {
 	// each built once on first use instead of on every execution (§6.3, §6.5).
 	Vector<String> interned;
 	HashMap<String, int> interned_index; // "n:" or "s:" + text -> n.
+	// Statements computing the folded scalar constants (folded_value()),
+	// run at registration (ClassInfo::init_folded).
+	Vector<String> folded_inits;
 
 	// Definitions of embedded constant data (CONSTANT_<n>), in first-use order.
 	Vector<String> constant_data;
@@ -267,6 +269,13 @@ class ScriptEmitter {
 	Vector<bool> in_object_loop;
 	void find_object_loops();
 	bool emit_ops();
+	bool emit_ops_body();
+	// Device-computed int divisors the function's body divides by (folded_N
+	// globals) and the value each had here: emit_ops() tests them all once,
+	// at the start, into `divisors_here`, which the compiler knows no loop
+	// changes, so it can keep one copy of a loop with only constant
+	// divisors.
+	Vector<Pair<String, String>> divisor_copies;
 	bool emit_coroutine(int p_index);
 	String member_storage(const IRMember &p_member) const;
 	int function_index(const StringName &p_name) const;
@@ -279,6 +288,8 @@ class ScriptEmitter {
 	// gdnc_emitter_values.cpp: constants, names, scripts and variables.
 	String constant_expr(const Variant &p_value);
 	String built_constant(const Variant &p_value);
+	String folded_value(const Ref<Fold> &p_fold, const Variant &p_value);
+	String fold_expr(const Ref<Fold> &p_fold);
 	String container_script(const Variant &p_script);
 	void emit_operator_at_place(const IRAddress &p_target, Variant::Operator p_op, const String &p_message, const String &p_a, const String &p_b);
 	void note_used(const String &p_text, const char *p_how);
@@ -385,7 +396,6 @@ class ScriptEmitter {
 	bool emit_variant_utility(const IROp &p_op, const StringName &p_name);
 	String variable_receiver(const IRAddress &p_base);
 	String void_return_check(const String &p_receiver, const StringName &p_method);
-	static bool engine_has_void_method(const StringName &p_method);
 	bool emit_call(const IROp &p_op, const char *p_name_key = "function");
 	bool emit_devirtualized_call(const IROp &p_op, const String &p_name);
 	bool emit_dynamic_call(const IROp &p_op, const String &p_name);

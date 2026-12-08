@@ -5,6 +5,142 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc2.4 for Godot 4.8 rc2 (2026-12-08)
+
+### Fixed
+
+- **A script naming the editor's classes fails to load, as it does
+  interpreted.** Export templates have no editor classes
+  (`EditorInterface`, `EditorPlugin`...), so in an exported game such a
+  script fails to load with GDScript's errors, and `load()` returns a
+  script that cannot be instantiated. Compiled games loaded it. They now
+  fail it the same way, with the same errors, wherever the engine lacks
+  the classes, and still load it in a game run from the editor.
+- **Built-in scripts in compressed binary scenes are compiled.** The
+  editor saves `.scn` and `.res` files compressed by default, and GDNC
+  missed the built-in scripts inside them, so a compiled game had no code
+  for them. GDNC now asks Godot which classes such a file holds.
+- **Exports build the library file Godot ships**, picked from the
+  project's GDNC `.gdextension` by Godot's own rule. GDNC looked for its
+  own key names only, so a `.gdextension` edited to keys Godot accepts
+  (`macos.template_release`, say) failed the export, or GDNC could build
+  one file while Godot shipped another.
+- **Toolchain downloads go through the editor's proxy** (Editor Settings
+  > Network > HTTP Proxy) when one is set, as Godot's Asset Library's do.
+  Before, GDNC ignored it, so behind a proxy the downloads failed.
+- **Debug builds report using the result of a void method on any
+  object**, as GDScript does, also on classes the build machine did not
+  have (a GDExtension with no library for it). GDNC decided at build
+  time which method names could be void, so a class unknown then skipped
+  the "Trying to get a return value of a method that returns \"void\""
+  error; it now asks the engine the game runs on.
+- **Run Compiled runs the game as the editor's Play button does**: its
+  output goes to the Output panel, the Stop button stops it, and Godot's
+  debugger stops at breakpoints, as the documentation said. Before, GDNC
+  started the game itself, so the debugger never connected and the
+  output went to the terminal the editor was started from. In a project
+  without a valid main scene it says so and runs nothing.
+- **Closing the editor while GDNC unpacks its toolchain in the
+  background** now stops the unpack at once, as it already stopped a
+  download, and leaves nothing behind. Before, the editor stayed open,
+  looking stuck, until the unpack had finished.
+- **Scripts inside another Godot project are no longer compiled**, such
+  as an add-on's demo project in its own folder. Godot skips such a
+  folder, so its scripts are never in the game, but GDNC compiled them,
+  and one with an error failed the export. GDNC now skips the folders
+  the editor skips, asking Godot itself, including folders whose name
+  starts with a dot.
+- **Files an export leaves out are hidden from the compile before it
+  looks for built-in scripts**, so a left-out scene is never loaded, and
+  what it refers to never reaches the cache, where a shipped script could
+  have found a left-out one.
+- **Scripts an export preset leaves out stay out of the compiled game**,
+  as they do from an interpreted one. Before, every script of the
+  project was compiled into the game, whatever the preset's filters said:
+  a script left out could still be loaded and its `class_name` used, and
+  one with an error failed the export. Now a left-out script is not
+  compiled and cannot be loaded, with the interpreter's errors, and a
+  shipped script that needs one fails the export with the interpreter's
+  error for it.
+- **Constants computed from math functions hold the player's device's
+  value**, as interpreted scripts do. Godot computes constant expressions
+  such as `sin(0.5)`, `pow(x, 2.5)` or `7 ** 19` when it compiles a
+  script, and their last bit comes from the machine's math library, so
+  compiled code held the value of the machine that built the game: a game
+  built on a Mac and played on Windows or Linux could differ in the last
+  digit, and a calculation or comparison built on it could differ more.
+  The same goes for a NaN made from constants (its sign), a float
+  constant converted to an int out of range (`const LIMIT: int = 1e19`),
+  a shift by 64 or more, and Color's `ok_hsl_h`, `ok_hsl_s` and
+  `ok_hsl_l`.
+- **A negative NaN constant** (`-NAN`) lost its sign in compiled code.
+- **Release builds compute constants that debug builds refuse**, as
+  interpreted scripts do. Debug builds of Godot check some operations that
+  release builds do not: a rotation about an axis that is not normalized
+  (`Basis(Vector3(1, 1, 0), 0.5)`), a quaternion that is not normalized.
+  A debug build prints an error and gives "no rotation"; a release build
+  computes the rotation. GDNC compiles in the editor, a debug build, so
+  compiled release games held "no rotation" and printed the error when the
+  script loaded. Compiled games now match interpreted ones in both kinds of
+  build. In the rare case GDNC cannot do that (such a step whose inputs
+  depend on the machine, or two such constants Godot stores together), the
+  export stops at the line, saying what to change.
+- **A typed member set on another object converts the value**, as
+  interpreted scripts do: `piece.cells = some_array` into a
+  `PackedInt32Array` member, or a StringName into a `String` member, kept
+  the value's own type in compiled code.
+- **A chained read such as `unit.def.range` reads `def` before releasing
+  an earlier value of the same line**, as interpreted scripts do. When
+  that earlier value's release ran script code (an object's
+  `NOTIFICATION_PREDELETE`) that changed `def`, compiled code read the
+  changed member, which could be a freed object.
+- **Two exports of one project at once take turns** (command-line exports
+  run in parallel, or one from the editor during another): they shared
+  the generated code and object files, so one could build the other's
+  code, and keep a wrong object for later exports.
+- **Exports ignore a developer's own zig and C compiler settings** in
+  the environment (`ZIG_LIB_DIR`, `ZIG_LIBC`, `CPATH`, `LIBRARY_PATH`,
+  `CCC_OVERRIDE_OPTIONS` and the like), which could break the build or
+  change what it built.
+- **Two Godot editors open at once share the GDNC toolchain safely.**
+  Every editor keeps the toolchain, and a newer release it downloads, in
+  the same folder; two editors downloading at once, or one switching to a
+  newer release while the other exported, could break an export or mix
+  two releases. Editors now take turns with the toolchain, and download a
+  newer release into a folder of their own. An export of several
+  architectures uses one release for all of them, an editor keeps the
+  release its project's addon is from until the addon is updated, and the
+  background download no longer replaces an export's progress text.
+- **Command-line exports download only what their targets need.** A CI
+  export also downloaded the runtime for the machine it ran on, in the
+  background, and the export waited for it.
+- **Windows editors export large projects.** A project of a few hundred
+  scripts made a link command longer than Windows allows (32767
+  characters), so the export failed. The link now names its object files
+  from the project's folder, which keeps the command short, and reads
+  them from a file when it would still be too long, wherever the project
+  is (a folder path with an apostrophe included).
+
+### Changed
+
+- **Integer division by constants such as `2 ** 10` is twice as fast**
+  again. These constants are computed on the player's device; compiled
+  code now checks once per call that the device's value is the one the
+  compiler saw, and then divides by it as a written-out number
+  (`game_folded_divisors`: 4.0 ms to 2.0 ms).
+
+- **Universal macOS libraries are written by Godot's own code** (the
+  `LipO` its macOS export uses), which aligns each slice as its library
+  asks and as Apple's `lipo` does, instead of GDNC's own writer.
+
+- **The busy bar in GDNC's progress window** is half as wide, and moves
+  back and forth, reaching both ends of the bar.
+- **GDNC's progress window has a Cancel button** (Escape works too), as
+  Godot's own export progress window does, and no close or minimise
+  buttons, which did nothing. Cancel stops a download at once and a
+  compile once the files already compiling finish; the export then fails
+  as cancelled, or Run Compiled runs nothing.
+
 ## 1.0.0-rc2.3 for Godot 4.8 rc2 (2026-12-06)
 
 ### Fixed

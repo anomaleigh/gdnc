@@ -124,7 +124,8 @@ StringName ScriptEmitter::engine_class_of(const GDScriptDataType &p_type) {
 // interpreter's GET_NAMED/SET_NAMED: a GDExtension's lookup by name
 // crosses into the engine and back, which made such code slower than
 // interpreted. A set is direct only for a value of the member's exact
-// kind or typed container type, which needs no conversion or check, or an
+// builtin type or typed container type, which needs no conversion or check
+// (GDScriptInstance::set() converts any other), or an
 // object passing the check the set by name makes (object_value_check()).
 // Returns false, emitting nothing, where it does not apply.
 bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
@@ -140,7 +141,7 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 	String check;
 	if (p_set) {
 		const bool untyped = !member->type.has_type();
-		const bool exact = member->type.kind == GDScriptDataType::BUILTIN && !is_typed_container(member->type) && kind_of(value.type) == member_kind && value.type.kind == GDScriptDataType::BUILTIN;
+		const bool exact = member->type.kind == GDScriptDataType::BUILTIN && !is_typed_container(member->type) && value.type.kind == GDScriptDataType::BUILTIN && value.type.builtin_type == member->type.builtin_type;
 		const bool container = is_typed_container(member->type) && same_builtin_type(value.type, member->type);
 		if (!untyped && !exact && !container && !(kind_of(value.type) == Kind::VARIANT && object_value_check(value, member->type, check))) {
 			return false;
@@ -168,8 +169,10 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 		line(read_self_cache(slot, variable));
 		self_cache[variable] = slot;
 	}
-	// The value lent to the next op (lends_member()), the temporary
-	// released as storing into it would.
+	// The value lent to the next op (lends_member()), the temporary emptied
+	// first where that runs no code, else (it holds the last reference to an
+	// earlier value of the line) the value copied into it, as GDScript reads
+	// it.
 	const bool lending = !p_set && slot >= 0 && member_kind == Kind::VARIANT && lends_member(value);
 	const String lent = vformat("lent%d", current_op);
 	if (lending) {
@@ -194,10 +197,18 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 	if (p_set) {
 		line(member_kind == Kind::VARIANT ? vformat("gdnc::assign(%s, gdnc::as_variant(%s));", field, read(value)) : vformat("%s = %s;", field, read(value)));
 	} else if (lending) {
-		if (!nil_temporaries.has(value.slot)) {
-			line(vformat("gdnc::clear(%s);", write(value)));
+		if (nil_temporaries.has(value.slot)) {
+			line(vformat("%s = &%s;", lent, field));
+		} else {
+			line(vformat("if (gdnc::release_quietly(%s)) {", write(value)));
+			line(vformat("\t%s = &%s;", lent, field));
+			line("} else {");
+			depth++;
+			line(store(value, through_variant(field, member_kind, kind_of(value.type))));
+			line(vformat("%s = &gdnc::as_variant(%s);", lent, write(value)));
+			depth--;
+			line("}");
 		}
-		line(vformat("%s = &%s;", lent, field));
 	} else {
 		line(store(value, through_variant(field, member_kind, kind_of(value.type))));
 	}
@@ -272,7 +283,13 @@ const IRMember *ScriptEmitter::compiled_member(const IRAddress &p_base, const St
 // plain values, which run no code either. So nothing can change the
 // member while it is lent, and the temporary is released when GDScript
 // releases it: emptied where the read would have stored into it, and
-// never holding the last reference where GDScript clears it.
+// never holding the last reference where GDScript clears it. The
+// temporary is emptied first only where that runs no code (it is empty, or
+// its value is not the last reference to an object or container:
+// gdnc::release_quietly()); else the value is copied into it, as GDScript
+// does: emptying it before the read could free an earlier value of the
+// line whose predelete changes the member, where GDScript reads the member
+// first and releases the earlier value after.
 bool ScriptEmitter::lends_member(const IRAddress &p_temporary) const {
 	if (p_temporary.mode != Address::TEMPORARY || kind_of(p_temporary.type) != Kind::VARIANT || coroutine) {
 		return false;

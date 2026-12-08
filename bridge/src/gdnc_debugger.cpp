@@ -30,6 +30,9 @@ bool reports_call_stack = false;
 // initialisation of the library, before any frame runs.
 static DebugFunction *registered = nullptr;
 
+// A monotonic clock, as the engine's OS::get_ticks_usec(), which the
+// GDScript profiler reads; Time.get_ticks_usec() would be an engine call on
+// every function entry and exit.
 static uint64_t now_usec() {
 	return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }

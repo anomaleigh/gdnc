@@ -1,0 +1,367 @@
+void GDScriptAnalyzer::reduce_subscript(GDScriptParser::SubscriptNode *p_subscript, bool p_can_be_pseudo_type) {
+	if (p_subscript->base == nullptr) {
+		return;
+	}
+	if (p_subscript->base->type == GDScriptParser::Node::IDENTIFIER) {
+		reduce_identifier(static_cast<GDScriptParser::IdentifierNode *>(p_subscript->base), true);
+	} else if (p_subscript->base->type == GDScriptParser::Node::SUBSCRIPT) {
+		reduce_subscript(static_cast<GDScriptParser::SubscriptNode *>(p_subscript->base), true);
+	} else {
+		reduce_expression(p_subscript->base);
+	}
+
+	GDScriptParser::DataType result_type;
+
+	if (p_subscript->is_attribute) {
+		if (p_subscript->attribute == nullptr) {
+			return;
+		}
+
+		GDScriptParser::DataType base_type = p_subscript->base->type_constraint;
+		bool valid = false;
+
+		// If the base is a metatype, use the analyzer instead.
+		if (p_subscript->base->is_constant && !base_type.is_meta_type) {
+			// GH-92534. If the base is a GDScript, use the analyzer instead.
+			bool base_is_gdscript = false;
+			if (p_subscript->base->reduced_value.get_type() == Variant::OBJECT) {
+				Ref<GDScript> gdscript = Object::cast_to<GDScript>(p_subscript->base->reduced_value.get_validated_object());
+				if (gdscript.is_valid()) {
+					base_is_gdscript = true;
+					// Makes a metatype from a constant GDScript, since `base_type` is not a metatype.
+					GDScriptParser::DataType base_type_meta = type_from_variant(gdscript, p_subscript);
+					// First try to reduce the attribute from the metatype.
+					reduce_identifier_from_base(p_subscript->attribute, &base_type_meta);
+					GDScriptParser::DataType attr_type = p_subscript->attribute->type_constraint;
+					if (attr_type.is_set()) {
+						valid = !attr_type.is_pseudo_type || p_can_be_pseudo_type;
+						result_type = attr_type;
+						p_subscript->is_constant = p_subscript->attribute->is_constant;
+						p_subscript->reduced_value = p_subscript->attribute->reduced_value;
+					}
+					if (!valid) {
+						// If unsuccessful, reset and return to the normal route.
+						p_subscript->attribute->type_constraint = GDScriptParser::DataType();
+					}
+				}
+			}
+			if (!base_is_gdscript) {
+				// Just try to get it.
+				Variant value = p_subscript->base->reduced_value.get_named(p_subscript->attribute->name, valid);
+				if (valid) {
+					p_subscript->is_constant = true;
+					p_subscript->reduced_value = value;
+					result_type = type_from_variant(value, p_subscript);
+				}
+			}
+		}
+
+		if (valid) {
+			// Do nothing.
+		} else if (base_type.is_variant() || !base_type.is_hard_type()) {
+			valid = !base_type.is_pseudo_type || p_can_be_pseudo_type;
+			result_type.kind = GDScriptParser::DataType::VARIANT;
+			if (base_type.is_variant() && base_type.is_hard_type() && base_type.is_meta_type && base_type.is_pseudo_type) {
+				// Special case: it may be a global enum with pseudo base (e.g. Variant.Type).
+				String enum_name;
+				if (p_subscript->base->type == GDScriptParser::Node::IDENTIFIER) {
+					enum_name = String(static_cast<GDScriptParser::IdentifierNode *>(p_subscript->base)->name) + ENUM_SEPARATOR + String(p_subscript->attribute->name);
+				}
+				if (CoreConstants::is_global_enum(enum_name)) {
+					result_type = make_global_enum_type(enum_name, StringName());
+				} else {
+					valid = false;
+					mark_node_unsafe(p_subscript);
+				}
+			} else {
+				mark_node_unsafe(p_subscript);
+			}
+		} else {
+			reduce_identifier_from_base(p_subscript->attribute, &base_type);
+			GDScriptParser::DataType attr_type = p_subscript->attribute->type_constraint;
+			if (attr_type.is_set()) {
+				if (base_type.builtin_type == Variant::DICTIONARY && base_type.has_container_element_types()) {
+					Variant::Type key_type = base_type.get_container_element_type_or_variant(0).builtin_type;
+					valid = key_type == Variant::NIL || key_type == Variant::STRING || key_type == Variant::STRING_NAME;
+					if (base_type.has_container_element_type(1)) {
+						result_type = base_type.get_container_element_type(1);
+						result_type.type_source = base_type.type_source;
+					} else {
+						result_type.builtin_type = Variant::NIL;
+						result_type.kind = GDScriptParser::DataType::VARIANT;
+						result_type.type_source = GDScriptParser::DataType::UNDETECTED;
+					}
+				} else {
+					valid = !attr_type.is_pseudo_type || p_can_be_pseudo_type;
+					result_type = attr_type;
+					p_subscript->is_constant = p_subscript->attribute->is_constant;
+					p_subscript->reduced_value = p_subscript->attribute->reduced_value;
+				}
+			} else if (!base_type.is_meta_type || !base_type.is_constant) {
+				valid = base_type.kind != GDScriptParser::DataType::BUILTIN;
+#ifdef DEBUG_ENABLED
+				if (valid) {
+					parser->push_warning(p_subscript, GDScriptWarning::UNSAFE_PROPERTY_ACCESS, p_subscript->attribute->name, base_type.to_string());
+				}
+#endif // DEBUG_ENABLED
+				result_type.kind = GDScriptParser::DataType::VARIANT;
+				mark_node_unsafe(p_subscript);
+			}
+		}
+
+		if (!valid) {
+			GDScriptParser::DataType attr_type = p_subscript->attribute->type_constraint;
+			if (!p_can_be_pseudo_type && (attr_type.is_pseudo_type || result_type.is_pseudo_type)) {
+				push_error(vformat(R"(Type "%s" in base "%s" cannot be used on its own.)", p_subscript->attribute->name, type_from_metatype(base_type).to_string()), p_subscript->attribute);
+			} else {
+				push_error(vformat(R"(Cannot find member "%s" in base "%s".)", p_subscript->attribute->name, type_from_metatype(base_type).to_string()), p_subscript->attribute);
+			}
+			result_type.kind = GDScriptParser::DataType::VARIANT;
+		}
+	} else {
+		if (p_subscript->index == nullptr) {
+			return;
+		}
+		reduce_expression(p_subscript->index);
+
+		if (p_subscript->base->is_constant && p_subscript->index->is_constant) {
+			// Just try to get it.
+			bool valid = false;
+			// TODO: Check if `p_subscript->base->reduced_value` is GDScript.
+			Variant value = p_subscript->base->reduced_value.get(p_subscript->index->reduced_value, &valid);
+			if (!valid) {
+				push_error(vformat(R"(Cannot get index "%s" from "%s".)", p_subscript->index->reduced_value, p_subscript->base->reduced_value), p_subscript->index);
+				result_type.kind = GDScriptParser::DataType::VARIANT;
+			} else {
+				p_subscript->is_constant = true;
+				p_subscript->reduced_value = value;
+				result_type = type_from_variant(value, p_subscript);
+			}
+		} else {
+			GDScriptParser::DataType base_type = p_subscript->base->type_constraint;
+			GDScriptParser::DataType index_type = p_subscript->index->type_constraint;
+
+			if (base_type.is_variant()) {
+				result_type.kind = GDScriptParser::DataType::VARIANT;
+				mark_node_unsafe(p_subscript);
+			} else {
+				if (base_type.kind == GDScriptParser::DataType::BUILTIN && !index_type.is_variant()) {
+					// Check if indexing is valid.
+					bool error = index_type.kind != GDScriptParser::DataType::BUILTIN && base_type.builtin_type != Variant::DICTIONARY;
+					if (!error) {
+						switch (base_type.builtin_type) {
+							// Expect int or real as index.
+							case Variant::PACKED_BYTE_ARRAY:
+							case Variant::PACKED_FLOAT32_ARRAY:
+							case Variant::PACKED_FLOAT64_ARRAY:
+							case Variant::PACKED_INT32_ARRAY:
+							case Variant::PACKED_INT64_ARRAY:
+							case Variant::PACKED_STRING_ARRAY:
+							case Variant::PACKED_VECTOR2_ARRAY:
+							case Variant::PACKED_VECTOR3_ARRAY:
+							case Variant::PACKED_COLOR_ARRAY:
+							case Variant::PACKED_VECTOR4_ARRAY:
+							case Variant::ARRAY:
+							case Variant::STRING:
+								error = index_type.builtin_type != Variant::INT && index_type.builtin_type != Variant::FLOAT;
+								break;
+							// Expect String only.
+							case Variant::RECT2:
+							case Variant::RECT2I:
+							case Variant::PLANE:
+							case Variant::QUATERNION:
+							case Variant::AABB:
+							case Variant::OBJECT:
+								error = index_type.builtin_type != Variant::STRING && index_type.builtin_type != Variant::STRING_NAME;
+								break;
+							// Expect String or number.
+							case Variant::BASIS:
+							case Variant::VECTOR2:
+							case Variant::VECTOR2I:
+							case Variant::VECTOR3:
+							case Variant::VECTOR3I:
+							case Variant::VECTOR4:
+							case Variant::VECTOR4I:
+							case Variant::TRANSFORM2D:
+							case Variant::TRANSFORM3D:
+							case Variant::PROJECTION:
+								error = index_type.builtin_type != Variant::INT && index_type.builtin_type != Variant::FLOAT &&
+										index_type.builtin_type != Variant::STRING && index_type.builtin_type != Variant::STRING_NAME;
+								break;
+							// Expect String or int.
+							case Variant::COLOR:
+								error = index_type.builtin_type != Variant::INT && index_type.builtin_type != Variant::STRING && index_type.builtin_type != Variant::STRING_NAME;
+								break;
+							// Don't support indexing, but we will check it later.
+							case Variant::RID:
+							case Variant::BOOL:
+							case Variant::CALLABLE:
+							case Variant::FLOAT:
+							case Variant::INT:
+							case Variant::NIL:
+							case Variant::NODE_PATH:
+							case Variant::SIGNAL:
+							case Variant::STRING_NAME:
+								break;
+							// Support depends on if the dictionary has a typed key, otherwise anything is valid.
+							case Variant::DICTIONARY:
+								if (base_type.has_container_element_type(0)) {
+									GDScriptParser::DataType key_type = base_type.get_container_element_type(0);
+									if (!key_type.is_variant() && key_type.is_hard_type()) {
+										switch (index_type.builtin_type) {
+											// Null value will be treated as an empty object, allow.
+											case Variant::NIL:
+												error = key_type.builtin_type != Variant::OBJECT;
+												break;
+											// Objects are parsed for validity in a similar manner to container types.
+											case Variant::OBJECT:
+												if (key_type.builtin_type == Variant::OBJECT) {
+													error = !key_type.can_reference(index_type);
+												} else {
+													error = key_type.builtin_type != Variant::NIL;
+												}
+												break;
+											// String and StringName interchangeable in this context.
+											case Variant::STRING:
+											case Variant::STRING_NAME:
+												error = key_type.builtin_type != Variant::STRING_NAME && key_type.builtin_type != Variant::STRING;
+												break;
+											// Ints are valid indices for floats, but not the other way around.
+											case Variant::INT:
+												error = key_type.builtin_type != Variant::INT && key_type.builtin_type != Variant::FLOAT;
+												break;
+											// All other cases require the types to match exactly.
+											default:
+												error = key_type.builtin_type != index_type.builtin_type;
+												break;
+										}
+									}
+								}
+								break;
+							// Here for completeness.
+							case Variant::VARIANT_MAX:
+								break;
+						}
+
+						if (error) {
+							push_error(vformat(R"(Invalid index type "%s" for a base of type "%s".)", index_type.to_string(), base_type.to_string()), p_subscript->index);
+						}
+					}
+				} else if (base_type.kind != GDScriptParser::DataType::BUILTIN && !index_type.is_variant()) {
+					if (index_type.builtin_type != Variant::STRING && index_type.builtin_type != Variant::STRING_NAME) {
+						push_error(vformat(R"(Only "String" or "StringName" can be used as index for type "%s", but received "%s".)", base_type.to_string(), index_type.to_string()), p_subscript->index);
+					}
+				}
+
+				// Check resulting type if possible.
+				result_type.builtin_type = Variant::NIL;
+				result_type.kind = GDScriptParser::DataType::BUILTIN;
+				result_type.type_source = base_type.is_hard_type() ? GDScriptParser::DataType::ANNOTATED_INFERRED : GDScriptParser::DataType::INFERRED;
+
+				if (base_type.kind != GDScriptParser::DataType::BUILTIN) {
+					base_type.builtin_type = Variant::OBJECT;
+				}
+				switch (base_type.builtin_type) {
+					// Can't index at all.
+					case Variant::RID:
+					case Variant::BOOL:
+					case Variant::CALLABLE:
+					case Variant::FLOAT:
+					case Variant::INT:
+					case Variant::NIL:
+					case Variant::NODE_PATH:
+					case Variant::SIGNAL:
+					case Variant::STRING_NAME:
+						result_type.kind = GDScriptParser::DataType::VARIANT;
+						push_error(vformat(R"(Cannot use subscript operator on a base of type "%s".)", base_type.to_string()), p_subscript->base);
+						break;
+					// Return int.
+					case Variant::PACKED_BYTE_ARRAY:
+					case Variant::PACKED_INT32_ARRAY:
+					case Variant::PACKED_INT64_ARRAY:
+					case Variant::VECTOR2I:
+					case Variant::VECTOR3I:
+					case Variant::VECTOR4I:
+						result_type.builtin_type = Variant::INT;
+						break;
+					// Return float.
+					case Variant::PACKED_FLOAT32_ARRAY:
+					case Variant::PACKED_FLOAT64_ARRAY:
+					case Variant::VECTOR2:
+					case Variant::VECTOR3:
+					case Variant::VECTOR4:
+					case Variant::QUATERNION:
+						result_type.builtin_type = Variant::FLOAT;
+						break;
+					// Return String.
+					case Variant::PACKED_STRING_ARRAY:
+					case Variant::STRING:
+						result_type.builtin_type = Variant::STRING;
+						break;
+					// Return Vector2.
+					case Variant::PACKED_VECTOR2_ARRAY:
+					case Variant::TRANSFORM2D:
+					case Variant::RECT2:
+						result_type.builtin_type = Variant::VECTOR2;
+						break;
+					// Return Vector2I.
+					case Variant::RECT2I:
+						result_type.builtin_type = Variant::VECTOR2I;
+						break;
+					// Return Vector3.
+					case Variant::PACKED_VECTOR3_ARRAY:
+					case Variant::AABB:
+					case Variant::BASIS:
+						result_type.builtin_type = Variant::VECTOR3;
+						break;
+					// Return Color.
+					case Variant::PACKED_COLOR_ARRAY:
+						result_type.builtin_type = Variant::COLOR;
+						break;
+					// Return Vector4.
+					case Variant::PACKED_VECTOR4_ARRAY:
+						result_type.builtin_type = Variant::VECTOR4;
+						break;
+					// Depends on the index.
+					case Variant::TRANSFORM3D:
+					case Variant::PROJECTION:
+					case Variant::PLANE:
+					case Variant::COLOR:
+					case Variant::OBJECT:
+						result_type.kind = GDScriptParser::DataType::VARIANT;
+						result_type.type_source = GDScriptParser::DataType::UNDETECTED;
+						break;
+					// Can have an element type.
+					case Variant::ARRAY:
+						if (base_type.has_container_element_type(0)) {
+							result_type = base_type.get_container_element_type(0);
+							result_type.type_source = base_type.type_source;
+						} else {
+							result_type.kind = GDScriptParser::DataType::VARIANT;
+							result_type.type_source = GDScriptParser::DataType::UNDETECTED;
+						}
+						break;
+					// Can have two element types, but we only care about the value.
+					case Variant::DICTIONARY:
+						if (base_type.has_container_element_type(1)) {
+							result_type = base_type.get_container_element_type(1);
+							result_type.type_source = base_type.type_source;
+						} else {
+							result_type.kind = GDScriptParser::DataType::VARIANT;
+							result_type.type_source = GDScriptParser::DataType::UNDETECTED;
+						}
+						break;
+					// Here for completeness.
+					case Variant::VARIANT_MAX:
+						break;
+				}
+			}
+		}
+	}
+
+	p_subscript->type_constraint = result_type;
+
+#ifdef DEBUG_ENABLED
+	warn_confusable_temporary_modification(p_subscript);
+#endif // DEBUG_ENABLED
+}

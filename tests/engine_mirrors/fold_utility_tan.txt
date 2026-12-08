@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::tan(double p_arg) {
+	return Math::tan(p_arg);
+}

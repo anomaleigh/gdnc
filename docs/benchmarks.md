@@ -10,40 +10,40 @@ Written by `python3 tools/bench.py --runs 9 --write docs/benchmarks.md`.
 By category (§6.6):
 
 - **Typed maths** (typed_int, typed_float, typed_calls, vector_math,
-  indexing, typed_builtin): 2.2–17× faster than the interpreter.
+  indexing, typed_builtin): 2.3–18× faster than the interpreter.
 - **Untyped logic** (untyped_logic, dynamic_calls, untyped_containers):
-  3.4–4.9× faster. In release builds a call by name on an object with a
+  3.4–4.8× faster. In release builds a call by name on an object with a
   compiled script calls its method directly (dynamic_calls).
 - **Signals into script methods** (signal_dispatch): 2.2× faster.
-- **Engine-heavy code** (node_properties, engine_calls): 1.2–1.6× faster.
+- **Engine-heavy code** (node_properties, engine_calls): 1.2–1.7× faster.
   Engine properties are read and written through their getters and
   setters directly where that is exactly what the lookup by name would do
   (no `_get`/`_set` on the object's script), and release builds call
   engine methods without re-validating the object, as the interpreter's
   release build does. Most of the remaining time is in the engine itself.
   Engine properties of an object whose own script is compiled
-  (script_engine_props) are 1.3× faster: the lookup by name has to go
+  (script_engine_props) are 1.2× faster: the lookup by name has to go
   through the script first, as the interpreter's does.
 - **Game-shaped code** (the `game_*` benchmarks: script-typed members and
   calls, copies, typed arrays, conversions, loops, `match`, values built
   from components, helper functions, members by name, Strings, grid
   maths, packed arrays, names compared, 3D maths, user-interface text,
-  objects checked for validity, methods through a class hierarchy):
-  1.45–27× faster. The least gain is where most of the time is the
+  objects checked for validity, methods through a class hierarchy, a
+  packed array kept from a function's result): 1.47–27× faster. The least gain is where most of the time is the
   engine's own work: user-interface text and names passed to and from the
-  engine (game_ui, 1.45×) and Strings copied around (game_strings, 2.26×).
+  engine (game_ui, 1.47×) and Strings copied around (game_strings, 2.26×).
 - **Dictionaries** (the `dict_*` benchmarks: String, StringName and typed
-  keys, iteration): 2.6–3.0× faster. Reads with int, StringName and
+  keys, iteration): 2.6–2.9× faster. Reads with int, StringName and
   String keys find the entry in the engine's memory, and so do writes to
   a key that is already there; new keys are added by the engine. `get()`
   with a default that is a new Array or Dictionary (dict_get_default) is
-  3.7× faster: the default is only built when the key is missing.
+  3.9× faster: the default is only built when the key is missing.
 - **Common patterns** (engine methods returning objects, autoloads, a
   scripted scene instantiated, typed literals, typed loops, utility
   functions, a lambda called, casts, coroutines, a node duplicated):
-  1.16–7.5× faster. The least gain is a scripted node duplicated
-  (game_duplicate, 1.16×), mostly the engine's own copying, and typed
-  literals built in a loop (game_typed_literals, 1.52×), mostly the
+  1.17–7.6× faster. The least gain is a scripted node duplicated
+  (game_duplicate, 1.17×), mostly the engine's own copying, and typed
+  literals built in a loop (game_typed_literals, 1.53×), mostly the
   engine building typed containers.
 - **Patterns a second look at the compiled output found** (lambdas made
   and passed to filter() and others, lambdas reading their object's
@@ -51,29 +51,148 @@ By category (§6.6):
   returning Variants, an await resumed by a signal, `self` and a method
   used as values, members read over several lines, untyped values,
   members set directly and by name, objects made and dropped, a class held
-  in a variable, engine methods given their defaults): 1.05–11× faster.
+  in a variable, engine methods given their defaults): 1.06–11× faster.
   The least gain is a coroutine suspended and resumed by a signal
-  (game_await, 1.05×), mostly the engine's signal and Callable work, and
-  engine methods given their defaults (engine_defaults, 1.29×), mostly the
+  (game_await, 1.06×), mostly the engine's signal and Callable work, and
+  engine methods given their defaults (engine_defaults, 1.28×), mostly the
   engine's own work.
+- **Constants Godot folds** (game_folded_constants, game_folded_divisors:
+  math functions and `**` of constants): 24–42× faster. Their value can
+  depend on the machine, so compiled code computes them once on the
+  device, as the interpreter does when it loads the script.
 - **Grit's benchmarks** (the `grit_*` benchmarks, ported unchanged from
-  [Grit](https://github.com/DasDarki/grit) with its inputs): 1.02–31×
+  [Grit](https://github.com/DasDarki/grit) with its inputs): 1.03–30×
   faster; `grit_sum_to` is reduced to a formula by the C++ compiler. See
-  the history entry below for a comparison with Grit's published times.
+  [the history](benchmarks-history.md#grits-benchmarks-and-what-they-led-to-2026-11-30)
+  for a comparison with Grit's published times.
 - **Real projects** (`tools/real_projects_check.py`, release exports):
-  battle-board's seeded computer-against-computer matches run 5.47× faster
-  compiled (the board AI 5.44×, the fight AI 6.00×, the fight simulation
-  6.64×). monsters' measure, the slowest frame of each second, is noisy;
-  compiled is ahead (1.61×). Most of monsters' frame is the engine's own
+  battle-board's seeded computer-against-computer matches run 5.43× faster
+  compiled (the board AI 5.40×, the fight AI 5.98×, the fight simulation
+  6.61×). monsters' measure, the slowest frame of each second, is noisy;
+  compiled is ahead (1.66×). Most of monsters' frame is the engine's own
   work: its physics step takes the same time in both builds (0.8 ms), and
   of the samples where the host's main thread was busy during a match
   (tools/profiler.py), about half had no script on the stack, a third
   were engine methods that scripts called, and one in seven was compiled
   GDScript itself.
 
-Machine: Apple M4 (macOS). Godot 4.8.rc2, measured 2026-12-06 16:14 GMT.
+Machine: Apple M4 (macOS). Godot 4.8.rc2, measured 2026-12-08 04:26 GMT.
 
 <!-- release results -->
+
+| Benchmark | Interpreted | Compiled | Speed-up |
+| --- | ---: | ---: | ---: |
+| typed_int | 65.3 ms | 3.7 ms | 17.81× |
+| typed_float | 44.3 ms | 4.9 ms | 9.11× |
+| untyped_logic | 80.0 ms | 21.4 ms | 3.74× |
+| vector_math | 18.3 ms | 8.2 ms | 2.25× |
+| node_properties | 15.9 ms | 9.5 ms | 1.67× |
+| engine_calls | 9.6 ms | 8.1 ms | 1.18× |
+| typed_builtin | 8.8 ms | 2.6 ms | 3.42× |
+| indexing | 30.4 ms | 4.6 ms | 6.65× |
+| dynamic_calls | 13.6 ms | 2.8 ms | 4.78× |
+| signal_dispatch | 35.8 ms | 16.2 ms | 2.21× |
+| typed_calls | 42.7 ms | 2.6 ms | 16.17× |
+| game_members | 8.6 ms | 0.5 ms | 16.06× |
+| game_copies | 4.5 ms | 1.8 ms | 2.56× |
+| game_typed_arrays | 20.0 ms | 2.7 ms | 7.32× |
+| game_object_calls | 32.5 ms | 2.8 ms | 11.46× |
+| game_conversions | 24.8 ms | 6.8 ms | 3.65× |
+| game_loops | 24.3 ms | 5.9 ms | 4.10× |
+| game_match | 55.2 ms | 2.6 ms | 20.92× |
+| game_values | 22.6 ms | 5.0 ms | 4.49× |
+| game_helpers | 128.5 ms | 12.7 ms | 10.09× |
+| game_untyped_members | 26.9 ms | 9.3 ms | 2.89× |
+| game_strings | 26.2 ms | 11.6 ms | 2.26× |
+| game_grid | 19.6 ms | 0.7 ms | 26.97× |
+| game_packed | 20.5 ms | 2.1 ms | 9.84× |
+| game_names | 26.5 ms | 8.4 ms | 3.16× |
+| game_vectors | 9.7 ms | 1.6 ms | 6.13× |
+| game_ui | 9.9 ms | 6.8 ms | 1.47× |
+| game_validity | 59.7 ms | 26.0 ms | 2.29× |
+| game_hierarchy | 37.0 ms | 7.5 ms | 4.91× |
+| dict_string_keys | 13.5 ms | 4.7 ms | 2.89× |
+| dict_name_keys | 7.4 ms | 2.6 ms | 2.88× |
+| dict_typed | 12.7 ms | 4.5 ms | 2.82× |
+| dict_iterate | 6.8 ms | 2.6 ms | 2.61× |
+| dict_get_default | 47.0 ms | 12.2 ms | 3.85× |
+| untyped_containers | 36.4 ms | 10.7 ms | 3.39× |
+| script_engine_props | 18.9 ms | 15.3 ms | 1.24× |
+| engine_object_calls | 10.7 ms | 5.7 ms | 1.88× |
+| game_autoloads | 14.6 ms | 3.5 ms | 4.13× |
+| game_spawn | 12.4 ms | 3.2 ms | 3.95× |
+| game_typed_literals | 18.8 ms | 12.3 ms | 1.53× |
+| game_typed_loops | 11.0 ms | 2.7 ms | 4.10× |
+| game_utilities | 28.1 ms | 3.7 ms | 7.59× |
+| game_callables | 9.5 ms | 4.8 ms | 1.98× |
+| game_casts | 9.4 ms | 4.5 ms | 2.12× |
+| game_coroutines | 13.7 ms | 5.6 ms | 2.45× |
+| game_duplicate | 10.0 ms | 8.5 ms | 1.17× |
+| game_lambdas | 14.5 ms | 7.7 ms | 1.89× |
+| game_self_lambdas | 10.5 ms | 4.7 ms | 2.24× |
+| game_variant_utilities | 20.5 ms | 7.6 ms | 2.71× |
+| engine_variant_args | 14.9 ms | 9.6 ms | 1.55× |
+| game_await | 9.5 ms | 8.9 ms | 1.06× |
+| game_self_args | 10.5 ms | 2.7 ms | 3.88× |
+| game_member_lines | 18.6 ms | 1.7 ms | 10.80× |
+| game_untyped_values | 25.1 ms | 6.6 ms | 3.81× |
+| game_setters | 15.3 ms | 2.3 ms | 6.69× |
+| game_instances | 21.5 ms | 14.1 ms | 1.53× |
+| game_script_values | 13.1 ms | 5.7 ms | 2.30× |
+| engine_defaults | 12.3 ms | 9.6 ms | 1.28× |
+| game_folded_constants | 113.3 ms | 2.7 ms | 42.15× |
+| game_folded_divisors | 46.5 ms | 2.0 ms | 23.54× |
+| game_packed_temporaries | 10.5 ms | 2.2 ms | 4.76× |
+| grit_sum_to | 105.4 ms | < 0.1 ms | > 1054× |
+| grit_collatz_steps | 770.4 ms | 25.3 ms | 30.43× |
+| grit_count_primes | 109.8 ms | 4.7 ms | 23.44× |
+| grit_mandelbrot | 190.3 ms | 8.9 ms | 21.30× |
+| grit_particles | 19.3 ms | 2.9 ms | 6.65× |
+| grit_build_text | 13.3 ms | 10.4 ms | 1.28× |
+| grit_count_keys | 49.5 ms | 13.1 ms | 3.78× |
+| grit_spawn_nodes | 15.3 ms | 14.9 ms | 1.03× |
+| grit_node_properties | 46.1 ms | 24.1 ms | 1.91× |
+| grit_self_properties | 31.5 ms | 20.2 ms | 1.55× |
+
+What to expect from a real game (§6.6): typed code doing heavy computation
+gains a lot; untyped code gains a little; code that mostly calls the engine
+runs at about the same speed. `gdnc report` lists the untyped places that
+gain least, with how to type them.
+
+Compiled code must never be slower than the interpreter: `bench.py`
+fails if any benchmark's compiled median is above its interpreted one.
+
+Release builds have no symbols or debugger hooks, unless the project
+turns on Always Track Call Stacks
+([debugging.md](debugging.md#call-stacks-in-release-builds)). Debug builds (Export With
+Debug, Run Compiled) are slower than these numbers: they keep a frame per
+call for Godot's debugger.
+
+## Method
+
+`python3 tools/bench.py` exports `tests/bench` for macOS in
+release twice: interpreted (Godot's stock release template, scripts as
+GDScript) and compiled (the GDNC export plugin). Each app runs five times
+(nine for the table above), interpreted and compiled runs alternating
+so that drift in the machine's speed falls on both; the tables show the
+median. Every benchmark's result must be identical in both builds (compared
+on each build's first run), or the run fails.
+
+# History
+
+The figures before the latest, and what changed since. Every earlier
+measurement, newest first, is in [benchmarks-history.md](benchmarks-history.md),
+with the work behind each speed-up (code placement among it).
+
+## Latest figures before the 1.0.0-rc2.4 checks (2026-12-06)
+
+The table that stood at the top of this file before the work below (nine
+runs each, same machine; game_folded_constants, game_folded_divisors and
+game_packed_temporaries were added during that work). Real projects then:
+battle-board 5.47× (board AI 5.44×, fight AI 6.00×, fight simulation
+6.64×), monsters 1.61×.
+
+Release exports on Godot 4.8 rc2, measured 2026-12-06 16:14 GMT:
 
 | Benchmark | Interpreted | Compiled | Speed-up |
 | --- | ---: | ---: | ---: |
@@ -146,1272 +265,28 @@ Machine: Apple M4 (macOS). Godot 4.8.rc2, measured 2026-12-06 16:14 GMT.
 | grit_node_properties | 44.8 ms | 24.3 ms | 1.85× |
 | grit_self_properties | 31.0 ms | 19.8 ms | 1.57× |
 
-What to expect from a real game (§6.6): typed code doing heavy computation
-gains a lot; untyped code gains a little; code that mostly calls the engine
-runs at about the same speed. `gdnc report` lists the untyped places that
-gain least, with how to type them.
-
-Compiled code must never be slower than the interpreter: `bench.py`
-fails if any benchmark's compiled median is above its interpreted one.
-
-Release builds have no symbols or debugger hooks, unless the project
-turns on Always Track Call Stacks
-([debugging.md](debugging.md#call-stacks-in-release-builds)). Debug builds (Export With
-Debug, Run Compiled) are slower than these numbers: they keep a frame per
-call for Godot's debugger.
-
-## Method
-
-`python3 tools/bench.py` exports `tests/bench` for macOS in
-release twice: interpreted (Godot's stock release template, scripts as
-GDScript) and compiled (the GDNC export plugin). Each app runs five times
-(nine for the table above), interpreted and compiled runs alternating
-so that drift in the machine's speed falls on both; the tables show the
-median. Every benchmark's result must be identical in both builds (compared
-on each build's first run), or the run fails.
-
-# History
-
-Earlier measurements, newest first, all of release exports.
-
-## Latest figures before the second output audit (2026-12-06)
-
-The table that stood at the top of this file before the work below (nine
-runs each, same machine; game_instances, game_script_values and
-engine_defaults were added during that work). Real projects then:
-battle-board 4.94× (board AI 4.93×, fight AI 5.43×, fight simulation
-5.63×), monsters 1.48×.
-
-Release exports on Godot 4.8 rc2, measured 2026-12-05 22:05 GMT:
-
-| Benchmark | Interpreted | Compiled | Speed-up |
-| --- | ---: | ---: | ---: |
-| typed_int | 64.8 ms | 3.9 ms | 16.74× |
-| typed_float | 43.9 ms | 4.9 ms | 8.99× |
-| untyped_logic | 80.1 ms | 29.6 ms | 2.70× |
-| vector_math | 18.0 ms | 8.4 ms | 2.15× |
-| node_properties | 15.7 ms | 9.7 ms | 1.62× |
-| engine_calls | 9.6 ms | 8.0 ms | 1.20× |
-| typed_builtin | 8.8 ms | 2.6 ms | 3.43× |
-| indexing | 30.4 ms | 5.8 ms | 5.20× |
-| dynamic_calls | 13.6 ms | 3.0 ms | 4.46× |
-| signal_dispatch | 35.7 ms | 16.7 ms | 2.14× |
-| typed_calls | 43.7 ms | 2.7 ms | 15.90× |
-| game_members | 8.7 ms | 0.7 ms | 12.98× |
-| game_copies | 4.5 ms | 2.0 ms | 2.22× |
-| game_typed_arrays | 20.2 ms | 4.3 ms | 4.67× |
-| game_object_calls | 32.4 ms | 4.4 ms | 7.34× |
-| game_conversions | 25.5 ms | 7.3 ms | 3.48× |
-| game_loops | 24.2 ms | 5.8 ms | 4.14× |
-| game_match | 55.2 ms | 9.5 ms | 5.82× |
-| game_values | 22.7 ms | 5.2 ms | 4.35× |
-| game_helpers | 130.4 ms | 18.2 ms | 7.16× |
-| game_untyped_members | 27.0 ms | 14.2 ms | 1.90× |
-| game_strings | 25.9 ms | 11.3 ms | 2.29× |
-| game_grid | 19.7 ms | 0.7 ms | 27.34× |
-| game_packed | 20.7 ms | 2.1 ms | 9.97× |
-| game_names | 26.5 ms | 8.4 ms | 3.14× |
-| game_vectors | 9.7 ms | 1.6 ms | 6.10× |
-| game_ui | 10.1 ms | 6.8 ms | 1.48× |
-| game_validity | 59.6 ms | 26.6 ms | 2.24× |
-| game_hierarchy | 37.1 ms | 7.9 ms | 4.68× |
-| dict_string_keys | 13.7 ms | 6.5 ms | 2.11× |
-| dict_name_keys | 7.4 ms | 4.4 ms | 1.68× |
-| dict_typed | 12.8 ms | 5.6 ms | 2.30× |
-| dict_iterate | 6.8 ms | 4.9 ms | 1.39× |
-| dict_get_default | 47.1 ms | 12.6 ms | 3.74× |
-| untyped_containers | 36.4 ms | 19.2 ms | 1.90× |
-| script_engine_props | 19.2 ms | 17.3 ms | 1.11× |
-| engine_object_calls | 10.7 ms | 5.7 ms | 1.87× |
-| game_autoloads | 14.6 ms | 3.6 ms | 4.04× |
-| game_spawn | 12.3 ms | 3.2 ms | 3.84× |
-| game_typed_literals | 18.6 ms | 12.8 ms | 1.45× |
-| game_typed_loops | 11.1 ms | 6.0 ms | 1.83× |
-| game_utilities | 28.0 ms | 4.0 ms | 7.02× |
-| game_callables | 9.3 ms | 7.3 ms | 1.29× |
-| game_casts | 9.6 ms | 4.4 ms | 2.21× |
-| game_coroutines | 13.8 ms | 7.0 ms | 1.96× |
-| game_duplicate | 9.8 ms | 8.5 ms | 1.16× |
-| grit_sum_to | 106.9 ms | < 0.1 ms | > 1069× |
-| grit_collatz_steps | 773.8 ms | 27.4 ms | 28.27× |
-| grit_count_primes | 111.0 ms | 5.0 ms | 22.10× |
-| grit_mandelbrot | 190.8 ms | 9.3 ms | 20.44× |
-| grit_particles | 19.2 ms | 3.4 ms | 5.63× |
-| grit_build_text | 12.6 ms | 10.6 ms | 1.19× |
-| grit_count_keys | 49.2 ms | 29.5 ms | 1.67× |
-| grit_spawn_nodes | 15.9 ms | 15.2 ms | 1.05× |
-| grit_node_properties | 47.0 ms | 24.7 ms | 1.90× |
-| grit_self_properties | 31.7 ms | 19.8 ms | 1.60× |
-
-## A second pass over the compiled output (2026-12-06)
-
-A second count of the engine calls and generic paths left in the code
-generated for `tests/bench` and for copies of real projects, which first
-added benchmarks for the patterns none covered, then one
-change per merge, each with a conformance test and an interleaved A/B
-against the previous merge (a benchmark slower with the same machine code
-is code placement):
-
-- utility functions taking Variants called through their pointer, and
-  `max()`, `min()`, `clamp()`, `abs()` and `sign()` of numbers inline
-  (game_variant_utilities −83 % over the whole pass);
-- awaits without an allocation, and fewer engine calls per await
-  (game_await −11 %);
-- Variant copies with a plain value inline (game_typed_arrays −37 %);
-- literal and typed operands without a godot-cpp Variant (game_match
-  −72 %, grit_count_keys −55 %);
-- `for` over an untyped value holding an Array, and typed-array elements
-  read in place (game_typed_loops −56 %, game_object_calls −37 %);
-- arguments lent to compiled functions that never write them, `self`
-  passed without a Variant, and chained member reads in place over a line
-  and its branches (game_self_args −67 %, game_member_lines −25 %);
-- engine methods taking or returning Variants, and with vector, String or
-  StringName defaults, called by pointer (engine_variant_args −33 %,
-  engine_defaults −9 %);
-- untyped values passed to compiled functions, engine properties and
-  typed constructors natively (game_untyped_values −57 %);
-- members holding objects and typed containers set directly, overridden
-  methods called through their native entries, and typed members set by
-  name without converting a value of their type (game_setters −55 %);
-- lambdas, a script's methods and signals as values, script instances in
-  one allocation, and static functions called on a class held in a
-  variable (game_callables −35 %, game_instances −9 %,
-  game_script_values −16 %).
-
-Two parity fixes came out of it: a RefCounted script's functions now hold
-a reference to their object while they run, as the interpreter's do (so
-`get_reference_count()` reads the same, and the object outlives a call
-that drops its last other reference); and in release builds, a runtime
-error that reaches a script's `Logger` no longer leaves the line using an
-instance lookup that logger may have made stale.
-
-Not adopted: hinting the fallback of every direct path as unlikely, with
-or without dropping the line's lookups there (no gain; game_loops +4.5 %
-with the drop), and typed-array results of engine methods by pointer
-(`get_children()` +11 %: the pointer call needs an Array built first).
-
-## Latest figures before the compiled-output work (2026-12-05)
-
-The table that stood at the top of this file before the work below (nine
-runs each, same machine; the benchmarks of common patterns were added
-during that work). Real projects then: battle-board 4.36× (board AI 4.39×,
-fight AI 3.86×, fight simulation 3.99×), monsters 1.42×.
-
-Release exports on Godot 4.8 rc2, measured 2026-12-05 00:50 GMT:
-
-| Benchmark | Interpreted | Compiled | Speed-up |
-| --- | ---: | ---: | ---: |
-| typed_int | 64.5 ms | 3.7 ms | 17.51× |
-| typed_float | 44.2 ms | 4.9 ms | 9.09× |
-| untyped_logic | 80.2 ms | 29.0 ms | 2.77× |
-| vector_math | 17.9 ms | 8.0 ms | 2.23× |
-| node_properties | 15.9 ms | 10.1 ms | 1.58× |
-| engine_calls | 9.5 ms | 7.8 ms | 1.22× |
-| typed_builtin | 8.7 ms | 2.6 ms | 3.38× |
-| indexing | 30.4 ms | 5.8 ms | 5.22× |
-| dynamic_calls | 13.9 ms | 5.0 ms | 2.78× |
-| signal_dispatch | 35.4 ms | 16.7 ms | 2.12× |
-| typed_calls | 42.2 ms | 2.5 ms | 16.58× |
-| game_members | 8.6 ms | 0.7 ms | 12.84× |
-| game_copies | 4.5 ms | 2.0 ms | 2.27× |
-| game_typed_arrays | 19.9 ms | 4.3 ms | 4.58× |
-| game_object_calls | 32.2 ms | 4.4 ms | 7.24× |
-| game_conversions | 25.7 ms | 6.7 ms | 3.83× |
-| game_loops | 24.4 ms | 5.9 ms | 4.12× |
-| game_match | 55.1 ms | 34.7 ms | 1.59× |
-| game_values | 22.6 ms | 5.5 ms | 4.10× |
-| game_helpers | 130.3 ms | 20.1 ms | 6.48× |
-| game_untyped_members | 27.0 ms | 14.2 ms | 1.89× |
-| game_strings | 26.1 ms | 15.3 ms | 1.70× |
-| game_grid | 19.7 ms | 0.7 ms | 27.20× |
-| game_packed | 20.6 ms | 2.1 ms | 9.85× |
-| game_names | 26.5 ms | 10.3 ms | 2.57× |
-| game_vectors | 9.6 ms | 1.6 ms | 6.03× |
-| game_ui | 10.1 ms | 7.7 ms | 1.31× |
-| game_validity | 60.1 ms | 27.2 ms | 2.21× |
-| game_hierarchy | 37.0 ms | 13.2 ms | 2.79× |
-| dict_string_keys | 13.6 ms | 6.7 ms | 2.04× |
-| dict_name_keys | 7.3 ms | 4.8 ms | 1.52× |
-| dict_typed | 12.7 ms | 6.2 ms | 2.05× |
-| dict_iterate | 6.8 ms | 5.1 ms | 1.34× |
-| dict_get_default | 46.6 ms | 12.4 ms | 3.75× |
-| untyped_containers | 36.2 ms | 19.3 ms | 1.88× |
-| script_engine_props | 19.3 ms | 17.0 ms | 1.14× |
-| grit_sum_to | 107.8 ms | < 0.1 ms | > 1078× |
-| grit_collatz_steps | 770.6 ms | 25.1 ms | 30.76× |
-| grit_count_primes | 111.0 ms | 4.6 ms | 24.11× |
-| grit_mandelbrot | 189.3 ms | 8.9 ms | 21.22× |
-| grit_particles | 19.1 ms | 3.4 ms | 5.69× |
-| grit_build_text | 12.4 ms | 11.4 ms | 1.08× |
-| grit_count_keys | 49.2 ms | 28.9 ms | 1.70× |
-| grit_spawn_nodes | 16.2 ms | 15.2 ms | 1.07× |
-| grit_node_properties | 45.4 ms | 25.8 ms | 1.76× |
-| grit_self_properties | 31.1 ms | 19.9 ms | 1.57× |
-
-## Faster compiled output (2026-12-05)
-
-A pass over the generated code for places where compiled games could run
-faster without behaving differently, counting engine calls in the code
-generated for `tests/bench` and copies of battle-board, monsters and tour.
-It led to the benchmarks of common patterns none covered (engine methods
-returning objects, autoloads, a scripted scene instantiated, typed
-literals in a loop, typed loops, utility functions, lambdas, casts,
-coroutines, duplicate()), and then, one change per merge, each with a
-conformance test and an interleaved A/B: typed literals built in one
-container; a class's property list made once; no godot-cpp wrapper for
-objects scripts attach to; one engine lookup or none per object check;
-typed-array loop elements, packed-array loops and generic loops without
-engine calls; String engine properties, Array and Dictionary results of
-builtin methods and `as`/`str()` results written straight into their
-target; engine methods returning objects called by pointer; engine
-properties holding objects, and indexed properties, through their
-accessors; `match` on a typed value comparing `typeof()` natively;
-autoloads read from a fixed slot; typed-container checks against a cached
-example; more utility functions inline; coroutine frames without engine
-calls while empty; typed String and packed temporaries moved; calls by
-name on compiled objects made directly in release builds; and Dictionary
-`size()` and `is_empty()` read natively.
-
-Not adopted: calling GDNC's own Callables directly from `.call()`
-(−0.3 % on a lambda microbenchmark, below the 10 % a copy of engine rules
-needs: the time left is the validity lookup and the call itself, not the
-engine's dispatch).
-
-Code placement: zig's Mach-O linker places objects in the order of their
-file names, not of the command line, and `gdnc build` named each object by
-a hash that changes with the toolchain, so any toolchain change reordered
-a game's code. In an A/B of two toolchains generating identical code,
-grit_count_primes moved 3 % and grit_build_text 4–5 %. Objects are named
-after their source file now, so only code that changes moves what follows.
-
-Interleaved A/B of all of these changes against the toolchain before them, release
-exports, nine runs, compiled medians (changes beyond 3 %):
-
-| Benchmark | Before | After | Change |
-| --- | ---: | ---: | ---: |
-| game_match | 35.1 ms | 9.5 ms | −73.0 % |
-| game_typed_literals | 33.3 ms | 12.8 ms | −61.6 % |
-| game_spawn | 8.1 ms | 3.2 ms | −61.1 % |
-| game_autoloads | 8.7 ms | 3.6 ms | −58.4 % |
-| game_utilities | 7.3 ms | 4.0 ms | −45.0 % |
-| game_hierarchy | 13.1 ms | 8.0 ms | −39.2 % |
-| game_typed_loops | 9.7 ms | 6.1 ms | −37.5 % |
-| dynamic_calls | 5.0 ms | 3.1 ms | −37.3 % |
-| game_casts | 6.9 ms | 4.4 ms | −35.9 % |
-| engine_object_calls | 8.8 ms | 5.8 ms | −34.1 % |
-| game_coroutines | 9.5 ms | 7.0 ms | −26.8 % |
-| game_duplicate | 11.5 ms | 8.5 ms | −25.9 % |
-| game_strings | 15.5 ms | 11.6 ms | −25.0 % |
-| game_names | 10.4 ms | 8.5 ms | −18.8 % |
-| dict_typed | 6.3 ms | 5.6 ms | −11.4 % |
-| game_ui | 7.7 ms | 6.9 ms | −10.4 % |
-| dict_name_keys | 4.9 ms | 4.4 ms | −9.4 % |
-| grit_build_text | 11.6 ms | 10.5 ms | −9.2 % |
-| game_helpers | 19.5 ms | 18.5 ms | −5.1 % |
-
-Every other benchmark within 3 %; the largest rises, dict_get_default and
-grit_count_primes (+2.4 %), are noise: grit_count_primes compiles to the
-same release code, and dict_get_default measured +0.1 % in an isolated
-eleven-run A/B.
-
-## Latest figures before Godot 4.8 rc2 (2026-12-02)
-
-The table that stood at the top of this file before the re-run on Godot
-4.8 rc2 on 2026-12-05 (seven runs each, same machine). Real projects then:
-battle-board 4.34× (board AI 4.37×, fight AI 3.87×, fight simulation
-3.97×), monsters 1.46×.
-
-Three benchmarks are slower compiled on rc2: node_properties (9.2 to
-10.1 ms), engine_calls (7.4 to 7.8 ms) and grit_node_properties (23.7 to
-25.8 ms). That is Godot's build, not GDNC's: `bench.py --template-ab` runs
-the same GDNC library on rc1's and rc2's official macOS templates and
-shows the same slowdown. rc2's template gained the Vulkan driver (3.4 MB
-more code), which moved the engine's node functions to other alignments
-with identical machine code (`set_position` starts on a 64-byte boundary
-in rc1, 28 bytes past one in rc2). Every benchmark is still faster
-compiled than interpreted.
-
-Release exports on Godot 4.8 rc1, measured 2026-12-02 23:35 GMT:
-
-| Benchmark | Interpreted | Compiled | Speed-up |
-| --- | ---: | ---: | ---: |
-| typed_int | 62.2 ms | 3.7 ms | 16.99× |
-| typed_float | 41.3 ms | 4.9 ms | 8.47× |
-| untyped_logic | 80.5 ms | 29.3 ms | 2.75× |
-| vector_math | 18.3 ms | 8.3 ms | 2.20× |
-| node_properties | 15.6 ms | 9.2 ms | 1.69× |
-| engine_calls | 9.3 ms | 7.4 ms | 1.25× |
-| typed_builtin | 8.2 ms | 2.6 ms | 3.17× |
-| indexing | 30.7 ms | 5.8 ms | 5.28× |
-| dynamic_calls | 13.6 ms | 5.0 ms | 2.73× |
-| signal_dispatch | 35.6 ms | 17.0 ms | 2.10× |
-| typed_calls | 43.3 ms | 2.7 ms | 16.15× |
-| game_members | 8.7 ms | 0.7 ms | 13.18× |
-| game_copies | 4.6 ms | 2.0 ms | 2.33× |
-| game_typed_arrays | 20.3 ms | 4.3 ms | 4.69× |
-| game_object_calls | 32.2 ms | 4.5 ms | 7.11× |
-| game_conversions | 23.6 ms | 6.9 ms | 3.41× |
-| game_loops | 24.1 ms | 5.8 ms | 4.13× |
-| game_match | 55.6 ms | 35.1 ms | 1.59× |
-| game_values | 22.6 ms | 5.3 ms | 4.29× |
-| game_helpers | 131.3 ms | 20.7 ms | 6.34× |
-| game_untyped_members | 26.8 ms | 14.3 ms | 1.87× |
-| game_strings | 24.8 ms | 15.9 ms | 1.56× |
-| game_grid | 19.8 ms | 0.7 ms | 27.37× |
-| game_packed | 20.5 ms | 2.1 ms | 9.87× |
-| game_names | 26.5 ms | 10.3 ms | 2.57× |
-| game_vectors | 9.5 ms | 1.6 ms | 5.95× |
-| game_ui | 10.0 ms | 7.8 ms | 1.29× |
-| game_validity | 59.6 ms | 27.7 ms | 2.15× |
-| game_hierarchy | 37.5 ms | 13.4 ms | 2.79× |
-| dict_string_keys | 13.7 ms | 6.7 ms | 2.06× |
-| dict_name_keys | 7.3 ms | 4.8 ms | 1.52× |
-| dict_typed | 12.9 ms | 6.1 ms | 2.09× |
-| dict_iterate | 6.7 ms | 5.1 ms | 1.30× |
-| dict_get_default | 46.4 ms | 12.4 ms | 3.74× |
-| untyped_containers | 36.3 ms | 19.4 ms | 1.87× |
-| script_engine_props | 18.8 ms | 17.2 ms | 1.10× |
-| grit_sum_to | 98.7 ms | < 0.1 ms | > 987× |
-| grit_collatz_steps | 762.8 ms | 26.2 ms | 29.13× |
-| grit_count_primes | 110.8 ms | 4.8 ms | 23.32× |
-| grit_mandelbrot | 190.8 ms | 8.9 ms | 21.39× |
-| grit_particles | 19.0 ms | 3.4 ms | 5.57× |
-| grit_build_text | 12.9 ms | 12.3 ms | 1.05× |
-| grit_count_keys | 48.3 ms | 29.4 ms | 1.64× |
-| grit_spawn_nodes | 16.1 ms | 15.4 ms | 1.05× |
-| grit_node_properties | 44.5 ms | 23.7 ms | 1.88× |
-| grit_self_properties | 30.6 ms | 18.9 ms | 1.62× |
-
-## Latest figures before the refresh (2026-12-02)
-
-The table that stood at the top of this file before the re-run on
-2026-12-02 after the untyped-operator and hidden-globals changes (seven
-runs each, same machine). Real projects then: battle-board 4.28× (board
-AI 4.31×, fight AI 3.83×, fight simulation 3.94×), monsters 1.43×.
-
-Release exports, measured 2026-12-02 16:25 GMT:
-
-| Benchmark | Interpreted | Compiled | Speed-up |
-| --- | ---: | ---: | ---: |
-| typed_int | 61.8 ms | 3.9 ms | 15.75× |
-| typed_float | 41.4 ms | 4.9 ms | 8.44× |
-| untyped_logic | 79.8 ms | 30.2 ms | 2.64× |
-| vector_math | 18.2 ms | 8.5 ms | 2.14× |
-| node_properties | 15.3 ms | 9.1 ms | 1.67× |
-| engine_calls | 9.3 ms | 7.6 ms | 1.22× |
-| typed_builtin | 8.2 ms | 2.6 ms | 3.10× |
-| indexing | 30.7 ms | 6.6 ms | 4.66× |
-| dynamic_calls | 13.7 ms | 5.2 ms | 2.64× |
-| signal_dispatch | 35.3 ms | 17.4 ms | 2.04× |
-| typed_calls | 42.8 ms | 2.8 ms | 15.51× |
-| game_members | 8.7 ms | 0.7 ms | 12.38× |
-| game_copies | 4.4 ms | 2.0 ms | 2.17× |
-| game_typed_arrays | 20.3 ms | 4.8 ms | 4.22× |
-| game_object_calls | 32.7 ms | 4.7 ms | 6.89× |
-| game_conversions | 23.7 ms | 7.3 ms | 3.23× |
-| game_loops | 24.1 ms | 6.2 ms | 3.91× |
-| game_match | 56.2 ms | 35.3 ms | 1.59× |
-| game_values | 22.5 ms | 5.7 ms | 3.93× |
-| game_helpers | 131.1 ms | 20.5 ms | 6.41× |
-| game_untyped_members | 26.7 ms | 14.4 ms | 1.86× |
-| game_strings | 25.1 ms | 15.5 ms | 1.61× |
-| game_grid | 19.8 ms | 0.7 ms | 27.32× |
-| game_packed | 20.4 ms | 2.2 ms | 9.45× |
-| game_names | 26.6 ms | 10.6 ms | 2.50× |
-| game_vectors | 9.8 ms | 1.6 ms | 6.07× |
-| game_ui | 10.3 ms | 7.7 ms | 1.33× |
-| game_validity | 59.4 ms | 27.9 ms | 2.13× |
-| game_hierarchy | 37.5 ms | 13.6 ms | 2.77× |
-| dict_string_keys | 13.7 ms | 7.0 ms | 1.95× |
-| dict_name_keys | 7.4 ms | 5.0 ms | 1.49× |
-| dict_typed | 13.0 ms | 6.4 ms | 2.04× |
-| dict_iterate | 6.8 ms | 5.2 ms | 1.29× |
-| dict_get_default | 46.4 ms | 12.8 ms | 3.63× |
-| untyped_containers | 36.2 ms | 20.4 ms | 1.77× |
-| script_engine_props | 19.3 ms | 17.1 ms | 1.13× |
-| grit_sum_to | 99.2 ms | < 0.1 ms | > 992× |
-| grit_collatz_steps | 760.0 ms | 27.5 ms | 27.60× |
-| grit_count_primes | 110.3 ms | 4.9 ms | 22.35× |
-| grit_mandelbrot | 188.5 ms | 9.5 ms | 19.90× |
-| grit_particles | 18.8 ms | 3.7 ms | 5.04× |
-| grit_build_text | 12.8 ms | 12.0 ms | 1.07× |
-| grit_count_keys | 48.1 ms | 30.2 ms | 1.60× |
-| grit_spawn_nodes | 15.9 ms | 15.1 ms | 1.06× |
-| grit_node_properties | 43.4 ms | 23.3 ms | 1.86× |
-| grit_self_properties | 31.0 ms | 19.1 ms | 1.63× |
-
-## The runtime's globals read directly (2026-12-02)
-
-`hotpath_check.py`'s first reading of the hot paths found that every read
-of a runtime global from inline code (the native layouts' offsets, the
-switches that turn them on, `destroy_variant`, `debugger_active`) went
-through the GOT: a load of the global's address, then the load of the
-value. Apple's linker rewrites such loads within a library; zig's leaves
-them in. Declaring the globals hidden makes them one load. Array, packed
-array and Dictionary elements, sizes, assignment and clearing get 1 to 6
-instructions shorter; of the generated functions in `tests/bench`, 65 get
-shorter and none longer. The two struct globals (`instance_lookup`,
-`dictionary_layout`) stay as they were: hidden, the compiler computed
-their address again for each field, which made assignment 4 instructions
-longer. Interleaved A/B against main, release exports, three rounds of
-five, compiled medians:
-
-| Benchmark | Before | After | Change |
-| --- | ---: | ---: | ---: |
-| game_object_calls | 4.80 ms | 4.51 ms | −6.2 % |
-| game_helpers | 21.28 ms | 20.08 ms | −5.6 % |
-| game_loops | 6.13 ms | 5.83 ms | −4.9 % |
-| game_hierarchy | 13.97 ms | 13.31 ms | −4.7 % |
-| dict_typed | 6.43 ms | 6.20 ms | −3.6 % |
-| dict_get_default | 13.01 ms | 12.54 ms | −3.6 % |
-| game_members | 0.69 ms | 0.66 ms | −3.4 % |
-| game_strings | 16.00 ms | 15.47 ms | −3.3 % |
-| game_validity | 28.23 ms | 27.40 ms | −3.0 % |
-| game_names | 10.67 ms | 10.35 ms | −3.0 % |
-| grit_node_properties | 23.37 ms | 23.77 ms | +1.7 % |
-| grit_spawn_nodes | 15.10 ms | 15.35 ms | +1.6 % |
-| dynamic_calls | 4.90 ms | 4.98 ms | +1.6 % |
-
-Every other benchmark within 3 %, most of them faster. The three slower
-ones are placement: dynamic_calls compiles to the same machine code, and
-grit's `move_nodes` and `spawn_nodes` to 18 and 17 instructions fewer.
-
-## The 1.0 dip, code placement, and a shorter untyped operator (2026-12-02)
-
-The 1.0 re-run's release figures were up to 14 % slower than the ones
-before it on tight typed loops. An interleaved A/B of the commit measured
-on 2026-12-01 against main showed no difference, and typed_int, collatz,
-mandelbrot and game_conversions compile to identical machine code in both:
-the machine was slower that day, not the code.
-
-Identical machine code also moves 3 to 5 % between builds, because any
-change to the library moves every function after it (code placement:
-fetch-block alignment, branch predictor aliasing). Two remedies were tried
-and not adopted. Aligning functions and loops to 64 bytes
-(`-falign-functions=64 -falign-loops=64`) made dict_typed 4.8 % and
-grit_particles 5.9 % slower. An A/B tool that rebuilds each side with
-several shuffled layouts and compares the spread failed its A/A calibration:
-the machine's own drift between invocations (8 to 21 %) was larger than
-the effects it was to measure.
-
-Reading the machine code found one real cost: since the per-place record
-(below), every untyped `+`, `-`, `*`, comparison or equality spent six
-instructions on it after the first run (a load, then packing and comparing
-both operand types). Only `in`, `%`, `/` and the shifts depend on the
-recorded types; the others need only whether the place has run, so they
-now load the record and test it for zero: three instructions. Interleaved
-A/B against main, release exports, three rounds of five, compiled medians:
-
-| Benchmark | Before | After | Change |
-| --- | ---: | ---: | ---: |
-| untyped_containers | 20.12 ms | 19.95 ms | −0.9 % |
-| game_helpers | 20.13 ms | 21.54 ms | +7.0 % |
-| game_hierarchy | 13.26 ms | 14.03 ms | +5.8 % |
-| game_object_calls | 4.58 ms | 4.83 ms | +5.6 % |
-| grit_build_text | 11.74 ms | 12.21 ms | +4.0 % |
-| dict_get_default | 12.75 ms | 13.22 ms | +3.7 % |
-| game_validity | 27.43 ms | 28.35 ms | +3.4 % |
-| game_values | 5.35 ms | 5.51 ms | +3.0 % |
-
-Every other benchmark within 2.5 %. The timings cannot show the change:
-every benchmark above but game_helpers compiles to the same machine code
-before and after (compared function by function), so their moves are
-placement. In game_helpers the compiler had already shortened its one
-untyped operator to three instructions, with a branch taken each time;
-now the same three fall through, and the rest of its changes are register
-choices. Since then `tools/hotpath_check.py`, in the quick regression,
-compares the machine code of the runtime's inline fast paths with a
-reviewed copy, so that an added instruction is seen and justified whatever
-the timings show.
-
-## Latest figures before the 1.0 re-run (2026-12-01)
-
-The release table that stood at the top of this file until
-the re-run on 2026-12-02 (seven runs each, same machine).
-Real projects then: battle-board 4.42× (board AI 4.46×, fight AI 3.83×,
-fight simulation 3.94×), monsters 1.45×.
-
-Release exports, measured 2026-12-01 20:25 GMT:
-
-| Benchmark | Interpreted | Compiled | Speed-up |
-| --- | ---: | ---: | ---: |
-| typed_int | 61.8 ms | 3.7 ms | 16.82× |
-| typed_float | 41.5 ms | 4.8 ms | 8.59× |
-| untyped_logic | 79.8 ms | 29.4 ms | 2.72× |
-| vector_math | 18.1 ms | 8.2 ms | 2.21× |
-| node_properties | 15.4 ms | 9.1 ms | 1.70× |
-| engine_calls | 9.2 ms | 7.5 ms | 1.24× |
-| typed_builtin | 8.3 ms | 2.6 ms | 3.13× |
-| indexing | 30.5 ms | 5.8 ms | 5.25× |
-| dynamic_calls | 13.7 ms | 5.1 ms | 2.69× |
-| signal_dispatch | 35.5 ms | 16.7 ms | 2.13× |
-| typed_calls | 42.8 ms | 2.6 ms | 16.29× |
-| game_members | 8.7 ms | 0.7 ms | 12.76× |
-| game_copies | 4.6 ms | 2.0 ms | 2.29× |
-| game_typed_arrays | 20.5 ms | 4.3 ms | 4.78× |
-| game_object_calls | 32.4 ms | 4.6 ms | 7.09× |
-| game_conversions | 25.5 ms | 6.8 ms | 3.76× |
-| game_loops | 23.9 ms | 6.1 ms | 3.92× |
-| game_match | 55.2 ms | 35.6 ms | 1.55× |
-| game_values | 22.5 ms | 5.5 ms | 4.12× |
-| game_helpers | 129.4 ms | 20.4 ms | 6.33× |
-| game_untyped_members | 26.8 ms | 14.2 ms | 1.89× |
-| game_strings | 25.0 ms | 15.5 ms | 1.62× |
-| game_grid | 19.7 ms | 0.9 ms | 22.85× |
-| game_packed | 20.4 ms | 2.2 ms | 9.44× |
-| game_names | 26.5 ms | 10.6 ms | 2.49× |
-| game_vectors | 9.5 ms | 1.6 ms | 5.92× |
-| game_ui | 10.2 ms | 7.5 ms | 1.35× |
-| game_validity | 59.2 ms | 27.9 ms | 2.12× |
-| game_hierarchy | 37.5 ms | 13.4 ms | 2.80× |
-| dict_string_keys | 13.6 ms | 6.9 ms | 1.99× |
-| dict_name_keys | 7.4 ms | 4.8 ms | 1.53× |
-| dict_typed | 12.8 ms | 6.5 ms | 1.96× |
-| dict_iterate | 6.7 ms | 5.2 ms | 1.30× |
-| dict_get_default | 45.7 ms | 12.7 ms | 3.60× |
-| untyped_containers | 35.5 ms | 19.7 ms | 1.81× |
-| script_engine_props | 18.9 ms | 16.8 ms | 1.12× |
-| grit_sum_to | 97.5 ms | < 0.1 ms | > 975× |
-| grit_collatz_steps | 756.7 ms | 25.7 ms | 29.42× |
-| grit_count_primes | 109.8 ms | 4.8 ms | 22.89× |
-| grit_mandelbrot | 189.8 ms | 8.9 ms | 21.27× |
-| grit_particles | 19.0 ms | 3.4 ms | 5.53× |
-| grit_build_text | 12.7 ms | 11.9 ms | 1.07× |
-| grit_count_keys | 48.6 ms | 29.2 ms | 1.67× |
-| grit_spawn_nodes | 15.8 ms | 15.1 ms | 1.05× |
-| grit_node_properties | 43.5 ms | 23.7 ms | 1.83× |
-| grit_self_properties | 30.7 ms | 18.9 ms | 1.62× |
-
-## Untyped operators follow the interpreter's record per place (2026-12-02)
-
-Untyped operators now keep, per place in the code, the operand types of
-their first run, as the interpreter's `OPCODE_OPERATOR` does, so that edge
-cases behave as interpreted (division by zero, `%` formatting errors and
-invalid operands after the types changed, mostly in release builds;
-docs/UPGRADING.md, "Untyped operators"). Each untyped operator reads its
-place's record: one load and compare, the operator itself folded at the
-call site. Interleaved A/B against the previous main, release exports, six
-rounds each, compiled medians:
-
-| Benchmark | Before | After | Change |
-| --- | ---: | ---: | ---: |
-| signal_dispatch | 17.25 ms | 16.55 ms | −4.1 % |
-| game_helpers | 20.40 ms | 19.75 ms | −3.2 % |
-| game_match | 35.85 ms | 34.80 ms | −2.9 % |
-| grit_node_properties | 23.45 ms | 24.05 ms | +2.6 % |
-| game_names | 10.25 ms | 10.70 ms | +4.4 % |
-
-Every other benchmark within 2 %. The trade-off: game_names compares an
-untyped value that alternates between a String and a StringName, so its
-place's types keep changing. The first version took every such run out of
-line (+8 %, and +7 % for game_strings); keeping `evaluate()` inline for the
-operators where the interpreter's two evaluators agree (all but `in`, `%`,
-`/` and the shifts) brought game_strings back and game_names to +4.4 %.
-What remains is the record itself, which the fidelity fix needs: whether a
-failing place ever ran with valid operands decides, in a release build,
-between stopping and going on. Compiled game_names stays 2.6× faster than
-interpreted.
-
-## Script hooks, Dictionary writes, engine messages (2026-12-01)
-
-A third review of the whole code base. What changed for speed and
-behaviour:
-
-- **A script's `_get`, `_set` and `_get_property_list`** are called level
-  by level through the script's inheritance chain, as GDScript's instance
-  does, and `_property_can_revert`/`_property_get_revert` only through
-  those hooks. A name that no compiled class declares is looked up
-  directly, without first asking the compiled script for it.
-- **Dictionary writes to a key that is already there** change the value
-  in the engine's memory (`dictionary_overwrite()`, checked at start-up
-  against the engine's own writes); read-only and typed dictionaries
-  whose value would need converting still go through the engine.
-- **Engine messages** (`ERROR:` lines) are now compared by the
-  conformance suite, which found eight places where compiled code printed
-  different ones: six now match, and two are engine limits, listed in
-  docs/debugging.md.
-- `wrapi()` with bounds far apart wraps as the engine does; an int
-  divided by a constant other than zero skips the zero check.
-
-script_engine_props (new) reads and writes an engine property by name on
-an object with a compiled script. Before this batch it was slower
-compiled than interpreted (22.0 against 18.8 ms), which `bench.py`
-reports as a failure.
-
-Interleaved A/B, release exports, compiled (two alternating rounds of
-three runs each; benchmarks that moved by more than 5%):
-
-| Benchmark | Before | After | Change |
-| --- | ---: | ---: | ---: |
-| grit_count_keys | 39.7 ms | 29.4 ms | −26% |
-| untyped_logic | 38.4 ms | 29.2 ms | −24% |
-| dict_name_keys | 6.1 ms | 4.8 ms | −21% |
-| script_engine_props | 22.0 ms | 17.4 ms | −21% |
-| dict_string_keys | 8.0 ms | 6.8 ms | −15% |
-| game_strings | 17.5 ms | 15.1 ms | −13% |
-| dict_typed | 7.3 ms | 6.4 ms | −12% |
-| game_grid | 0.7 ms | 0.9 ms | +29% |
-
-game_grid's generated code is the same as before apart from a division
-check the C++ compiler already removed, and the one changed helper it
-calls (`wrapi()`) compiles to the same instructions before and after: the
-0.2 ms is where the code is placed in the library. Every other benchmark
-moved by less than 5%.
-
-Real projects: battle-board 4.42× (4.44× before), monsters 1.45× (1.51×;
-its measure is noisy).
-
-## Nulls, String keys, untyped containers, await (2026-12-01)
-
-A second review of the whole code base, for code smells, bugs and the speed
-of the generated code. What changed:
-
-- **`x == null` and `x != null`** are answered in place
-  (`gdnc::is_null()`): the engine has an evaluator for every type against
-  nil, so the comparison never fails. Each one built a `Variant()` through
-  godot-cpp (an engine call to make it and another to destroy it) and then
-  asked the engine to compare; it was the most common generic comparison
-  in the real projects' generated code. A null passed as a value (an
-  argument, a `get()` default) is read in place too.
-- **Dictionary reads with String keys** find the entry in the engine's
-  memory, as int and StringName keys already did, hashing as
-  `String::hash()` does (copied rule, checked by `tools/mirror_check.py`).
-  String keys are the most common in games (save data, JSON, inventories).
-- **Untyped values**: `a[i]` with an untyped index on an Array is read and
-  written natively, as the engine's `Variant::get()` and `set()` route an
-  int index to the indexed access GDNC already did natively; `get()` and
-  `has()` called on an untyped value that holds a Dictionary read it
-  natively instead of calling by name; a Variant converted to int, float,
-  bool or a value type is read in place when it holds that type
-  (game_values reads typed values out of untyped containers).
-- **`await`** reports the interpreter's errors: a freed object stops the
-  function with "Trying to await on a freed object.", and a signal whose
-  object was freed reports the connect error and leaves the function
-  suspended (compiled code had printed another message and gone on). The
-  state of an interpreted coroutine (a mod's) is awaited until it
-  completes, where it had been the result at once. Awaits no longer give
-  the awaited object a godot-cpp wrapper, which slowed its reference
-  counting from then on.
-
-untyped_containers (new) is untyped code on containers: an Array indexed
-by an untyped value, `get()` and `has()` of String keys through an
-untyped value, values compared with null. Before this batch it was slower
-compiled than interpreted (36.9 against 35.8 ms), which `bench.py`
-reports as a failure.
-
-Interleaved A/B, release exports, compiled (three alternating rounds of
-three runs each, medians; benchmarks that moved by more than 3%):
-
-| Benchmark | Before | After | Change |
-| --- | ---: | ---: | ---: |
-| untyped_containers | 36.9 ms | 19.6 ms | −47% |
-| game_values | 8.7 ms | 5.4 ms | −38% |
-| dict_typed | 10.4 ms | 7.2 ms | −31% |
-| dict_string_keys | 11.1 ms | 7.7 ms | −31% |
-| untyped_logic | 53.6 ms | 37.6 ms | −30% |
-| game_hierarchy | 16.9 ms | 13.2 ms | −22% |
-| dict_iterate | 5.5 ms | 5.1 ms | −7% |
-| dict_name_keys | 6.2 ms | 5.8 ms | −6% |
-| game_helpers | 20.7 ms | 19.6 ms | −5% |
-| game_strings | 18.2 ms | 17.6 ms | −3% |
-| grit_count_primes | 4.9 ms | 5.1 ms | +4% |
-
-The first version of the String key lookup was inline, as the int and
-StringName ones are; the A/B caught it costing indexing 9% (5.8 against
-6.3 ms), game_typed_arrays 16%, grit_particles 8% and dict_get_default
-10%, none of which use String keys: every lookup site carried a third
-copy of the lookup, and the int paths that share it (`get_indexed()`)
-compiled worse. The String parts are out of line now
-(`dictionary_string_element()`), and those four are back to before.
-grit_count_primes (4.9 against 5.1 ms) and grit_particles (0–3%) are
-generated as exactly the same code as before, so this is where code is
-placed in the library; they moved the other way between the A/B runs.
-Every other benchmark moved by less than 3%.
-
-Real projects: battle-board 4.44× (4.39× before; the matches are seeded),
-monsters 1.51× (1.50×).
-
-## Undefined behaviour, conditions, defaults, a slow hierarchy (2026-12-01)
-
-A review of the whole code base. What changed in the generated code
-and the runtime:
-
-- **Shifts and float-to-int conversions** whose result C++ leaves
-  undefined (a shift count outside 0–63; NaN, infinities or |x| >= 2^63
-  converted to int) give the engine's result. clang had folded such
-  values, once it could see them, into garbage (`1 << 64` as 8696922496,
-  where the engine gives 1). On 64-bit ARM and x86 the conversion is the
-  instruction the engine's own cast compiles to (defined for every value
-  as an intrinsic); 32-bit targets check the range and ask the engine
-  outside it. `int()` of an untyped value holding a float was the same
-  undefined cast, and converts the same way now.
-- **Conditions and `not`** read nil, bool, int, float and objects in
-  place, as the engine's `booleanize()` and `OP_NOT` evaluators do
-  (copied rules, checked by `tools/mirror_check.py`), where they called
-  the engine through godot-cpp.
-- **A class's base** is linked once at start-up, where each `is`, typed
-  check and method lookup through a hierarchy looked it up by path:
-  game_hierarchy (new) was slower compiled than interpreted (40.3 against
-  37.2 ms), which `bench.py` reports as a failure.
-- **`Dictionary.get(key, default)`** with an empty Array or Dictionary as
-  the default builds it only when the key is missing.
-- **Empty constructors** (`PackedStringArray()`, `String()`,
-  `Array()`...) into an untyped variable construct in place; **typed assignments** from a temporary
-  the next op clears move it instead of copying it (an engine call each
-  for a container or an object). Objects are freed exactly when the
-  interpreter frees them: the conformance tests compare leak reports and
-  the order of `NOTIFICATION_PREDELETE`.
-
-Interleaved A/B, release exports, compiled (twelve alternating runs of
-each app, medians; benchmarks that moved by more than 3%):
-
-| Benchmark | Before | After | Change |
-| --- | ---: | ---: | ---: |
-| game_hierarchy | 39.7 ms | 16.9 ms | −57% |
-| dict_get_default | 21.8 ms | 12.6 ms | −42% |
-| game_names | 12.1 ms | 10.1 ms | −17% |
-| game_match | 38.0 ms | 34.9 ms | −8% |
-| dict_string_keys | 11.6 ms | 10.9 ms | −6% |
-| game_values | 8.9 ms | 8.7 ms | −3% |
-
-game_names and game_match gain from the conditions (restoring the
-engine call in a test build gave both back), game_values from the moves.
-
-The first version of the conversion checked int's range before a plain
-cast; the A/B caught it costing game_grid 11% (697 against 776 µs) and
-grit_particles 4%, where on ARM `int64_t(std::floor(x))` had been the one
-instruction `fcvtms`. The conversion is now that instruction again
-(`vcvtmd_s64_f64()` and the others), and grit_particles is back to
-before. game_grid (2–3%), game_helpers (1.5–3%) and dynamic_calls
-(0–4% across runs) stay within that much of before: game_grid's loop is the same
-instructions as before, and two test builds that differ only outside it
-were 1.7% apart, so this is where code is placed in the library, not code
-that got slower. Every other benchmark moved by less than 2%.
-
-Release exports elsewhere: the export no longer deletes a folder the
-project's `.gdextension` names as its library unless it is a library
-bundle (`.framework`, `.xcframework`), and a toolchain download cut off
-mid-way fails with that message instead of a damaged archive. Real
-projects: battle-board 4.39× (4.14× before; the matches are seeded),
-monsters 1.50× (1.47×).
-
-## Review fixes, and a slowdown found and recovered (2026-12-01)
-
-Objects that compiled code only inspects (`is_instance_valid()`,
-`get_class()`/`is_class()`, `call()`/`callv()`, `is_instance_of()`) no
-longer get a godot-cpp wrapper, and `is_instance_of()` with a project
-script is answered natively, as `is` is: game_validity (new) went from
-165.3 ms to 28.5 ms compiled (interpreted 59.3 ms).
-
-Comparing the published figures (measured 2026-11-30 07:53) with the
-code of the day found a real slowdown: since release builds go on after
-a runtime error as Godot's release interpreter does, each error call
-returns into the loop, and clang kept its spills on the hot path
-(interleaved A/B against the code before that change: game_packed
-+15.8%, game_typed_arrays +11.6%, game_strings +6.1%, grit_particles
-+5.6%, indexing +5.2%). Error reporters and message builders are now
-marked cold:
-
-| Benchmark | Before (compiled) | After (compiled) |
-| --- | ---: | ---: |
-| indexing | 6.3 ms | 5.8 ms |
-| game_typed_arrays | 4.7 ms | 4.3 ms |
-| grit_particles | 3.7 ms | 3.6 ms |
-
-Everything else moved by less than ±2.2%. game_packed stays at about
-2 ms (1.9 ms before): the release result of a modulo by zero still has
-to be produced, and it is 9.5× the interpreter. The same comparison
-showed the published figures had been about 5% faster on loops no
-change touched (typed_int 3.7 vs 3.9 ms, grit_collatz_steps 25.7 vs
-27.5 ms, identical code): the machine's state moves results that much,
-so the latest figures above were measured after a restart, on an idle
-machine. Real projects did not change: battle-board 4.14×, monsters
-1.47×.
-
-## Open-source projects, Godot's benchmarks, and what they led to (2026-11-30)
-
-Seven open-source projects were added to the corpus check
-(`tools/corpus_check.py`, run compiled and interpreted, output compared):
-Pixelorama, material-maker, dialogic, beehave, godot-open-rpg,
-godot-constraint-solving and Godot's own benchmark project. They found
-behaviour that differed from the interpreter, now fixed with
-conformance tests:
-
-- A coroutine waiting on a signal resumed after its instance was freed;
-  pending coroutines are now cleared when the instance goes, as
-  GDScript's are, with the interpreter's message.
-- `super.f()` where no base script defines `f` now calls the engine
-  method (and `super._init()` does nothing), as GDScript does.
-- Static initialisation and script loading are safe when scripts are
-  loaded from several threads.
-- Properties of a script object (`resource_path`, `source_code`) are
-  read through the Script, as GDScript does.
-- Exports list each compiled script as `x.gd.remap`, as GDScript's
-  export does, so games that list their scripts with DirAccess (test
-  runners, benchmark lists, mod loaders) find them.
-
-`tools/godot_benchmarks.py` runs the GDScript, core and maths
-benchmarks of Godot's benchmark project, written by Godot's developers
-and not for GDNC, in release exports. At first 56 were slower compiled;
-none is now beyond run-to-run noise (3%). The few at 0.93–0.96× (String
-concatenation, `format()` on a constant, `humanize_size()`) spend
-almost all their time in the engine's String work.
-
-What changed, with battle-board's balance matches (release, compiled,
-median of 5; interpreted 33.9 s):
-
-| Change | battle-board |
-| --- | ---: |
-| Before | 9.35 s |
-| Objects made with the engine's constructor directly (`Class.new()`, script instances) | 9.25 s |
-| `x in array` for ints, bools and integer vectors compared in the engine's memory | 8.75 s |
-| Typed Arrays of script objects checked without godot-cpp's wrapper lookup | 8.50 s |
-| Constants read in place, singletons looked up once per call site, lambdas called without copying arguments, `[]`/`{}` and literals built in their target, Strings assigned or joined without copies | 8.17 s |
-
-Overall 3.65× became 4.14×. `x in array` and the typed Array check read
-engine memory or bind an engine virtual by hand: each checks at start-up
-and falls back to the engine, `tools/mirror_check.py` compares the
-copied rules with the engine's source, and docs/UPGRADING.md lists them.
-
-## Grit's benchmarks, and what they led to (2026-11-30)
-
-[Grit](https://github.com/DasDarki/grit), another GDScript-to-C++
-compiler, publishes ten benchmarks. They are now in `tests/bench`
-unchanged (`grit_compute.gd`, `grit_simulation.gd`, with Grit's inputs),
-and five new ones cover Dictionaries and user-interface text. Where
-GDNC was behind, the generated code changed; each change was merged
-after an interleaved A/B (release exports):
-
-| Change | Benchmark | Before | After |
-| --- | --- | ---: | ---: |
-| `str()` with several arguments joined directly, not through the engine's vararg call | grit_build_text | 0.61× | 1.05× |
-| Objects passed to engine methods by pointer (the Variant call where the object is freed) | grit_spawn_nodes | 0.97× | 1.03× |
-| Dictionary reads (`get`, `has`, `[]`) with int and StringName keys done natively, keys and defaults not made into Variants through the engine | grit_count_keys | 1.00× | 1.28× |
-| | dict_name_keys | 0.93× | 1.17× |
-| Dictionaries iterated natively | dict_iterate | 0.91× | 1.19× |
-| Array element writes done natively where `Array::set()` would write in place | grit_particles | 10.0 ms | 3.6 ms |
-| | indexing | 9.5 ms | 5.8 ms |
-| | game_typed_arrays | 6.2 ms | 4.2 ms |
-| A property read then written on the same object in one line checks the object once | grit_node_properties | 25.8 ms | 23.4 ms |
-
-Speed-ups are compiled against interpreted; times are compiled. The
-Dictionary reads and Array writes read engine memory: each checks the
-engine's layout at start-up and falls back to the engine if it differs,
-and `tools/mirror_check.py` compares the copied lookup rules with the
-engine's source (see docs/UPGRADING.md). A String key that equals a
-StringName key is left to the engine, which treats them as the same key.
-
-Compared with Grit's published compiled times (GDNC's measured on
-2026-11-30, and again on 2026-12-01 after the review's fixes, below):
-
-| Benchmark | GDNC 2026-11-30 | GDNC 2026-12-01 | Grit compiled |
-| --- | ---: | ---: | ---: |
-| sum_to | < 0.1 ms | < 0.1 ms | 4.0 ms |
-| collatz_steps | 26.9 ms | 25.0 ms | 27.8 ms |
-| count_primes | 5.0 ms | 4.6 ms | 10.3 ms |
-| mandelbrot | 9.1 ms | 8.9 ms | 9.8 ms |
-| particles | 3.6 ms | 3.5 ms | 7.5 ms |
-| count_keys | 37.8 ms | 38.4 ms | 42.8 ms |
-| build_text | 12.2 ms | 11.9 ms | 20.2 ms |
-| spawn_nodes | 15.3 ms | 15.3 ms | 21.6 ms |
-| node_properties | 23.4 ms | 23.8 ms | 26.5 ms |
-| self_properties | 19.2 ms | 19.0 ms | 21.8 ms |
-
-The 2026-12-01 column moved within the machine's own variation: no fix
-since targets these benchmarks, and interleaved A/B runs of the code
-before and after them put every Grit benchmark within ±1.5%
-(collatz_steps and count_primes measured 25.0 and 4.6 ms on 2026-12-01
-both before and after).
-
-This is a rough comparison, not a like-for-like one: the machines differ
-(GDNC's on an Apple M4, whose faster interpreter makes GDNC's speed-up
-ratios smaller than Grit's on the same code), and Grit patches the
-engine, builds its own export templates, supports Linux and Windows
-only, and falls back to the interpreter function by function where GDNC
-compiles everything. GDNC keeps integer overflow wrapping, division
-checks and bit-identical floating point (no fused multiply-add);
-measured against these benchmarks, the first two cost nothing
-measurable.
-
-## More generated-code speed-ups (2026-11-29)
-
-Nine changes to the generated code and the runtime, each merged on its own
-after an interleaved A/B against the code before it (medians of three
-rounds, release exports; changes under the ±5% noise are not listed):
-
-| Change | Benchmark | Before (compiled) | After (compiled) |
-| --- | --- | ---: | ---: |
-| Values inside Variants read in place, not through godot-cpp's engine getter | indexing | 15.6 ms | 14.4 ms |
-| Packed arrays' elements and sizes, and Strings' lengths, read natively | game_packed (new) | 8.9 ms | 1.9 ms |
-| | indexing | 14.4 ms | 9.2 ms |
-| String and StringName `==`/`!=` compared natively | game_names (new) | 14.7 ms | 13.4 ms |
-| A script's own signals emitted without building a Signal | signal_dispatch | 23.3 ms | 16.7 ms |
-| Untyped `int()`, `float()`, `bool()` without the engine's constructor | game_strings | 22.7 ms | 19.5 ms |
-| Integer-vector, transform and colour operators inline (godot-cpp's code is the engine's) | game_vectors (new) | 4.8 ms | 3.9 ms |
-| | game_grid | 1.0 ms | 0.7 ms |
-| More vector, Rect2 and AABB methods inline (`normalized`, `distance_to`, `lerp`, ...) | game_vectors | 3.9 ms | 1.6 ms |
-| Strings, Arrays and other heap values passed to engine methods and properties by pointer | game_ui (new) | 9.7 ms | 8.1 ms |
-
-Engine methods called with arguments left to their defaults now pass the
-defaults themselves and take the pointer call: in the real projects, the
-calls made by name fell from 1289 to 1085 (battle-board) and from 2452
-to 2057 (monsters). Passing heap values by pointer moved another 330 and
-495 calls off the Variant path.
-
-What reads engine memory or copies engine code is listed in
-`tools/mirror_check.py`, which compares each copied piece with the
-engine's source on every upgrade, and each native path checks the
-engine's layout at start-up and falls back to the engine if it differs
-(see docs/UPGRADING.md). The full regression now runs the conformance
-suite on 32-bit Linux as well, which found two layout probes that had
-never matched there (now fixed), and that the engine's arm32 build
-computes the vectors' `cross()` and `Vector4.clamp()` differently from
-the same source; those stay on the engine's call.
-
-Not done, on purpose: `sin`/`cos` maths inline (`rotated()`), whose
-results depend on the C library; `x in Array`; Objects passed by pointer
-(null and freed objects are handled differently by the pointer call).
-
-## Object creation and engine calls (2026-11-29)
-
-`Script.new()` of a compiled script made a godot-cpp `Ref` around the
-script for the call (two engine calls), built the engine base class's
-StringName from its name each time (a lookup in the engine's name table,
-under its lock), and copied the new object into the result (two more).
-The base name is now made once per class, the script passes as a pointer
-(the instance still keeps its one reference) and the result moves. An
-engine method called with Variant arguments compared the method's name
-with `call` and `callv` on every call (a script's static function can
-answer those); it is now decided once per call site, as the method bind is.
-
-| Benchmark | Before (compiled) | After (compiled) | Interpreted |
-| --- | ---: | ---: | ---: |
-| game_copies | 2.5 ms (1.8×) | 2.2 ms (2.1×) | 4.5 ms |
-
-Not adopted: `-fno-math-errno`, which lets the compiler drop the `errno`
-handling around calls such as `sqrt()` without changing any result,
-measured the same on every benchmark (interleaved A/B, two rounds).
-
-## One instance lookup per line (2026-11-29)
-
-Each direct member access of a project object (`p.health`) first finds
-the object's compiled instance (`gdnc::compiled_self()`: about six memory
-reads and their checks). Several accesses of the same variable on one line
-now share one lookup, while nothing in between can run other code: the
-emitter forgets it after any call, any Variant store (releasing a value
-may free an object and run its code), any control flow and at the next
-line (the debugger may stop there), and reads it again after an access
-that went by name. Not in coroutines.
-
-| Benchmark | Before (compiled) | After (compiled) | Interpreted |
-| --- | ---: | ---: | ---: |
-| game_members | 1.0 ms (8.6×) | 0.7 ms (12.3×) | 8.6 ms |
-
-In the real projects' code, 607 of 9,297 direct member accesses reuse a
-lookup (most accesses are one to a line, or separated by calls), so expect
-little there. Interleaved A/B runs: the other benchmarks measured the same
-within the spread code placement gives them.
-
-## Not adopted: one compile unit for release builds (2026-11-29)
-
-Compiling all of a project's generated C++ as one unit would let the
-compiler inline calls between scripts. On battle-board's release export
-the balance matches took 10.15 s against 10.16 s compiled file by file
-(medians of five), while the one unit took 80 s to compile on one core
-against 34 s for the files in parallel. Cross-script calls already go
-straight to native entry points, so there was nothing left for inlining to
-win.
-
-## More inline utilities (2026-11-29)
-
-`floori()`, `ceili()`, `roundi()`, `posmod()`, `fposmod()`, `wrapi()`,
-`lerpf()`, `inverse_lerp()`, `remap()` and `move_toward()` with arguments
-of exactly their types are computed inline, as the engine's code computes
-them (rounding and the remainder are exact, so every platform gets the
-engine's result; the rest is plain arithmetic, rounded step by step as in
-the engine). `posmod()` by zero still calls the engine, for its error.
-The component-wise `min()`, `max()`, `minf()`, `maxf()`, `mini()`,
-`maxi()`, `abs()` and `sign()` of Vector2, Vector2i, Vector3 and Vector3i
-are godot-cpp's, whose code for them is the engine's.
-
-| Benchmark | Before (compiled) | After (compiled) | Interpreted |
-| --- | ---: | ---: | ---: |
-| game_grid (new) | 4.0 ms (4.9×) | 1.0 ms (19.9×) | 19.7 ms |
-
-Interleaved A/B runs: the other benchmarks measured the same within the
-spread code placement gives them.
-
-## Strings, StringNames, NodePaths and packed arrays (2026-11-29)
-
-Compiled code counted references itself for objects, Arrays and
-Dictionaries, but every copy and destruction of a String, StringName,
-NodePath or packed array was an engine call. These count the same way in
-the engine (a SafeRefCount in the data the Variant points to; for a
-String, a 64-bit count in the header before its characters): a copy takes
-a reference unless the count is 0, a destruction releases one and frees
-the data at 0. Compiled code now does both itself while the count stays
-above 1, as for containers; the engine still frees. At start-up the bridge
-finds each count by making copies through the engine and watching which
-word follows them (and how far a packed array's count sits after its
-vtable pointer), so a different layout leaves these types to the engine
-rather than miscounting them.
-
-`game_strings` (new) copies names, states and packed arrays between
-variables, typed arrays and a dictionary; it was slower compiled than
-interpreted.
-
-| Benchmark | Before (compiled) | After (compiled) | Interpreted |
-| --- | ---: | ---: | ---: |
-| game_strings | 30.4 ms (0.82×) | 23.4 ms (1.07×) | 25.0 ms |
-| game_values | 11.2 ms | 10.2 ms | 22.5 ms |
-| game_helpers | 23.0 ms | 21.4 ms | 130.3 ms |
-| engine_calls | 7.5 ms | 7.8 ms | 9.3 ms |
-
-Interleaved A/B runs (three rounds each way) agree. The trade-off:
-`engine_calls`, whose loop is two engine method calls and copies nothing,
-measured about 4% slower in every round. It moved with where its loop sits
-in the generated code (inline copy code earlier in the function changed
-size), not with anything it runs: across five versions of this change,
-other small benchmarks gained or lost up to 9% the same way until each was
-traced. Two such causes are fixed in the version kept: release() calls the
-engine's destroy through a function pointer, as before (a direct call
-there changed how the compiler inlines every copy), and the new functions
-sit at the end of `gdnc_runtime.cpp`, after the ones compiled code calls.
-Loop and function alignment flags did not remove the effect.
-
-## Variables by name (2026-11-29)
-
-A script variable read or set by name (an untyped value's `p.health`,
-`get()`, `set()`, the inspector) went through the engine to the bridge's
-descriptor, which returned a godot-cpp Variant by value: about three
-engine calls to create, copy and destroy it, and a setter converted
-through another. `game_untyped_members` (new) was slower compiled than
-interpreted. Now:
-
-- the descriptor's get and set write the engine's Variant in place, and a
-  value that already has the variable's type is stored as it is;
-- compiled code that reads or sets a name on a value holding a compiled
-  object asks the object's script instance directly, which is what
-  `Object::get()` and `Object::set()` ask first; anything else (a
-  constant, a signal, an engine property, `_get()`/`_set()`, a freed
-  object, a value with no conversion) still goes through the engine.
-
-| Benchmark | Before (compiled) | After (compiled) | Interpreted |
-| --- | ---: | ---: | ---: |
-| game_untyped_members | 30.1 ms (0.88×) | 14.1 ms (1.89×) | 26.6 ms |
-
-Interleaved A/B runs agree; the other benchmarks measured the same in
-both builds.
-
-## Calls with any argument types (2026-11-29)
-
-Compiled functions called each other directly, but only a function whose
-parameters and result were all ints, floats or bools had a native entry
-point. Any other call (a `Vector2i`, a String, an object of the project's
-own classes, a typed array) built an argument array of Variants, and the
-callee checked each argument, copied it, and returned through a Variant.
-Now every function except coroutines, lambdas and ones with a rest
-parameter has a native entry point:
-
-- math types (Vector2, Color, Transform3D...) pass and return as plain
-  values; other values pass in a Variant the callee owns for the call, so
-  the caller's copy replaces the callee's (a temporary moves there);
-- an argument whose static type is the parameter's needs no check; an
-  object argument keeps its check (it may have been freed), and one that
-  fails takes the checked call, which reports the same error as the
-  interpreter; arguments of other types take the checked call too;
-- functions with default arguments get the argument count, and their
-  defaults run as in the checked call;
-- a returned local, temporary or parameter moves to the result instead of
-  being copied and then destroyed.
-
-`game_helpers` (new) calls small helpers with such parameters. Interleaved
-A/B runs (three rounds each way) agree with the table; the other benchmarks
-measured the same in both builds.
-
-| Benchmark | Before (compiled) | After (compiled) | Interpreted |
-| --- | ---: | ---: | ---: |
-| game_helpers | 51.8 ms (2.50×) | 23.3 ms (5.59×) | 130.1 ms |
-| game_object_calls | 8.9 ms (3.62×) | 4.4 ms (7.29×) | 32.5 ms |
-
-Across battle-board and monsters, compiled calls with Variant arguments
-went from 14,230 to 245 (`tools/census.py`); 21,847 now use a native entry
-point.
-
-## Output fast paths (2026-11-29)
-
-A look through the generated C++ for battle-board and the bench found common,
-fully typed GDScript still taking engine calls. Two new benchmarks cover
-them, and both were slower compiled than interpreted:
-
-- `game_match`: a state machine. `match` compares each pattern's
-  `typeof()` and value and joins the results with `and`/`or`; compiled code
-  called `typeof()` through the engine and evaluated `and`, `or` and the
-  bool `==` through the engine's generic evaluator. Now native, with the
-  int bit operators (`& | ^ ~ << >>`), `not` of ints and floats and unary
-  `+`, all as the interpreter's validated evaluators compute them.
-- `game_values`: `Vector2(x, y)`, `Vector3i(...)`, `Color(r, g, b)` and the
-  other constructors from components went through the engine's generic
-  constructor with a Variant per argument; they are now the C++ constructor,
-  with the engine's casts (an int for a float component through `double`).
-  Typed variables and parameters set from untyped values
-  (`var d: Dictionary = row["cells"]`) checked and converted through about
-  six engine calls even when the value already had the type; now none.
-  `Array.size()` and `is_empty()` read the size in place.
-
-Also: the check run on every copy of an object held once (the engine runs
-no callbacks for it) is inline rather than a call; `for p in pieces` copies
-each element so.
-
-| Benchmark | Before (compiled) | After (compiled) | Interpreted |
-| --- | ---: | ---: | ---: |
-| game_match | 144.5 ms (0.38×) | 40.3 ms (1.39×) | 55.9 ms |
-| game_values | 28.2 ms (0.80×) | 11.4 ms (2.00×) | 22.8 ms |
-| game_loops | 9.8 ms | 6.5 ms | 24.9 ms |
-
-The other benchmarks are unchanged within noise. untyped_logic and
-signal_dispatch measured up to 3% slower in some runs, but an interleaved
-A/B run (inline check against a call, four times nine runs) put both
-builds at the same times, so the spread is the machine, not the change.
-
-In battle-board's generated code (`tools/census.py` and engine-call
-patterns): generic constructors 826 → 296 (the rest are conversions of
-untyped values and other overloads), generic operators 1807 → 1473, type
-checks through the engine 1323 → 0, `typeof()` through the engine 90 → 0,
-`Array.size()`/`is_empty()` through the engine 250 → 0.
-
-## Real game code (2026-11-28): the generic paths
-
-Every benchmark beat the interpreter (release exports, below), yet a real game's board AI
-(battle-board, a turn-based strategy game, timed in release exports by
-`tools/real_projects_check.py`) ran at 0.81× interpreted speed. The
-benchmarks each exercised one feature in isolation; game code mixes
-script-typed objects, inner classes, untyped containers and copies, and
-there the generated code fell back to generic paths: member access and
-calls by name (`get_named`, `callp`), Variant iteration, indexing,
-operators and constructors (`iter_init`, `get_indexed`, `evaluate`,
-`construct`), and Variant copies and destroys. Each is a call from the
-extension into the engine, which costs more than the same operation inside
-the interpreter. godot-cpp's `~Variant()` always calls `variant_destroy`,
-and `clear()` makes two calls.
-
-`tools/census.py` counts the generic operations in generated code. Over two
-games, `tests/projects/tour` and Godot's 131 demo projects, from most to
-fewest: calls to compiled functions with Variant arguments (14.8k),
-properties by name (11.8k), engine calls with Variant arguments (9.9k),
-calls by name (5.0k), Variant operators (3.8k), Variant `for` loops (3.4k),
-Variant indexing (2.8k), Variant constructors (2.7k), object creation
-(0.8k). The `game_*` benchmarks reproduce these patterns.
-
-Fixes so far, with the board AI's speed-up after each:
-
-| Change | Board AI |
-| --- | ---: |
-| (before) | 0.81× |
-| Members of script-typed values read in the instance's storage | 0.99× |
-| Typed `for` loops, native `int()`/`float()`/`bool()`, cheaper instance lookup | 1.43× |
-| Cheaper object creation, script type checks and typed containers | 1.52× |
-| Variants moved instead of copied when discarded next, and reference counting done natively while the engine would do nothing else | 1.68× |
-| Arrays and Dictionaries reference-counted natively; Array elements read in place (indexing, `for`) | 1.89× |
-| No godot-cpp wrapper per object (each one made the engine call back on every reference count change from 1 to 2), and those changes made natively | 2.32× |
-| String, StringName and NodePath constants read in place as Variants; untyped int and float operators computed natively; engine calls on `self` without a Variant of it | 2.38× |
-| Fields of value types (`v.x`, `c.r`, `r.position`) read and written directly; the script instance found inline | 2.47× |
-| `absi()`, `maxf()`, `clampi()` and the other one-comparison utilities computed inline; embedded constants cached per use site | 2.64× |
-| Methods with Variant parameters (`dictionary.get(key, default)`, `array.has(value)`) called through the engine's method pointer | 2.88× |
-| Operators on typed Strings, Arrays and Dictionaries (`square in SQUARES`) through the engine's validated evaluator | 2.96× |
-
-The whole seeded match (board AI, fight AI and fight simulation) went from
-0.81× to 2.89× the interpreter's speed, the fight AI and simulation to
-about 2×. Every step mirrors a named engine routine: where it reads the
-engine's memory (reference counts, Array storage, an object's script
-instance), the layout is found and checked against the engine's own
-answers at startup, and the engine's path is used if anything differs
-(`--verbose` prints which: "GDNC: native ..."). Each has a conformance
-test in `tests/conformance/gdnc/`.
-
-What is left in a profile is spread thinly: object creation (the engine's
-`ClassDB.instantiate`, which no other GDExtension call reproduces
-exactly), the release of objects and containers, and Variant copies the
-language requires.
-
-Measuring a real game, learned the hard way:
-
-- Release export templates refuse a scene or script path on the command
-  line: add a user argument (`-- --bench-...`) that the game's first scene
-  handles.
-- Release builds flush stdout only at exit, so wait rather than poll the
-  log.
-- `Performance.TIME_PROCESS` is the slowest frame of each second, and games
-  often cap their frame rate, so it hides AI cost. Time the work itself
-  (here, seeded computer-against-computer matches).
-- Keep hot runtime helpers inline: an out-of-line godot-cpp call in
-  `gdnc::assign()` cost 10% of `untyped_logic`. But keep their rare paths
-  out of line: an inline engine fallback in `gdnc::evaluate()` made the
-  board AI 1% slower through code size alone.
-- Any godot-cpp wrapper of an object (`get_validated_object()`, an
-  `Object *` conversion) makes the engine call back into the extension,
-  under a lock, on every later reference count change from 1 to 2. One
-  benchmark can make another look slow by giving its objects wrappers.
-- Start a macOS program from outside protected folders (~/Desktop,
-  ~/Documents): otherwise macOS may hold it for a permission prompt, which
-  looks like a hang.
-
-## Release exports, the baseline (2026-11-27)
-
-What players run: `python3 tools/bench.py` exports the project
-for macOS in release twice, interpreted (stock release template) and
-compiled (the GDNC export plugin), and runs each app five times. Earlier
-measurements ran in the editor binary, a debug engine.
-
-Before any of this work's optimisations:
-
-| Benchmark | Interpreted | Compiled | Speed-up |
-| --- | ---: | ---: | ---: |
-| typed_int | 62.6 ms | 5.0 ms | 12.61× |
-| typed_float | 41.4 ms | 5.3 ms | 7.74× |
-| untyped_logic | 79.0 ms | 70.7 ms | 1.12× |
-| vector_math | 18.2 ms | 11.2 ms | 1.62× |
-| node_properties | 16.0 ms | 16.7 ms | 0.96× |
-| engine_calls | 9.4 ms | 9.5 ms | 0.99× |
-| typed_builtin | 8.0 ms | 4.2 ms | 1.91× |
-| indexing | 31.1 ms | 34.5 ms | 0.90× |
-| dynamic_calls | 13.7 ms | 5.5 ms | 2.51× |
-| signal_dispatch | 35.9 ms | 37.9 ms | 0.95× |
-| typed_calls | 42.7 ms | 4.4 ms | 9.71× |
-
-- The interpreter gains in release (about a third faster), which
-  leaves **indexing** (0.90×), **node_properties** (0.96×),
-  **engine_calls** (0.99×) and **signal_dispatch** (0.95×) at or below
-  interpreted speed. These are this work's targets, with typed_calls and
-  vector_math.
-
-What this work changed:
-
-- **typed_calls:** native entry points: compiled callers pass plain ints,
-  floats and bools, with no Variant.
-- **indexing:** packed arrays of ints and floats indexed through the
-  array, not a Variant per element; Array elements set through the
-  engine's indexed setter, not the keyed one.
-- **vector_math:** float-vector arithmetic, `length`, `length_squared` and
-  `dot` inline, where godot-cpp's code is the engine's (checked bit for bit
-  by `tests/conformance/gdnc/inline_math.gd`); `rotated` keeps the engine
-  call (sin/cos may differ between platforms' maths libraries).
-- **signal_dispatch:** emitting a signal the script declares builds the
-  `Signal` directly instead of looking the name up through the engine; the
-  bridge finds a called method by the name's identity instead of hashing it
-  (each hash and comparison of a godot-cpp StringName is an engine call).
-  Interpreted ÷ compiled: 0.95× → 1.40×.
-- **dynamic_calls:** the bridge's lookup by identity.
-
-Also new: calls on values of a project script type (`var e: Enemy;
-e.hit()`) are direct when no subclass overrides the method.
-
-Not adopted:
-
-- **LTO:** zig 0.17 can link with LTO only for Linux. Its Mach-O linker is
-  not LLD, and the Windows LTO link fails. Linux-only bitcode runtime packs
-  would add a download for one platform. Revisit when zig supports the
-  other two.
-- **PGO:** zig 0.17 compiles `-fprofile-instr-generate` but links no
-  profiling runtime (no profile is written), and ships no `llvm-profdata`.
-  Deferred.
+## Fixes for 1.0.0-rc2.4, and code placement (2026-12-08)
+
+The work since the table above fixed behaviour (constants computed on the
+device, scripts naming the editor's classes, compressed scenes, export
+files) and added no speed work. An interleaved A/B of the compiler and
+runtime from before it against the ones after (nine runs each) found every
+benchmark within 3 %, except:
+
+- untyped_logic +4.4 %, engine_variant_args +3.3 %, game_coroutines
+  +3.0 %. Their release machine code is identical in both builds (only
+  the labels of error-message strings differ). The release library also
+  holds the editor's code (toolchain downloads, export, the progress
+  window), linked ahead of the runtime; it grew by about 64 KB, which moved
+  every function after it. A release library without the editor's code
+  moved them again and recovered none of the three (−2.8 % to +2.5 % across
+  the benchmarks, −0.1 % on average), so it was not adopted.
+- game_folded_divisors 0.6 → 2.0 ms. The earlier compiler computed `**` of
+  constants on the machine that built the game, whose result can differ
+  from the device's; such constants are now computed once on the device,
+  and a divisor among them still divides as a constant. It runs 24× faster
+  than the interpreter.
+
+A packed array kept from a function's result (game_packed_temporaries)
+costs nothing extra: the kept value shares the array of the Variant it
+came from, so nothing is copied.

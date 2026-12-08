@@ -7,7 +7,8 @@
 // Strings" and "Keep Symbols", which marks a build that ships,
 // so its symbol files are kept (docs/exporting.md). With the first on, an
 // export:
-//   - builds the game's GDNC library for the preset's platform and
+//   - builds the game's GDNC library, of the scripts the preset exports
+//     (gdnc_export_files.h), for the preset's platform and
 //     architecture with `gdnc build` (debug or release follows "Export With
 //     Debug"), into the path the project's GDNC .gdextension names, which
 //     Godot's own GDExtension export then ships;

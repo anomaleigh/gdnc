@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::acos(double p_arg) {
+	return Math::acos(p_arg);
+}
