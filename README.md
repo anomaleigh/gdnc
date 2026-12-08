@@ -155,25 +155,25 @@ It includes code from [Godot](https://godotengine.org) and
 
 Every platform Godot's official export templates support. "Run here" means a
 compiled export was run there and matched the interpreted game; the
-conformance suite (Godot's GDScript tests and GDNC's, 481 of them) passes
+conformance suite (Godot's GDScript tests and GDNC's, 491 of them) passes
 where a count is given, each test compared between a compiled and an
-interpreted export made with Godot's official template. Checked 2026-12-06
+interpreted export made with Godot's official template. Checked 2026-12-08
 against Godot 4.8 rc2.
 
 | Platform | Architecture | Built | Run here | Conformance | Status |
 | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 481/481 | done |
+| macOS | arm64 | yes | yes | 491/491 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | done |
 | Linux | x86-64 | yes | yes (Docker) | — | done |
 | Linux | arm64 | yes | yes (Docker) | — | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 481/481 | done |
-| Linux | arm32 | yes | yes (Docker, emulated) | 481/481 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 480/481 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 491/491 | done |
+| Linux | arm32 | yes | yes (Docker, emulated) | 491/491 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 490/491 | done |
 | Windows | arm64 | yes | not yet | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 480/481 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 490/491 | done |
 | Android | arm64, arm32, x86-64, x86 | yes | no (no emulator installed) | — | built only |
-| iOS | arm64 | device and simulator | yes (simulator) | 481/481 | done |
+| iOS | arm64 | device and simulator | yes (simulator) | 491/491 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | built only |
 
 "Built only" means the GDNC library is checked for its format,
