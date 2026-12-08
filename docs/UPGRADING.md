@@ -114,6 +114,10 @@ GDScript behaviours that exist only in editor builds. On every upgrade:
   TOOLS_ENABLED` in those three files and compare with the previous release.
   Documentation, completion, placeholders and hot-reload do not matter;
   anything that changes a type, a value, an error or a lookup does;
+- do the same in `modules/gdscript/gdscript.cpp`, which the bridge mirrors
+  at runtime: what is editor-only there must not be in compiled games
+  either (a script's variable defaults, `get_property_default_value()`,
+  exist only in the editor, so a compiled script reports none);
 - `conformance.py` compares against exported games, so a difference shows
   up as a failing test either way.
 

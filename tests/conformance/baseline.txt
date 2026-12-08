@@ -209,6 +209,7 @@ PASS res://gdnc/property_by_name.gd
 PASS res://gdnc/property_get_then_set.gd
 PASS res://gdnc/property_list_fixed.gd
 PASS res://gdnc/range_overflow.gd
+PASS res://gdnc/ready_self_call.gd
 PASS res://gdnc/real_project_constants.gd
 PASS res://gdnc/refcount_lifetimes.gd
 PASS res://gdnc/reflection_calls.gd
@@ -223,6 +224,7 @@ PASS res://gdnc/script_member_access.gd
 PASS res://gdnc/script_object_names.gd
 PASS res://gdnc/script_object_properties.gd
 PASS res://gdnc/script_path_unicode.gd
+PASS res://gdnc/script_property_defaults.gd
 PASS res://gdnc/script_reload.gd
 PASS res://gdnc/script_static_assign_errors.gd
 PASS res://gdnc/script_typed_constants.gd

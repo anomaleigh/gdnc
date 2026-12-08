@@ -819,8 +819,10 @@ bool is_void_method(const Variant &p_base, const char *p_method) {
 	for (int i = 0; i < methods.size(); i++) {
 		const Dictionary info = methods[i];
 		if (StringName(info["name"]) == method) {
+			// A method bind, as ClassDB::get_method() finds: the list also
+			// holds the class's virtual methods (`_ready`), which have none.
 			const Dictionary ret = info["return"];
-			is_void = int(ret["type"]) == Variant::NIL && !(int(ret["usage"]) & PROPERTY_USAGE_NIL_IS_VARIANT);
+			is_void = !(int(info["flags"]) & METHOD_FLAG_VIRTUAL) && int(ret["type"]) == Variant::NIL && !(int(ret["usage"]) & PROPERTY_USAGE_NIL_IS_VARIANT);
 			break;
 		}
 	}
@@ -2839,32 +2841,28 @@ bool construct_scalar_engine(const Variant &p_value, bool &r_value, String &r_er
 
 int32_t string_refcount_offset = 0;
 // The offset of a String's reference count from its characters (CowData's
-// header before them), if exactly one 64-bit word there follows copies made
-// and destroyed through the engine, then a native reference and release; 0
-// otherwise.
+// header before them), if it follows copies made and destroyed through the
+// engine, then a native reference and release; 0 otherwise.
 static int32_t find_string_refcount() {
-	const Variant text = String("GDNC reference count check");
+	const String check = "GDNC reference count check";
+	const Variant text = check;
 	uint8_t *characters = held_pointer(text);
 	if (characters == nullptr) {
 		return 0;
 	}
-	// CowData's header, all inside the String's allocation (its size,
-	// capacity and count, aligned); a larger header leaves Strings to the engine.
-	constexpr int32_t SEARCH = 32;
-	uint64_t before[SEARCH / 8];
-	std::memcpy(before, characters - SEARCH, sizeof(before));
+	// CowData's header (cowdata.h): the count, the capacity and the size
+	// (with the terminating zero), padded to MAX_ALIGN: 24 or 32 bytes, so
+	// the size is 8 or 16 bytes before the characters and the count 16 bytes
+	// before the size. Only the header is read: the allocation starts with
+	// it, and the memory before it may not be mapped (a release template's
+	// String can start a page).
 	int32_t found = 0;
-	{
-		std::vector<Variant> copies(3, text);
-		for (int32_t i = 0; i < SEARCH / 8; i++) {
-			uint64_t now;
-			std::memcpy(&now, characters - SEARCH + i * 8, sizeof(now));
-			if (now == before[i] + 3) {
-				if (found != 0) {
-					return 0;
-				}
-				found = -SEARCH + i * 8;
-			}
+	for (const int32_t size_at : { -8, -16 }) {
+		uint64_t size;
+		std::memcpy(&size, characters + size_at, sizeof(size));
+		if (size == uint64_t(check.length() + 1)) {
+			found = size_at - 16;
+			break;
 		}
 	}
 	if (found == 0) {
@@ -2872,7 +2870,13 @@ static int32_t find_string_refcount() {
 	}
 	std::atomic<uint64_t> &count = *reinterpret_cast<std::atomic<uint64_t> *>(characters + found);
 	const uint64_t start = count.load();
-	if (start != before[(found + SEARCH) / 8] || !add_if_at_least(count, uint64_t(1), 1) || count.load() != start + 1) {
+	{
+		const std::vector<Variant> copies(3, text);
+		if (count.load() != start + 3) {
+			return 0;
+		}
+	}
+	if (count.load() != start || !add_if_at_least(count, uint64_t(1), 1) || count.load() != start + 1) {
 		return 0;
 	}
 	return add_if_at_least(count, uint64_t(2), -1) && count.load() == start ? found : 0;

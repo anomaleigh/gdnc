@@ -127,7 +127,6 @@ void describe_members(const GDScript &p_script, const MemberTable &p_table, Vect
 		ir_member.has_accessors = member.value.setter != StringName() || member.value.getter != StringName();
 		ir_member.setter = member.value.setter;
 		ir_member.getter = member.value.getter;
-		ir_member.has_default = p_script.get_property_default_value(member.key, ir_member.default_value);
 	}
 }
 

@@ -470,17 +470,14 @@ bool GDNCScript::_has_property_default_value(const StringName &p_property) const
 		}
 		return false;
 	}
-	return compiled && compiled->properties.has(p_property);
+	// As an exported game's GDScript, which keeps no defaults (they are
+	// editor-only): PackedScene.pack() and ResourceSaver then store every
+	// variable, even one at its default.
+	return false;
 }
 
 Variant GDNCScript::_get_property_default_value(const StringName &p_property) const {
-	if (original.is_valid()) {
-		return original->get_property_default_value(p_property);
-	}
-	if (!_has_property_default_value(p_property)) {
-		return Variant();
-	}
-	return compiled->properties[p_property]->default_value();
+	return original.is_valid() ? original->get_property_default_value(p_property) : Variant();
 }
 
 // GDScript::get_members(): the script's own variables, not its bases', with

@@ -61,8 +61,8 @@ struct MethodDesc {
 };
 
 // A script variable, or an @export_group/@export_category/@export_subgroup
-// entry, which only appears in the property list (get, set and
-// default_value are nullptr; see is_property()).
+// entry, which only appears in the property list (get and set are
+// nullptr; see is_property()).
 struct PropertyDesc {
 	const char *name;
 	godot::Variant::Type type;
@@ -72,7 +72,6 @@ struct PropertyDesc {
 	// Stores `p_value`, converted to the property's type; returns false (and
 	// changes nothing) if the value has an incompatible type.
 	bool (*set)(void *p_self, const godot::Variant &p_value);
-	godot::Variant (*default_value)();
 	uint32_t hint; // PropertyHint, e.g. PROPERTY_HINT_RANGE.
 	const char *hint_string; // UTF-8.
 	const char *class_name; // UTF-8; the class of an object-typed property, or "".

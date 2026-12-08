@@ -277,6 +277,8 @@ MIRRORS = [
     ("engine_gdscriptfunctionstate_clear", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptFunctionState::clear\(", "bridge/src/gdnc_coroutine.h; bridge/src/gdnc_runtime.h"),
     ("engine_gdscriptfunctionstate_resume", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptFunctionState::resume\(", "bridge/src/gdnc_coroutine.cpp"),
     ("engine_gdscriptinstance__call_implicit_ready_recursively", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::_call_implicit_ready_recursively\(", "compiler/modules/gdnc/gdnc_emitter.cpp"),
+    # Calling `_ready` by name runs the @onready initialisers first.
+    ("engine_gdscriptinstance_callp", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::callp\(", "bridge/src/gdnc_instance.cpp: run_implicit_ready(); compiler/modules/gdnc/gdnc_emitter_calls.cpp: emit_call_self(), emit_devirtualized_call()"),
     ("engine_gdscriptinstance_get_method_list", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::get_method_list\(", "compiler/modules/gdnc/gdnc_emitter.cpp"),
     ("engine_gdscriptinstance_notification", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::notification\(", "bridge/src/class_info.h"),
     ("engine_gdscriptinstance_to_string", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::to_string\(", "bridge/src/gdnc_instance.cpp"),
@@ -355,7 +357,7 @@ MIRRORS = [
     ("vm_assign_typed_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSIGN_TYPED_SCRIPT\)", "bridge/src/gdnc_runtime.cpp"),
     ("vm_await", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_AWAIT\)", "bridge/src/gdnc_coroutine.cpp; bridge/src/gdnc_runtime.h"),
     ("vm_breakpoint", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_BREAKPOINT\)", "bridge/src/gdnc_debugger.cpp: breakpoint_statement(); bridge/src/gdnc_debugger.h: GDNC_BREAKPOINT"),
-    ("vm_call", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL\)", "bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
+    ("vm_call", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL\)", "bridge/src/gdnc_runtime.cpp: is_void_method(); bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
     ("vm_call_builtin_static", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_BUILTIN_STATIC\)", "compiler/modules/gdnc/gdnc_emitter_calls.cpp"),
     ("vm_call_gdscript_utility", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_GDSCRIPT_UTILITY\)", "bridge/src/gdnc_utility.cpp"),
     # `self` referenced while each run of a function lasts (a call, a resume), not while it is suspended.
@@ -443,6 +445,8 @@ NOT_COPIES = {
     "TLSOptions::client": "called",
     "Variant::stringify": "called by str()",
     "Script::callp": "Script defines none: Object::callp, watched",
+    "OPCODE_CALL_ASYNC": "shares OPCODE_CALL's handler, watched as vm_call",
+    "ClassDB::get_method": "what OPCODE_CALL asks, watched as vm_call; not copied",
     "Variant::get_type_name": "called",
     "Script::get_path": "called (Resource::get_path())",
     "ScriptInstance::get_property_state": "the engine's default, which GDNC leaves to run (no callback)",

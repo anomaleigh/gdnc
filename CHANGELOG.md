@@ -5,7 +5,33 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
-## Unreleased
+## 1.0.0-rc2.5 for Godot 4.8 rc2 (2026-12-08)
+
+### Fixed
+
+- **A script calling its own `_ready()` runs its `@onready` initialisers
+  first, as interpreted.** GDScript runs them whenever `_ready` is
+  called on the object, so `_ready()`, `self._ready()` and
+  `await _ready()` inside a script set its `@onready` variables again
+  before the function runs. Compiled code called the function directly
+  and skipped them. Reported by danielsnd on Reddit.
+- **A compiled release game could crash as it started**, rarely and at
+  random: a check of the engine's memory layout read a few bytes before
+  a String, which could be past the start of the memory the game had.
+  It now reads only the String's own header.
+- **No "returns void" error from an engine virtual method's result.**
+  In debug builds, `var result = node._ready()` (or another virtual
+  method, such as `_process`) on an untyped value stopped with "Trying
+  to get a return value of a method that returns void". The interpreter
+  raises it only for the engine's bound methods, and gives `null` here.
+- **Saved scenes and resources store every script variable, as
+  interpreted.** An exported game's GDScript knows no default values for
+  script variables (the editor alone does), so `PackedScene.pack()` and
+  `ResourceSaver.save()` store each one, even one still at its default,
+  and `Script.get_property_default_value()` returns `null`. Compiled
+  games reported the defaults and left such variables out, so a save
+  loaded by a later version of the game took the new version's default
+  instead of the saved value.
 
 ### Faster
 

@@ -601,7 +601,7 @@ bool ScriptEmitter::emit_call(const IROp &p_op, const char *p_name_key) {
 	// A dynamic call on `self` of a function of this class or a base
 	// (Godot's compiler calls setters this way): as call_self.
 	int unused_function;
-	if (base.mode == Address::SELF && String(p_name_key) == "function" && find_function(index, StringName(name), unused_function) >= 0) {
+	if (base.mode == Address::SELF && String(p_name_key) == "function" && name != "_ready" && find_function(index, StringName(name), unused_function) >= 0) {
 		return emit_resolved_call(p_op, index, "p_self", true);
 	}
 	if (native_class_name(base) != StringName() && name == "new" && list(p_op, "args").is_empty()) {
@@ -800,8 +800,21 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 	return true;
 }
 
-// A call to a method of this class or a base (call_self).
+// A call to a method of this class or a base (call_self, call_self_async).
+// `_ready()` is called by name, as the interpreter calls every method of
+// self (OPCODE_CALL, OPCODE_CALL_ASYNC): GDScriptInstance::callp() runs the
+// @onready initialisers first.
 bool ScriptEmitter::emit_call_self(const IROp &p_op) {
+	if (text(p_op, "function") == "_ready") {
+		IROp call = p_op;
+		call.op = p_op.op == StringName("call_self_async") ? StringName("call_async") : StringName("call");
+		IRField base;
+		base.key = "base";
+		base.kind = IRField::ADDRESS;
+		base.address.mode = Address::SELF;
+		call.fields.push_back(base);
+		return emit_dynamic_call(call, "_ready");
+	}
 	return emit_resolved_call(p_op, index, "p_self", true);
 }
 

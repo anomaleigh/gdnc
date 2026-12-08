@@ -2088,17 +2088,10 @@ String ScriptEmitter::property_desc(const IRMember &p_member) {
 	if (info.usage & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP)) {
 		// An @export_group/category/subgroup: listed under its own name
 		// (the member's is "@group_<n>_<name>"), not a property.
-		return vformat("\t\t{ %s, Variant::NIL, %d, nullptr, nullptr, nullptr, %s },\n", c_string(info.name), (int64_t)info.usage, hints);
+		return vformat("\t\t{ %s, Variant::NIL, %d, nullptr, nullptr, %s },\n", c_string(info.name), (int64_t)info.usage, hints);
 	}
 	// As Godot's compiler made it: exactly what the interpreter reports.
 	const uint32_t usage = p_member.info.usage;
-	String default_value = "Variant()";
-	if (p_member.has_default) {
-		default_value = constant_expr(p_member.default_value);
-		if (default_value.is_empty()) {
-			fail(1, vformat("default value of member '%s'", p_member.name));
-		}
-	}
 	const String field = member_field(vformat("static_cast<%s *>(p_self)", struct_name()), p_member);
 	const String get = member_get_body(p_member, field, "p_self");
 	const String set = member_set_body(p_member, field, "p_self");
@@ -2107,8 +2100,8 @@ String ScriptEmitter::property_desc(const IRMember &p_member) {
 	if (p_member.getter != StringName() || p_member.setter != StringName()) {
 		stored = vformat(", [](void *p_self, Variant *r_ret) { %s }, [](void *p_self, const Variant &p_value) -> bool { %s }", set_result(field, kind_of(p_member.type)), member_set_body(p_member, field, "p_self", -1, false));
 	}
-	return vformat("\t\t{ %s, Variant::Type(%d) /* %s */, %d, [](void *p_self, Variant *r_ret) { %s }, [](void *p_self, const Variant &p_value) -> bool { %s }, []() -> Variant { return %s; }, %s%s },\n",
-			c_string(p_member.name), (int)p_member.info.type, Variant::get_type_name(p_member.info.type), (int64_t)usage, get, set, default_value, hints, stored);
+	return vformat("\t\t{ %s, Variant::Type(%d) /* %s */, %d, [](void *p_self, Variant *r_ret) { %s }, [](void *p_self, const Variant &p_value) -> bool { %s }, %s%s },\n",
+			c_string(p_member.name), (int)p_member.info.type, Variant::get_type_name(p_member.info.type), (int64_t)usage, get, set, hints, stored);
 }
 
 // Collects `dependencies`: every other project script a constant or a
@@ -2127,8 +2120,8 @@ void ScriptEmitter::collect_dependencies() {
 		add_script(script_index(p_address));
 		add_type(p_address.type);
 	};
-	// Values the class emits outside its code: named constants and
-	// member defaults, which may hold another class (`const A = Other.Inner`).
+	// Values the class emits outside its code: named constants, which may
+	// hold another class (`const A = Other.Inner`).
 	const auto add_value = [&](const Variant &p_value) {
 		if (const Script *script = Object::cast_to<Script>(p_value.get_validated_object())) {
 			const int *found = project.index_of_path.getptr(script_name(script));
@@ -2142,7 +2135,6 @@ void ScriptEmitter::collect_dependencies() {
 	}
 	for (const IRMember &member : ir.members) {
 		add_type(member.type);
-		add_value(member.default_value);
 	}
 	for (const IRMember &variable : ir.statics) {
 		add_type(variable.type);
@@ -2267,7 +2259,7 @@ Error ScriptEmitter::emit(String &r_cpp, String &r_header, String &r_error) {
 			}
 			listed_statics.push_back(variable.name);
 			const PropertyInfo &info = variable.info;
-			static_properties += vformat("\t\t{ %s, Variant::Type(%d) /* %s */, %d, [](void *, Variant *r_ret) { %s }, [](void *, const Variant &p_value) -> bool { return gdnc_script_%d::set_static_%d(p_value); }, nullptr, %d, %s, %s },\n",
+			static_properties += vformat("\t\t{ %s, Variant::Type(%d) /* %s */, %d, [](void *, Variant *r_ret) { %s }, [](void *, const Variant &p_value) -> bool { return gdnc_script_%d::set_static_%d(p_value); }, %d, %s, %s },\n",
 					c_string(variable.name), (int)info.type, Variant::get_type_name(info.type), (int64_t)info.usage, member_get_body(variable, static_variable(level, variable.index), "nullptr", level), project.ids[level], variable.index, (int)info.hint, c_string(info.hint_string), c_string(info.class_name));
 		}
 	}
