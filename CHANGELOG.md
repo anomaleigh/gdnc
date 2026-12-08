@@ -5,6 +5,15 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## Unreleased
+
+### Faster
+
+- `new()` on a preloaded class, and assigning a value to a typed Array of
+  a script class, no longer take a lock in the engine on every call:
+  objects made and dropped run 11 % faster, typed Arrays taken from an
+  untyped value 16 % faster. See the [benchmarks](docs/benchmarks.md).
+
 ## 1.0.0-rc2.4 for Godot 4.8 rc2 (2026-12-08)
 
 ### Fixed

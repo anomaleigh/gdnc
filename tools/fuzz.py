@@ -26,10 +26,13 @@ methods, one-shot, disconnected), coroutines started and awaited, and
 static variables and functions of the script.
 
 The full regression runs a fixed set (--seed 1 --count 200), so it always
-checks the same scripts; --minutes runs new seeds until the time is up.
+checks the same scripts, here and on 32-bit Linux; --minutes runs new seeds
+until the time is up. --target runs the scripts elsewhere, as
+tools/conformance.py does (tools/test_targets.py): debug runs only, as
+release builds run on this machine only.
 
 Usage:
-    python3 tools/fuzz.py [--seed N] [--count N] [--only I] [--no-release] [--keep]
+    python3 tools/fuzz.py [--seed N] [--count N] [--only I] [--no-release] [--target T] [--keep]
     python3 tools/fuzz.py --minutes 60
     python3 tools/fuzz.py --print SEED I     (the script, without running it)
     python3 tools/fuzz.py --self-test
@@ -56,6 +59,7 @@ WORK = REPO / "build" / "fuzz"
 FAILURES = WORK / "failures"
 SHRINK_ROUNDS = 30
 SHRINK_CANDIDATES = 200  # scripts per shrinking round: one build and one export
+TARGET = "host"  # where the scripts run (--target)
 
 
 # The program tree. Kept as a tree, not text, so the shrinker can take
@@ -847,7 +851,7 @@ def run_scripts(scripts, release, show_diff=False):
     conformance.INTERPRETED_CACHE = WORK / f"interpreted-{mode}"
     conformance.make_project(scripts)
     tests = [f"res://gdnc/{name}" for name in scripts]
-    results = conformance.run_all(tests, test_targets.target("host", conformance.PROJECT, release=release), strip_names=release, show_diff=show_diff)
+    results = conformance.run_all(tests, test_targets.target(TARGET, conformance.PROJECT, release=release), strip_names=release, show_diff=show_diff)
     return {test.removeprefix("res://gdnc/"): result for test, result in results.items()}, interpreted_clean(scripts) if not release else set(scripts)
 
 
@@ -947,6 +951,7 @@ def main():
     parser.add_argument("--minutes", type=float, help="run batches with new seeds until this much time has passed")
     parser.add_argument("--no-release", action="store_true", help="debug runs only")
     parser.add_argument("--shrink", type=int, default=3, help="failures to shrink per batch (each takes a few minutes)")
+    parser.add_argument("--target", choices=test_targets.TARGETS, default="host", help="where the scripts run (tools/test_targets.py); debug runs only elsewhere")
     parser.add_argument("--keep", action="store_true", help="keep build/fuzz/project for a look")
     parser.add_argument("--print", nargs=2, type=int, metavar=("SEED", "I"), help="print one generated script")
     parser.add_argument("--self-test", action="store_true")
@@ -957,14 +962,17 @@ def main():
     if args.print:
         print(generate(*args.print).text(), end="")
         return 0
+    global TARGET
+    TARGET = args.target
+    release = not args.no_release and TARGET == "host"
     failures = []
     try:
         if args.minutes:
             deadline = time.monotonic() + args.minutes * 60
             while time.monotonic() < deadline:
-                failures += fuzz(random.randrange(2, 10**9), args.count, None, not args.no_release, args.shrink)
+                failures += fuzz(random.randrange(2, 10**9), args.count, None, release, args.shrink)
         else:
-            failures = fuzz(args.seed, args.count, args.only, not args.no_release, args.shrink)
+            failures = fuzz(args.seed, args.count, args.only, release, args.shrink)
     except CheckFailed as failure:
         print(f"FAIL {failure}")
         return 1

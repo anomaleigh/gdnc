@@ -3,6 +3,113 @@
 Earlier measurements behind [benchmarks.md](benchmarks.md), newest first,
 all of release exports, with the work behind each change.
 
+## Latest figures before the 1.0.0-rc2.4 checks (2026-12-06)
+
+The table that stood at the top of benchmarks.md before the work below (nine
+runs each, same machine; game_folded_constants, game_folded_divisors and
+game_packed_temporaries were added during that work). Real projects then:
+battle-board 5.47× (board AI 5.44×, fight AI 6.00×, fight simulation
+6.64×), monsters 1.61×.
+
+Release exports on Godot 4.8 rc2, measured 2026-12-06 16:14 GMT:
+
+| Benchmark | Interpreted | Compiled | Speed-up |
+| --- | ---: | ---: | ---: |
+| typed_int | 64.1 ms | 3.7 ms | 17.49× |
+| typed_float | 44.4 ms | 4.9 ms | 9.13× |
+| untyped_logic | 80.1 ms | 20.5 ms | 3.90× |
+| vector_math | 18.1 ms | 8.2 ms | 2.20× |
+| node_properties | 15.9 ms | 9.7 ms | 1.64× |
+| engine_calls | 9.5 ms | 7.9 ms | 1.20× |
+| typed_builtin | 8.7 ms | 2.6 ms | 3.34× |
+| indexing | 30.3 ms | 4.6 ms | 6.62× |
+| dynamic_calls | 13.8 ms | 2.8 ms | 4.87× |
+| signal_dispatch | 35.7 ms | 16.4 ms | 2.17× |
+| typed_calls | 42.9 ms | 2.7 ms | 16.09× |
+| game_members | 8.6 ms | 0.5 ms | 16.46× |
+| game_copies | 4.6 ms | 1.7 ms | 2.63× |
+| game_typed_arrays | 20.1 ms | 2.7 ms | 7.38× |
+| game_object_calls | 32.3 ms | 2.8 ms | 11.39× |
+| game_conversions | 24.4 ms | 6.8 ms | 3.57× |
+| game_loops | 24.2 ms | 6.0 ms | 4.06× |
+| game_match | 55.4 ms | 2.6 ms | 21.26× |
+| game_values | 22.6 ms | 5.1 ms | 4.46× |
+| game_helpers | 129.2 ms | 12.6 ms | 10.27× |
+| game_untyped_members | 26.9 ms | 9.4 ms | 2.87× |
+| game_strings | 26.3 ms | 11.6 ms | 2.26× |
+| game_grid | 19.6 ms | 0.7 ms | 26.91× |
+| game_packed | 20.5 ms | 2.1 ms | 9.78× |
+| game_names | 26.3 ms | 8.5 ms | 3.11× |
+| game_vectors | 9.6 ms | 1.6 ms | 6.05× |
+| game_ui | 10.0 ms | 6.9 ms | 1.45× |
+| game_validity | 59.6 ms | 25.3 ms | 2.35× |
+| game_hierarchy | 36.9 ms | 7.6 ms | 4.85× |
+| dict_string_keys | 13.5 ms | 4.7 ms | 2.91× |
+| dict_name_keys | 7.4 ms | 2.5 ms | 3.02× |
+| dict_typed | 12.8 ms | 4.5 ms | 2.83× |
+| dict_iterate | 6.8 ms | 2.6 ms | 2.62× |
+| dict_get_default | 46.9 ms | 12.6 ms | 3.74× |
+| untyped_containers | 36.3 ms | 10.6 ms | 3.41× |
+| script_engine_props | 19.0 ms | 15.1 ms | 1.26× |
+| engine_object_calls | 10.7 ms | 5.5 ms | 1.93× |
+| game_autoloads | 14.5 ms | 3.5 ms | 4.13× |
+| game_spawn | 12.4 ms | 3.2 ms | 3.90× |
+| game_typed_literals | 18.8 ms | 12.4 ms | 1.52× |
+| game_typed_loops | 11.0 ms | 2.7 ms | 4.16× |
+| game_utilities | 27.4 ms | 3.7 ms | 7.46× |
+| game_callables | 9.5 ms | 4.8 ms | 1.99× |
+| game_casts | 9.6 ms | 4.3 ms | 2.24× |
+| game_coroutines | 14.0 ms | 5.3 ms | 2.65× |
+| game_duplicate | 9.7 ms | 8.4 ms | 1.16× |
+| game_lambdas | 14.4 ms | 7.5 ms | 1.91× |
+| game_self_lambdas | 10.4 ms | 4.6 ms | 2.25× |
+| game_variant_utilities | 20.3 ms | 7.4 ms | 2.75× |
+| engine_variant_args | 14.8 ms | 9.4 ms | 1.58× |
+| game_await | 9.4 ms | 8.9 ms | 1.05× |
+| game_self_args | 10.3 ms | 2.7 ms | 3.75× |
+| game_member_lines | 18.4 ms | 1.7 ms | 10.80× |
+| game_untyped_values | 25.1 ms | 6.6 ms | 3.81× |
+| game_setters | 15.5 ms | 2.3 ms | 6.79× |
+| game_instances | 20.8 ms | 13.6 ms | 1.53× |
+| game_script_values | 12.8 ms | 5.6 ms | 2.30× |
+| engine_defaults | 12.3 ms | 9.6 ms | 1.29× |
+| grit_sum_to | 116.0 ms | < 0.1 ms | > 1160× |
+| grit_collatz_steps | 773.9 ms | 25.3 ms | 30.60× |
+| grit_count_primes | 110.4 ms | 4.8 ms | 23.22× |
+| grit_mandelbrot | 189.2 ms | 8.9 ms | 21.23× |
+| grit_particles | 19.1 ms | 2.9 ms | 6.62× |
+| grit_build_text | 13.2 ms | 10.3 ms | 1.28× |
+| grit_count_keys | 49.1 ms | 13.0 ms | 3.79× |
+| grit_spawn_nodes | 15.4 ms | 15.0 ms | 1.02× |
+| grit_node_properties | 44.8 ms | 24.3 ms | 1.85× |
+| grit_self_properties | 31.0 ms | 19.8 ms | 1.57× |
+
+## Fixes for 1.0.0-rc2.4, and code placement (2026-12-08)
+
+The work since the table above fixed behaviour (constants computed on the
+device, scripts naming the editor's classes, compressed scenes, export
+files) and added no speed work. An interleaved A/B of the compiler and
+runtime from before it against the ones after (nine runs each) found every
+benchmark within 3 %, except:
+
+- untyped_logic +4.4 %, engine_variant_args +3.3 %, game_coroutines
+  +3.0 %. Their release machine code is identical in both builds (only
+  the labels of error-message strings differ). The release library also
+  holds the editor's code (toolchain downloads, export, the progress
+  window), linked ahead of the runtime; it grew by about 64 KB, which moved
+  every function after it. A release library without the editor's code
+  moved them again and recovered none of the three (−2.8 % to +2.5 % across
+  the benchmarks, −0.1 % on average), so it was not adopted.
+- game_folded_divisors 0.6 → 2.0 ms. The earlier compiler computed `**` of
+  constants on the machine that built the game, whose result can differ
+  from the device's; such constants are now computed once on the device,
+  and a divisor among them still divides as a constant. It runs 24× faster
+  than the interpreter.
+
+A packed array kept from a function's result (game_packed_temporaries)
+costs nothing extra: the kept value shares the array of the Variant it
+came from, so nothing is copied.
+
 ## Latest figures before the second output audit (2026-12-06)
 
 The table that stood at the top of benchmarks.md before the work below (nine

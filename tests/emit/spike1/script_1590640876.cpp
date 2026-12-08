@@ -87,12 +87,13 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 	GDNC_CALL_LINE(16, gdnc_locals(gdnc_frame.refresh_locals()));
 	// call_method_bind
 	{
-		const Variant script = resource_0();
+		const Variant &script = resource_0();
+		static GDNCScript *const compiled = gdnc::compiled_script(script);
 		gdnc::LocalVariant ret_storage;
 		Variant &ret = ret_storage.get();
 		gdnc::LocalString error_storage;
 		String &error = error_storage.get();
-		if (!gdnc::script_new(script, nullptr, 0, ret, error)) {
+		if (!gdnc::script_new(script, compiled, nullptr, 0, ret, error)) {
 			gdnc::runtime_error(SCRIPT_PATH, 16, error);
 			#ifdef DEBUG_ENABLED
 			gdnc::clear(*r_ret); return;

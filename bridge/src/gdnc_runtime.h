@@ -33,6 +33,7 @@
 #endif
 
 class GDNCFunctionState; // gdnc_coroutine.h
+class GDNCScript; // gdnc_script.h
 
 namespace gdnc {
 
@@ -242,6 +243,12 @@ bool call_builtin_static(godot::Variant::Type p_type, const godot::StringName &p
 // as GDNCScript, so GDScript's own `new` method bind cannot be used); see
 // gdnc::instantiate_script().
 bool script_new(const godot::Variant &p_script, const godot::Variant *const *p_args, int p_argc, godot::Variant &r_ret, godot::String &r_error);
+// script_new() of a script constant, whose compiled script (compiled_script())
+// the call site keeps: finding it takes a lock in the engine on every
+// call (the script's instance binding).
+bool script_new(const godot::Variant &p_script, GDNCScript *p_compiled, const godot::Variant *const *p_args, int p_argc, godot::Variant &r_ret, godot::String &r_error);
+// The compiled script `p_script` holds, or null for anything else.
+GDNCScript *compiled_script(const godot::Variant &p_script);
 
 // Loads a resource.
 godot::Ref<godot::Resource> load_resource(const char *p_path);

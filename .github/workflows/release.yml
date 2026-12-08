@@ -16,6 +16,8 @@
 # later one replaces them in the rolling release. A release candidate's tag
 # (v1.0.0-rc1) publishes only to the rolling release, as a pre-release: its
 # Godot version is a candidate too, so the rolling release is its own.
+# Last, it downloads what it published as the editor does and checks it is
+# what it built (tools/release_check.py).
 #
 # The macOS host pack is signed and notarised when the signing secrets are
 # set (tools/sign_macos.py); without them it is signed ad hoc, and
@@ -331,3 +333,7 @@ jobs:
           gh release view "$rolling" > /dev/null 2>&1 || gh release create "$rolling" --target "$GITHUB_SHA" --latest=false --prerelease="$prerelease" --title "GDNC for Godot $version" --notes "The newest GDNC toolchain packs for Godot $version."
           gh release upload "$rolling" packs/* --clobber
           gh release edit "$rolling" --notes-file notes.md
+      - name: Check the published release, as the editor downloads it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release_check.py --packs packs --tag "$GITHUB_REF_NAME" --version ${{ needs.setup.outputs.version }}

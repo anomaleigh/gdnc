@@ -67,6 +67,10 @@
 # Variant's array (no copy-on-write copy at the append), and would make
 # every append copy the array if it held its own copy of it.
 #
+# game_typed_checks takes a typed Array of a script class from an untyped
+# value (a conditional expression), as AI code picks one side's pieces:
+# each assignment checks the Array's element type and script.
+#
 # The grit_* benchmarks are Grit's (grit_compute.gd, grit_simulation.gd),
 # with Grit's inputs: integer and float loops, particles, string building,
 # an untyped Dictionary, node creation, and node properties.
@@ -294,6 +298,8 @@ func _ready() -> void:
 	report("game_folded_divisors", game_folded_divisors(N), start)
 	start = Time.get_ticks_usec()
 	report("game_packed_temporaries", game_packed_temporaries(N), start)
+	start = Time.get_ticks_usec()
+	report("game_typed_checks", game_typed_checks(N, pieces), start)
 	run_grit()
 	get_tree().quit()
 
@@ -1302,4 +1308,13 @@ func game_packed_temporaries(n: int) -> int:
 		packed_store.append(i)
 		if packed_store.size() >= 2000:
 			packed_store = PackedInt32Array()
+	return total
+
+
+func game_typed_checks(n: int, pieces: Array[Piece]) -> int:
+	var others: Array[Piece] = pieces.slice(0, 8)
+	var total := 0
+	for i in range(n / 16):
+		var side: Array[Piece] = pieces if i & 1 else others
+		total += side.size()
 	return total

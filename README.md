@@ -18,7 +18,7 @@ version.
   computation runs up to 18× faster than interpreted. Untyped logic runs
   3.4–4.8× faster, and engine-heavy code 1.2–1.7× faster, since most of its
   time is spent in the engine. A real game's computer-against-computer
-  matches run 5.4× faster ([benchmarks](docs/benchmarks.md)).
+  matches run 5.6× faster ([benchmarks](docs/benchmarks.md)).
 - **Nothing new to learn.** No annotations, no special subset, no changes
   to your scripts. You write, run and debug GDScript as usual: F5 still
   runs interpreted, with hot reload.

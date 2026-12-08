@@ -160,10 +160,20 @@ bool ScriptEmitter::emit_method_bind(const IROp &p_op) {
 		// time from source, which runs interpreted; script_new() takes
 		// either. GDScript's other methods are only for the latter.
 		const String arguments = argument_array(args);
-		line(vformat("const Variant script = %s;", read(address(p_op, "base"))));
+		const IRAddress &base = address(p_op, "base");
+		String compiled;
+		if (base.mode == Address::CONSTANT) {
+			// A constant lives as long as the code, so neither it nor its
+			// compiled script, found once here, need a reference per call.
+			line(vformat("const Variant &script = %s;", read(base)));
+			line("static GDNCScript *const compiled = gdnc::compiled_script(script);");
+			compiled = "compiled, ";
+		} else {
+			line(vformat("const Variant script = %s;", read(base)));
+		}
 		declare_storage("Variant", "ret");
 		declare_storage("String", "error");
-		line(vformat("if (!gdnc::script_new(script, %s, %d, ret, error)) {", arguments, args.size()));
+		line(vformat("if (!gdnc::script_new(script, %s%s, %d, ret, error)) {", compiled, arguments, args.size()));
 	} else {
 		// Validated or not: the unvalidated call is the one whose
 		// arguments need a conversion, which emit_method_ptrcall() turns

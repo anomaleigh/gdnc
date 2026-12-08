@@ -842,13 +842,20 @@ bool call_builtin_static(Variant::Type p_type, const StringName &p_method, const
 	return true;
 }
 
-bool script_new(const Variant &p_script, const Variant *const *p_args, int p_argc, Variant &r_ret, String &r_error) {
-	GDExtensionCallError error = {};
+GDNCScript *compiled_script(const Variant &p_script) {
 	// A Variant holding a script holds a reference: its object is live, and,
 	// for a compiled one, has its wrapper (existing_wrapper(), no new one).
-	GDNCScript *compiled = Object::cast_to<GDNCScript>(existing_wrapper(held_object(p_script)));
+	return Object::cast_to<GDNCScript>(existing_wrapper(held_object(p_script)));
+}
+
+bool script_new(const Variant &p_script, const Variant *const *p_args, int p_argc, Variant &r_ret, String &r_error) {
+	return script_new(p_script, compiled_script(p_script), p_args, p_argc, r_ret, r_error);
+}
+
+bool script_new(const Variant &p_script, GDNCScript *p_compiled, const Variant *const *p_args, int p_argc, Variant &r_ret, String &r_error) {
+	GDExtensionCallError error = {};
 	const Variant **args = const_cast<const Variant **>(p_args);
-	if (compiled == nullptr) {
+	if (p_compiled == nullptr) {
 		// Not a compiled script: a GDScript made at runtime from source
 		// (GDScript.new() + reload()), which keeps its own new().
 		Variant script = p_script;
@@ -861,8 +868,10 @@ bool script_new(const Variant &p_script, const Variant *const *p_args, int p_arg
 		}
 		return true;
 	}
-	String message;
-	if (!call_new(compiled, p_args, p_argc, r_ret, error, message)) {
+	// Empty unless it fails, so no engine call to make or destroy it.
+	LocalString message_storage;
+	String &message = message_storage.get();
+	if (!call_new(p_compiled, p_args, p_argc, r_ret, error, message)) {
 		// As GDScript::_new() fails: the message as the call's return value.
 		if (!message.is_empty()) {
 			r_ret = message;
@@ -998,6 +1007,11 @@ static bool is_element_type(uint32_t p_builtin, const StringName &p_class, const
 	if (p_expected.script == nullptr) {
 		// No script: a null object, which godot-cpp's == does not equate with nil.
 		return object == nullptr;
+	}
+	// The usual case, the class's own script, compared without the lookup
+	// below, which takes a lock in the engine (the script's instance binding).
+	if (object != nullptr && object == held_object(*intern_compiled_script(p_expected.script))) {
+		return true;
 	}
 	const GDNCScript *script = object != nullptr ? Object::cast_to<GDNCScript>(existing_wrapper(object)) : nullptr;
 	return script != nullptr && script->get_compiled_class() != nullptr && script->get_compiled_class()->info == p_expected.script;
