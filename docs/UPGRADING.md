@@ -208,7 +208,7 @@ The tests `res://gdnc/inline_math.gd`, `inline_operators.gd` and
 interpreted and compiled, on the host and on linux-x86_32 and linux-arm32
 (the full regression runs all three). If a check fails, remove the
 operation from the inline set: the engine's arm32 build computes the
-vectors' cross() and Vector4.clamp() differently from the same source, so
+vectors' cross(), Vector4.clamp() and Color.clamp() differently from the same source, so
 they stay out. Methods that can print an engine error (`slide`, `reflect`,
 `bounce`, AABB `has_point`) stay out of it: the message would name
 godot-cpp's file instead of the engine's.

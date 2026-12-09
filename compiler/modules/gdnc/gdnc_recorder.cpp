@@ -79,11 +79,7 @@ void GDNCRecordingGenerator::check_reads(const char *p_op, const Vector<IRField>
 	HashMap<uint32_t, int> fields_reading;
 	for (const IRField &field : p_fields) {
 		HashSet<uint32_t> in_field;
-		Vector<IRAddress> addresses = field.list;
-		if (field.kind == IRField::ADDRESS) {
-			addresses.push_back(field.address);
-		}
-		for (const IRAddress &address : addresses) {
+		field.for_each_address([&](const IRAddress &address) {
 			const SlotConstants *slot = address.mode == Address::CONSTANT ? slots.getptr(address.slot) : nullptr;
 			if (slot != nullptr && !slot->uniform) {
 				reads[address.slot]++;
@@ -92,7 +88,7 @@ void GDNCRecordingGenerator::check_reads(const char *p_op, const Vector<IRField>
 					fields_reading[address.slot]++;
 				}
 			}
-		}
+		});
 	}
 	for (const KeyValue<uint32_t, int> &read : reads) {
 		const SlotConstants &slot = slots[read.key];

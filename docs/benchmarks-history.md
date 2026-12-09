@@ -3,6 +3,117 @@
 Earlier measurements behind [benchmarks.md](benchmarks.md), newest first,
 all of release exports, with the work behind each change.
 
+## Latest figures before the optimisation round (2026-12-08)
+
+The table that stood at the top of benchmarks.md before the work below (nine
+runs each, same machine; game_typed_checks was added during that work).
+Real projects then: battle-board 5.43× (board AI 5.40×, fight AI 5.98×,
+fight simulation 6.61×), monsters 1.66×.
+
+Release exports on Godot 4.8 rc2, measured 2026-12-08 04:26 GMT:
+
+| Benchmark | Interpreted | Compiled | Speed-up |
+| --- | ---: | ---: | ---: |
+| typed_int | 65.3 ms | 3.7 ms | 17.81× |
+| typed_float | 44.3 ms | 4.9 ms | 9.11× |
+| untyped_logic | 80.0 ms | 21.4 ms | 3.74× |
+| vector_math | 18.3 ms | 8.2 ms | 2.25× |
+| node_properties | 15.9 ms | 9.5 ms | 1.67× |
+| engine_calls | 9.6 ms | 8.1 ms | 1.18× |
+| typed_builtin | 8.8 ms | 2.6 ms | 3.42× |
+| indexing | 30.4 ms | 4.6 ms | 6.65× |
+| dynamic_calls | 13.6 ms | 2.8 ms | 4.78× |
+| signal_dispatch | 35.8 ms | 16.2 ms | 2.21× |
+| typed_calls | 42.7 ms | 2.6 ms | 16.17× |
+| game_members | 8.6 ms | 0.5 ms | 16.06× |
+| game_copies | 4.5 ms | 1.8 ms | 2.56× |
+| game_typed_arrays | 20.0 ms | 2.7 ms | 7.32× |
+| game_object_calls | 32.5 ms | 2.8 ms | 11.46× |
+| game_conversions | 24.8 ms | 6.8 ms | 3.65× |
+| game_loops | 24.3 ms | 5.9 ms | 4.10× |
+| game_match | 55.2 ms | 2.6 ms | 20.92× |
+| game_values | 22.6 ms | 5.0 ms | 4.49× |
+| game_helpers | 128.5 ms | 12.7 ms | 10.09× |
+| game_untyped_members | 26.9 ms | 9.3 ms | 2.89× |
+| game_strings | 26.2 ms | 11.6 ms | 2.26× |
+| game_grid | 19.6 ms | 0.7 ms | 26.97× |
+| game_packed | 20.5 ms | 2.1 ms | 9.84× |
+| game_names | 26.5 ms | 8.4 ms | 3.16× |
+| game_vectors | 9.7 ms | 1.6 ms | 6.13× |
+| game_ui | 9.9 ms | 6.8 ms | 1.47× |
+| game_validity | 59.7 ms | 26.0 ms | 2.29× |
+| game_hierarchy | 37.0 ms | 7.5 ms | 4.91× |
+| dict_string_keys | 13.5 ms | 4.7 ms | 2.89× |
+| dict_name_keys | 7.4 ms | 2.6 ms | 2.88× |
+| dict_typed | 12.7 ms | 4.5 ms | 2.82× |
+| dict_iterate | 6.8 ms | 2.6 ms | 2.61× |
+| dict_get_default | 47.0 ms | 12.2 ms | 3.85× |
+| untyped_containers | 36.4 ms | 10.7 ms | 3.39× |
+| script_engine_props | 18.9 ms | 15.3 ms | 1.24× |
+| engine_object_calls | 10.7 ms | 5.7 ms | 1.88× |
+| game_autoloads | 14.6 ms | 3.5 ms | 4.13× |
+| game_spawn | 12.4 ms | 3.2 ms | 3.95× |
+| game_typed_literals | 18.8 ms | 12.3 ms | 1.53× |
+| game_typed_loops | 11.0 ms | 2.7 ms | 4.10× |
+| game_utilities | 28.1 ms | 3.7 ms | 7.59× |
+| game_callables | 9.5 ms | 4.8 ms | 1.98× |
+| game_casts | 9.4 ms | 4.5 ms | 2.12× |
+| game_coroutines | 13.7 ms | 5.6 ms | 2.45× |
+| game_duplicate | 10.0 ms | 8.5 ms | 1.17× |
+| game_lambdas | 14.5 ms | 7.7 ms | 1.89× |
+| game_self_lambdas | 10.5 ms | 4.7 ms | 2.24× |
+| game_variant_utilities | 20.5 ms | 7.6 ms | 2.71× |
+| engine_variant_args | 14.9 ms | 9.6 ms | 1.55× |
+| game_await | 9.5 ms | 8.9 ms | 1.06× |
+| game_self_args | 10.5 ms | 2.7 ms | 3.88× |
+| game_member_lines | 18.6 ms | 1.7 ms | 10.80× |
+| game_untyped_values | 25.1 ms | 6.6 ms | 3.81× |
+| game_setters | 15.3 ms | 2.3 ms | 6.69× |
+| game_instances | 21.5 ms | 14.1 ms | 1.53× |
+| game_script_values | 13.1 ms | 5.7 ms | 2.30× |
+| engine_defaults | 12.3 ms | 9.6 ms | 1.28× |
+| game_folded_constants | 113.3 ms | 2.7 ms | 42.15× |
+| game_folded_divisors | 46.5 ms | 2.0 ms | 23.54× |
+| game_packed_temporaries | 10.5 ms | 2.2 ms | 4.76× |
+| grit_sum_to | 105.4 ms | < 0.1 ms | > 1054× |
+| grit_collatz_steps | 770.4 ms | 25.3 ms | 30.43× |
+| grit_count_primes | 109.8 ms | 4.7 ms | 23.44× |
+| grit_mandelbrot | 190.3 ms | 8.9 ms | 21.30× |
+| grit_particles | 19.3 ms | 2.9 ms | 6.65× |
+| grit_build_text | 13.3 ms | 10.4 ms | 1.28× |
+| grit_count_keys | 49.5 ms | 13.1 ms | 3.78× |
+| grit_spawn_nodes | 15.3 ms | 14.9 ms | 1.03× |
+| grit_node_properties | 46.1 ms | 24.1 ms | 1.91× |
+| grit_self_properties | 31.5 ms | 20.2 ms | 1.55× |
+
+## Script constants' new() and typed-array checks (2026-12-08)
+
+Two places where compiled code took a lock in the engine on every call,
+which the interpreter does not:
+
+- `new()` on a script held in a constant (a preloaded class) took a
+  reference to the script and looked up its compiled script each call.
+  The compiled script is now found once, and the constant, which lives as
+  long as the code, needs no reference.
+- Checking that an Array's element type is a script class (assigning to a
+  typed Array from an untyped value) looked up the compiled script too.
+  The usual case, the class's own script, is now compared directly.
+
+An interleaved A/B of the compiler and runtime from before and after (nine
+runs each) found every benchmark within 3 %, except game_typed_checks
+−15.7 %, game_instances −11.3 %, game_copies −8.9 %, game_validity −5.6 %,
+untyped_logic −4.7 % and game_strings +4.2 %. game_strings' generated
+code is identical in both builds, and its release machine code differs
+only in line numbers and labels: code placement. battle-board's matches
+went from 5.43× to 5.62× faster than interpreted.
+
+Profiles of the three real projects (tools/profiler.py) found no further
+general gain: most of their time is the engine's own work (drawing,
+physics, engine methods scripts call) or reference counting the
+interpreter does too. Reading members by name on objects with a compiled
+script, the largest part left in compiled code, is about 1 % of
+star-raiders' main thread, too little for a cache of its own.
+
 ## Latest figures before the 1.0.0-rc2.4 checks (2026-12-06)
 
 The table that stood at the top of benchmarks.md before the work below (nine

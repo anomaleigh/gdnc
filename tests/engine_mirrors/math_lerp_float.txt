@@ -1,0 +1,3 @@
+constexpr float lerp(float p_from, float p_to, float p_weight) {
+	return p_from + (p_to - p_from) * p_weight;
+}

@@ -123,6 +123,7 @@ PASS res://gdnc/constant_nested_read_only.gd
 PASS res://gdnc/constructor_conversions.gd
 PASS res://gdnc/container_lifetimes.gd
 PASS res://gdnc/coroutine_frame_values.gd
+PASS res://gdnc/coroutine_frames.gd
 PASS res://gdnc/default_argument_skipped.gd
 PASS res://gdnc/default_arguments_passed.gd
 PASS res://gdnc/devirtualized_calls.gd
@@ -190,6 +191,7 @@ PASS res://gdnc/native_array_writes.gd
 PASS res://gdnc/native_dictionary_reads.gd
 PASS res://gdnc/native_dictionary_string_keys.gd
 PASS res://gdnc/native_entry_arguments.gd
+PASS res://gdnc/native_new_targets.gd
 PASS res://gdnc/native_packed_access.gd
 PASS res://gdnc/native_property_direct.gd
 PASS res://gdnc/new_virtual_base.gd
@@ -274,6 +276,7 @@ PASS res://gdnc/untyped_in_place.gd
 PASS res://gdnc/untyped_numbers.gd
 PASS res://gdnc/untyped_property_values.gd
 PASS res://gdnc/untyped_shift_negative.gd
+PASS res://gdnc/value_constants.gd
 PASS res://gdnc/utility_argument_errors.gd
 PASS res://gdnc/utility_argument_errors_variant.gd
 PASS res://gdnc/utility_functions_more.gd

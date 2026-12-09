@@ -5,6 +5,44 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc3 for Godot 4.8 rc3 (2026-12-09)
+
+For Godot 4.8 rc3: update the editor and export templates with it, as
+each GDNC release supports one Godot release.
+
+### Faster
+
+- Functions that use `await` run 2× faster: a call runs on the stack
+  until it first suspends, and `await` of a value that is not a signal
+  or object costs no call. Constants of vector, colour and other value
+  types are used as plain values (grid maths 1.9× faster), and Color's
+  `lerp()`, `blend()`, `darkened()`, `lightened()`, `inverted()`,
+  `get_luminance()` and `is_equal_approx()` compute in place (colour
+  maths 2.4× faster). See the [benchmarks](docs/benchmarks.md).
+
+### New
+
+- **Installing without an internet connection** is documented: download
+  the addon, the host pack and the runtime packs elsewhere, unzip them,
+  and point the editor at the folder
+  ([exporting.md](docs/exporting.md#without-an-internet-connection)).
+  With no connection, the editor warns and carries on, cached packs keep
+  working, and an export that needs a pack fails naming it. Raised by
+  Cheese_Grinder on the Godot Forums.
+
+### Fixed
+
+- **An `await` on a signal that cannot be connected behaves as
+  interpreted in release builds.** The interpreter reports nothing there
+  and the function never resumes: a call returns the function's state
+  object, and an awaiting caller waits forever. Compiled code reported an
+  error and returned the empty value. In debug builds the error names
+  `GDScriptFunctionState::_signal_callback`, as interpreted, and so do the
+  signal's connections while a compiled function waits.
+- **A project compiles to the same C++ every time.** Which lines record
+  their number for a call's backtrace could depend on leftover memory,
+  so an unchanged script could compile to different code.
+
 ## 1.0.0-rc2.5 for Godot 4.8 rc2 (2026-12-08)
 
 ### Fixed

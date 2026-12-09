@@ -7,6 +7,7 @@
 #include <godot_cpp/core/object.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/callable.hpp>
+#include <godot_cpp/variant/callable_custom.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/signal.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
@@ -25,7 +26,7 @@ void GDNCFunctionState::_bind_methods() {
 GDNCFunctionState::~GDNCFunctionState() {
 	// A coroutine whose signal never came: its frame goes with its state.
 	if (frame != nullptr) {
-		memdelete(frame);
+		delete frame;
 	}
 }
 
@@ -58,18 +59,26 @@ Variant GDNCFunctionState::_signal_callback(const Variant **p_args, GDExtensionI
 		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "Method/function failed. Returning: Variant()",
 				vformat("Resumed function '%s()' after await, but class instance is gone. At script: %s:%d", String::utf8(running->function_name), String::utf8(running->script_path), running->await_line));
 #endif
-		memdelete(running);
+		delete running;
 		frame = nullptr;
 		return Variant();
 	}
 	running->suspended = false;
 	running->resume(running);
+	Variant result;
 	if (running->suspended) {
-		return Variant(); // Waiting again; await_begin() connected the next signal.
+		if (successor.is_null()) {
+			return Variant(); // Waiting again; await_begin() connected the next signal.
+		}
+		// An await that could not connect, in a release build: the function
+		// completes with the state that took its frame (await_object()).
+		result = successor;
+		successor.unref();
+	} else {
+		result = std::move(running->result.get());
+		delete running;
+		frame = nullptr;
 	}
-	const Variant result = std::move(running->result.get());
-	memdelete(running);
-	frame = nullptr;
 	// emit_signal("completed", result) through its method bind, the name a
 	// prebuilt Variant and the result passed as it is.
 	static const GDExtensionMethodBindPtr emit = internal::get_method_bind(StringName("Object"), "emit_signal", 4047867050);
@@ -90,13 +99,47 @@ void GDNCFunctionState::clear() {
 	if (frame != nullptr) {
 		gdnc::CoroutineFrame *cleared = frame;
 		frame = nullptr;
-		memdelete(cleared);
+		delete cleared;
 	}
 }
 
 namespace gdnc {
 
 namespace {
+
+// The method an await connects its signal to, in place of the interpreter's
+// Callable(state, "_signal_callback") and bound with the state as that is:
+// it shows as that Callable does (in the engine's message when the connect
+// fails, and in the signal's connections), where a Callable of
+// GDNCFunctionState's method would show that class's name.
+class ResumeCallable : public CallableCustom {
+	GDNCFunctionState *state; // Held by the Variant the connection binds.
+	ObjectID id;
+
+	// Every one of a state's is the same method, as Callable(state, name) is.
+	static bool compare_equal(const CallableCustom *p_a, const CallableCustom *p_b) {
+		return p_a->get_object() == p_b->get_object();
+	}
+
+	static bool compare_less(const CallableCustom *p_a, const CallableCustom *p_b) {
+		return uint64_t(p_a->get_object()) < uint64_t(p_b->get_object());
+	}
+
+public:
+	explicit ResumeCallable(GDNCFunctionState *p_state) :
+			state(p_state), id(p_state->get_instance_id()) {}
+
+	uint32_t hash() const override { return uint32_t(uint64_t(id) ^ (uint64_t(id) >> 32)); }
+	String get_as_text() const override { return "GDScriptFunctionState::_signal_callback"; }
+	CompareEqualFunc get_compare_equal_func() const override { return &compare_equal; }
+	CompareLessFunc get_compare_less_func() const override { return &compare_less; }
+	ObjectID get_object() const override { return id; }
+	bool is_valid() const override { return gdextension_interface::object_get_instance_from_id(uint64_t(id)) != nullptr; }
+
+	void call(const Variant **p_arguments, int p_argcount, Variant &r_return_value, GDExtensionCallError &r_call_error) const override {
+		state->_signal_callback(p_arguments, p_argcount, r_call_error);
+	}
+};
 
 // Each instance's coroutines suspended at an await, for clear_suspended():
 // a list through the frames (CoroutineFrame::waiting_previous and
@@ -177,6 +220,18 @@ CoroutineFrame::~CoroutineFrame() {
 	forget_suspended(this);
 }
 
+void CoroutineFrame::copy_into(CoroutineFrame &r_copy) const {
+	r_copy.resume = resume;
+	r_copy.resume_point = resume_point;
+	assign(r_copy.await_result.get(), await_result.get());
+	assign(r_copy.result.get(), result.get());
+	r_copy.argc = argc;
+	r_copy.instance = instance;
+	r_copy.function_name = function_name;
+	r_copy.script_path = script_path;
+	r_copy.await_line = await_line;
+}
+
 void clear_suspended(void *p_instance) {
 	InstanceHeader &header = *static_cast<InstanceHeader *>(p_instance);
 	if (header.waiting == 0) {
@@ -210,30 +265,25 @@ void clear_suspended(void *p_instance) {
 	for (size_t i = 0; i < frames.size(); i++) {
 		// As GDScriptFunctionState::clear(): the connections, then the frame.
 		states[i]->clear();
-		memdelete(frames[i]);
+		delete frames[i];
 	}
 }
 
 void run_coroutine(CoroutineFrame *p_frame, Variant *r_ret) {
 	p_frame->resume(p_frame);
-	if (!p_frame->suspended) {
-		assign(*r_ret, std::move(p_frame->result.get()));
-		memdelete(p_frame);
-		return;
-	}
-	// Suspended: the caller gets the state (created by await_begin()), which
-	// now owns the frame.
-	assign(*r_ret, object_variant(p_frame->state->_owner));
+	// The function's result, or, suspended, its state (await_object() put
+	// it there), which owns the frame's copy that resumes.
+	assign(*r_ret, std::move(p_frame->result.get()));
 }
 
 bool is_function_state(const Variant &p_value) {
 	return Object::cast_to<GDNCFunctionState>(existing_wrapper(held_object(p_value))) != nullptr;
 }
 
-bool await_begin(CoroutineFrame *p_frame, const Variant &p_operand, String &r_error) {
+Await await_object(CoroutineFrame *p_frame, const Variant &p_operand, String &r_error) {
 	// As OPCODE_AWAIT: a signal, or the `completed` signal of a coroutine's
 	// state (compiled, or an interpreted script's), is awaited; a freed
-	// object is an error; anything else is the result at once. The objects
+	// object is an error; any other object is the result at once. The objects
 	// are reached through the Signal, or the wrapper a state already has:
 	// a new godot-cpp wrapper would slow an object's reference counting.
 	std::optional<Signal> made; // For a state's `completed`; a Signal operand is read in place.
@@ -244,7 +294,7 @@ bool await_begin(CoroutineFrame *p_frame, const Variant &p_operand, String &r_er
 		const GDExtensionObjectPtr object = held_object(p_operand);
 		if (object == nullptr && is_freed(p_operand)) {
 			r_error = "Trying to await on a freed object.";
-			return false;
+			return Await::FAILED;
 		}
 		static const StringName interpreted_state("GDScriptFunctionState");
 		if (object != nullptr && (Object::cast_to<GDNCFunctionState>(existing_wrapper(object)) != nullptr || object_is_class(object, interpreted_state))) {
@@ -254,14 +304,20 @@ bool await_begin(CoroutineFrame *p_frame, const Variant &p_operand, String &r_er
 	}
 	if (awaited == nullptr) {
 		assign(p_frame->await_result.get(), p_operand);
-		return false;
+		return Await::READY;
 	}
 	// The state's Variant, bound below, holds it. A new state's reference,
 	// from the Ref memnew() gives, passes to that Variant (the Ref is never
 	// destroyed); one awaiting again is held by the connection being
 	// emitted, which resumed it.
 	const bool created = p_frame->state == nullptr;
+	// The frame that waits: at the first suspension, a copy of the caller's
+	// stack frame (CoroutineFrame::clone()); after, the copy itself.
+	CoroutineFrame *waiting = created ? p_frame->clone() : p_frame;
+	// A new state is held by the stack frame's result, which run_coroutine()
+	// gives the caller (the function has not returned, so it is empty).
 	LocalVariant held;
+	Variant &state_variant = created ? p_frame->result.get() : held.get();
 	if (created) {
 		union Taken {
 			Ref<GDNCFunctionState> ref;
@@ -269,11 +325,15 @@ bool await_begin(CoroutineFrame *p_frame, const Variant &p_operand, String &r_er
 			~Taken() {}
 		} taken;
 		new (&taken.ref) Ref<GDNCFunctionState>(memnew(GDNCFunctionState));
-		p_frame->state = taken.ref.ptr();
-		p_frame->state->set_frame(p_frame);
-		object_result(p_frame->state->_owner, true, held.get());
+		p_frame->state = taken.ref.ptr(); // For run_coroutine(), which returns it.
+		waiting->state = p_frame->state;
+		waiting->state->set_frame(waiting);
+		// Read at the first suspension, before a signal can resume the frame,
+		// not by every call: only a suspended frame needs it.
+		waiting->owner_id = waiting->instance != nullptr ? uint64_t(gdextension_interface::object_get_instance_id(header_of(waiting).owner.object())) : 0;
+		object_result(p_frame->state->_owner, true, state_variant);
 	} else {
-		object_result(p_frame->state->_owner, false, held.get());
+		object_result(p_frame->state->_owner, false, state_variant);
 	}
 	GDNCFunctionState *state = p_frame->state;
 	// The binding keeps the state, and so the frame, alive while waiting; the
@@ -285,21 +345,38 @@ bool await_begin(CoroutineFrame *p_frame, const Variant &p_operand, String &r_er
 	// Callable.bind() through its builtin method, the state's Variant passed
 	// as it is.
 	static const GDExtensionPtrBuiltInMethod bind = internal::get_builtin_method(GDEXTENSION_VARIANT_TYPE_CALLABLE, "bind", 3224143119);
-	static const StringName callback("_signal_callback");
-	const Callable method(state, callback);
+	const Callable method(memnew(ResumeCallable(state)));
 	Callable resume;
-	const Variant *bound[] = { &held.get() };
+	const Variant *bound[] = { &state_variant };
 	bind(method._native_ptr(), reinterpret_cast<GDExtensionConstTypePtr *>(bound), resume._native_ptr(), 1);
 	if (awaited->connect(resume, Object::CONNECT_ONE_SHOT) != OK) {
+#ifdef DEBUG_ENABLED
 		r_error = "Error connecting to signal: " + String(awaited->get_name()) + " during await.";
 		if (created) {
 			state->set_frame(nullptr);
 			p_frame->state = nullptr;
+			delete waiting;
+			clear(state_variant);
 		}
-		return false;
+		return Await::FAILED;
+#else
+		// As Godot's release interpreter, whose OPCODE_AWAIT makes its state
+		// before the connect and reports nothing: the function ends with that
+		// state as its result, and nothing resumes it. A first call returns
+		// it (run_coroutine()); a resumed one completes with a new state,
+		// which takes the frame (GDNCFunctionState::_signal_callback()).
+		if (!created) {
+			Ref<GDNCFunctionState> fresh;
+			fresh.instantiate();
+			state->set_frame(nullptr);
+			fresh->set_frame(p_frame);
+			p_frame->state = fresh.ptr();
+			state->set_successor(fresh);
+		}
+#endif
 	}
-	remember_suspended(p_frame);
-	return true;
+	remember_suspended(waiting);
+	return Await::SUSPENDED;
 }
 
 } // namespace gdnc

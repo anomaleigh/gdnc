@@ -2697,7 +2697,7 @@ String utility_argument_error(const char *p_function, const Variant **p_args, in
 	return call_error_text(vformat(R"*(utility function "%s()")*", function), p_args, p_argc, ret, error);
 }
 
-Variant construct_object(const StringName &p_class) {
+void construct_object(const StringName &p_class, Variant &r_object) {
 	// ClassDB::instantiate_no_placeholders(), what GDScriptNativeClass::instantiate()
 	// calls for `Base.new()` and a script's base (GDScript::_new()); the bound
 	// ClassDB.instantiate() would add a method call and a Variant round trip.
@@ -2707,15 +2707,21 @@ Variant construct_object(const StringName &p_class) {
 	// export template built with deprecated=no lacks it.
 	const GDExtensionObjectPtr object = gdextension_interface::classdb_construct_object(p_class._native_ptr());
 	// Variant(Object *): a RefCounted's first reference (init_ref()), as Ref<RefCounted>(r) takes it.
-	return object != nullptr ? object_variant(object) : Variant();
+	if (object != nullptr) {
+		object_result(object, false, r_object);
+	}
 }
 
-Variant native_new(const StringName &p_class) {
-	Variant instance = construct_object(p_class);
-	if (instance.get_type() == Variant::NIL) {
+void native_new(const StringName &p_class, Variant &r_target) {
+	// Made in a LocalVariant, and the target's old value released after, as
+	// the interpreter's assignment does: no godot-cpp Variant, whose
+	// get_type() and destruction are engine calls.
+	LocalVariant instance;
+	construct_object(p_class, instance.get());
+	if (type_of(instance.get()) == Variant::NIL) {
 		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "Parameter \"o\" is null.", vformat("Class type: '%s' is not instantiable.", p_class));
 	}
-	return instance;
+	assign(r_target, std::move(instance.get()));
 }
 
 Ref<Resource> load_resource(const char *p_path) {

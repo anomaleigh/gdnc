@@ -116,7 +116,7 @@ bool ScriptEmitter::emit_value_operator(const IRAddress &p_target, Variant::Oper
 		depth++;
 		declare_storage("Variant", "result");
 		line(vformat(format, "result"));
-		line(store(p_target, "std::move(result)"));
+		line(store_variant(p_target, "result"));
 		depth--;
 		line("}");
 		return true;
@@ -365,15 +365,16 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 	const bool vector = type == Variant::VECTOR2 || type == Variant::VECTOR3 || type == Variant::VECTOR4;
 	const bool vector_2d_3d = type == Variant::VECTOR2 || type == Variant::VECTOR2I || type == Variant::VECTOR3 || type == Variant::VECTOR3I;
 	const bool inline_method = (vector && listed({ "length", "length_squared", "dot", "normalized", "distance_to", "distance_squared_to", "direction_to", "is_equal_approx", "is_zero_approx", "is_normalized", "lerp", "floor", "ceil", "round", "is_finite" })) ||
-			// Not cross() or Vector4.clamp(): the same source, but the
-			// engine's arm32 build computes them differently.
+			// Not cross(), Vector4.clamp() or Color.clamp(): the same source,
+			// but the engine's arm32 build computes them differently.
 			(type == Variant::VECTOR2 && listed({ "limit_length", "clamp", "project", "move_toward" })) ||
 			(type == Variant::VECTOR3 && listed({ "limit_length", "project", "move_toward", "inverse" })) ||
 			(type == Variant::VECTOR4 && listed({ "inverse" })) ||
 			// The component-wise min, max, abs and sign of 2D and 3D
 			// vectors: MIN, MAX, Math::abs() and SIGN per component in both.
 			(vector_2d_3d && listed({ "min", "max", "minf", "maxf", "mini", "maxi", "abs", "sign" })) ||
-			((type == Variant::RECT2 || type == Variant::AABB) && listed({ "get_center", "is_equal_approx", "is_finite" }));
+			((type == Variant::RECT2 || type == Variant::AABB) && listed({ "get_center", "is_equal_approx", "is_finite" })) ||
+			(type == Variant::COLOR && listed({ "lerp", "darkened", "lightened", "blend", "inverted", "get_luminance", "is_equal_approx" }));
 	if (returns && target.mode != Address::NIL && args.size() == count && inline_method) {
 		line("{");
 		depth++;
@@ -825,7 +826,7 @@ void ScriptEmitter::emit_operator_at_place(const IRAddress &p_target, Variant::O
 	depth--;
 	line("}");
 	if (!into_target) {
-		line(store(p_target, is_native(kind_of(p_target.type)) ? read_local_variant_expr("result", kind_of(p_target.type)) : String("std::move(result)")));
+		line(store_variant(p_target, "result"));
 	}
 	depth--;
 	line("}");
@@ -990,7 +991,7 @@ bool ScriptEmitter::emit_unary_operator(const IROp &p_op) {
 		line(fail_runtime(vformat("gdnc::operator_error(Variant::OP_NOT, gdnc::as_variant(%s), gdnc::nil_variant.get())", a)));
 		depth--;
 		line("}");
-		line(store(target, "std::move(result)"));
+		line(store_variant(target, "result"));
 		depth--;
 		line("}");
 		return true;
@@ -1145,11 +1146,6 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 		line(store(target, through_variant(value, value_kind(type), kind)));
 		return true;
 	}
-	// A math value of a known type (a constant is held as a Variant:
-	// Color.WHITE, read in place).
-	const auto value_operand = [&](const IRAddress &p_arg) {
-		return p_arg.mode == Address::CONSTANT ? vformat("gdnc::to_value<%s>(%s)", cpp_type(kind_of(p_arg.type)), read(p_arg)) : read(p_arg);
-	};
 	// One math value as another, as the engine's constructors make it:
 	// a copy (Vector2(v), Color(c)); Color(c, alpha), alpha a float
 	// (color.h, godot-cpp's the same); Vector2(v2i), each component
@@ -1169,12 +1165,12 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 		{ Variant::VECTOR4I, Variant::VECTOR4, 4 },
 	};
 	if (args.size() == 1 && is_value(from) && from == value_kind(type) && has_constructor_from(type, type)) {
-		line(store(target, through_variant(value_operand(args[0]), value_kind(type), kind)));
+		line(store(target, through_variant(read_native(args[0]), value_kind(type), kind)));
 		return true;
 	}
 	if (type == Variant::COLOR && args.size() == 2 && from == value_kind(Variant::COLOR) && (kind_of(args[1].type) == Kind::FLOAT || kind_of(args[1].type) == Kind::INT)) {
 		const String alpha = vformat("static_cast<float>(static_cast<double>(%s))", read(args[1]));
-		line(store(target, through_variant(vformat("Color(%s, %s)", value_operand(args[0]), alpha), value_kind(Variant::COLOR), kind)));
+		line(store(target, through_variant(vformat("Color(%s, %s)", read_native(args[0]), alpha), value_kind(Variant::COLOR), kind)));
 		return true;
 	}
 	for (const auto &conversion : VECTOR_CONVERSIONS) {
@@ -1187,7 +1183,7 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 			}
 			line("{");
 			depth++;
-			line(vformat("const %s from = %s;", Variant::get_type_name(conversion.from), value_operand(args[0])));
+			line(vformat("const %s from = %s;", Variant::get_type_name(conversion.from), read_native(args[0])));
 			line(store(target, through_variant(vformat("%s(%s)", Variant::get_type_name(type), String(", ").join(values)), value_kind(type), kind)));
 			depth--;
 			line("}");
@@ -1222,11 +1218,8 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 				const Kind arg_kind = kind_of(arg.type);
 				if (arg_kind == Kind::FLOAT) {
 					values.push_back(vformat("static_cast<real_t>(%s)", read(arg)));
-				} else if (arg.mode == Address::CONSTANT) {
-					// A constant is held as a Variant (Vector3.UP): read in place.
-					values.push_back(vformat("gdnc::to_value<%s>(%s)", cpp_type(arg_kind), read(arg)));
 				} else {
-					values.push_back(read(arg));
+					values.push_back(read_native(arg));
 				}
 			}
 			const String value = vformat("%s(%s)", Variant::get_type_name(type), String(", ").join(values));
@@ -1302,7 +1295,7 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 		depth--;
 		line("} else {");
 		depth++;
-		line(store(target, "std::move(ret)"));
+		line(store_variant(target, "ret"));
 		depth--;
 		line("}");
 	}

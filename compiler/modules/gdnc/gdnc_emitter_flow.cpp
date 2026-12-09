@@ -285,16 +285,17 @@ bool ScriptEmitter::emit_ternary_op(const IROp &p_op, const String &p_op_name) {
 		return fail(p_op.line, vformat("'%s' outside a ternary", p_op_name));
 	}
 	const IRAddress target = ternaries[ternaries.size() - 1];
+	const auto value = [&]() { return is_native(kind_of(target.type)) ? read_native(address(p_op, "value")) : read(address(p_op, "value")); };
 	if (p_op_name == "ternary_condition") {
 		line(vformat("if (%s) {", condition(address(p_op, "condition"))));
 		depth++;
 	} else if (p_op_name == "ternary_true_expr") {
-		line(store(target, read(address(p_op, "value"))));
+		line(store(target, value()));
 		depth--;
 		line("} else {");
 		depth++;
 	} else if (p_op_name == "ternary_false_expr") {
-		line(store(target, read(address(p_op, "value"))));
+		line(store(target, value()));
 		depth--;
 		line("}");
 	} else { // end_ternary
@@ -363,7 +364,7 @@ bool ScriptEmitter::emit_cast(const IROp &p_op) {
 	line(fail_runtime("error"));
 	depth--;
 	line("}");
-	line(store(address(p_op, "target"), "std::move(ret)"));
+	line(store_variant(address(p_op, "target"), "ret"));
 	depth--;
 	line("}");
 	return true;
@@ -484,17 +485,7 @@ String ScriptEmitter::typed_container_test(const String &p_value, const GDScript
 // Whether `p_op` runs with no control flow of its own: what may run
 // between a temporary's value and its one use in lazy_default_use().
 bool ScriptEmitter::is_straight_line(const IROp &p_op) {
-	static const char *const STRAIGHT[] = { "get_named", "get_member", "get_static_variable", "get", "call", "call_self", "call_method_bind",
-		"call_method_bind_validated", "call_builtin_type", "call_builtin_type_static", "call_native_static", "call_native_static_validated",
-		"call_utility", "call_gdscript_utility", "super_call", "binary_operator", "unary_operator", "assign", "assign_with_conversion",
-		"assign_true", "assign_false", "assign_null", "construct", "construct_array", "construct_dictionary", "construct_typed_array",
-		"construct_typed_dictionary", "type_test", "cast", "type_adjust" };
-	for (const char *name : STRAIGHT) {
-		if (p_op.op == StringName(name)) {
-			return true;
-		}
-	}
-	return false;
+	return op_flags(p_op.op) & OP_VALUE;
 }
 
 // Whether the empty container about to be built in temporary `p_target`

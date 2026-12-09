@@ -54,7 +54,7 @@ MIRRORS = [
     *[(f"math_{name}_{argument}", "core/math/math_funcs.h", "block", rf"\b{name}\({argument} p_", f"{RUNTIME_H}: namespace utility")
       for name, argument in (("abs", "double"), ("abs", "int64_t"), ("floor", "double"), ("ceil", "double"), ("round", "double"), ("fmod", "double"),
                              ("fposmod", "double"), ("posmod", "int64_t"), ("division_no_overflow", "int64_t"), ("modulo_no_overflow", "int64_t"),
-                             ("lerp", "double"), ("inverse_lerp", "double"), ("remap", "double"),
+                             ("lerp", "double"), ("lerp", "float"), ("inverse_lerp", "double"), ("remap", "double"),
                              ("move_toward", "double"), ("wrapi", "int64_t"), ("sqrt", "double"), ("sqrt", "float"),
                              ("is_finite", "double"), ("is_finite", "float"), ("is_zero_approx", "double"), ("is_zero_approx", "float"),
                              ("deg_to_rad", "double"), ("rad_to_deg", "double"), ("smoothstep", "double"), ("wrapf", "double"))],
@@ -391,6 +391,9 @@ MIRRORS = [
     ("vm_type_test_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_TYPE_TEST_ARRAY\)", "compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
     # A struct copied because the extension API leaves out a field.
     ("profiling_info", "core/object/script_language.h", "block", r"struct ProfilingInfo \{", "bridge/src/gdnc_language.cpp: EngineProfilingInfo"),
+    # godot-cpp's renaming of engine identifiers that are C++ keywords (a path from thirdparty/godot).
+    ("godot_cpp_escape_identifier", "../godot-cpp/binding_generator.py", "lines:21", r"^def escape_identifier\(",
+     "compiler/modules/gdnc/gdnc_emitter.cpp: godot_cpp_identifier()"),
     # Whole files: vector, transform, AABB and colour maths computed with godot-cpp's copy (which must
     # still be the engine's code), and GDScript's own utility functions,
     # ported because extensions cannot call into the GDScript module.

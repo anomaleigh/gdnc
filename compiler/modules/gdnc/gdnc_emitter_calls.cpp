@@ -109,7 +109,7 @@ String ScriptEmitter::property_argument(const IRAddress &p_value, const String &
 	if (!is_native(value_kind)) {
 		return heap_argument(p_value, 0);
 	}
-	line(vformat("const %s direct = %s;", p_storage, p_kind == Kind::FLOAT && value_kind == Kind::INT ? vformat("static_cast<double>(%s)", read(p_value)) : read(p_value)));
+	line(vformat("const %s direct = %s;", p_storage, p_kind == Kind::FLOAT && value_kind == Kind::INT ? vformat("static_cast<double>(%s)", read(p_value)) : read_native(p_value)));
 	return "&direct";
 }
 
@@ -141,7 +141,7 @@ void ScriptEmitter::emit_variant_method_call(const IROp &p_op, const String &p_c
 	line("}");
 	const IRAddress &target = address(p_op, "target");
 	if (target.mode != Address::NIL) {
-		line(store(target, "std::move(ret)"));
+		line(store_variant(target, "ret"));
 	}
 }
 
@@ -192,7 +192,7 @@ bool ScriptEmitter::emit_method_bind(const IROp &p_op) {
 	depth--;
 	line("}");
 	if (target.mode != Address::NIL) {
-		line(store(target, "std::move(ret)"));
+		line(store_variant(target, "ret"));
 	}
 	depth--;
 	line("}");
@@ -421,7 +421,7 @@ bool ScriptEmitter::emit_variant_utility(const IROp &p_op, const StringName &p_n
 		}
 		if (target.mode != Address::NIL) {
 			// A function returning nothing leaves `ret` nil, its value.
-			line(store(target, "std::move(ret)"));
+			line(store_variant(target, "ret"));
 		}
 	} else {
 		line(vformat("%s ret = %s();", cpp_type(return_kind), cpp_type(return_kind)));
@@ -605,8 +605,14 @@ bool ScriptEmitter::emit_call(const IROp &p_op, const char *p_name_key) {
 		return emit_resolved_call(p_op, index, "p_self", true);
 	}
 	if (native_class_name(base) != StringName() && name == "new" && list(p_op, "args").is_empty()) {
-		// The class's name made once (cached_name()), not at each call.
-		line(store(target, vformat("gdnc::native_new(%s)", cached_name(native_class_name(base)))));
+		// The class's name made once (cached_name()), not at each call; the
+		// object made into the target (a discarded one into a scratch Variant).
+		const String made = write(target);
+		if (made.is_empty()) {
+			line(vformat("{ gdnc::LocalVariant discarded; gdnc::native_new(%s, discarded.get()); }", cached_name(native_class_name(base))));
+		} else {
+			line(vformat("gdnc::native_new(%s, %s);", cached_name(native_class_name(base)), made));
+		}
 		return true;
 	}
 	if (emit_value_method(p_op, name) || emit_variant_builtin_method(p_op, name)) {
@@ -747,8 +753,14 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 	// the variable, as in GDScript.
 	String receiver = variable_receiver(base);
 	if (receiver.is_empty() && base.mode == Address::CONSTANT && base.type.kind == GDScriptDataType::BUILTIN && base.type.builtin_type != Variant::OBJECT && Variant::has_builtin_method(base.type.builtin_type, p_name) && Variant::is_builtin_method_const(base.type.builtin_type, p_name)) {
-		// A constant, called in place by a method that leaves it alone.
-		receiver = vformat("const_cast<Variant &>(gdnc::as_variant(%s))", read(base));
+		// A constant, called in place by a method that leaves it alone; a
+		// value_literal() is put in a Variant built in place.
+		if (is_value_literal(base)) {
+			line(vformat("gdnc::LocalVariant constant_receiver{ %s, %s };", variant_type_enum(kind_of(base.type)), read(base)));
+			receiver = "constant_receiver.get()";
+		} else {
+			receiver = vformat("const_cast<Variant &>(gdnc::as_variant(%s))", read(base));
+		}
 	}
 	if (receiver.is_empty()) {
 		line(vformat("Variant receiver = %s;", read(base)));
@@ -860,7 +872,7 @@ bool ScriptEmitter::emit_native_super_call(const IROp &p_op) {
 		depth--;
 		line("}");
 		if (target.mode != Address::NIL) {
-			line(store(target, "std::move(ret)"));
+			line(store_variant(target, "ret"));
 		}
 	}
 	depth--;

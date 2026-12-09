@@ -1,6 +1,6 @@
 # More inline methods (emit_value_method() in the emitter): float vectors'
-# normalized(), distance_to(), lerp(), clamp(), cross()..., and Rect2's and
-# AABB's centres and comparisons. Compiled code computes them with godot-cpp's
+# normalized(), distance_to(), lerp(), clamp(), cross()..., Rect2's and
+# AABB's centres and comparisons, and Color's lerp(), blend().... Compiled code computes them with godot-cpp's
 # copy of the engine's code, which is only allowed because the results are
 # bit-identical: every result's bytes, for random inputs and for zeros,
 # infinities, NaN and denormals, are hashed, and the interpreted and
@@ -45,6 +45,10 @@ func vector4(rng: RandomNumberGenerator) -> Vector4:
 	return Vector4(number(rng), number(rng), number(rng), number(rng))
 
 
+func color(rng: RandomNumberGenerator) -> Color:
+	return Color(number(rng), number(rng), number(rng), number(rng))
+
+
 func test() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 23
@@ -71,5 +75,12 @@ func test() -> void:
 		var other := AABB(b3, a3)
 		add([rect.get_center(), rect.is_equal_approx(Rect2(b2, a2)), rect.is_finite()])
 		add([box.get_center(), box.is_equal_approx(other), box.is_finite()])
+		var colour1 := color(rng)
+		var colour2 := color(rng)
+		var colour3 := color(rng)
+		# Two clear colours: blend()'s zero-alpha case.
+		var clear := Color(colour1.r, colour1.g, colour1.b, 0.0)
+		add([colour1.lerp(colour2, s), colour1.darkened(s), colour1.lightened(s), colour1.blend(colour2), clear.blend(Color(colour2.r, colour2.g, colour2.b, 0.0))])
+		add([colour1.inverted(), colour1.clamp(colour2, colour3), colour1.get_luminance(), colour1.is_equal_approx(colour2), colour1.is_equal_approx(colour1 * 1.0000001)])
 	print(bytes.size(), " bytes, sha256 ", bytes.hex_encode().sha256_text())
 	print("NaN-blind sha256 ", nan_blind.hex_encode().sha256_text())

@@ -724,6 +724,7 @@ func game_vectors(n: int) -> float:
 	var point := Vector3(0.5, 0.25, -0.75)
 	var target := Vector3(10, 0, 5)
 	var tint := Color(0.9, 0.8, 0.7)
+	var fade := Color(0.2, 0.3, 0.4, 0.5)
 	var total := 0.0
 	for i in range(n / 32):
 		var p := transform * point
@@ -735,7 +736,8 @@ func game_vectors(n: int) -> float:
 		var dir := q.direction_to(target)
 		point = point.lerp(target, 0.001).limit_length(20.0)
 		tint = tint * 0.999
-		total += dir.x + moved.get_center().y + q.distance_to(target) + cell.x + tint.r + q.normalized().z
+		var shown := tint.lerp(fade, 0.25).blend(fade).darkened(0.1)
+		total += dir.x + moved.get_center().y + q.distance_to(target) + cell.x + tint.r + q.normalized().z + shown.get_luminance()
 	return total
 
 

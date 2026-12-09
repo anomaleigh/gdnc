@@ -10,6 +10,9 @@ export presets, and the development toolchain bundle
   SHA-256 and unpacks it into the editor data folder, which here is a
   temporary HOME; closing the editor during a download stops it at once.
   An export then runs correctly and downloads nothing.
+- offline: with no connection, opening the editor warns and carries on,
+  an export needing a pack fails naming it, and with the packs cached an
+  export works.
 - failure: a script the compiler refuses fails the export: a non-zero exit
   code, the compiler's message, and no library left behind.
 - linux: exports for Linux x86-64 and arm64 run in Docker and print the
@@ -39,6 +42,7 @@ import io
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -244,6 +248,7 @@ def check_download(toolchain):
         app = OUT / "Download.app"
         installed = data / "gdnc" / host_pack_name()
         check_bad_downloads(env, faults, data)
+        check_offline(env, data, cached=False)
         check_closing_editor(env, faults, fetched, data)
         check_closing_editor_unpacking(env, faults, fetched, data)
         check_proxy(env, fetched, data)
@@ -266,6 +271,7 @@ def check_download(toolchain):
             raise CheckFailed(f"download: the download left files behind: {sorted(str(path.relative_to(data)) for path in left)}")
         run_app("download", app)
         expect_fetched("the second macOS export", export("macOS", app, env), [])
+        check_offline(env, data, cached=True)
 
         # A newer GDNC release for the same Godot version is published. The
         # Windows runtime it serves does not match the cached host pack, so
@@ -476,6 +482,33 @@ def check_bad_downloads(env, faults, data):
             raise CheckFailed(f"bad download ({label}): files were left behind")
     faults.clear()
     print("PASS bad-downloads")
+
+
+def check_offline(env, data, cached):
+    """With no connection (a port nothing listens on): opening the editor
+    warns and carries on, an export that needs a pack fails naming it, and
+    nothing is left behind; with the host pack and this machine's runtime
+    cached, the update check gives up quietly and a macOS export works."""
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        port = unused.getsockname()[1]
+    offline = dict(env, GDNC_DOWNLOAD_URL=f"http://127.0.0.1:{port}")
+    expected = "could not check for a newer GDNC release: cannot connect" if cached else "could not download the toolchain in advance: could not download " + host_pack_name() + ".zip: cannot connect"
+    opened = open_editor_until(offline, expected, verbose=True)
+    if opened.returncode != 0:
+        raise CheckFailed(f"offline: opening the editor did not say {expected!r}\n{opened.stdout[-3000:]}")
+    if cached:
+        result = export("macOS", OUT / "Offline.app", offline)
+        if result.returncode != 0:
+            raise CheckFailed(f"offline: the macOS export with everything cached failed\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
+    pack = runtime_pack_name("windows-x86_64") if cached else host_pack_name()
+    result = export("Windows", OUT / "offline-windows" / "game.exe", offline, release=True)
+    output = result.stdout + result.stderr
+    if result.returncode == 0 or f"could not download {pack}.zip: cannot connect" not in output:
+        raise CheckFailed(f"offline: the Windows export did not fail naming {pack} (exit code {result.returncode})\n{output[-3000:]}")
+    if list(data.glob("gdnc/**/*.zip*")) or list(data.glob("gdnc/**/*.partial")) or (data / "gdnc" / host_pack_name() / "runtime" / "windows-x86_64").exists():
+        raise CheckFailed("offline: files were left behind")
+    print("PASS offline" + (" (cached)" if cached else ""))
 
 
 def check_missing_runtime(toolchain):

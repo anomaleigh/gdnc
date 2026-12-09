@@ -209,6 +209,50 @@ to delete. zig's own cache is there too (`zig-cache/`, not the usual
 once per target, and it is emptied when the toolchain changes, so it does
 not grow with exports.
 
+### Without an internet connection
+
+With no connection, nothing breaks that already works:
+
+- Opening the editor with nothing cached prints one warning in the Output
+  panel (the toolchain could not be downloaded; the next export tries
+  again), and the editor carries on.
+- The check for a newer release gives up quietly, and the cached packs
+  keep working.
+- An export that needs a pack that is not cached (the first export, or
+  the first for another platform) fails, naming the pack, and leaves no
+  partial files. It never falls back to an interpreted export. A
+  connection that drops gives up after 30 seconds without progress.
+
+To install by hand, for a machine that is offline or should not download
+anything, use the same packs from a machine that is online:
+
+1. From the release `godot-<Godot version>`
+   ([godot-4.8.rc3](https://github.com/anomaleigh/gdnc/releases/tag/godot-4.8.rc3)),
+   download `gdnc-addon-<version>.zip`; the host pack for the machine that
+   exports, `gdnc-host-<version>-<host>.zip`, where `<host>` is
+   `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`,
+   `windows-x86_64` or `windows-arm64`; and a runtime pack,
+   `gdnc-runtime-<version>-<target>.zip`, for each platform you export to
+   (the table above; a universal macOS export needs both macOS ones, and
+   iOS and visionOS each need their device and simulator ones). Each has
+   a `.sha256` file beside it to check it against (`shasum -a 256` on
+   macOS and Linux, `certutil -hashfile <file> SHA256` on Windows).
+2. Install the addon as in the [README](../README.md#install).
+3. Unzip the host pack into a folder of its own, for example
+   `gdnc-toolchain`. Unzip each runtime pack into
+   `gdnc-toolchain/runtime/<target>/`, where `<target>` is the end of the
+   pack's name (`gdnc-runtime-4.8.rc3-windows-x86_64.zip` goes in
+   `runtime/windows-x86_64/`). On macOS, clear the quarantine of files
+   downloaded in a browser: `xattr -dr com.apple.quarantine gdnc-toolchain`.
+4. Set the editor setting `gdnc/toolchain/path` (Editor Settings, search
+   for "toolchain") to that folder, or the `GDNC_TOOLCHAIN` environment
+   variable for command-line exports.
+
+GDNC then downloads nothing and checks for no updates; an export for a
+platform whose runtime is missing fails, naming the pack to unzip and
+where. To update, repeat the steps with the newer release's packs: the
+host pack and its runtimes must come from the same release.
+
 To use a toolchain built from this repository, point the setting or
 `GDNC_TOOLCHAIN` at it:
 

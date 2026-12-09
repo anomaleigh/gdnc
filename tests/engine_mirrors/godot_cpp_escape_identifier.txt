@@ -1,0 +1,21 @@
+def escape_identifier(id):
+    cpp_keywords_map = {
+        "class": "_class",
+        "char": "_char",
+        "short": "_short",
+        "bool": "_bool",
+        "int": "_int",
+        "default": "_default",
+        "case": "_case",
+        "switch": "_switch",
+        "export": "_export",
+        "template": "_template",
+        "new": "new_",
+        "operator": "_operator",
+        "typeof": "type_of",
+        "typename": "type_name",
+        "enum": "_enum",
+    }
+    if id in cpp_keywords_map:
+        return cpp_keywords_map[id]
+    return id

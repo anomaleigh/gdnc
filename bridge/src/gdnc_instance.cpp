@@ -1013,11 +1013,12 @@ bool instantiate_script(GDNCScript *p_script, const Variant *const *p_args, GDEx
 		return false;
 	}
 	const StringName &base = p_script->get_compiled_class()->base_name;
-	Variant instance = construct_object(base);
+	LocalVariant instance; // Released without an engine call if nil, unlike a godot-cpp Variant.
+	construct_object(base, instance.get());
 	// The engine object itself: a godot-cpp wrapper for it (what
 	// get_validated_object() returns) would cost an allocation per object,
 	// and nothing here needs one.
-	const GDExtensionObjectPtr object = held_object(instance);
+	const GDExtensionObjectPtr object = held_object(instance.get());
 	if (object == nullptr) {
 		r_error.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
 		r_message = "Can't inherit from a virtual class.";
@@ -1035,12 +1036,12 @@ bool instantiate_script(GDNCScript *p_script, const Variant *const *p_args, GDEx
 	pending_init = nullptr;
 	if (call.failed) {
 		r_error = call.error;
-		if (!is_ref_counted(instance)) {
+		if (!is_ref_counted(instance.get())) {
 			gdextension_interface::object_destroy(object);
 		}
 		return false;
 	}
-	assign(r_ret, std::move(instance));
+	assign(r_ret, std::move(instance.get()));
 	return true;
 }
 
@@ -1057,7 +1058,7 @@ bool call_new(GDNCScript *p_script, const Variant *const *p_args, GDExtensionInt
 	// it cannot and gives null, the call succeeding either way.
 	r_error = {};
 	r_message = String();
-	r_ret = native_new(compiled->base_name);
+	native_new(compiled->base_name, r_ret);
 	return true;
 }
 

@@ -69,6 +69,20 @@ String c_string(const String &p_text);
 String godot_cpp_identifier(const String &p_name);
 bool is_typed_container(const GDScriptDataType &p_type);
 String type_enum(Variant::Type p_type);
+
+// What the emitter's analyses know of each op (IROp::op), in one table
+// (op_flags() in gdnc_emitter.cpp); an op not in it has none.
+enum OpFlag : uint32_t {
+	OP_WRITES = 1 << 0, // Writes its target (dead_from()).
+	OP_STRAIGHT = 1 << 1, // Straight-line code: no control flow, no resume point (track_nil_temporaries()).
+	OP_VALUE = 1 << 2, // Runs no control flow of its own between a value and its use (is_straight_line()).
+	OP_OPENS = 1 << 3, // Opens a structure that an OP_CLOSES op closes (dead_from()).
+	OP_CLOSES = 1 << 4,
+	OP_INSIDE = 1 << 5, // Runs nothing outside the function (line_leaves_function()).
+	OP_PLAIN = 1 << 6, // Cannot free `self` if its operands are plain values (self_reference()).
+	OP_NO_SELF = 1 << 7, // Cannot free `self` whatever its operands (self_reference()).
+};
+uint32_t op_flags(const StringName &p_op);
 String string_expr(const String &p_text);
 String comment_text(const String &p_line);
 void protect_bytes(Vector<uint8_t> &p_data, const Vector<uint8_t> &p_key, uint64_t p_nonce);
@@ -287,6 +301,9 @@ class ScriptEmitter {
 
 	// gdnc_emitter_values.cpp: constants, names, scripts and variables.
 	String constant_expr(const Variant &p_value);
+	static String value_literal(const Variant &p_value);
+	static String own_literal(const IRAddress &p_address);
+	static bool is_value_literal(const IRAddress &p_address);
 	String built_constant(const Variant &p_value);
 	String folded_value(const Ref<Fold> &p_fold, const Variant &p_value);
 	String fold_expr(const Ref<Fold> &p_fold);
@@ -328,12 +345,14 @@ class ScriptEmitter {
 	String utility_callable(const StringName &p_name);
 	static String unsupported_constant(const Variant &p_value);
 	String read(const IRAddress &p_address);
+	String read_native(const IRAddress &p_address);
 	String write(const IRAddress &p_address);
 	static bool is_variant_variable(const IRAddress &p_address);
 	// A Variant variable typed as an object, a String, an Array...: whatever
 	// it holds has reference counts (gdnc::assign_to_counted()).
 	static bool is_counted_variable(const IRAddress &p_address);
 	String store(const IRAddress &p_target, const String &p_value);
+	String store_variant(const IRAddress &p_target, const String &p_variant);
 	void emit_function_state_check(const String &p_result);
 	String variant_argument(const IRAddress &p_arg, int p_index);
 	static bool can_pass_default(Variant::Type p_parameter, const Variant &p_value);

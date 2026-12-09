@@ -6,6 +6,139 @@
 
 namespace gdnc::emitter_internal {
 
+// A double other than NaN as a C++ literal: 17 significant digits
+// round-trip every finite double exactly (-0.0 included). <cmath>'s
+// INFINITY is a float, which converts to the same double.
+static String number_literal(double p_value) {
+	if (Math::is_inf(p_value)) {
+		return p_value > 0 ? "double(INFINITY)" : "-double(INFINITY)";
+	}
+	char buffer[64];
+	snprintf(buffer, sizeof(buffer), "%.17g", p_value);
+	String text = buffer;
+	if (!text.contains(".") && !text.contains("e")) {
+		text += ".0";
+	}
+	return text;
+}
+
+// A constant of a math value type (Vector2, Color, Transform3D...) as a C++
+// value: godot-cpp's constructors are constexpr, so the compiler folds it,
+// where a Variant constant needs godot-cpp's conversion, an engine call, at
+// each use. Empty for other types, and for a NaN component
+// (embedded_constant() keeps its bits).
+String ScriptEmitter::value_literal(const Variant &p_value) {
+	Vector<double> components;
+	bool integers = false;
+	switch (p_value.get_type()) {
+		case Variant::VECTOR2: {
+			const Vector2 v = p_value;
+			components = { v.x, v.y };
+		} break;
+		case Variant::VECTOR3: {
+			const Vector3 v = p_value;
+			components = { v.x, v.y, v.z };
+		} break;
+		case Variant::VECTOR4: {
+			const Vector4 v = p_value;
+			components = { v.x, v.y, v.z, v.w };
+		} break;
+		case Variant::RECT2: {
+			const Rect2 r = p_value;
+			components = { r.position.x, r.position.y, r.size.x, r.size.y };
+		} break;
+		case Variant::PLANE: {
+			const Plane p = p_value;
+			components = { p.normal.x, p.normal.y, p.normal.z, p.d };
+		} break;
+		case Variant::QUATERNION: {
+			const Quaternion q = p_value;
+			components = { q.x, q.y, q.z, q.w };
+		} break;
+		case Variant::COLOR: {
+			const Color c = p_value;
+			components = { c.r, c.g, c.b, c.a };
+		} break;
+		// The heap-stored types, by their constructors from every component
+		// in memory order (Basis's rows, Transform2D's and Projection's columns).
+		case Variant::TRANSFORM2D: {
+			const Transform2D t = p_value;
+			components = { t.columns[0].x, t.columns[0].y, t.columns[1].x, t.columns[1].y, t.columns[2].x, t.columns[2].y };
+		} break;
+		case Variant::AABB: {
+			const AABB b = p_value;
+			components = { b.position.x, b.position.y, b.position.z, b.size.x, b.size.y, b.size.z };
+		} break;
+		case Variant::BASIS:
+		case Variant::TRANSFORM3D: {
+			const bool transform = p_value.get_type() == Variant::TRANSFORM3D;
+			const Basis b = transform ? Transform3D(p_value).basis : Basis(p_value);
+			for (int row = 0; row < 3; row++) {
+				components.append_array({ b.rows[row].x, b.rows[row].y, b.rows[row].z });
+			}
+			if (transform) {
+				const Vector3 o = Transform3D(p_value).origin;
+				components.append_array({ o.x, o.y, o.z });
+			}
+		} break;
+		case Variant::PROJECTION: {
+			const Projection p = p_value;
+			for (int column = 0; column < 4; column++) {
+				components.append_array({ p.columns[column].x, p.columns[column].y, p.columns[column].z, p.columns[column].w });
+			}
+		} break;
+		case Variant::VECTOR2I: {
+			const Vector2i v = p_value;
+			components = { double(v.x), double(v.y) };
+			integers = true;
+		} break;
+		case Variant::VECTOR3I: {
+			const Vector3i v = p_value;
+			components = { double(v.x), double(v.y), double(v.z) };
+			integers = true;
+		} break;
+		case Variant::VECTOR4I: {
+			const Vector4i v = p_value;
+			components = { double(v.x), double(v.y), double(v.z), double(v.w) };
+			integers = true;
+		} break;
+		case Variant::RECT2I: {
+			const Rect2i r = p_value;
+			components = { double(r.position.x), double(r.position.y), double(r.size.x), double(r.size.y) };
+			integers = true;
+		} break;
+		default:
+			return String();
+	}
+	Vector<String> texts;
+	for (const double component : components) {
+		if (Math::is_nan(component)) {
+			return String();
+		}
+		// An int32 component as a double is exact; so is a float or real_t one.
+		texts.push_back(integers ? itos(int64_t(component)) : number_literal(component));
+	}
+	return vformat("%s(%s)", Variant::get_type_name(p_value.get_type()), String(", ").join(texts));
+}
+
+// value_literal() for constant `p_address` read as a value of its own type
+// (not a fold, which can differ by target), or empty.
+String ScriptEmitter::own_literal(const IRAddress &p_address) {
+	const Kind kind = kind_of(p_address.type);
+	if (p_address.mode != Address::CONSTANT || p_address.fold.is_valid() || !is_value(kind) || kind != kind_of_builtin(p_address.constant.get_type())) {
+		return String();
+	}
+	return value_literal(p_address.constant);
+}
+
+// Whether read() gives `p_address` as own_literal(): a value a Variant
+// stores inline. A Transform3D, Basis... stays a Variant constant there, as
+// one made where a Variant is wanted would be an allocation; read_native()
+// gives it where its value is wanted.
+bool ScriptEmitter::is_value_literal(const IRAddress &p_address) {
+	return is_trivial_type(p_address.constant.get_type()) && !own_literal(p_address).is_empty();
+}
+
 // A C++ expression for a constant, or an empty string if unsupported.
 String ScriptEmitter::constant_expr(const Variant &p_value) {
 	note_constant(p_value);
@@ -20,25 +153,14 @@ String ScriptEmitter::constant_expr(const Variant &p_value) {
 		}
 		case Variant::FLOAT: {
 			const double value = p_value;
-			// INF, -INF and NAN, and what Godot folds to them
-			// (linear_to_db(0.0) is -INF). <cmath>'s macros are floats,
-			// which convert to the same double values.
+			// NAN, and what Godot folds to it, with its bits; INF and -INF
+			// (linear_to_db(0.0) is -INF) in number_literal().
 			if (Math::is_nan(value)) {
 				uint64_t bits;
 				memcpy(&bits, &value, sizeof(bits));
 				return bits == 0x7ff8000000000000 ? String("double(NAN)") : vformat("gdnc::double_from_bits(UINT64_C(0x%s))", String::num_uint64(bits, 16));
 			}
-			if (Math::is_inf(value)) {
-				return value > 0 ? "double(INFINITY)" : "-double(INFINITY)";
-			}
-			// 17 significant digits round-trip every double exactly.
-			char buffer[64];
-			snprintf(buffer, sizeof(buffer), "%.17g", value);
-			String text = buffer;
-			if (!text.contains(".") && !text.contains("e")) {
-				text += ".0";
-			}
-			return text;
+			return number_literal(value);
 		}
 		case Variant::STRING:
 			return cached_string(p_value);
@@ -909,6 +1031,9 @@ String ScriptEmitter::read(const IRAddress &p_address) {
 			fail(op_line, vformat("member %d", p_address.slot));
 			return String();
 		case Address::CONSTANT: {
+			if (is_value_literal(p_address)) {
+				return value_literal(p_address.constant);
+			}
 			const String expr = p_address.fold.is_valid() ? folded_value(p_address.fold, p_address.constant) : constant_expr(p_address.constant);
 			if (expr.is_empty()) {
 				fail(op_line, unsupported_constant(p_address.constant));
@@ -938,6 +1063,18 @@ String ScriptEmitter::read(const IRAddress &p_address) {
 	}
 	fail(op_line, "address");
 	return String();
+}
+
+// read(), where a value of the address's own kind is wanted: a constant
+// of a value type as value_literal(), or read in place from its Variant
+// (gdnc::to_value()).
+String ScriptEmitter::read_native(const IRAddress &p_address) {
+	const Kind kind = kind_of(p_address.type);
+	if (p_address.mode != Address::CONSTANT || !is_value(kind)) {
+		return read(p_address);
+	}
+	const String literal = own_literal(p_address);
+	return !literal.is_empty() ? literal : vformat("gdnc::to_value<%s>(%s)", cpp_type(kind), read(p_address));
 }
 
 // A C++ lvalue for `p_address`; empty for NIL (the value is discarded).
@@ -991,6 +1128,14 @@ String ScriptEmitter::store(const IRAddress &p_target, const String &p_value) {
 		return vformat(is_counted_variable(p_target) ? "gdnc::assign_to_counted(%s, %s);" : "gdnc::assign(%s, %s);", target, p_value);
 	}
 	return vformat("%s = %s;", target, p_value);
+}
+
+// store() of the Variant `p_variant` (a local, moved from): read as a
+// native target's kind (read_local_variant_expr()), whose inline test
+// takes a value of that type without godot-cpp's conversion.
+String ScriptEmitter::store_variant(const IRAddress &p_target, const String &p_variant) {
+	const Kind kind = kind_of(p_target.type);
+	return store(p_target, is_native(kind) ? read_local_variant_expr(p_variant, kind) : vformat("std::move(%s)", p_variant));
 }
 
 // As the interpreter's OPCODE_CALL_RETURN in debug builds: the result of
@@ -1128,8 +1273,9 @@ String ScriptEmitter::default_argument(Variant::Type p_parameter, const Variant 
 	} else if (p_parameter == Variant::STRING || p_parameter == Variant::STRING_NAME) {
 		line(vformat("const %s &a%d = %s;", Variant::get_type_name(p_parameter), p_index, constant_expr(p_value)));
 	} else if (is_value(kind_of_builtin(p_parameter))) {
-		// The value's constant is a Variant (embedded_constant()).
-		line(vformat("const %s a%d = %s;", cpp_type(kind_of_builtin(p_parameter)), p_index, read_local_variant_expr(constant_expr(p_value), kind_of_builtin(p_parameter))));
+		// A value_literal(), or a Variant constant (embedded_constant()).
+		const String literal = value_literal(p_value);
+		line(vformat("const %s a%d = %s;", cpp_type(kind_of_builtin(p_parameter)), p_index, !literal.is_empty() ? literal : read_local_variant_expr(constant_expr(p_value), kind_of_builtin(p_parameter))));
 	} else {
 		line(vformat("const %s a%d = %s;", cpp_type(kind_of_builtin(p_parameter)), p_index, constant_expr(p_value)));
 	}
@@ -1191,7 +1337,7 @@ String ScriptEmitter::native_lvalue(const IRAddress &p_address, Kind p_kind, con
 		return read(p_address);
 	}
 	const Kind kind = kind_of(p_address.type);
-	line(vformat("%s %s = %s;", cpp_type(p_kind), p_name, is_scalar(kind) && is_scalar(p_kind) ? scalar_conversion(read(p_address), kind, p_kind) : read(p_address)));
+	line(vformat("%s %s = %s;", cpp_type(p_kind), p_name, is_scalar(kind) && is_scalar(p_kind) ? scalar_conversion(read(p_address), kind, p_kind) : read_native(p_address)));
 	return p_name;
 }
 

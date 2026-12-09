@@ -41,19 +41,20 @@ struct ClassInfo; // class_info.h
 
 struct CoroutineFrame; // Below, after LocalVariant.
 
-// Runs a new coroutine `p_frame` (taking ownership of it) until it returns,
-// storing its result in `r_ret`, or until it suspends, storing the
-// GDNCFunctionState callers await instead (GDScript's GDScriptFunctionState).
+// Runs a new coroutine on `p_frame`, on the caller's stack, until it
+// returns, storing its result in `r_ret`, or until it suspends, storing the
+// GDNCFunctionState callers await instead (GDScript's
+// GDScriptFunctionState), which owns the frame's copy that resumes.
 void run_coroutine(CoroutineFrame *p_frame, godot::Variant *r_ret);
 
-// At an await in coroutine `p_frame` (OPCODE_AWAIT): when `p_operand` is a
-// signal, or the state of a coroutine, arranges for the frame to resume
-// when it fires or completes, and returns true (the body then returns).
-// Anything else is the await's result at once (p_frame->await_result):
-// returns false. Sets `r_error`, returning false, where the interpreter
-// stops the function with an error: a freed object, or a signal it cannot
-// connect to.
-bool await_begin(CoroutineFrame *p_frame, const godot::Variant &p_operand, godot::String &r_error);
+// What an await in a coroutine does (await_begin(), below CoroutineFrame).
+enum class Await {
+	READY, // The operand is the result at once (CoroutineFrame::await_result).
+	SUSPENDED, // The frame resumes when the signal fires or the coroutine completes.
+	FAILED, // The function stops with the error.
+};
+// await_begin() for a Signal or an object operand.
+Await await_object(CoroutineFrame *p_frame, const godot::Variant &p_operand, godot::String &r_error);
 
 // The arguments after the first `p_fixed`, as the Array a rest parameter
 // (`...args`) receives.
@@ -434,9 +435,10 @@ bool gdscript_utility(const char *p_name, const godot::Variant **p_args, int p_a
 // call through a Callable.
 void call_gdscript_utility(const char *p_name, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error);
 
-// `Class.new()` for an engine class (GDScriptNativeClass::_new): a new
-// instance, or null with an engine error if the class cannot be instantiated.
-godot::Variant native_new(const godot::StringName &p_class);
+// `Class.new()` for an engine class (GDScriptNativeClass::_new) into
+// `r_target`: a new instance, or null with an engine error if the class
+// cannot be instantiated.
+void native_new(const godot::StringName &p_class, godot::Variant &r_target);
 
 // Variant::construct(p_type, p_value): the conversion GDScript applies to
 // values stored in typed variables, parameters and members. Returns false
@@ -1402,13 +1404,22 @@ public:
 		}
 	}
 	godot::String &get() { return *reinterpret_cast<godot::String *>(raw); }
+	const godot::String &get() const { return *reinterpret_cast<const godot::String *>(raw); }
 };
 
 // The state of a running compiled coroutine (a function that awaits); the
 // emitter derives one frame type per coroutine, holding its variables
-// (ScriptEmitter::emit_coroutine()). See gdnc_coroutine.cpp.
+// (ScriptEmitter::emit_coroutine()). See gdnc_coroutine.cpp. A call runs
+// on a frame on its stack, as the interpreter runs on its own; the first
+// await that suspends copies it to the heap (clone()), as OPCODE_AWAIT
+// copies the interpreter's stack into its GDScriptFunctionState, and the
+// copy runs from then on. Copies are made with new and freed with delete,
+// not memnew()/memdelete(), which are engine calls: the engine's memory
+// figures count neither the interpreter's states' stacks nor these.
 struct CoroutineFrame {
 	virtual ~CoroutineFrame(); // Leaves the instance's waiting list (forget_suspended()).
+	// A copy of this frame on the heap, not waiting, with no state yet.
+	virtual CoroutineFrame *clone() const = 0;
 	void (*resume)(CoroutineFrame *p_frame) = nullptr; // The body: runs from resume_point.
 	int resume_point = 0; // 0: the start; n: after the n-th await.
 	bool suspended = false; // Set by the body when it stops at an await.
@@ -1419,7 +1430,7 @@ struct CoroutineFrame {
 	LocalVariant await_result;
 	LocalVariant result;
 	GDExtensionInt argc = 0;
-	uint64_t owner_id = 0; // The instance's owner, or 0 in a static function.
+	uint64_t owner_id = 0; // The instance's owner, from the first suspension; 0 in a static function.
 	void *instance = nullptr; // The compiled instance (Instance::self), or null in a static function.
 	bool waiting = false; // In the instance's waiting list (suspended at an await).
 	// The instance's waiting list (its slot: InstanceHeader::waiting), linked through
@@ -1430,7 +1441,28 @@ struct CoroutineFrame {
 	const char *script_path = ""; // For the error when it resumes on a freed instance.
 	int await_line = 0; // The line of the await it is suspended at.
 	::GDNCFunctionState *state = nullptr; // Created at the first suspension.
+
+protected:
+	// The fields above into `r_copy`, for clone(): those a frame has before
+	// its first suspension.
+	void copy_into(CoroutineFrame &r_copy) const;
 };
+
+// At an await in coroutine `p_frame` (OPCODE_AWAIT): when `p_operand` is a
+// signal, or the state of a coroutine, arranges for the frame to resume
+// when it fires or completes (SUSPENDED: the body then returns). Anything
+// else is the await's result at once (READY), without a call for a value
+// that is not an object. FAILED, with `r_error`, where the interpreter
+// stops the function with an error: a freed object, or, in a debug build,
+// a signal it cannot connect to.
+inline Await await_begin(CoroutineFrame *p_frame, const godot::Variant &p_operand, godot::String &r_error) {
+	const godot::Variant::Type type = type_of(p_operand);
+	if (type != godot::Variant::SIGNAL && type != godot::Variant::OBJECT) {
+		assign(p_frame->await_result.get(), p_operand);
+		return Await::READY;
+	}
+	return await_object(p_frame, p_operand, r_error);
+}
 
 // A Variant converted to int, float or bool, read in place when it already
 // holds that type.
@@ -1532,13 +1564,22 @@ inline int32_t float_to_int32(float p_value) {
 }
 #endif
 
-// Whether `p_value` holds an int or a float, and its value as a double: a
-// component the engine's vector and Color constructors take as a double.
+// Whether `p_value` holds an int or a float, and the value of one that
+// does as a double: a component the engine's vector and Color constructors
+// take as a double, or a number compared by utility::max_numbers().
 inline bool is_number(const godot::Variant &p_value) {
 	return type_of(p_value) == godot::Variant::INT || type_of(p_value) == godot::Variant::FLOAT;
 }
 inline double number_of(const godot::Variant &p_value) {
-	return type_of(p_value) == godot::Variant::INT ? static_cast<double>(to_int(p_value)) : to_float(p_value);
+	const uint8_t *data = reinterpret_cast<const uint8_t *>(p_value._native_ptr()) + 8;
+	if (type_of(p_value) == godot::Variant::INT) {
+		int64_t value;
+		std::memcpy(&value, data, sizeof(value));
+		return double(value);
+	}
+	double value;
+	std::memcpy(&value, data, sizeof(value));
+	return value;
 }
 
 // int(), float() or bool() of a Variant into `r_value`: a Variant holding an
@@ -2243,8 +2284,9 @@ void object_signal(GDExtensionObjectPtr p_object, const godot::StringName &p_nam
 void object_callable(GDExtensionObjectPtr p_object, const godot::StringName &p_name, godot::Variant &r_target);
 godot::Variant class_get_property(GDExtensionObjectPtr p_object, const godot::StringName &p_name);
 godot::Error class_set_property(GDExtensionObjectPtr p_object, const godot::StringName &p_name, const godot::Variant &p_value);
-// A new engine object of `p_class`, as GDScript makes `Base.new()` and a script's base; nil if it cannot be made.
-godot::Variant construct_object(const godot::StringName &p_class);
+// A new engine object of `p_class` into `r_object` (nil), as GDScript makes
+// `Base.new()` and a script's base; left nil if it cannot be made.
+void construct_object(const godot::StringName &p_class, godot::Variant &r_object);
 
 // The first members of every compiled script's Instance struct (the
 // generated header's `struct Instance` derives from it).
@@ -2867,20 +2909,6 @@ inline godot::String str(const First &p_first, const Rest &...p_rest) {
 // having done nothing, for any other argument (or too few): the engine's
 // call then computes it or reports it. `r_ret` holds nothing that needs
 // releasing (a new local).
-inline bool is_number(const godot::Variant &p_value) {
-	return type_of(p_value) == godot::Variant::INT || type_of(p_value) == godot::Variant::FLOAT;
-}
-inline double number_as_float(const godot::Variant &p_value) {
-	const uint8_t *data = reinterpret_cast<const uint8_t *>(p_value._native_ptr()) + 8;
-	if (type_of(p_value) == godot::Variant::INT) {
-		int64_t value;
-		std::memcpy(&value, data, sizeof(value));
-		return double(value);
-	}
-	double value;
-	std::memcpy(&value, data, sizeof(value));
-	return value;
-}
 inline bool number_less(const godot::Variant &p_left, const godot::Variant &p_right) {
 	if (type_of(p_left) == godot::Variant::INT && type_of(p_right) == godot::Variant::INT) {
 		int64_t left;
@@ -2889,7 +2917,7 @@ inline bool number_less(const godot::Variant &p_left, const godot::Variant &p_ri
 		std::memcpy(&right, reinterpret_cast<const uint8_t *>(p_right._native_ptr()) + 8, sizeof(right));
 		return left < right;
 	}
-	return number_as_float(p_left) < number_as_float(p_right);
+	return number_of(p_left) < number_of(p_right);
 }
 inline void write_number(godot::Variant &r_ret, const godot::Variant &p_value) {
 	std::memcpy(r_ret._native_ptr(), p_value._native_ptr(), sizeof(godot::Variant));

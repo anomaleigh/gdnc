@@ -535,7 +535,7 @@ Builds must not lock up the computer: an export leaves the editor and the rest o
 | Apple Developer ID (only for release; not needed for testing) | Signing/notarising the `gdnc` tool for macOS (§8.6) |
 | GitHub repository with GitHub Actions (Windows, Linux and macOS runners) | Source control; release builds (`.github/workflows/release.yml`) |
 
-**Versioning policy:** GDNC's minor version follows Godot's minor version: GDNC 1.0.x is for Godot 4.8, and each later Godot minor version gets the next one (1.1.x, then 1.2.x), so a version number alone names its Godot line, and a fix released for two lines gets each line's next patch version (decided 2026-12-06). Release candidates pair with Godot's (GDNC 1.0.0-rc2.x with Godot 4.8 rc2). Each release states the exact Godot release it supports, one per release; releases for the current and the previous Godot minor version stay published (§4.4).
+**Versioning policy:** GDNC's minor version follows Godot's minor version: GDNC 1.0.x is for Godot 4.8, and each later Godot minor version gets the next one (1.1.x, then 1.2.x), so a version number alone names its Godot line, and a fix released for two lines gets each line's next patch version (decided 2026-12-06). Release candidates pair with Godot's (GDNC 1.0.0-rc3.x with Godot 4.8 rc3). Each release states the exact Godot release it supports, one per release; releases for the current and the previous Godot minor version stay published (§4.4).
 
 ---
 

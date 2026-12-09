@@ -232,7 +232,8 @@ String c_string(const String &p_text) {
 }
 
 // godot-cpp renames engine identifiers that are C++ keywords
-// (escape_identifier() in thirdparty/godot-cpp/binding_generator.py).
+// (escape_identifier() in thirdparty/godot-cpp/binding_generator.py,
+// watched by tools/mirror_check.py).
 String godot_cpp_identifier(const String &p_name) {
 	static const char *const RENAMED[][2] = {
 		{ "class", "_class" }, { "char", "_char" }, { "short", "_short" }, { "bool", "_bool" },
@@ -542,13 +543,85 @@ bool ScriptEmitter::dead_after(const IRAddress &p_address) const {
 	return dead_from(p_address.slot, current_op + 1, known);
 }
 
-static bool op_is(const String &p_name, std::initializer_list<const char *> p_names) {
-	for (const char *name : p_names) {
-		if (p_name == name) {
-			return true;
+uint32_t op_flags(const StringName &p_op) {
+	constexpr uint32_t W = OP_WRITES, S = OP_STRAIGHT, V = OP_VALUE, O = OP_OPENS, C = OP_CLOSES, I = OP_INSIDE, P = OP_PLAIN, N = OP_NO_SELF;
+	static const struct {
+		const char *op;
+		uint32_t flags;
+	} TABLE[] = {
+		{ "assign", W | S | V | I | P },
+		{ "assign_with_conversion", W | S | V | I },
+		{ "assign_null", W | S | V | I },
+		{ "assign_true", W | S | V | I },
+		{ "assign_false", W | S | V | I },
+		{ "assign_default_parameter", I },
+		{ "binary_operator", W | S | V | I | P },
+		{ "unary_operator", W | S | V | P },
+		{ "call", W | S | V },
+		{ "call_self", W | S | V },
+		{ "call_utility", W | S | V },
+		{ "call_gdscript_utility", W | S | V },
+		{ "call_builtin_type", W | S | V },
+		{ "call_builtin_type_static", W | S | V },
+		{ "call_method_bind", W | S | V },
+		{ "call_method_bind_validated", W | S | V },
+		{ "call_native_static", W | S | V },
+		{ "call_native_static_validated", W | S | V },
+		{ "super_call", W | S | V },
+		{ "cast", W | S | V },
+		{ "construct", W | S | V | P },
+		{ "construct_array", W | S | V },
+		{ "construct_dictionary", W | S | V },
+		{ "construct_typed_array", W | S | V },
+		{ "construct_typed_dictionary", W | S | V },
+		{ "get", W | S | V },
+		{ "get_named", W | S | V | P },
+		{ "get_member", W | S | V },
+		{ "get_static_variable", W | S | V },
+		{ "type_test", W | S | V },
+		{ "store_global", W | S },
+		{ "store_named_global", W | S },
+		{ "lambda", W | S },
+		{ "set", S },
+		{ "set_member", S },
+		{ "set_named", S },
+		{ "set_static_variable", S },
+		{ "type_adjust", S | V | I },
+		{ "start_block", S | I | N },
+		{ "end_block", S | I | N },
+		{ "clear_temporaries", P },
+		{ "clear_address", P },
+		{ "if", O | I | N },
+		{ "else", I | N },
+		{ "endif", C | I | N },
+		{ "return", I | N },
+		{ "start_for", O | I },
+		{ "for", I },
+		{ "for_list_assignment", I },
+		{ "for_range_assignment", I },
+		{ "endfor", C | I },
+		{ "break", I },
+		{ "continue", I },
+		{ "start_while_condition", O },
+		{ "endwhile", C },
+		{ "start_ternary", O },
+		{ "end_ternary", C },
+		{ "and_left_operand", O },
+		{ "end_and", C },
+		{ "or_left_operand", O },
+		{ "end_or", C },
+		{ "jump_if_shared", O | I },
+		{ "end_jump_if_shared", C },
+	};
+	static const HashMap<StringName, uint32_t> flags = [] {
+		HashMap<StringName, uint32_t> map;
+		for (const auto &row : TABLE) {
+			map.insert(StringName(row.op), row.flags);
 		}
-	}
-	return false;
+		return map;
+	}();
+	const uint32_t *found = flags.getptr(p_op);
+	return found != nullptr ? *found : 0;
 }
 
 // Whether every path from op `p_from` writes temporary slot `p_slot` (as an
@@ -568,19 +641,12 @@ bool ScriptEmitter::dead_from(int p_slot, int p_from, HashMap<int, bool> &r_know
 		return *answer;
 	}
 	r_known[p_from] = true;
-	static const std::initializer_list<const char *> WRITERS = { "assign", "assign_with_conversion", "assign_null", "assign_true", "assign_false", "binary_operator",
-		"unary_operator", "call", "call_self", "call_utility", "call_gdscript_utility", "call_builtin_type", "call_builtin_type_static", "call_method_bind",
-		"call_method_bind_validated", "call_native_static", "call_native_static_validated", "super_call", "cast", "construct", "construct_array",
-		"construct_dictionary", "construct_typed_array", "construct_typed_dictionary", "get", "get_named", "get_member", "get_static_variable", "store_global",
-		"store_named_global", "type_test", "lambda" };
-	static const std::initializer_list<const char *> OPENS = { "if", "start_for", "start_while_condition", "start_ternary", "and_left_operand", "or_left_operand", "jump_if_shared" };
-	static const std::initializer_list<const char *> CLOSES = { "endif", "endfor", "endwhile", "end_ternary", "end_and", "end_or", "end_jump_if_shared" };
 	const Vector<IROp> &ops = function->ops;
 	// The index of the op closing the structure that `p_index` is in.
 	const auto close_of = [&](int p_index) {
 		for (int depth = 0; p_index < ops.size(); p_index++) {
-			const String name = ops[p_index].op;
-			depth += op_is(name, OPENS) ? 1 : (op_is(name, CLOSES) ? -1 : 0);
+			const uint32_t flags = op_flags(ops[p_index].op);
+			depth += (flags & OP_OPENS) ? 1 : ((flags & OP_CLOSES) ? -1 : 0);
 			if (depth < 0) {
 				break;
 			}
@@ -590,7 +656,7 @@ bool ScriptEmitter::dead_from(int p_slot, int p_from, HashMap<int, bool> &r_know
 	// The end of the innermost loop that `p_index` is in, past any ifs.
 	const auto loop_end = [&](int p_index) {
 		int end = close_of(p_index);
-		while (end < ops.size() && !op_is(String(ops[end].op), { "endfor", "endwhile" })) {
+		while (end < ops.size() && ops[end].op != StringName("endfor") && ops[end].op != StringName("endwhile")) {
 			end = close_of(end + 1);
 		}
 		return end;
@@ -600,8 +666,8 @@ bool ScriptEmitter::dead_from(int p_slot, int p_from, HashMap<int, bool> &r_know
 		ERR_FAIL_COND_V(p_end >= ops.size(), false);
 		int head = p_end - 1;
 		for (int depth = 0; head >= 0; head--) {
-			const String name = ops[head].op;
-			depth += op_is(name, CLOSES) ? 1 : (op_is(name, OPENS) ? -1 : 0);
+			const uint32_t flags = op_flags(ops[head].op);
+			depth += (flags & OP_CLOSES) ? 1 : ((flags & OP_OPENS) ? -1 : 0);
 			if (depth < 0) {
 				break;
 			}
@@ -635,19 +701,15 @@ bool ScriptEmitter::dead_from(int p_slot, int p_from, HashMap<int, bool> &r_know
 			in_loop = in_loop || structure.loop;
 		}
 		const bool clearing = name == "clear_temporaries" || name == "clear_address";
-		const bool writer = clearing || op_is(name, WRITERS);
+		const bool writer = clearing || (op_flags(op.op) & OP_WRITES);
 		bool read = false;
 		bool written = false;
 		for (const IRField &field : op.fields) {
-			Vector<IRAddress> addresses = field.list;
-			if (field.kind == IRField::ADDRESS) {
-				addresses.push_back(field.address);
-			}
-			for (const IRAddress &used : addresses) {
+			field.for_each_address([&](const IRAddress &used) {
 				if (used.mode == Address::TEMPORARY && used.slot == p_slot && kind_of(used.type) == Kind::VARIANT) {
 					(writer && (clearing || strcmp(field.key, "target") == 0) ? written : read) = true;
 				}
-			}
+			});
 		}
 		if (read && !covered) {
 			dead = false;
@@ -659,9 +721,9 @@ bool ScriptEmitter::dead_from(int p_slot, int p_from, HashMap<int, bool> &r_know
 		if (written) {
 			open.write[open.size() - 1].covered = true;
 		}
-		if (op_is(name, OPENS)) {
+		if (op_flags(op.op) & OP_OPENS) {
 			open.push_back({ name == "start_for" || name == "start_while_condition", false });
-		} else if (op_is(name, CLOSES)) {
+		} else if (op_flags(op.op) & OP_CLOSES) {
 			if (!open.is_empty()) {
 				open.resize(open.size() - 1);
 			} else if (name == "endfor" || name == "endwhile") {
@@ -717,7 +779,8 @@ bool ScriptEmitter::emit_assign(const IROp &p_op) {
 		// rules; a Variant into a native variable is read in place when
 		// it holds the variable's type (gdnc::to_float() and the rest).
 		const bool from_variant = kind_of(source.type) == Kind::VARIANT && is_native(kind_of(target.type));
-		line(store(target, from_variant ? read_local_variant_expr(value, kind_of(target.type)) : scalar_conversion(moved, kind_of(source.type), kind_of(target.type))));
+		const String native = is_native(kind_of(target.type)) ? read_native(source) : moved;
+		line(store(target, from_variant ? read_local_variant_expr(value, kind_of(target.type)) : scalar_conversion(native, kind_of(source.type), kind_of(target.type))));
 		return true;
 	}
 	const char *message = "Trying to assign value of type '%s' to a variable of type '%s'.";
@@ -1022,13 +1085,9 @@ void ScriptEmitter::declare_variables() {
 	declared.clear();
 	for (const IROp &op : function->ops) {
 		for (const IRField &field : op.fields) {
-			Vector<IRAddress> addresses = field.list;
-			if (field.kind == IRField::ADDRESS) {
-				addresses.push_back(field.address);
-			}
-			for (const IRAddress &a : addresses) {
+			field.for_each_address([&](const IRAddress &a) {
 				if (a.mode != Address::LOCAL_VARIABLE && a.mode != Address::TEMPORARY) {
-					continue;
+					return;
 				}
 				const Kind kind = kind_of(a.type);
 				const String name = vformat("%s%d_%s", a.mode == Address::TEMPORARY ? "t" : "l", a.slot, kind_suffix(kind));
@@ -1046,7 +1105,7 @@ void ScriptEmitter::declare_variables() {
 						line(vformat("%s %s = %s;", cpp_type(kind), name, zero_value(kind)));
 					}
 				}
-			}
+			});
 		}
 	}
 }
@@ -1231,17 +1290,18 @@ bool ScriptEmitter::emit_await(const IROp &p_op) {
 	const int point = ++resume_points;
 	line("{");
 	depth++;
+	// Where it resumes, before a suspension copies the frame (clone()).
+	line(vformat("frame->resume_point = %d;", point));
+	line(vformat("frame->await_line = %d;", op_line));
 	line("gdnc::LocalString await_error;");
-	line(vformat("const bool await_suspended = gdnc::await_begin(frame, gdnc::as_variant(%s), await_error.get());", read(address(p_op, "operand"))));
+	line(vformat("const gdnc::Await awaited = gdnc::await_begin(frame, gdnc::as_variant(%s), await_error.get());", read(address(p_op, "operand"))));
 	// A freed object, or a signal that cannot be connected to, stops the function.
-	line("if (!await_error.get().is_empty()) {");
+	line("if (awaited == gdnc::Await::FAILED) {");
 	depth++;
 	line(fail_runtime("await_error.get()"));
 	depth--;
 	line("}");
-	line("if (await_suspended) {");
-	line(vformat("\tframe->resume_point = %d;", point));
-	line(vformat("\tframe->await_line = %d;", op_line));
+	line("if (awaited == gdnc::Await::SUSPENDED) {");
 	line("\tframe->suspended = true;");
 	line("\treturn;");
 	line("}");
@@ -1465,32 +1525,23 @@ void ScriptEmitter::track_branch_caches(const IROp &p_op) {
 // an op of straight-line code removes those it writes; anything else
 // (control flow, a coroutine's resume point) forgets them all.
 void ScriptEmitter::track_nil_temporaries(const IROp &p_op) {
-	static const std::initializer_list<const char *> STRAIGHT = { "assign", "assign_false", "assign_null", "assign_true", "assign_with_conversion", "binary_operator",
-		"unary_operator", "call", "call_builtin_type", "call_builtin_type_static", "call_gdscript_utility", "call_method_bind", "call_method_bind_validated",
-		"call_native_static", "call_native_static_validated", "call_self", "call_utility", "cast", "construct", "construct_array", "construct_dictionary",
-		"construct_typed_array", "construct_typed_dictionary", "get", "get_member", "get_named", "get_static_variable", "lambda", "set", "set_member",
-		"set_named", "set_static_variable", "store_global", "store_named_global", "super_call", "type_adjust", "type_test", "start_block", "end_block" };
 	const String name = p_op.op;
 	const bool clearing = name == "clear_temporaries" || name == "clear_address";
-	if (!clearing && !op_is(name, STRAIGHT)) {
+	if (!clearing && !(op_flags(p_op.op) & OP_STRAIGHT)) {
 		nil_temporaries.clear();
 		return;
 	}
 	for (const IRField &field : p_op.fields) {
-		Vector<IRAddress> addresses = field.list;
-		if (field.kind == IRField::ADDRESS) {
-			addresses.push_back(field.address);
-		}
-		for (const IRAddress &used : addresses) {
+		field.for_each_address([&](const IRAddress &used) {
 			if (used.mode != Address::TEMPORARY) {
-				continue;
+				return;
 			}
 			if (clearing && kind_of(used.type) == Kind::VARIANT) {
 				nil_temporaries.insert(used.slot);
 			} else if (!clearing && (strcmp(field.key, "target") == 0 || strcmp(field.key, "base") == 0)) {
 				nil_temporaries.erase(used.slot);
 			}
-		}
+		});
 	}
 }
 
@@ -1601,20 +1652,15 @@ bool ScriptEmitter::rest_used() const {
 	if (function->rest_slot < 0) {
 		return false;
 	}
+	bool used = false;
 	for (const IROp &op : function->ops) {
 		for (const IRField &field : op.fields) {
-			Vector<IRAddress> addresses = field.list;
-			if (field.kind == IRField::ADDRESS) {
-				addresses.push_back(field.address);
-			}
-			for (const IRAddress &a : addresses) {
-				if (a.mode == Address::LOCAL_VARIABLE && int(a.slot) == function->rest_slot) {
-					return true;
-				}
-			}
+			field.for_each_address([&](const IRAddress &a) {
+				used = used || (a.mode == Address::LOCAL_VARIABLE && int(a.slot) == function->rest_slot);
+			});
 		}
 	}
-	return false;
+	return used;
 }
 
 // The rest parameter's name, for comments.
@@ -1642,10 +1688,11 @@ String ScriptEmitter::self_reference() const {
 	};
 	for (const IROp &op : function->ops) {
 		const StringName name = op.op;
-		if (name == StringName("return") || name == StringName("if") || name == StringName("else") || name == StringName("endif") || name == StringName("start_block") || name == StringName("end_block")) {
+		const uint32_t flags = op_flags(name);
+		if (flags & OP_NO_SELF) {
 			continue;
 		}
-		if (name != StringName("binary_operator") && name != StringName("unary_operator") && name != StringName("assign") && name != StringName("construct") && name != StringName("get_named") && name != StringName("clear_temporaries") && name != StringName("clear_address")) {
+		if (!(flags & OP_PLAIN)) {
 			return "gdnc::SelfReference self_reference(self != nullptr ? self->owner.object() : nullptr);";
 		}
 		for (const IRField &field : op.fields) {
@@ -1701,7 +1748,7 @@ bool ScriptEmitter::emit_prologue() {
 // which is what their callers' frames then show, as in the interpreter.
 void ScriptEmitter::find_object_loops() {
 	in_object_loop.clear();
-	in_object_loop.resize(function->ops.size());
+	in_object_loop.resize_initialized(function->ops.size()); // resize() leaves a bool uninitialised.
 	Vector<int> starts;
 	for (int i = 0; i < function->ops.size(); i++) {
 		const IROp &op = function->ops[i];
@@ -1737,20 +1784,9 @@ bool ScriptEmitter::line_leaves_function(int p_start) const {
 	if (in_object_loop[p_start]) {
 		return true;
 	}
-	static const char *const INSIDE[] = { "assign", "binary_operator", "operator", "type_adjust", "if", "else", "endif", "start_block", "end_block", "jump", "return", "start_for", "end_for", "for", "endfor", "for_range_assignment", "break", "continue", "line" };
 	const int line_number = function->ops[p_start].line;
 	for (int i = p_start; i < function->ops.size() && function->ops[i].line == line_number; i++) {
-		const String name = function->ops[i].op;
-		bool inside = false;
-		for (const char *prefix : INSIDE) {
-			// The name itself, or the name and "_" (assign_typed_array...).
-			const int length = int(strlen(prefix));
-			if (name.begins_with(prefix) && (name.length() == length || name[length] == '_')) {
-				inside = true;
-				break;
-			}
-		}
-		if (!inside) {
+		if (!(op_flags(function->ops[i].op) & OP_INSIDE)) {
 			return true;
 		}
 	}
@@ -1791,15 +1827,11 @@ bool ScriptEmitter::emit_ops_body() {
 	// Every temporary starts nil (gdnc::LocalVariant).
 	for (const IROp &op : function->ops) {
 		for (const IRField &field : op.fields) {
-			Vector<IRAddress> addresses = field.list;
-			if (field.kind == IRField::ADDRESS) {
-				addresses.push_back(field.address);
-			}
-			for (const IRAddress &used : addresses) {
+			field.for_each_address([&](const IRAddress &used) {
 				if (used.mode == Address::TEMPORARY && kind_of(used.type) == Kind::VARIANT) {
 					nil_temporaries.insert(used.slot);
 				}
-			}
+			});
 		}
 	}
 	int last_line = -1;
@@ -1869,13 +1901,14 @@ bool ScriptEmitter::emit_ops_body() {
 }
 
 // A coroutine (a function that awaits), as a resumable state machine:
-// - Frame<k>: its parameters, variables and loop state, on the heap, so
-//   they survive a suspension;
+// - Frame<k>: its parameters, variables and loop state, on the caller's
+//   stack, copied to the heap (clone()) by the first await that suspends,
+//   so they survive it;
 // - fn<k>_<name>_body(): the function's code on that frame, entered at
 //   the start or, through a jump table, at the resume label of the await
 //   it suspended at;
-// - fn<k>_<name>(): the MethodFn, which checks the arguments, fills a new
-//   frame and starts it (gdnc::run_coroutine()). A caller then gets the
+// - fn<k>_<name>(): the MethodFn, which checks the arguments, fills a
+//   frame on its stack and starts it (gdnc::run_coroutine()). A caller then gets the
 //   result, or a function state if the coroutine suspended, as GDScript
 //   returns a GDScriptFunctionState.
 bool ScriptEmitter::emit_coroutine(int p_index) {
@@ -1900,7 +1933,9 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 		out = saved;
 		return false;
 	}
-	line(vformat("%s *frame = memnew(%s);", frame_type, frame_type));
+	// On the stack: the first await that suspends copies it (clone()).
+	line(vformat("%s frame_on_stack;", frame_type));
+	line(vformat("%s *frame = &frame_on_stack;", frame_type));
 	line("frame->self = self;");
 	line("frame->argc = p_argc;");
 	for (int i = 0; i < function->params.size(); i++) {
@@ -1911,7 +1946,6 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 	if (rest_used()) {
 		line(vformat("gdnc::assign(%s, gdnc::rest_arguments(p_args, p_argc, %d)); // ...%s", frame_field_access("Variant", vformat("l%d_v", function->rest_slot)), function->params.size(), rest_name()));
 	}
-	line("frame->owner_id = self != nullptr ? uint64_t(gdextension_interface::object_get_instance_id(self->owner.object())) : 0;");
 	line("frame->instance = self;");
 	line(vformat("frame->resume = &%s_body;", symbol));
 	line(vformat("frame->function_name = %s;", c_string(kept(function->name) ? String(function->name) : String())));
@@ -1932,7 +1966,26 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 		const String name = field.get_slicec(' ', field.get_slice_count(" ") - 1);
 		out += frame_field(field.substr(0, field.length() - name.length() - 1), name);
 	}
-	out += "};\n\n";
+	// Every field copied, a Variant by gdnc::assign() (no engine call for a
+	// value without reference counts).
+	out += vformat("\tgdnc::CoroutineFrame *clone() const override {\n\t\t%s *copy = new %s;\n\t\tcopy_into(*copy);\n\t\tcopy->self = self;\n", frame_type, frame_type);
+	Vector<String> copied;
+	for (int i = 0; i < function->params.size(); i++) {
+		copied.push_back(cpp_type(kind_of(function->params[i].type)) + vformat(" p%d", i));
+	}
+	copied.append_array(frame_fields);
+	for (const String &field : copied) {
+		const String name = field.get_slicec(' ', field.get_slice_count(" ") - 1);
+		const String type = field.substr(0, field.length() - name.length() - 1);
+		if (type == "Variant") {
+			out += vformat("\t\tgdnc::assign(copy->%s_storage.get(), %s_storage.get());\n", name, name);
+		} else if (type == "String") {
+			out += vformat("\t\tcopy->%s_storage.get() = %s_storage.get();\n", name, name);
+		} else {
+			out += vformat("\t\tcopy->%s = %s;\n", name, name);
+		}
+	}
+	out += "\t\treturn copy;\n\t}\n};\n\n";
 	out += vformat("void %s_body(gdnc::CoroutineFrame *p_frame) {\n", symbol);
 	out += vformat("\t%s *frame = static_cast<%s *>(p_frame);\n", frame_type, frame_type);
 	out += vformat("\t%s *self = frame->self;\n\t(void)self;\n\tvoid *p_self = self;\n\t(void)p_self;\n", struct_name());

@@ -48,6 +48,17 @@ struct IRField {
 	Vector<IRAddress> list; // ADDRESS_LIST
 	String text; // NAME and TEXT
 	GDScriptDataType type; // For TEXT fields that name a type; `text` is type_to_text(type).
+
+	// Every address the field holds: its list, then its address.
+	template <typename F>
+	void for_each_address(F &&p_visit) const {
+		for (const IRAddress &listed : list) {
+			p_visit(listed);
+		}
+		if (kind == ADDRESS) {
+			p_visit(address);
+		}
+	}
 };
 
 // One recorded code-generator call.

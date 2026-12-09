@@ -95,7 +95,7 @@ void ScriptEmitter::store_property_result(const MethodBind *p_bind, const String
 	if (p_storage == "GDExtensionObjectPtr") {
 		line("gdnc::LocalVariant object;");
 		line(vformat("gdnc::object_result(direct, %s, object.get());", returns_reference(p_bind) ? "true" : "false"));
-		line(store(p_target, "std::move(object.get())"));
+		line(store_variant(p_target, "object.get()"));
 	} else {
 		line(store(p_target, p_storage == "String" ? "std::move(direct)" : "direct"));
 	}
@@ -321,18 +321,13 @@ bool ScriptEmitter::lends_member(const IRAddress &p_temporary) const {
 		}
 		const String name = op.op;
 		if (name == "clear_temporaries" || name == "clear_address") {
+			bool cleared = false;
 			for (const IRField &field : op.fields) {
-				Vector<IRAddress> cleared = field.list;
-				if (field.kind == IRField::ADDRESS) {
-					cleared.push_back(field.address);
-				}
-				for (const IRAddress &address : cleared) {
-					if (address.mode == Address::TEMPORARY && address.slot == p_temporary.slot) {
-						return true;
-					}
-				}
+				field.for_each_address([&](const IRAddress &address) {
+					cleared = cleared || (address.mode == Address::TEMPORARY && address.slot == p_temporary.slot);
+				});
 			}
-			return false;
+			return cleared;
 		}
 		if (name != "binary_operator" && name != "unary_operator" && name != "assign") {
 			return false;
@@ -512,7 +507,7 @@ void ScriptEmitter::emit_named_lookup(const IROp &p_op, bool p_set) {
 	if (p_set) {
 		write_back(address(p_op, "target"));
 	} else {
-		line(store(address(p_op, "target"), "std::move(value)"));
+		line(store_variant(address(p_op, "target"), "value"));
 	}
 	depth--;
 	line("}");
@@ -690,7 +685,7 @@ void ScriptEmitter::emit_self_and_name(const IROp &p_op, const char *p_function,
 	depth++;
 	line("gdnc::LocalVariant value;");
 	line(call + "value.get());");
-	line(store(target, "std::move(value.get())"));
+	line(store_variant(target, "value.get()"));
 	depth--;
 	line("}");
 }
