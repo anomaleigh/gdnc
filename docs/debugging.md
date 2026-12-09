@@ -238,11 +238,15 @@ the wrong type, a typed array or dictionary of the wrong element type, an
 operator with no meaning for its operands, a call through `super`) or
 crashes (an engine method called on `null` or a freed object, an invalid
 cast, a failed iterator), a compiled release build reports the error and leaves the
-function with its return type's empty value.
+function. Like Godot's release interpreter, it returns null; a debug build,
+compiled or interpreted, returns the return type's empty value (`{}`, `[]`,
+`""`) instead.
 
-One difference remains: a compiled variable typed `int` (or `bool`,
-`Vector2`...) only ever holds that type, where the release interpreter can
-leave null or an error message in it after an error.
+One difference remains: a compiled variable or function result typed `int`
+(or `float`, `bool`, `Vector2`...) only ever holds that type, where the
+release interpreter can leave null or an error message in it after an
+error: the function returns 0 (or that type's empty value) instead of
+null.
 
 The printed error reaches every logger, a script's `Logger` too, which the
 release interpreter never calls there. Compiled code allows for that
@@ -258,11 +262,16 @@ engine's own code imposes, which no extension can change:
 - A message naming a script's class says `GDNCScript` where the
   interpreter's says `GDScript` (for example "Attempted to push_back an
   object into a TypedArray of incompatible type 'GDNCScript'"): the engine
-  uses the script object's class, and compiled scripts are GDNC's.
+  uses the script object's class, and compiled scripts are GDNC's. In the
+  same way a message naming a coroutine's state says `GDNCFunctionState`
+  where the interpreter's says `GDScriptFunctionState`.
 - A message naming a lambda shows no name where the interpreter's shows
   `<anonymous lambda>` (for example a signal calling a lambda with the
   wrong number of arguments): the engine asks the callable for its method,
-  which a callable made by an extension cannot give.
+  which a callable made by an extension cannot give. For the same reason
+  interpreted code (a mod) calling `get_method()` on a compiled lambda, or
+  on the connection a compiled `await` made, gets an empty name; compiled
+  code gets the interpreter's.
 - A `load()` that fails prints one more line compiled, after the same
   errors: "Error loading resource: 'res://...'.". The engine's
   ResourceLoader class, the only loader an extension can call, adds it;
@@ -280,6 +289,15 @@ interpreter keeps for the script's native base class. A compiled script
 stays loaded until exit anyway, so its lambdas do not hold it. Holding it
 would change nothing while the game runs, and every lambda would pay for
 it.
+
+A compiled coroutine keeps one state object for the whole call, where the
+interpreter makes a new one at each `await`, which would cost an object
+at every `await`. Code sees the difference only by taking the state that
+a later `await`'s connection binds (`Signal.get_connections()`), or the
+one a hand call of `_signal_callback` returns when the function waits
+again, and calling `_signal_callback` on it by hand: the interpreter
+resumes the function, a compiled build prints `Parameter "function" is
+null.` as for a state whose function has gone on.
 
 ## Profiling
 

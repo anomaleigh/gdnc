@@ -17,5 +17,11 @@ func test():
 	var reads_self := holder.make()
 	print(reads_self.call())
 	holder.set_script(null)
-	print(reads_self.call())
+	call_lambda(reads_self)
 	print("end")
+
+
+# The error ends only this function.
+func call_lambda(p_lambda: Callable) -> void:
+	print(p_lambda.call()) # Runtime error: its object lost its script.
+	print("not reached")

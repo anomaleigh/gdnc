@@ -409,15 +409,17 @@ bool GDNCScript::_has_static_method(const StringName &p_method) const {
 
 // GDScript::reload() in an exported game: refused while the script has
 // instances and their state is not kept; otherwise the script is compiled
-// again, which prints what compiling it printed at load, leaves its code as
-// it was and its static variables (its inner classes' too) initialised
-// afresh, kept state or not (only the editor keeps them).
+// again, which prints what compiling it printed at load, cancels its
+// waiting coroutines (its inner classes' too), leaves its code as it was
+// and its static variables initialised afresh, kept state or not (only the
+// editor keeps them).
 Error GDNCScript::_reload(bool p_keep_state) {
 	if (!p_keep_state && gdnc::has_instances(this)) {
 		ERR_FAIL_V_MSG(ERR_ALREADY_IN_USE, "Cannot reload script while instances exist.");
 	}
 	if (compiled != nullptr) {
 		gdnc::print_load_errors(compiled);
+		gdnc::cancel_coroutines(compiled);
 		gdnc::reload_statics(compiled);
 	}
 	return OK;

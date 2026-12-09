@@ -425,6 +425,9 @@ String ScriptEmitter::fold_expr(const Ref<Fold> &p_fold) {
 			}
 			expr = vformat("Variant(UtilityFunctions::%s(%s))", godot_cpp_identifier(name), String(", ").join(args));
 		} break;
+		case Fold::GDSCRIPT_UTILITY:
+			expr = vformat("gdnc::fold_gdscript_utility(%s, { %s })", c_string(p_fold->name), list);
+			break;
 		case Fold::CONSTRUCT:
 			expr = vformat("gdnc::fold_construct(%s, { %s })", type_enum(p_fold->type), list);
 			break;

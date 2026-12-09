@@ -24,7 +24,6 @@
 
 #include <atomic>
 #include <cstring>
-#include <thread>
 #include <vector>
 
 namespace gdnc {
@@ -265,9 +264,8 @@ struct CompiledClass {
 	std::vector<godot::StringName> property_list_names;
 	std::vector<godot::StringName> property_list_classes;
 	std::vector<godot::String> property_list_hints;
-	// See ensure_static_init(): 0 not started, 1 running (on static_init_thread), 2 done; under its mutex.
+	// See ensure_static_init(): 0 not started, 1 running, 2 done; under its mutex.
 	mutable uint8_t static_init_state = 0;
-	mutable std::thread::id static_init_thread;
 	// `methods` and `properties` again, keyed by each name's identity
 	// (name_id()), for the calls the engine makes into scripts: hashing or
 	// comparing a godot-cpp StringName is an engine call each, looking up an
@@ -377,6 +375,11 @@ void print_load_errors(const CompiledClass *p_compiled);
 // export template): if so, prints GDScript's errors for `p_path`, as
 // GDScript::reload() and its loader print them, and returns true.
 bool fails_to_load_here(const CompiledClass *p_compiled, const godot::String &p_path);
+
+// What recompiling a script cancels (GDScriptCompiler::_prepare_compilation()
+// for the class, then each inner class): the coroutines of their functions
+// waiting at an await (cancel_suspended()).
+void cancel_coroutines(const CompiledClass *p_compiled);
 
 // What GDScript::reload() does to static variables in an exported game:
 // every static variable of the class and its inner classes back to its

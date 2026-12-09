@@ -2,6 +2,7 @@
 // Callables. See make_lambda() in gdnc_runtime.h.
 
 #include "class_info.h"
+#include "gdnc_coroutine.h"
 #include "gdnc_instance.h"
 #include "gdnc_runtime.h"
 
@@ -266,6 +267,17 @@ Variant make_utility_callable(const UtilityCallableInfo *p_info) {
 }
 
 StringName callable_method(const Callable &p_callable) {
+	if (!p_callable.is_custom()) {
+		return StringName();
+	}
+	// An await's connection, bound or not (the engine's bind, which
+	// get_custom() does not give): the only custom callable whose object is
+	// a compiled coroutine's state (gdnc_coroutine.cpp, ResumeCallable).
+	// existing_wrapper(): a state always has its wrapper; no other object gets one.
+	if (Object::cast_to<GDNCFunctionState>(existing_wrapper(gdextension_interface::object_get_instance_from_id(uint64_t(p_callable.get_object_id())))) != nullptr) {
+		static const StringName signal_callback("_signal_callback");
+		return signal_callback;
+	}
 	const CallableCustom *custom = p_callable.get_custom();
 	if (custom == nullptr) {
 		return StringName();

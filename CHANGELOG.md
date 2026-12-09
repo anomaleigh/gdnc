@@ -5,6 +5,62 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc3.1 for Godot 4.8 rc3 (2026-12-09)
+
+### Fixed
+
+- **A coroutine resumed by its signal emits `completed` before its local
+  variables are released**, as interpreted: a caller awaiting it ran
+  after objects the function held had already been freed.
+- **A signal emitted on another thread can resume a coroutine safely.**
+  An `await` now finishes its bookkeeping before it connects, so a
+  signal emitted at once on another thread no longer races with it.
+- **A script's `reload()` cancels its coroutines waiting at an `await`**,
+  its inner classes' too, newest first, with GDScript's warning
+  "Canceling suspended execution of ... due to a script reload." in debug
+  builds. They used to resume.
+- **Constants built with `type_exists()` or with `convert()` of an
+  out-of-range number** are computed on the device the game runs on, as
+  interpreted; they were computed when compiling, which can differ on
+  another CPU or with another engine build.
+- **Calling a coroutine state's `_signal_callback` by hand** checks its
+  arguments, resumes only the `await` the state stands for, returns the
+  function's result, and reports a state whose function has gone on, as
+  interpreted. A function resumed that way can await the same signal
+  again (it failed to connect). An `await`'s connection reports
+  `get_method()` and `get_argument_count()` as interpreted, to compiled
+  code. The one remaining difference is listed in
+  [debugging.md](docs/debugging.md#engine-messages).
+- **A release build's function ended by a runtime error returns null**,
+  as Godot's release interpreter does; debug builds keep returning the
+  type's empty value, as Godot's debug builds do. A release build also no
+  longer calls the typed variable left behind such an error a GDNC bug.
+- **Freeing an object while one of its coroutines resumes on another
+  thread, or while the state of one it awaited is released there**, no
+  longer races (the second could crash).
+- **Two threads each first loading one of two scripts that refer to each
+  other** no longer wait on each other forever: static initialisation runs
+  on one thread at a time, as interpreted.
+- **An engine class used as a value (`Node`) for the first time on two
+  threads at once** is one value, as interpreted, and no longer corrupts
+  GDScript's parser.
+- **The profiler counts functions running on several threads** without
+  losing calls.
+- **A cached toolchain is never left half-deleted** when a newer release
+  or a re-download replaces it: it is moved aside whole, and what cannot
+  be removed yet goes on a later export. If it cannot be moved (on
+  Windows, a file in it held open), it is kept whole, with a warning, and
+  the next export tries again. Before, the export failed with part of it
+  deleted.
+- **A full disk while downloading or unpacking the toolchain** fails the
+  export saying the disk may be full, and leaves nothing half-written;
+  it was reported as a damaged download, or could leave truncated files.
+- **Run Compiled while the game still runs** stops that game before
+  building, as the editor's Play does, so on Windows the build can replace
+  the library the game held.
+- **An export waiting for the editor's own background download** says so,
+  not that another editor is busy.
+
 ## 1.0.0-rc3 for Godot 4.8 rc3 (2026-12-09)
 
 For Godot 4.8 rc3: update the editor and export templates with it, as

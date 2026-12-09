@@ -10,6 +10,11 @@ export presets, and the development toolchain bundle
   SHA-256 and unpacks it into the editor data folder, which here is a
   temporary HOME; closing the editor during a download stops it at once.
   An export then runs correctly and downloads nothing.
+- full disk: a download or unpack that runs out of space fails the export,
+  saying so, and leaves nothing behind.
+- in use: a cached toolchain that cannot be removed whole (a file held
+  open on Windows; here a read-only folder) is set aside, so a newer
+  release still replaces it, and what was left is removed once it can be.
 - offline: with no connection, opening the editor warns and carries on,
   an export needing a pack fails naming it, and with the packs cached an
   export works.
@@ -248,6 +253,7 @@ def check_download(toolchain):
         app = OUT / "Download.app"
         installed = data / "gdnc" / host_pack_name()
         check_bad_downloads(env, faults, data)
+        check_full_disk(env, data, served)
         check_offline(env, data, cached=False)
         check_closing_editor(env, faults, fetched, data)
         check_closing_editor_unpacking(env, faults, fetched, data)
@@ -282,6 +288,7 @@ def check_download(toolchain):
         if not (installed / "VERSION").read_text().endswith("release 2\n") or (installed / "runtime" / "macos-arm64").exists():
             raise CheckFailed("download: the cache still holds release 1's packs")
         check_update(env, fetched, data, toolchain, served, expect_fetched)
+        check_in_use(env, data, toolchain, served)
     finally:
         server.shutdown()
         shutil.rmtree(home, ignore_errors=True)
@@ -482,6 +489,75 @@ def check_bad_downloads(env, faults, data):
             raise CheckFailed(f"bad download ({label}): files were left behind")
     faults.clear()
     print("PASS bad-downloads")
+
+
+def check_full_disk(env, data, served):
+    """With the editor data's gdnc folder on a small disk: a download that
+    does not fit, and a pack that fits but whose unpacked files do not, each
+    fail the export saying the disk may be full, and leave nothing behind
+    (a full disk can fail a write only when the file is closed)."""
+    gdnc = data / "gdnc"
+    host = served / (host_pack_name() + ".zip")
+    cases = [
+        ("download", 8 << 20, host_pack_name() + ".zip (is the disk full?)"),
+        ("unpack", host.stat().st_size + (host.stat().st_size >> 2), ".partial/"),
+    ]
+    for label, size, message in cases:
+        image = WORK / f"full-{label}.dmg"
+        mount = WORK / f"full-{label}"
+        mount.mkdir()
+        made = run(["hdiutil", "create", "-size", f"{size // 1024}k", "-fs", "HFS+", "-volname", "GDNCFull", "-layout", "NONE", str(image)])
+        attached = made.returncode == 0 and run(["hdiutil", "attach", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", str(mount), str(image)]).returncode == 0
+        try:
+            if not attached:
+                raise CheckFailed(f"full disk ({label}): cannot make the disk image\n{made.stdout}{made.stderr}")
+            shutil.rmtree(gdnc, ignore_errors=True)
+            gdnc.symlink_to(mount)
+            result = export("macOS", OUT / "FullDisk.app", env, release=True)
+            output = result.stdout + result.stderr
+            if result.returncode == 0 or "is the disk full?" not in output or message not in output:
+                raise CheckFailed(f"full disk ({label}): the export did not fail saying the disk is full (exit code {result.returncode})\n{output[-3000:]}")
+            if list(mount.glob("**/*.zip*")) or list(mount.glob("**/*.partial")):
+                raise CheckFailed(f"full disk ({label}): files were left behind: {sorted(str(path) for path in mount.iterdir())}")
+        finally:
+            if gdnc.is_symlink():
+                gdnc.unlink()
+            if attached:
+                run(["hdiutil", "detach", "-force", str(mount)])
+            image.unlink(missing_ok=True)
+            shutil.rmtree(mount, ignore_errors=True)
+    print("PASS full-disk")
+
+
+def check_in_use(env, data, toolchain, served):
+    """A newer release replaces a cached toolchain even when part of it
+    cannot be removed (a file held open on Windows; here a read-only
+    folder): the whole folder is set aside first, so the export uses the new
+    release, never a half-removed one, and the next export removes what was
+    left once it can."""
+    installed = data / "gdnc" / host_pack_name()
+    serve_packs(toolchain, served, "release 4")
+    opened = open_editor_until(env, "GDNC: the newer GDNC release is downloaded")
+    if opened.returncode != 0:
+        raise CheckFailed(f"in use: the editor did not download release 4\n{opened.stdout[-3000:]}")
+    held = installed / "runtime" / "include"
+    held.chmod(0o555)
+    try:
+        result = export("macOS", OUT / "InUse.app", env)
+        if result.returncode != 0 or "GDNC: now using the newer GDNC release" not in result.stdout or not (installed / "VERSION").read_text().endswith("release 4\n"):
+            raise CheckFailed(f"in use: the export did not switch to release 4\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
+        left = list(installed.parent.glob(installed.name + ".old.*"))
+        if len(left) != 1 or not (left[0] / "runtime" / "include").exists():
+            raise CheckFailed(f"in use: the old release was not set aside whole beside the cache: {left}")
+        run_app("in use", OUT / "InUse.app")
+    finally:
+        for folder in [held, *installed.parent.glob(installed.name + ".old.*/runtime/include")]:
+            if folder.exists():
+                folder.chmod(0o755)
+    result = export("macOS", OUT / "InUse.app", env)
+    if result.returncode != 0 or list(installed.parent.glob(installed.name + ".old.*")):
+        raise CheckFailed(f"in use: the next export did not remove what was set aside\n{result.stdout[-3000:]}")
+    print("PASS in-use")
 
 
 def check_offline(env, data, cached):

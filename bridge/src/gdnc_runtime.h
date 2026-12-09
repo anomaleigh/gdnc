@@ -53,6 +53,14 @@ enum class Await {
 	SUSPENDED, // The frame resumes when the signal fires or the coroutine completes.
 	FAILED, // The function stops with the error.
 };
+// How a resumed coroutine's run stopped (CoroutineFrame::stopped).
+enum class CoroutineStop : uint8_t {
+	RETURNED, // It returned: the frame's `result`.
+	WAITING, // It waits at another await, connected.
+	// In a release build, at an await that could not connect: it ends
+	// with the new state that took its frame (await_object()).
+	HANDED_ON,
+};
 // await_begin() for a Signal or an object operand.
 Await await_object(CoroutineFrame *p_frame, const godot::Variant &p_operand, godot::String &r_error);
 
@@ -66,6 +74,11 @@ godot::Variant rest_arguments(const godot::Variant *const *p_args, GDExtensionIn
 void clear_suspended(void *p_instance);
 // A suspended coroutine resuming or finishing: off its instance's waiting list.
 void forget_suspended(CoroutineFrame *p_frame);
+// A script of class `p_class` recompiled (GDScriptCompiler::
+// _prepare_compilation(): GDScript::cancel_pending_functions()): the
+// coroutines of its functions waiting at an await are cleared, newest
+// first, with a warning each in debug builds, and never resume.
+void cancel_suspended(const ClassInfo *p_class);
 
 // Whether `p_value` is a compiled coroutine's state (GDNCFunctionState).
 bool is_function_state(const godot::Variant &p_value);
@@ -168,7 +181,7 @@ bool check_utility_call(const char *p_function, const godot::Variant **p_args, i
 
 // The method name Callable::get_method() reports for the interpreter's
 // equivalent of a callable GDNC made (a lambda, a static function, a utility
-// function), or an empty name for any other callable.
+// function, an await's connection), or an empty name for any other callable.
 godot::StringName callable_method(const godot::Callable &p_callable);
 
 // Compiled code's answer to a reflection call the engine answers
@@ -290,10 +303,13 @@ const godot::Variant *intern_value(const godot::Variant &p_value);
 // A constant whose folded value depends on the machine (the compiler's
 // gdnc_fold.h), computed on the device with the engine calls the analyser
 // made on the build machine: Variant::construct(), Variant::evaluate(),
-// get_named(), get(), and an Array or Dictionary filled element by element
-// (make_expression_reduced_value()). fold_read_only() makes an Array or
-// Dictionary read-only, as the analyser makes a constant's.
+// GDScript's utility functions, get_named(), get(), and an Array or
+// Dictionary filled element by element (make_expression_reduced_value()).
+// fold_read_only() makes an Array or Dictionary read-only, as the analyser
+// makes a constant's.
 godot::Variant fold_construct(godot::Variant::Type p_type, std::initializer_list<godot::Variant> p_args);
+// GDScript's own utility function `p_name` (call_gdscript_utility()).
+godot::Variant fold_gdscript_utility(const char *p_name, std::initializer_list<godot::Variant> p_args);
 godot::Variant fold_operator(godot::Variant::Operator p_op, const godot::Variant &p_a, const godot::Variant &p_b);
 godot::Variant fold_get_named(const godot::Variant &p_base, const godot::StringName &p_name);
 godot::Variant fold_get_indexed(const godot::Variant &p_base, const godot::Variant &p_index);
@@ -1422,7 +1438,15 @@ struct CoroutineFrame {
 	virtual CoroutineFrame *clone() const = 0;
 	void (*resume)(CoroutineFrame *p_frame) = nullptr; // The body: runs from resume_point.
 	int resume_point = 0; // 0: the start; n: after the n-th await.
-	bool suspended = false; // Set by the body when it stops at an await.
+	// How many times it has suspended: the await an await's connection
+	// resumes (GDNCFunctionState::resume()).
+	uint32_t suspensions = 0;
+	// How a resumed run stopped, for the resumer that set this
+	// (GDNCFunctionState::resume()): await_object() writes it
+	// before it connects the signal, as the signal may then resume the
+	// frame on another thread at once, so nothing reads the frame after.
+	// Null in a first run, whose stack frame suspends into a copy.
+	CoroutineStop *stopped = nullptr;
 	// The value the last await produced, and the return value once the body
 	// returns: LocalVariants, so a frame costs no engine call for them while
 	// they are empty (godot-cpp's Variant makes one to build and one to
@@ -1432,11 +1456,22 @@ struct CoroutineFrame {
 	GDExtensionInt argc = 0;
 	uint64_t owner_id = 0; // The instance's owner, from the first suspension; 0 in a static function.
 	void *instance = nullptr; // The compiled instance (Instance::self), or null in a static function.
-	bool waiting = false; // In the instance's waiting list (suspended at an await).
+	// In the waiting lists (suspended at an await). Written under
+	// suspended_mutex; atomic, as the frame's own thread reads it without.
+	std::atomic<bool> waiting{ false };
 	// The instance's waiting list (its slot: InstanceHeader::waiting), linked through
 	// the frames themselves as GDScriptInstance's pending_func_states is.
 	CoroutineFrame *waiting_previous = nullptr;
 	CoroutineFrame *waiting_next = nullptr;
+	// Every waiting frame, static functions' too, newest first, as each
+	// GDScript's pending_func_states lists its functions' states: a
+	// script's reload cancels those of the classes it compiles
+	// (cancel_suspended()).
+	CoroutineFrame *listed_previous = nullptr;
+	CoroutineFrame *listed_next = nullptr;
+	// The class that declares the function (its generated `class_info`),
+	// set by clone(): a waiting frame is always a copy.
+	const ClassInfo *declared_by = nullptr;
 	const char *function_name = "";
 	const char *script_path = ""; // For the error when it resumes on a freed instance.
 	int await_line = 0; // The line of the await it is suspended at.
@@ -1644,7 +1679,11 @@ inline bool read_argument(const godot::Variant &p_argument, godot::Variant::Type
 	return true;
 }
 
-// Reports a typed variable that does not hold its type (a GDNC bug).
+// Reports a typed variable that does not hold its type: a GDNC bug in a
+// debug build, which checks every assignment. A release build checks none,
+// as Godot's release interpreter, and a function aborted by an error
+// returns null (ScriptEmitter::fail_runtime()), so there it is expected
+// and not reported.
 void report_mistyped_variable(godot::Variant::Type p_expected, godot::Variant::Type p_actual);
 
 // The value inside a Variant typed T (String, Array...), for the engine's
@@ -2295,7 +2334,10 @@ struct InstanceHeader {
 	int32_t gdnc_class = -1; // The project index of the instance's own class, for calls that dispatch to overrides.
 	// Its coroutines suspended at an await: the slot of their list in
 	// gdnc_coroutine.cpp, 0 for none (32 bits, in the padding after gdnc_class).
-	uint32_t waiting = 0;
+	// Written under that file's lock, perhaps on another thread (a coroutine
+	// resumed there); atomic, as freeing the instance reads it first without
+	// the lock. Relaxed loads and stores are plain ones on every target.
+	std::atomic<uint32_t> waiting{ 0 };
 };
 
 // The project index of the class of the compiled script instance of the

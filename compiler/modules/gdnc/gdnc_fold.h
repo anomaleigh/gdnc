@@ -7,8 +7,9 @@
 // machine. Some are not: math functions (sin(), pow(), `**`, lerp() of a
 // rotation, constructors taking an angle) get their last bit from the
 // platform's math library, an invalid operation (`INF - INF`) its NaN's sign
-// from the CPU, and a float too large for an int its conversion from the
-// CPU. For each such value the compiler records a Fold: the engine's own
+// from the CPU, a float too large for an int its conversion from the
+// CPU, and type_exists() the engine's list of classes (an export template
+// has no editor classes; a GDExtension adds its own where it loads). For each such value the compiler records a Fold: the engine's own
 // steps that produced it, over values that are the same everywhere.
 // Generated code runs those steps through the engine on the device, once,
 // so the value is the one the interpreter folds there
@@ -33,6 +34,9 @@ public:
 	enum Kind {
 		VALUE, // `value`, the same on every machine.
 		UTILITY, // The engine utility function `name` of `args`.
+		// GDScript's own utility function `name` of `args`
+		// (GDScriptUtilityFunctions: type_exists(), convert()...).
+		GDSCRIPT_UTILITY,
 		CONSTRUCT, // Variant::construct() of `type` from `args` (a conversion too).
 		OPERATOR, // Variant::evaluate() of `op` on `args` (one for a unary operator).
 		GET_NAMED, // args[0].get_named(`name`).

@@ -3,6 +3,7 @@
 
 #include "class_info.h"
 
+#include "gdnc_runtime.h"
 #include "gdnc_script.h"
 
 #include <godot_cpp/classes/class_db_singleton.hpp>
@@ -13,6 +14,7 @@
 
 #include <condition_variable>
 #include <mutex>
+#include <thread>
 
 using namespace godot;
 
@@ -252,34 +254,37 @@ void link_classes() {
 	}
 }
 
-// Scripts may first load on any thread (ResourceLoader.load_threaded_request()):
-// one thread runs a class's static initialisation while any other that needs
-// it waits for the end; the same thread meeting it again (a cycle of
-// dependencies) goes on, its initialisation being already under way.
+// Scripts may first load on any thread (ResourceLoader.load_threaded_request()).
+// As the interpreter, which compiles and initialises a script holding
+// GDScriptCache's one lock, one thread at a time runs static initialisation:
+// another that needs it waits for that thread to finish all it started; the
+// same thread meeting a class again (a cycle of dependencies) goes on, its
+// initialisation being already under way.
 static std::mutex static_init_mutex;
 static std::condition_variable static_init_done;
+static std::thread::id static_init_owner; // The thread initialising, if any.
 static void run_static_init(const CompiledClass *p_compiled);
 
 void ensure_static_init(const CompiledClass *p_compiled) {
+	const std::thread::id self = std::this_thread::get_id();
+	bool outermost;
 	{
 		std::unique_lock<std::mutex> lock(static_init_mutex);
-		if (p_compiled->static_init_state == 2) {
-			return;
+		static_init_done.wait(lock, [&] { return p_compiled->static_init_state == 2 || static_init_owner == std::thread::id() || static_init_owner == self; });
+		if (p_compiled->static_init_state != 0) {
+			return; // Done, or under way on this thread.
 		}
-		if (p_compiled->static_init_state == 1) {
-			if (p_compiled->static_init_thread != std::this_thread::get_id()) {
-				// shortcut: two threads each initialising one of a cycle of classes would wait on each other; GDScript loads such a cycle on one thread.
-				static_init_done.wait(lock, [p_compiled] { return p_compiled->static_init_state == 2; });
-			}
-			return;
-		}
+		outermost = static_init_owner != self;
+		static_init_owner = self;
 		p_compiled->static_init_state = 1;
-		p_compiled->static_init_thread = std::this_thread::get_id();
 	}
 	run_static_init(p_compiled);
 	{
 		std::lock_guard<std::mutex> lock(static_init_mutex);
 		p_compiled->static_init_state = 2;
+		if (outermost) {
+			static_init_owner = std::thread::id();
+		}
 	}
 	static_init_done.notify_all();
 }
@@ -374,6 +379,13 @@ void print_load_errors(const CompiledClass *p_compiled) {
 #endif
 		const String text = String::utf8(entry + 1);
 		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, text.get_slice("\x1f", 0), text.get_slice("\x1f", 1), false, entry[0] == 'W' || entry[0] == 'w');
+	}
+}
+
+void cancel_coroutines(const CompiledClass *p_compiled) {
+	cancel_suspended(p_compiled->info);
+	for (const CompiledClass *inner : inner_classes_of(p_compiled)) {
+		cancel_coroutines(inner);
 	}
 }
 

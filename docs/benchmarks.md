@@ -173,6 +173,27 @@ turns on Always Track Call Stacks
 Debug, Run Compiled) are slower than these numbers: they keep a frame per
 call for Godot's debugger.
 
+Since this table, the coroutine fixes of 2026-12-09 (a script's reload
+cancels its waiting coroutines; an `await` is safe from a signal emitted
+on another thread; `_signal_callback` called by hand behaves as
+interpreted) made game_coroutines about 3 % slower and left game_await
+within 1 % (nine interleaved runs of the compiler and runtime from before
+and after). A coroutine's frame now carries what a waiting coroutine needs
+for those fixes, and sets it on every call, even one that never waits.
+Leaving it unset until the first wait was faster but unsafe, so the 3 % is
+accepted as the cost of the fixes.
+
+The later thread-safety fixes to coroutines left game_coroutines and
+game_await unchanged (fifteen interleaved runs), but made
+game_self_lambdas about 9 % slower and game_names, dynamic_calls and
+typed_builtin 3 to 4 %. That is code placement, not the fixes: only the
+coroutine code grew, and every function after it in the library moved 92
+bytes with identical machine code, which put game_self_lambdas' loop 4
+bytes before a 64-byte boundary. Padding the coroutine code would move it
+back until the next change moves it again; the remedies tried before
+(64-byte alignment, a shuffled-layout A/B) are in
+[benchmarks-history.md](benchmarks-history.md).
+
 ## Method
 
 `python3 tools/bench.py` exports `tests/bench` for macOS in

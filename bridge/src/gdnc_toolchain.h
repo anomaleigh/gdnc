@@ -74,6 +74,7 @@ void register_toolchain_settings();
 class ToolchainLock {
 	int fd = -1;
 	bool locked = false;
+	bool background = false; // Held by this editor's background download.
 
 public:
 	explicit ToolchainLock(const std::atomic<bool> *p_stop = nullptr);

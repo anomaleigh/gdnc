@@ -33,7 +33,13 @@ func test():
 	print(nested)
 	var frozen := [1, 2]
 	frozen.make_read_only()
-	frozen[0] = 5
+	write_first(frozen)
 	print(frozen)
-	loose[10] = 1
+	loose[10] = 1 # Runtime error: out of bounds.
 	print("unreached")
+
+
+# The error ends only this function.
+func write_first(p_array: Array) -> void:
+	p_array[0] = 5 # Runtime error: read-only.
+	print("not reached")

@@ -130,6 +130,10 @@ void GDNCEditorPlugin::run_compiled() {
 		UtilityFunctions::push_error("GDNC: Run Compiled: ", problem, ". Set one in Project Settings > Application > Run > Main Scene, then press Run Compiled again.");
 		return;
 	}
+	// The running game, if any, stopped as the editor's Play stops it
+	// (EditorRunBar::play_main_scene()), but before the build: it holds the
+	// library the build replaces, which Windows will not replace in use.
+	EditorInterface::get_singleton()->stop_playing_scene();
 	String error;
 	const String target = gdnc::target_for(OS::get_singleton()->get_name(), Engine::get_singleton()->get_architecture_name());
 	const String library = target.is_empty() ? String() : gdnc::library_path(gdnc::editor_runtime_features(), error);

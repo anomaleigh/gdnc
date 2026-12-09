@@ -7,12 +7,23 @@ class Holder:
 	static var names: Array[String] = []
 
 
+# Each error ends only its own function.
+func set_count(p_value) -> void:
+	Holder.count = p_value
+	print("set")
+
+
+func set_names(p_value) -> void:
+	Holder.names = p_value
+	print("set")
+
+
 func test():
 	var node = Node.new()
-	Holder.count = node
+	set_count(node)
 	print("count ", Holder.count)
 	var ints = Array([1], TYPE_INT, &"", null)
-	Holder.names = ints
+	set_names(ints)
 	print("names ", Holder.names)
 	node.free()
 	print("end")

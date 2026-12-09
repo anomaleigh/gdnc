@@ -8,6 +8,7 @@ func test():
 		var child := Node2D.new()
 		child.name = "C%d" % i
 		root.add_child(child)
+		child.owner = root # find_child() and find_children() default to owned nodes only.
 	var kids := root.get_children()
 	var typed: Array[Node] = root.get_children()
 	var untyped = root.get_children()

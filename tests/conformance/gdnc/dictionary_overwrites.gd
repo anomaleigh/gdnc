@@ -13,6 +13,11 @@ class Tracked:
 			print("freed ", label)
 
 
+# An error ends only this function.
+func write_float(p_floats: Dictionary[int, float], p_value) -> void:
+	p_floats[1] = p_value
+
+
 func test():
 	var counts = {}
 	for i in 40:
@@ -48,8 +53,7 @@ func test():
 	floats[1] = 1.5
 	floats[2] = 7
 	print(floats, " ", typeof(floats[2]))
-	var text = "text"
-	floats[1] = text
+	write_float(floats, "text") # Runtime error: a String in a Dictionary[int, float].
 	print(floats)
 
 	var vectors: Dictionary[StringName, Vector2i] = { &"at": Vector2i(1, 2) }
@@ -70,5 +74,11 @@ func test():
 
 	const FIXED = { 1: 1 }
 	var fixed = FIXED
-	fixed[1] = 2
+	write_fixed(fixed)
 	print(fixed)
+
+
+# The error ends only this function.
+func write_fixed(p_fixed) -> void:
+	p_fixed[1] = 2 # Runtime error: a constant is read-only.
+	print("not reached")

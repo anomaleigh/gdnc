@@ -80,7 +80,7 @@ func test():
 	gone.free()
 	set_freed(child, gone)
 	print(child.owner == parent)
-	own.adopt(gone) # Runtime error: freed instance.
+	adopt_freed(own, gone)
 	print(own.owner == parent)
 
 	hooked.free()
@@ -90,6 +90,14 @@ func test():
 	print("end")
 
 
-func set_freed(p_node: Node, p_owner: Node):
+# Untyped, so the error is the property's, not the call's.
+func set_freed(p_node: Node, p_owner):
 	p_node.owner = p_owner # Runtime error: freed instance.
+	print("not reached")
+
+
+# A freed object for a typed parameter: the call's error, which ends only
+# this function.
+func adopt_freed(p_own: OwnSprite, p_gone) -> void:
+	p_own.adopt(p_gone) # Runtime error: freed instance.
 	print("not reached")

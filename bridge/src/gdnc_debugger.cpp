@@ -43,17 +43,23 @@ DebugFunction::DebugFunction(const char *p_name, const char *p_source, int p_lin
 }
 
 const StringName &DebugFunction::source_name() {
-	if (source_name_cache == nullptr) {
-		source_name_cache = memnew(StringName(String::utf8(source)));
+	StringName *name = source_name_cache.load(std::memory_order_acquire);
+	if (name == nullptr) {
+		// Threads may build it at once: the first stored is kept.
+		StringName *built = memnew(StringName(String::utf8(source)));
+		if (source_name_cache.compare_exchange_strong(name, built, std::memory_order_acq_rel)) {
+			name = built;
+		} else {
+			memdelete(built);
+		}
 	}
-	return *source_name_cache;
+	return *name;
 }
 
 void release_debug_names() {
 	for (DebugFunction *function = registered; function != nullptr; function = function->next_registered) {
-		if (function->source_name_cache != nullptr) {
-			memdelete(function->source_name_cache);
-			function->source_name_cache = nullptr;
+		if (StringName *name = function->source_name_cache.exchange(nullptr)) {
+			memdelete(name);
 		}
 	}
 }

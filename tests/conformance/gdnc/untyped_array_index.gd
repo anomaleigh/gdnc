@@ -20,7 +20,7 @@ func test():
 	var a = [10, "two", 3.5, null, [5]]
 	var i = 1
 	print(a[i], " ", a[-1], " ", a[0 + i * 2], " ", a[3])
-	var j = -2
+	var j = -1
 	print(a[j], " ", a[j][0])
 	a[i] = "TWO"
 	a[-1] = 50

@@ -208,6 +208,12 @@ MIRRORS = [
     ("engine_variant_get_call_error_text", "core/variant/variant.cpp", "block", r"^String Variant::get_call_error_text\(Object \*p_base", "bridge/src/gdnc_runtime.cpp: engine_call_error_text()"),
     # GDScript::reload() in an exported game, as GDNCScript::_reload() and reload_statics() do it.
     ("engine_gdscript_reload_guard", "modules/gdscript/gdscript.cpp", "lines:20", r"^Error GDScript::reload\(bool p_keep_state\) \{", "bridge/src/gdnc_script.cpp: _reload()"),
+    # The profiler's counters, atomic: functions run on any thread.
+    ("engine_gdscriptfunction_profile", "modules/gdscript/gdscript_function.h", "lines:11", r"^\tstruct Profile \{$", "bridge/src/gdnc_debugger.h: DebugFunction's counters"),
+    # The parser fills its annotation table on first use without a lock; GDNC compiles under one of its own.
+    ("engine_gdscriptparser_constructor", "modules/gdscript/gdscript_parser.cpp", "lines:4", r"^GDScriptParser::GDScriptParser\(\) \{$", "bridge/src/gdnc_runtime.cpp: intern_native_class()"),
+    # A script compiles and initialises holding the cache's one lock: one thread at a time.
+    ("engine_gdscriptcache_get_full_script_lock", "modules/gdscript/gdscript_cache.cpp", "lines:2", r"^Ref<GDScript> GDScriptCache::get_full_script\(", "bridge/src/class_info.cpp: ensure_static_init()"),
     ("engine_gdscript_reload_static_init", "modules/gdscript/gdscript.cpp", "lines:12", r"^\tif \(can_run\) \{$", "bridge/src/class_info.cpp: reload_statics()"),
     ("engine_gdscriptcompiler__compile_class", "modules/gdscript/gdscript_compiler.cpp", "lines:1", r"^\tp_script->_static_default_init\(\);", "bridge/src/class_info.cpp: reset_statics()"),
     ("engine_gdscript__static_default_init", "modules/gdscript/gdscript.cpp", "block", r"^void GDScript::_static_default_init\(\)", "bridge/src/class_info.cpp: reset_statics() (the generated Statics' defaults)"),
@@ -272,9 +278,17 @@ MIRRORS = [
     ("engine_gdscriptcompiler__parse_function", "modules/gdscript/gdscript_compiler.cpp", "lines:3", r"if \(p_func->is_vararg\(\)\) \{", "compiler/modules/gdnc/gdnc_compiler.cpp"),
     ("engine_gdscriptdatatype_is_type", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptDataType::is_type\(", "bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h"),
     ("engine_gdscriptdatatype_is_type_exact", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptDataType::is_type_exact\(", "bridge/src/gdnc_runtime.cpp"),
-    ("engine_gdscriptfunction_call_exit", "modules/gdscript/gdscript_vm.cpp", "lines:70", r"^\t\tOPCODES_END$", "bridge/src/class_info.h; bridge/src/gdnc_debugger.cpp; bridge/src/gdnc_debugger.h; bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter.cpp"),
+    # Also the value an aborted function returns: the return type's empty
+    # value only in a debug build (construct_empty_value_for_data_type()
+    # inside DEBUG_ENABLED), null in a release build.
+    ("engine_gdscriptfunction_call_exit", "modules/gdscript/gdscript_vm.cpp", "lines:70", r"^\t\tOPCODES_END$", "bridge/src/class_info.h; bridge/src/gdnc_debugger.cpp; bridge/src/gdnc_debugger.h; bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter.cpp: fail_runtime(), set_empty_result()"),
     ("engine_gdscriptfunction_call_setup", "modules/gdscript/gdscript_vm.cpp", "lines:252", r"^Variant GDScriptFunction::call\(", "bridge/src/class_info.h; bridge/src/gdnc_debugger.cpp; bridge/src/gdnc_debugger.h; bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter.cpp"),
+    # A script recompiled cancels the waiting coroutines of its class and inner classes, newest first, with a warning each.
+    ("engine_gdscript_cancel_pending_functions", "modules/gdscript/gdscript.cpp", "block", r"^void GDScript::cancel_pending_functions\(", "bridge/src/gdnc_coroutine.cpp: cancel_suspended(); bridge/src/class_info.cpp: cancel_coroutines()"),
+    ("engine_gdscriptcompiler__prepare_compilation_cancel", "modules/gdscript/gdscript_compiler.cpp", "lines:3", r"^\tp_script->clearing = true;$", "bridge/src/gdnc_script.cpp: GDNCScript::_reload()"),
     ("engine_gdscriptfunctionstate_clear", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptFunctionState::clear\(", "bridge/src/gdnc_coroutine.h; bridge/src/gdnc_runtime.h"),
+    # A hand call's checks: too few arguments, the last not a function state.
+    ("engine_gdscriptfunctionstate__signal_callback", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptFunctionState::_signal_callback\(", "bridge/src/gdnc_coroutine.cpp: GDNCFunctionState::_signal_callback()"),
     ("engine_gdscriptfunctionstate_resume", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptFunctionState::resume\(", "bridge/src/gdnc_coroutine.cpp"),
     ("engine_gdscriptinstance__call_implicit_ready_recursively", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::_call_implicit_ready_recursively\(", "compiler/modules/gdnc/gdnc_emitter.cpp"),
     # Calling `_ready` by name runs the @onready initialisers first.
@@ -362,6 +376,8 @@ MIRRORS = [
     ("vm_call_gdscript_utility", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_GDSCRIPT_UTILITY\)", "bridge/src/gdnc_utility.cpp"),
     # `self` referenced while each run of a function lasts (a call, a resume), not while it is suspended.
     ("vm_call_self_reference", "modules/gdscript/gdscript_vm.cpp", "lines:7", r"^\tif \(p_instance\) \{$", "bridge/src/gdnc_runtime.h: SelfReference; compiler/modules/gdnc/gdnc_emitter.cpp: self_reference()"),
+    # A resumed coroutine emits `completed` before its stack is destroyed.
+    ("vm_resumed_completed", "modules/gdscript/gdscript_vm.cpp", "lines:9", r"^\tif \(p_state && !awaited\) \{$", "bridge/src/gdnc_coroutine.cpp: GDNCFunctionState::resume()"),
     ("vm_await_stack_copy", "modules/gdscript/gdscript_vm.cpp", "lines:4", r"First `FIXED_ADDRESSES_MAX` stack addresses are special", "compiler/modules/gdnc/gdnc_emitter.cpp: self_reference() in coroutine bodies"),
     ("vm_call_method_bind", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND\)", "bridge/src/gdnc_runtime.cpp; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_members.cpp"),
     ("vm_call_method_bind_validated_return", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN\)", "bridge/src/gdnc_runtime.cpp"),

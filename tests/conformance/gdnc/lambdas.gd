@@ -38,7 +38,7 @@ func test():
 	var u := Callable(twice)
 	print(t.call(4), " ", u.call(5), " ", t == u, " ", add == add, " ", add.is_valid())
 	print(Holder.new().make().call())
-	add.call() # Runtime error: too few arguments.
+	call_without_arguments(add)
 	var holder := Node.new()
 	var dangling := (func(): return holder).bind()
 	holder.free()
@@ -55,6 +55,12 @@ class Counter:
 		return func():
 			count += 1
 			return count
+
+
+# The error ends only this function.
+func call_without_arguments(p_callable: Callable) -> void:
+	p_callable.call() # Runtime error: too few arguments.
+	print("not reached")
 
 
 func test_owner_kept_alive():

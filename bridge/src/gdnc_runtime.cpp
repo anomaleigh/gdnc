@@ -1454,7 +1454,13 @@ const Variant *intern_singleton(const char *p_name) {
 }
 
 const Variant *intern_native_class(const char *p_class) {
-	// One per class, also for runtime lookups (call_script_static()).
+	// One per class, also for runtime lookups (call_script_static()). Made
+	// one at a time: two threads would each make a value for the same class,
+	// and GDScript's parser fills its annotation table on first use without
+	// a lock (GDScriptParser::GDScriptParser()), which the interpreter only
+	// reaches holding GDScriptCache's.
+	static std::mutex making_mutex;
+	std::lock_guard<std::mutex> making(making_mutex);
 	{
 		std::lock_guard<std::mutex> lock(intern_mutex);
 		if (native_classes == nullptr) {
@@ -1525,6 +1531,17 @@ Variant fold_construct(Variant::Type p_type, std::initializer_list<Variant> p_ar
 	Variant result;
 	GDExtensionCallError error;
 	gdextension_interface::variant_construct(static_cast<GDExtensionVariantType>(p_type), result._native_ptr(), reinterpret_cast<const GDExtensionConstVariantPtr *>(pointers.data()), static_cast<int32_t>(pointers.size()), &error);
+	return result;
+}
+
+Variant fold_gdscript_utility(const char *p_name, std::initializer_list<Variant> p_args) {
+	std::vector<const Variant *> pointers;
+	for (const Variant &arg : p_args) {
+		pointers.push_back(&arg);
+	}
+	Variant result;
+	GDExtensionCallError error;
+	call_gdscript_utility(p_name, pointers.data(), static_cast<int>(pointers.size()), result, error);
 	return result;
 }
 
@@ -1615,7 +1632,9 @@ int64_t shift_engine(Variant::Operator p_op, int64_t p_a, int64_t p_b) {
 }
 
 void report_mistyped_variable(Variant::Type p_expected, Variant::Type p_actual) {
+#ifdef DEBUG_ENABLED
 	ERR_PRINT(vformat("GDNC: a variable typed %s held %s; this is a GDNC bug, please report it.", Variant::get_type_name(p_expected), Variant::get_type_name(p_actual)));
+#endif
 }
 
 int32_t refcount_offset = -1;

@@ -587,8 +587,19 @@ struct Builder {
 			return fold;
 		}
 		if (GDScriptUtilityFunctions::function_exists(name)) {
-			// GDScript's own constant functions (is_instance_of()) depend on types only.
-			return p_call->is_constant ? value_fold(p_call->reduced_value) : Ref<Fold>();
+			if (!p_call->is_constant) {
+				return Ref<Fold>();
+			}
+			// GDScript's own constant functions: type_exists() asks the
+			// class list of the engine it runs on, and convert() converts as
+			// Variant::construct() does (out of range, as the CPU does).
+			Ref<Fold> fold = make_fold(Fold::GDSCRIPT_UTILITY);
+			fold->name = name;
+			Vector<Variant> values;
+			r_device = build_all(p_call->arguments, fold->args, values);
+			note_debug_check(fold, values, r_device);
+			r_device = r_device || fold->debug_check || name == StringName("type_exists") || cpu_dependent(p_call->reduced_value, values);
+			return fold;
 		}
 		if (Variant::has_utility_function(name)) {
 			Ref<Fold> fold = make_fold(Fold::UTILITY);
@@ -875,6 +886,11 @@ Variant replay_step(const Ref<Fold> &p_fold, const Vector<Variant> &p_args, bool
 			Variant::call_utility_function(p_fold->name, &result, pointers.ptrw(), p_args.size(), error);
 			r_valid = error.error == Callable::CallError::CALL_OK;
 		} break;
+		case Fold::GDSCRIPT_UTILITY: {
+			Callable::CallError error;
+			GDScriptUtilityFunctions::get_function(p_fold->name)(&result, pointers.ptrw(), p_args.size(), error);
+			r_valid = error.error == Callable::CallError::CALL_OK;
+		} break;
 		case Fold::CONSTRUCT: {
 			Callable::CallError error;
 			Variant::construct(p_fold->type, result, pointers.ptrw(), p_args.size(), error);
@@ -954,6 +970,7 @@ static String step_text(const Ref<Fold> &p_fold) {
 		case Fold::VALUE:
 			return p_fold->value.get_construct_string().replace("\n", " ");
 		case Fold::UTILITY:
+		case Fold::GDSCRIPT_UTILITY:
 			return vformat("%s(%s)", p_fold->name, list);
 		case Fold::CONSTRUCT:
 			return vformat("%s(%s)", Variant::get_type_name(p_fold->type), list);

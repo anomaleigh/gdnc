@@ -29,6 +29,7 @@
 #include <godot_cpp/variant/string_name.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 
+#include <atomic>
 #include <cstdint>
 
 namespace gdnc {
@@ -41,13 +42,14 @@ struct DebugFunction {
 	const char *source; // The script path, e.g. "res://item.gd".
 	int line; // Where the function starts.
 
-	// The profiler's counters, in microseconds (as GDScript's).
-	uint64_t call_count = 0;
-	uint64_t total_time = 0;
-	uint64_t self_time = 0;
-	uint64_t frame_call_count = 0;
-	uint64_t frame_total_time = 0;
-	uint64_t frame_self_time = 0;
+	// The profiler's counters, in microseconds, atomic as GDScript's
+	// (GDScriptFunction::Profile): functions run on any thread.
+	std::atomic<uint64_t> call_count{ 0 };
+	std::atomic<uint64_t> total_time{ 0 };
+	std::atomic<uint64_t> self_time{ 0 };
+	std::atomic<uint64_t> frame_call_count{ 0 };
+	std::atomic<uint64_t> frame_total_time{ 0 };
+	std::atomic<uint64_t> frame_self_time{ 0 };
 	// The previous frame's, which the profiler reads (GDNCLanguage::_frame()).
 	uint64_t last_frame_call_count = 0;
 	uint64_t last_frame_total_time = 0;
@@ -66,7 +68,7 @@ private:
 	// Created on first use, not here: DebugFunctions are static objects,
 	// constructed before the GDExtension interface exists, and a StringName
 	// cannot be made before then. Freed by release_debug_names().
-	godot::StringName *source_name_cache = nullptr;
+	std::atomic<godot::StringName *> source_name_cache{ nullptr };
 	friend void release_debug_names();
 };
 

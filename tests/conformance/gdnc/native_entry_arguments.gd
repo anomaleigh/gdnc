@@ -54,6 +54,19 @@ func control_name(control: Control) -> String:
 	return "null" if control == null else str(control.name)
 
 
+# A call whose argument the callee's type refuses: the error ends the
+# caller, so each is made in a function of its own.
+func print_control_name(p_node: Node) -> void:
+	print(control_name(p_node))
+	print("not reached")
+
+
+# Untyped: a freed object must reach node_name()'s check, not this one's.
+func print_node_name(p_node) -> void:
+	print(node_name(p_node))
+	print("not reached")
+
+
 func echo(value):
 	return value
 
@@ -126,11 +139,11 @@ func test() -> void:
 	print(control_name(as_node))
 	as_node.free()
 	as_node = Node.new()
-	print(control_name(as_node))
+	print_control_name(as_node)
 	as_node.free()
 
-	# A freed object: the same error, and the empty result, as interpreted.
+	# A freed object: the same error as interpreted.
 	node.free()
-	print(node_name(node))
+	print_node_name(node)
 	sprite.free()
-	print(node_name(sprite))
+	print_node_name(sprite)

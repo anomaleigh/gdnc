@@ -255,6 +255,23 @@ those whose code can run nothing else. `mirror_check.py` watches the
 interpreter's prologue and its copy of the stack at an await;
 `self_references.gd` covers them.
 
+**Coroutines.** A compiled coroutine's state (`GDNCFunctionState` in
+`bridge/src/gdnc_coroutine.cpp`) follows the interpreter's
+`GDScriptFunctionState` and the VM's exit from a resumed function: a
+resumed coroutine that returns emits `completed` before its variables
+are released, and an await lists its frame before it connects the
+signal, as `OPCODE_AWAIT` lists its state first: once connected, a
+signal emitted on another thread may resume the frame at once. A
+script's `reload()` cancels the waiting coroutines of its class and inner
+classes, newest first, as recompiling cancels them
+(`GDScript::cancel_pending_functions()`). A hand call of
+`_signal_callback` checks its arguments as GDScript's does and resumes
+the function only at the `await` its state stands for. `mirror_check.py`
+watches that exit (`vm_resumed_completed`), the cancel and
+`_signal_callback`; `coroutine_completed_order.gd`,
+`coroutine_thread_resume.gd`, `coroutine_reload.gd` and
+`coroutine_signal_callback.gd` cover them.
+
 **A script's methods and signals as values.** `on_ping` or `pinged` read
 as a value builds its Callable or Signal (the engine's constructor from an
 object and a name) straight into the Variant that receives it, then writes
@@ -297,6 +314,18 @@ It relies on those reaching the script instance first, with nothing but
 the `free()` check before it (the debug lock, `OBJ_DEBUG_LOCK`, is why
 debug builds keep the engine's call), and on the result starting nil.
 `mirror_check.py` watches all three; `untyped_compiled_calls.gd` covers it.
+
+**A function aborted by an error.** Where a runtime error ends a function
+(OPCODE_BREAK), the interpreter's debug build returns the return type's
+empty value (`construct_empty_value_for_data_type()`, inside
+`DEBUG_ENABLED` at the end of `GDScriptFunction::call()`) and its release
+build returns null. `ScriptEmitter::fail_runtime()` copies both: the empty
+value in debug, null in release for any return type compiled code holds in
+a Variant. Should Godot make the two builds agree, change
+`fail_runtime()` to match and update docs/debugging.md ("Release builds
+after a runtime error"). `mirror_check.py` watches the block
+(`engine_gdscriptfunction_call_exit`); `typed_dictionary_assign_exact.gd`
+covers it in release.
 
 **Untyped operators.** The interpreter evaluates operands whose types are
 not both built-in (`write_binary_operator()` in
@@ -349,7 +378,13 @@ which the debugger's member list also uses), `new()` by name
 (`call_new()`: after `_new()` finds no method, `GDScript::callp()`'s
 turn to the native class's `new()`), `reload()` (refused while instances exist unless
 state is kept; otherwise static variables initialised afresh,
-`reload_statics()` in `class_info.cpp`), and the defaults of
+`reload_statics()` in `class_info.cpp`), static initialisation on one
+thread at a time, as `GDScriptCache::get_full_script()` loads a script
+holding its one lock (`ensure_static_init()`,
+`static_init_threads_cycle.gd`), engine classes as values made one at a time
+(`intern_native_class()` compiles a GDScript for each, and GDScript's
+parser fills its annotation table on first use without a lock,
+`engine_gdscriptparser_constructor`; `native_class_value_threads.gd`), and the defaults of
 `get_member_line()` and the editor-only hooks. Typed Array and Dictionary
 literals are built as `OPCODE_CONSTRUCT_TYPED_ARRAY` and `_DICTIONARY` build
 them (`typed_array()`, `typed_dictionary()`), a failed `_init()` is reported
@@ -371,7 +406,10 @@ the machine: math functions (`sin()`, `pow()`, `ease()`...), `**`,
 constructors taking an angle, `lerp()` of rotations, a NaN an invalid
 operation makes, a float converted to an int out of range (also where the
 analyser converts a constant to the type it is assigned to), a shift by 64
-or more, Color's OKHSL members and its 8-bit members of a NaN. The compiler
+or more, Color's OKHSL members and its 8-bit members of a NaN, GDScript's
+`convert()` out of range, and `type_exists()`, which asks the class list
+of the engine it runs on (an export template has no editor classes). The
+compiler
 learns which expression each folded constant came from (patch 0004) and
 describes how to compute it with the engine calls the analyser made
 (`gdnc_fold.cpp`), following the analyser's reductions step for step;
@@ -556,4 +594,5 @@ Two layouts have no slower path:
   it without its last field. Nothing checks it at run time, and a mismatch
   corrupts the engine's memory while Godot's profiler runs: diff the
   struct on every upgrade (`mirror_check.py` flags a change as
-  `profiling_info`).
+  `profiling_info`). The counters themselves are atomic as
+  `GDScriptFunction::Profile`'s are (`engine_gdscriptfunction_profile`).

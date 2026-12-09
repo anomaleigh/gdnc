@@ -20,8 +20,27 @@ class GDNCFunctionState : public godot::RefCounted {
 	// In a release build, the state an await that could not connect gave the
 	// frame to, which this one completes with (gdnc::await_object()).
 	godot::Ref<GDNCFunctionState> successor;
+	// The interpreter makes a state at every await; this one stands for the
+	// frame's `suspension`-th (CoroutineFrame::suspensions): 1 for a call's
+	// state, the one it took the frame at for a successor. A call of
+	// _signal_callback resumes the frame only there.
+	uint32_t suspension = 1;
+	// Cleared while waiting (its instance freed, its script reloaded): the
+	// function, script and line, for the error a later resume reports, as
+	// GDScriptFunctionState keeps its own.
+	bool cleared = false;
+	const char *cleared_function = "";
+	const char *cleared_path = "";
+	int cleared_line = 0;
 
-	gdnc::CoroutineFrame *claim_frame();
+	enum class Claim {
+		RESUME, // `r_frame` waits there: taken off the waiting lists.
+		FINISHED, // That state's function went on past it, or returned.
+		GONE, // Cleared, or running.
+	};
+	Claim claim_frame(uint32_t p_suspension, gdnc::CoroutineFrame *&r_frame, const char *&r_function, const char *&r_path, int &r_line);
+	// The frame finished with: `frame` cleared, before it is freed.
+	void drop_frame();
 
 protected:
 	static void _bind_methods();
@@ -30,7 +49,11 @@ public:
 	~GDNCFunctionState();
 
 	void set_frame(gdnc::CoroutineFrame *p_frame) { frame = p_frame; }
+	void set_suspension(uint32_t p_suspension) { suspension = p_suspension; }
 	void set_successor(const godot::Ref<GDNCFunctionState> &p_state) { successor = p_state; }
+	// Its waiting frame `p_frame` taken by a clear (gdnc::clear_suspended(),
+	// cancel_suspended()), under the lock a resume claims it under.
+	void set_cleared(const gdnc::CoroutineFrame *p_frame);
 
 	// As print() and str() write the interpreter's GDScriptFunctionState
 	// (Object::to_string()), which an extension class cannot be named.
@@ -40,8 +63,17 @@ public:
 	// disconnected, and the frame (the function's locals) freed.
 	void clear();
 
-	// Called by the awaited signal's connection (ResumeCallable in
-	// gdnc_coroutine.cpp, with this state bound last): resumes the coroutine
-	// with the signal's arguments as the await's result.
+	// GDScriptFunctionState::_signal_callback(), called by hand: the last
+	// argument must be a function state, the others are the await's
+	// result; resumes the coroutine at this state's await (resume()).
 	godot::Variant _signal_callback(const godot::Variant **p_args, GDExtensionInt p_argc, GDExtensionCallError &r_error);
+
+	// GDScriptFunctionState::resume(): the coroutine resumed at its
+	// `p_suspension`-th await with the `p_count` values of `p_args` as the
+	// await's result (none gives null, one its value, more an Array), if it
+	// still waits there. Writes the function's result, or, if it waits
+	// again, the state, into `r_ret` (nil on failure). Called by the
+	// awaited signal's connection (ResumeCallable in gdnc_coroutine.cpp,
+	// with this state bound last), into the engine's return value.
+	void resume(const godot::Variant **p_args, GDExtensionInt p_count, uint32_t p_suspension, godot::Variant &r_ret);
 };

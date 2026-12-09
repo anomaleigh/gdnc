@@ -60,6 +60,10 @@ static std::mutex toolchain_mutex;
 static Ref<Thread> prefetch_thread;
 // Set when the editor closes: a download in progress gives up at once.
 static std::atomic<bool> prefetch_stopping = false;
+// Whether this editor's background download holds the ToolchainLock, so
+// that an export waiting for it says whose it waits for.
+static thread_local bool on_prefetch_thread = false;
+static std::atomic<bool> prefetch_holds_lock = false;
 
 static bool try_lock(int p_fd) {
 #ifdef _WIN32
@@ -93,16 +97,24 @@ ToolchainLock::ToolchainLock(const std::atomic<bool> *p_stop) {
 			return;
 		}
 		if (!told) {
-			UtilityFunctions::print("GDNC: waiting for another Godot editor's GDNC export or download to finish");
-			set_progress("Waiting for another Godot editor's GDNC export or download");
+			const String whose = prefetch_holds_lock ? "GDNC's background download" : "another Godot editor's GDNC export or download";
+			UtilityFunctions::print("GDNC: waiting for ", whose, " to finish");
+			set_progress("Waiting for " + whose);
 			told = true;
 		}
 		OS::get_singleton()->delay_usec(200000);
 	}
 	locked = true;
+	if (on_prefetch_thread) {
+		background = true;
+		prefetch_holds_lock = true;
+	}
 }
 
 ToolchainLock::~ToolchainLock() {
+	if (background) {
+		prefetch_holds_lock = false;
+	}
 	if (fd < 0) {
 		return;
 	}
@@ -272,6 +284,43 @@ void remove_tree(const String &p_path) {
 	DirAccess::remove_absolute(p_path);
 }
 
+// Takes the folder p_path out of use in one step, renamed aside and then
+// removed, so a removal stopped partway (a file another program holds open,
+// as on Windows) never leaves a half-deleted toolchain where a whole one is
+// looked for. False, leaving it whole, if it could not be moved. What could
+// not be removed is left as <p_path>.old.<pid>, which
+// remove_discarded() retries.
+static bool discard_tree(const String &p_path) {
+	if (!DirAccess::dir_exists_absolute(p_path)) {
+		return true;
+	}
+	const String aside = p_path + vformat(".old.%d", OS::get_singleton()->get_process_id());
+	remove_tree(aside);
+	if (DirAccess::rename_absolute(p_path, aside) != OK) {
+		return false;
+	}
+	remove_tree(aside);
+	return true;
+}
+
+// What discard_tree() could not remove beside p_path, by any editor. Call
+// with the ToolchainLock held: nothing else uses them then.
+static void remove_discarded(const String &p_path) {
+	const String folder = p_path.get_base_dir();
+	for (const String &name : DirAccess::get_directories_at(folder)) {
+		if (name.begins_with(p_path.get_file() + ".old.")) {
+			remove_tree(folder.path_join(name));
+		}
+	}
+}
+
+// Whether p_path holds p_size bytes once closed: a full disk can fail a
+// write only when the file is flushed, which reports nothing.
+static bool written_in_full(const String &p_path, int64_t p_size) {
+	const Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::READ);
+	return file.is_valid() && int64_t(file->get_length()) == p_size;
+}
+
 bool remove_library(const String &p_path) {
 	// Only an Apple bundle is a folder; anything else named so is the
 	// project's own, from a mistake in its .gdextension, and stays.
@@ -381,7 +430,10 @@ static bool download(String p_url, const String &p_dest, String &r_error, bool p
 			if (chunk.is_empty()) {
 				OS::get_singleton()->delay_msec(1);
 			} else {
-				file->store_buffer(chunk);
+				if (!file->store_buffer(chunk)) {
+					r_error = "cannot write " + p_dest + " (is the disk full?)";
+					return false;
+				}
 				received += chunk.size();
 				progress = Time::get_singleton()->get_ticks_msec();
 				if (p_report) {
@@ -394,6 +446,11 @@ static bool download(String p_url, const String &p_dest, String &r_error, bool p
 		const HTTPClient::Status status = http->get_status();
 		if ((status != HTTPClient::STATUS_CONNECTED && status != HTTPClient::STATUS_DISCONNECTED) || (length >= 0 && received != length)) {
 			r_error = "the download from " + host + " was cut off";
+			return false;
+		}
+		file.unref();
+		if (!written_in_full(p_dest, received)) {
+			r_error = "cannot write " + p_dest + " (is the disk full?)";
 			return false;
 		}
 		return true;
@@ -514,7 +571,12 @@ static bool unzip(const String &p_zip, const String &p_dest, String &r_error) {
 			r_error = "cannot write " + target;
 			return false;
 		}
-		file->store_buffer(contents);
+		const bool stored = file->store_buffer(contents);
+		file.unref();
+		if (!stored || !written_in_full(target, contents.size())) {
+			r_error = "cannot write " + target + " (is the disk full?)";
+			return false;
+		}
 	}
 	return true;
 }
@@ -588,8 +650,8 @@ static bool install_pack(const String &p_name, const String &p_dest, String &r_e
 		checksum->store_string(expected);
 		checksum.unref();
 	}
-	remove_tree(p_dest); // A damaged earlier install, if any: a rename cannot replace a folder.
-	if (DirAccess::rename_absolute(partial, p_dest) != OK) {
+	// A damaged earlier install, if any: a rename cannot replace a folder.
+	if (!discard_tree(p_dest) || DirAccess::rename_absolute(partial, p_dest) != OK) {
 		remove_tree(partial);
 		r_error = "could not move " + p_name + " into " + p_dest + ".";
 		return false;
@@ -628,7 +690,10 @@ static void apply_update(const String &p_cache) {
 		// other options, or expect other files.
 		return;
 	}
-	remove_tree(p_cache);
+	if (!discard_tree(p_cache)) {
+		UtilityFunctions::push_warning("GDNC: could not replace ", p_cache, " with the newer GDNC release (a file in it is in use); the next export tries again.");
+		return;
+	}
 	if (DirAccess::rename_absolute(update, p_cache) != OK) {
 		UtilityFunctions::push_warning("GDNC: could not move the newer GDNC release from ", update, " to ", p_cache, "; downloading it again.");
 		remove_tree(update);
@@ -665,6 +730,7 @@ static String find_toolchain_locked(const String &p_target, bool p_apply_update,
 		return String();
 	}
 	const String cache = cache_dir();
+	remove_discarded(cache);
 	if (p_apply_update) {
 		apply_update(cache);
 	}
@@ -692,7 +758,10 @@ static String find_toolchain_locked(const String &p_target, bool p_apply_update,
 		if (matching) {
 			return cache;
 		}
-		remove_tree(cache);
+		if (!discard_tree(cache)) {
+			r_error = "cannot replace " + cache + " with the newer GDNC release (a file in it is in use); close other programs using it and export again.";
+			return String();
+		}
 	}
 	r_error = "the GDNC packs being downloaded are from different releases (one is probably being published); try the export again in a few minutes.";
 	return String();
@@ -778,7 +847,8 @@ static void check_for_update(const String &p_cache) {
 			}
 		}
 		for (const String &target : DirAccess::get_directories_at(p_cache.path_join("runtime"))) {
-			if (runtime_state(p_cache, target) == RUNTIME_MATCHING) {
+			// Not one install_pack() or discard_tree() left (`<target>.partial`, `.old.<pid>`).
+			if (!target.contains(".") && runtime_state(p_cache, target) == RUNTIME_MATCHING) {
 				targets.push_back(target);
 			}
 		}
@@ -824,8 +894,8 @@ static void check_for_update(const String &p_cache) {
 			remove_tree(staging); // Another editor's is there (or the editor is closing).
 			return;
 		}
-		remove_tree(update); // An incomplete one from an older GDNC, if any.
-		if (DirAccess::rename_absolute(staging, update) != OK) {
+		// An incomplete one from an older GDNC, if any.
+		if (!discard_tree(update) || DirAccess::rename_absolute(staging, update) != OK) {
 			remove_tree(staging);
 			return;
 		}
@@ -849,6 +919,7 @@ static void check_addon(const String &p_toolchain) {
 static void prefetch_work();
 
 static void prefetch() {
+	on_prefetch_thread = true;
 	set_background_progress();
 	prefetch_work();
 	set_progress(String());

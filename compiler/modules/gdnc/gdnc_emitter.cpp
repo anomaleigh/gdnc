@@ -430,9 +430,21 @@ String ScriptEmitter::set_empty_result() {
 	return "gdnc::clear(*r_ret);";
 }
 
-// Reports a runtime error at the current line and aborts the function.
+// Reports a runtime error at the current line and aborts the function, as
+// the interpreter's OPCODE_BREAK does. Its debug build then returns the
+// return type's empty value (set_empty_result()); its release build skips
+// that and returns null, which compiled code returns too for any type it
+// holds in a Variant. A type held natively (int, Vector2...) keeps its
+// empty value: a compiled caller may read it natively (docs/debugging.md,
+// "Release builds after a runtime error").
 String ScriptEmitter::fail_runtime(const String &p_message_expr) {
-	return vformat("gdnc::runtime_error(SCRIPT_PATH, %d, %s); %s return;", op_line, p_message_expr, set_empty_result());
+	const String report = vformat("gdnc::runtime_error(SCRIPT_PATH, %d, %s);", op_line, p_message_expr);
+	const String empty = set_empty_result();
+	if (empty == "gdnc::clear(*r_ret);" || is_native(kind_of(function->return_type))) {
+		return vformat("%s %s return;", report, empty);
+	}
+	const String indent = "\n" + String("\t").repeat(depth);
+	return report + indent + "#ifdef DEBUG_ENABLED" + indent + empty + indent + "#else" + indent + "gdnc::clear(*r_ret);" + indent + "#endif" + indent + "return;";
 }
 
 // Reports a runtime error at the current line. A debug build aborts the
@@ -1301,8 +1313,9 @@ bool ScriptEmitter::emit_await(const IROp &p_op) {
 	line(fail_runtime("await_error.get()"));
 	depth--;
 	line("}");
+	// Connected: the frame may already run on another thread, so nothing
+	// here touches it again (CoroutineFrame::stopped says how it stopped).
 	line("if (awaited == gdnc::Await::SUSPENDED) {");
-	line("\tframe->suspended = true;");
 	line("\treturn;");
 	line("}");
 	depth--;
@@ -1967,8 +1980,9 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 		out += frame_field(field.substr(0, field.length() - name.length() - 1), name);
 	}
 	// Every field copied, a Variant by gdnc::assign() (no engine call for a
-	// value without reference counts).
-	out += vformat("\tgdnc::CoroutineFrame *clone() const override {\n\t\t%s *copy = new %s;\n\t\tcopy_into(*copy);\n\t\tcopy->self = self;\n", frame_type, frame_type);
+	// value without reference counts), and the class that declares the
+	// function, for its script's reload (gdnc::cancel_suspended()).
+	out += vformat("\tgdnc::CoroutineFrame *clone() const override {\n\t\t%s *copy = new %s;\n\t\tcopy_into(*copy);\n\t\tcopy->self = self;\n\t\tcopy->declared_by = &class_info;\n", frame_type, frame_type);
 	Vector<String> copied;
 	for (int i = 0; i < function->params.size(); i++) {
 		copied.push_back(cpp_type(kind_of(function->params[i].type)) + vformat(" p%d", i));

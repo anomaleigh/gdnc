@@ -54,7 +54,10 @@ the last step names. The commands are for PowerShell.
    project compiled.` The game runs and closes itself; its lines go to the
    Output panel, as with F5.
 4. **Run Compiled again.** No `GDNC: downloading` lines this time, and the
-   build is quicker.
+   build is quicker. Then press F5 and, while that game is still running,
+   Run Compiled: the running game stops, and the compiled one runs (no
+   `cannot move the new library` error: Windows cannot replace a library
+   a running game holds).
 5. **Debug export.** Project > Export > Add... > Windows Desktop. Leave
    **GDNC > Compile Scripts** on, click Export Project, keep **Export With
    Debug** ticked, and export to `C:\gdnc-test\out\debug\tour.exe`. The

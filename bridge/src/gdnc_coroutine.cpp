@@ -32,26 +32,61 @@ GDNCFunctionState::~GDNCFunctionState() {
 
 Variant GDNCFunctionState::_signal_callback(const Variant **p_args, GDExtensionInt p_argc, GDExtensionCallError &r_error) {
 	r_error.error = GDEXTENSION_CALL_OK;
-	gdnc::CoroutineFrame *running = claim_frame();
-	if (running == nullptr) {
+	if (p_argc == 0) {
+		r_error.error = GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS;
+		r_error.expected = 1;
 		return Variant();
 	}
-	// The last argument is this state, bound by await_begin(); the others are
-	// the signal's: none gives null, one its value, more an Array.
-	const GDExtensionInt count = p_argc - 1;
-	if (count == 1) {
+	// Ref<GDScriptFunctionState>(last): a function state, compiled or interpreted.
+	const Variant &last = *p_args[p_argc - 1];
+	static const StringName interpreted_state("GDScriptFunctionState");
+	if (!gdnc::is_function_state(last) && !(gdnc::held_object(last) != nullptr && gdnc::object_is_class(gdnc::held_object(last), interpreted_state))) {
+		r_error.error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+		r_error.argument = int32_t(p_argc - 1);
+		r_error.expected = Variant::OBJECT;
+		return Variant();
+	}
+	Variant result;
+	resume(p_args, p_argc - 1, suspension, result);
+	return result;
+}
+
+void GDNCFunctionState::resume(const Variant **p_args, GDExtensionInt p_count, uint32_t p_suspension, Variant &r_ret) {
+	// Whatever the caller's Variant held goes, as when the result is
+	// assigned: every path below leaves its result there, nil on failure.
+	gdnc::clear(r_ret);
+	gdnc::CoroutineFrame *running = nullptr;
+	const char *function = "";
+	const char *path = "";
+	int line = 0;
+	switch (claim_frame(p_suspension, running, function, path, line)) {
+		case Claim::RESUME:
+			break;
+		case Claim::FINISHED:
+			// That await's state has resumed, its `function` cleared (ERR_FAIL_NULL_V()).
+			_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "Parameter \"function\" is null.");
+			return;
+		case Claim::GONE:
+			// Cleared, or running: off the script's list.
+#ifdef DEBUG_ENABLED
+			_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "Method/function failed. Returning: Variant()",
+					vformat("Resumed function '%s()' after await, but script is gone. At script: %s:%d", String::utf8(function), String::utf8(path), line));
+#endif
+			return;
+	}
+	if (p_count == 1) {
 		gdnc::assign(running->await_result.get(), *p_args[0]);
-	} else if (count > 1) {
+	} else if (p_count > 1) {
 		Array values;
-		for (GDExtensionInt i = 0; i < count; i++) {
+		for (GDExtensionInt i = 0; i < p_count; i++) {
 			values.push_back(*p_args[i]);
 		}
 		gdnc::assign(running->await_result.get(), Variant(values));
 	} else {
 		gdnc::clear(running->await_result.get());
 	}
-	// As GDScriptFunctionState::resume(): the instance may be gone (freeing
-	// it normally clears this state first: gdnc::clear_suspended()).
+	// The instance may be gone (freeing it normally clears this state
+	// first: gdnc::clear_suspended()).
 	// The engine object, not ObjectDB::get_instance(): a godot-cpp wrapper
 	// would slow the object's reference counting from then on.
 	if (running->owner_id != 0 && gdextension_interface::object_get_instance_from_id(running->owner_id) == nullptr) {
@@ -59,35 +94,49 @@ Variant GDNCFunctionState::_signal_callback(const Variant **p_args, GDExtensionI
 		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "Method/function failed. Returning: Variant()",
 				vformat("Resumed function '%s()' after await, but class instance is gone. At script: %s:%d", String::utf8(running->function_name), String::utf8(running->script_path), running->await_line));
 #endif
+		drop_frame();
 		delete running;
-		frame = nullptr;
-		return Variant();
+		return;
 	}
-	running->suspended = false;
+	gdnc::CoroutineStop stopped = gdnc::CoroutineStop::RETURNED;
+	running->stopped = &stopped;
 	running->resume(running);
-	Variant result;
-	if (running->suspended) {
-		if (successor.is_null()) {
-			return Variant(); // Waiting again; await_begin() connected the next signal.
-		}
+	gdnc::CoroutineFrame *finished = nullptr;
+	if (stopped == gdnc::CoroutineStop::WAITING) {
+		// Connected to the next signal: the frame is not this run's any
+		// more. The interpreter's resume() returns the new await's state.
+		gdnc::object_result(_owner, false, r_ret);
+		return;
+	}
+	if (stopped == gdnc::CoroutineStop::HANDED_ON) {
 		// An await that could not connect, in a release build: the function
 		// completes with the state that took its frame (await_object()).
-		result = successor;
+		r_ret = successor;
 		successor.unref();
 	} else {
-		result = std::move(running->result.get());
-		delete running;
-		frame = nullptr;
+		// Freed after `completed`, as the interpreter destroys its stack
+		// after emitting it: its callers resume while the variables hold.
+		gdnc::assign(r_ret, std::move(running->result.get()));
+		finished = running;
+		drop_frame();
 	}
 	// emit_signal("completed", result) through its method bind, the name a
 	// prebuilt Variant and the result passed as it is.
 	static const GDExtensionMethodBindPtr emit = internal::get_method_bind(StringName("Object"), "emit_signal", 4047867050);
 	static const gdnc::NameConstant *completed = gdnc::intern_name("completed");
-	const Variant *args[] = { &completed->variant, &result };
+	const Variant *args[] = { &completed->variant, &r_ret };
 	gdnc::LocalVariant emitted;
 	GDExtensionCallError error;
 	gdextension_interface::object_method_bind_call(emit, _owner, reinterpret_cast<GDExtensionConstVariantPtr *>(args), 2, &emitted.get(), &error);
-	return Variant();
+	delete finished;
+}
+
+void GDNCFunctionState::set_cleared(const gdnc::CoroutineFrame *p_frame) {
+	frame = nullptr;
+	cleared = true;
+	cleared_function = p_frame->function_name;
+	cleared_path = p_frame->script_path;
+	cleared_line = p_frame->await_line;
 }
 
 void GDNCFunctionState::clear() {
@@ -115,19 +164,28 @@ namespace {
 class ResumeCallable : public CallableCustom {
 	GDNCFunctionState *state; // Held by the Variant the connection binds.
 	ObjectID id;
+	uint32_t suspension; // The frame's await this connection resumes (CoroutineFrame::suspensions).
 
-	// Every one of a state's is the same method, as Callable(state, name) is.
+	// Each await's is its own, as the interpreter's state for each await
+	// is: one whose signal never came (resumed by hand) does not stop the
+	// function connecting to that signal again. Only ever compared with
+	// another ResumeCallable (the engine compares callables of one compare
+	// function only).
 	static bool compare_equal(const CallableCustom *p_a, const CallableCustom *p_b) {
-		return p_a->get_object() == p_b->get_object();
+		const ResumeCallable *a = static_cast<const ResumeCallable *>(p_a);
+		const ResumeCallable *b = static_cast<const ResumeCallable *>(p_b);
+		return a->id == b->id && a->suspension == b->suspension;
 	}
 
 	static bool compare_less(const CallableCustom *p_a, const CallableCustom *p_b) {
-		return uint64_t(p_a->get_object()) < uint64_t(p_b->get_object());
+		const ResumeCallable *a = static_cast<const ResumeCallable *>(p_a);
+		const ResumeCallable *b = static_cast<const ResumeCallable *>(p_b);
+		return uint64_t(a->id) != uint64_t(b->id) ? uint64_t(a->id) < uint64_t(b->id) : a->suspension < b->suspension;
 	}
 
 public:
-	explicit ResumeCallable(GDNCFunctionState *p_state) :
-			state(p_state), id(p_state->get_instance_id()) {}
+	ResumeCallable(GDNCFunctionState *p_state, uint32_t p_suspension) :
+			state(p_state), id(p_state->get_instance_id()), suspension(p_suspension) {}
 
 	uint32_t hash() const override { return uint32_t(uint64_t(id) ^ (uint64_t(id) >> 32)); }
 	String get_as_text() const override { return "GDScriptFunctionState::_signal_callback"; }
@@ -135,9 +193,15 @@ public:
 	CompareLessFunc get_compare_less_func() const override { return &compare_less; }
 	ObjectID get_object() const override { return id; }
 	bool is_valid() const override { return gdextension_interface::object_get_instance_from_id(uint64_t(id)) != nullptr; }
+	// As Callable(state, "_signal_callback")'s: the method takes any number.
+	int get_argument_count(bool &r_is_valid) const override {
+		r_is_valid = is_valid();
+		return 0;
+	}
 
 	void call(const Variant **p_arguments, int p_argcount, Variant &r_return_value, GDExtensionCallError &r_call_error) const override {
-		state->_signal_callback(p_arguments, p_argcount, r_call_error);
+		r_call_error.error = GDEXTENSION_CALL_OK;
+		state->resume(p_arguments, p_argcount - 1, suspension, r_return_value);
 	}
 };
 
@@ -149,6 +213,9 @@ public:
 // is taken by the first waiting coroutine and given back by the last, so
 // waiting and resuming allocate nothing once the table has grown. One lock
 // for every list, as the interpreter takes its language's lock for its own.
+// Every waiting frame is also on one list of all (`listed_head`), as each
+// GDScript's pending_func_states lists its functions' states, for a
+// script's reload (cancel_suspended()).
 std::mutex suspended_mutex;
 std::vector<CoroutineFrame *> heads{ nullptr }; // Slot 0: none.
 std::vector<uint32_t> free_slots;
@@ -157,59 +224,105 @@ InstanceHeader &header_of(CoroutineFrame *p_frame) {
 	return *static_cast<InstanceHeader *>(p_frame->instance);
 }
 
+CoroutineFrame *listed_head = nullptr; // Every waiting frame, newest first (CoroutineFrame::listed_next).
+
 void remember_suspended(CoroutineFrame *p_frame) {
-	if (p_frame->instance == nullptr || p_frame->waiting) {
+	if (p_frame->waiting.load(std::memory_order_relaxed)) {
 		return;
 	}
 	std::lock_guard<std::mutex> lock(suspended_mutex);
-	InstanceHeader &header = header_of(p_frame);
-	if (header.waiting == 0) {
-		if (free_slots.empty()) {
-			header.waiting = uint32_t(heads.size());
-			heads.push_back(nullptr);
-		} else {
-			header.waiting = free_slots.back();
-			free_slots.pop_back();
+	p_frame->listed_previous = nullptr;
+	p_frame->listed_next = listed_head;
+	if (listed_head != nullptr) {
+		listed_head->listed_previous = p_frame;
+	}
+	listed_head = p_frame;
+	if (p_frame->instance != nullptr) {
+		InstanceHeader &header = header_of(p_frame);
+		uint32_t slot = header.waiting.load(std::memory_order_relaxed);
+		if (slot == 0) {
+			if (free_slots.empty()) {
+				slot = uint32_t(heads.size());
+				heads.push_back(nullptr);
+			} else {
+				slot = free_slots.back();
+				free_slots.pop_back();
+			}
+			header.waiting.store(slot, std::memory_order_relaxed);
 		}
+		CoroutineFrame *&head = heads[slot];
+		p_frame->waiting_previous = nullptr;
+		p_frame->waiting_next = head;
+		if (head != nullptr) {
+			head->waiting_previous = p_frame;
+		}
+		head = p_frame;
 	}
-	CoroutineFrame *&head = heads[header.waiting];
-	p_frame->waiting_previous = nullptr;
-	p_frame->waiting_next = head;
-	if (head != nullptr) {
-		head->waiting_previous = p_frame;
-	}
-	head = p_frame;
-	p_frame->waiting = true;
+	p_frame->waiting.store(true, std::memory_order_relaxed);
 }
 
-// Takes `p_frame` off its instance's waiting list, if on it. Called with
+// Takes `p_frame` off the waiting lists, if on them. Called with
 // suspended_mutex held.
 void unlink_suspended(CoroutineFrame *p_frame) {
-	if (!p_frame->waiting) {
+	if (!p_frame->waiting.load(std::memory_order_relaxed)) {
 		return;
 	}
-	InstanceHeader &header = header_of(p_frame);
-	if (p_frame->waiting_previous != nullptr) {
-		p_frame->waiting_previous->waiting_next = p_frame->waiting_next;
+	if (p_frame->listed_previous != nullptr) {
+		p_frame->listed_previous->listed_next = p_frame->listed_next;
 	} else {
-		heads[header.waiting] = p_frame->waiting_next;
+		listed_head = p_frame->listed_next;
 	}
-	if (p_frame->waiting_next != nullptr) {
-		p_frame->waiting_next->waiting_previous = p_frame->waiting_previous;
+	if (p_frame->listed_next != nullptr) {
+		p_frame->listed_next->listed_previous = p_frame->listed_previous;
 	}
-	if (heads[header.waiting] == nullptr) {
-		free_slots.push_back(header.waiting);
-		header.waiting = 0;
+	p_frame->listed_previous = nullptr;
+	p_frame->listed_next = nullptr;
+	if (p_frame->instance != nullptr) {
+		InstanceHeader &header = header_of(p_frame);
+		const uint32_t slot = header.waiting.load(std::memory_order_relaxed);
+		if (p_frame->waiting_previous != nullptr) {
+			p_frame->waiting_previous->waiting_next = p_frame->waiting_next;
+		} else {
+			heads[slot] = p_frame->waiting_next;
+		}
+		if (p_frame->waiting_next != nullptr) {
+			p_frame->waiting_next->waiting_previous = p_frame->waiting_previous;
+		}
+		if (heads[slot] == nullptr) {
+			free_slots.push_back(slot);
+			header.waiting.store(0, std::memory_order_relaxed);
+		}
+		p_frame->waiting_previous = nullptr;
+		p_frame->waiting_next = nullptr;
 	}
-	p_frame->waiting_previous = nullptr;
-	p_frame->waiting_next = nullptr;
-	p_frame->waiting = false;
+	p_frame->waiting.store(false, std::memory_order_relaxed);
+}
+
+// Takes waiting `p_frame` off the lists and from its state, into
+// `r_frames` and `r_states` (which hold the states while they clear:
+// disconnecting may drop the last reference). Called with suspended_mutex
+// held, the lock a resume claims its frame under
+// (GDNCFunctionState::claim_frame()), as GDScript clears its states under
+// the language's lock, which GDScriptFunctionState::resume() checks them
+// under. A state whose last reference has gone on another thread, its
+// destructor waiting for this lock, cannot be held: it is only unlinked,
+// and its destructor frees the frame. (GDScriptInstance's destructor takes
+// a Ref of such a state too, and would call clear() on null.)
+void take_suspended(CoroutineFrame *p_frame, std::vector<CoroutineFrame *> &r_frames, std::vector<Ref<GDNCFunctionState>> &r_states) {
+	unlink_suspended(p_frame);
+	Ref<GDNCFunctionState> state(p_frame->state);
+	if (state.is_null()) {
+		return;
+	}
+	r_frames.push_back(p_frame);
+	r_states.push_back(state);
+	state->set_cleared(p_frame);
 }
 
 } // namespace
 
 void forget_suspended(CoroutineFrame *p_frame) {
-	if (!p_frame->waiting) {
+	if (!p_frame->waiting.load(std::memory_order_relaxed)) {
 		return; // Only this frame's own thread puts it on a list.
 	}
 	std::lock_guard<std::mutex> lock(suspended_mutex);
@@ -234,37 +347,46 @@ void CoroutineFrame::copy_into(CoroutineFrame &r_copy) const {
 
 void clear_suspended(void *p_instance) {
 	InstanceHeader &header = *static_cast<InstanceHeader *>(p_instance);
-	if (header.waiting == 0) {
-		return; // Only this instance's own coroutines add to its list, and none waits.
+	// Without the lock first: only this instance's own coroutines add to its
+	// list, and none waits; one resuming on another thread only empties it.
+	if (header.waiting.load(std::memory_order_relaxed) == 0) {
+		return;
 	}
 	std::vector<CoroutineFrame *> frames;
-	std::vector<Ref<GDNCFunctionState>> states; // Held while they clear: disconnecting may drop the last reference.
+	std::vector<Ref<GDNCFunctionState>> states;
 	{
 		std::lock_guard<std::mutex> lock(suspended_mutex);
-		if (header.waiting == 0) {
-			return; // Its last waiting coroutine was resumed on another thread since.
+		// Until the last is taken, which gives the list's slot back (0: none;
+		// it may be 0 already if they resumed on another thread since).
+		while (const uint32_t slot = header.waiting.load(std::memory_order_relaxed)) {
+			take_suspended(heads[slot], frames, states);
 		}
-		for (CoroutineFrame *frame = heads[header.waiting]; frame != nullptr; frame = frame->waiting_next) {
-			frames.push_back(frame);
-		}
-		for (CoroutineFrame *frame : frames) {
-			frame->waiting = false;
-			frame->waiting_previous = nullptr;
-			frame->waiting_next = nullptr;
-			// Taken from its state under the lock a resume takes it under
-			// (GDNCFunctionState::claim_frame()), as GDScriptInstance's
-			// destructor clears its states under the language's lock, which
-			// GDScriptFunctionState::resume() checks them under.
-			states.emplace_back(frame->state);
-			frame->state->set_frame(nullptr);
-		}
-		heads[header.waiting] = nullptr;
-		free_slots.push_back(header.waiting);
-		header.waiting = 0;
 	}
 	for (size_t i = 0; i < frames.size(); i++) {
 		// As GDScriptFunctionState::clear(): the connections, then the frame.
 		states[i]->clear();
+		delete frames[i];
+	}
+}
+
+void cancel_suspended(const ClassInfo *p_class) {
+	std::vector<CoroutineFrame *> frames;
+	std::vector<Ref<GDNCFunctionState>> states;
+	{
+		std::lock_guard<std::mutex> lock(suspended_mutex);
+		for (CoroutineFrame *frame = listed_head; frame != nullptr;) {
+			CoroutineFrame *next = frame->listed_next;
+			if (frame->declared_by == p_class) {
+				take_suspended(frame, frames, states);
+			}
+			frame = next;
+		}
+	}
+	for (size_t i = 0; i < frames.size(); i++) {
+		states[i]->clear();
+#ifdef DEBUG_ENABLED
+		WARN_PRINT(vformat("Canceling suspended execution of \"%s\" due to a script reload.", String::utf8(frames[i]->function_name)));
+#endif
 		delete frames[i];
 	}
 }
@@ -336,6 +458,7 @@ Await await_object(CoroutineFrame *p_frame, const Variant &p_operand, String &r_
 		object_result(p_frame->state->_owner, false, state_variant);
 	}
 	GDNCFunctionState *state = p_frame->state;
+	waiting->suspensions++;
 	// The binding keeps the state, and so the frame, alive while waiting; the
 	// one-shot connection drops it once the signal has fired. If the connect
 	// fails (a freed object, an empty Signal, no such signal), the function
@@ -345,13 +468,24 @@ Await await_object(CoroutineFrame *p_frame, const Variant &p_operand, String &r_
 	// Callable.bind() through its builtin method, the state's Variant passed
 	// as it is.
 	static const GDExtensionPtrBuiltInMethod bind = internal::get_builtin_method(GDEXTENSION_VARIANT_TYPE_CALLABLE, "bind", 3224143119);
-	const Callable method(memnew(ResumeCallable(state)));
+	const Callable method(memnew(ResumeCallable(state, waiting->suspensions)));
 	Callable resume;
 	const Variant *bound[] = { &state_variant };
 	bind(method._native_ptr(), reinterpret_cast<GDExtensionConstTypePtr *>(bound), resume._native_ptr(), 1);
+	// Everything the frame needs to wait is done before the connect, as
+	// OPCODE_AWAIT lists its state before it connects: once connected, a
+	// signal emitted on another thread may resume the frame at once.
+	if (p_frame->stopped != nullptr) {
+		*p_frame->stopped = CoroutineStop::WAITING;
+	}
+	remember_suspended(waiting);
 	if (awaited->connect(resume, Object::CONNECT_ONE_SHOT) != OK) {
 #ifdef DEBUG_ENABLED
 		r_error = "Error connecting to signal: " + String(awaited->get_name()) + " during await.";
+		forget_suspended(waiting);
+		if (p_frame->stopped != nullptr) {
+			*p_frame->stopped = CoroutineStop::RETURNED; // With the error's empty value.
+		}
 		if (created) {
 			state->set_frame(nullptr);
 			p_frame->state = nullptr;
@@ -370,26 +504,51 @@ Await await_object(CoroutineFrame *p_frame, const Variant &p_operand, String &r_
 			fresh.instantiate();
 			state->set_frame(nullptr);
 			fresh->set_frame(p_frame);
+			fresh->set_suspension(p_frame->suspensions);
 			p_frame->state = fresh.ptr();
 			state->set_successor(fresh);
+			*p_frame->stopped = CoroutineStop::HANDED_ON;
 		}
 #endif
 	}
-	remember_suspended(waiting);
 	return Await::SUSPENDED;
 }
 
 } // namespace gdnc
 
-// The frame to resume, taken off its instance's waiting list, or null if
-// it is gone: freed with its instance (gdnc::clear_suspended(), perhaps on
-// another thread) or never there.
-gdnc::CoroutineFrame *GDNCFunctionState::claim_frame() {
+// Whether the frame waits at its `p_suspension`-th await, as
+// GDScriptFunctionState::resume() checks its state under the language's
+// lock: if so it is taken off the waiting lists (RESUME). FINISHED: the
+// interpreter's state for that await has resumed, or the function
+// returned. GONE: cleared (gdnc::clear_suspended(), cancel_suspended(),
+// perhaps on another thread) or running, with the function, script and
+// line for the error.
+GDNCFunctionState::Claim GDNCFunctionState::claim_frame(uint32_t p_suspension, gdnc::CoroutineFrame *&r_frame, const char *&r_function, const char *&r_path, int &r_line) {
 	std::lock_guard<std::mutex> lock(gdnc::suspended_mutex);
-	if (frame != nullptr) {
-		// Running, not waiting: freeing the instance from inside the function
-		// leaves its frame alone (resume() takes the state off instances_list).
-		gdnc::unlink_suspended(frame);
+	if (frame == nullptr) {
+		r_function = cleared_function;
+		r_path = cleared_path;
+		r_line = cleared_line;
+		return cleared ? Claim::GONE : Claim::FINISHED;
 	}
-	return frame;
+	if (frame->suspensions != p_suspension) {
+		return Claim::FINISHED;
+	}
+	if (!frame->waiting.load(std::memory_order_relaxed)) {
+		r_function = frame->function_name;
+		r_path = frame->script_path;
+		r_line = frame->await_line;
+		return Claim::GONE;
+	}
+	gdnc::unlink_suspended(frame);
+	r_frame = frame;
+	return Claim::RESUME;
+}
+
+// Under the lock claim_frame() reads `frame` under: a resume of this state
+// on another thread (_signal_callback called by hand) finds no frame, not
+// one being freed.
+void GDNCFunctionState::drop_frame() {
+	std::lock_guard<std::mutex> lock(gdnc::suspended_mutex);
+	frame = nullptr;
 }

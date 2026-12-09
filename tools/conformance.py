@@ -102,7 +102,6 @@ RELEASE_DIFFERS = {
     "res://gdnc/native_property_direct.gd": TYPED_SLOT,
     "res://gdnc/script_member_access.gd": TYPED_SLOT,
     "res://gdnc/is_instance_of_scripts.gd": TYPED_SLOT,
-    "res://gdnc/typed_container_returns.gd": TYPED_SLOT,
     "res://gdnc/lent_array_elements.gd": TYPED_SLOT,
 }
 # Tests set aside on Windows (--target windows-*), never run there.
@@ -159,11 +158,12 @@ def runtime_errors(stderr, test, helpers=()):
 
 # Engine text no extension can make the interpreter's: the engine names a
 # script by its class, which for compiled scripts is GDNC's own GDNCScript
-# (no extension can register a class named GDScript), and a callable by its
+# (no extension can register a class named GDScript), and a coroutine's
+# state likewise GDNCFunctionState, and a callable by its
 # method, which an extension's callable cannot give (a compiled lambda shows
 # none where the interpreter's shows `<anonymous lambda>`). Documented in
 # docs/debugging.md, "Engine messages".
-ENGINE_TEXT_LIMITS = ((re.compile(r"'GDNCScript'"), "'GDScript'"), (re.compile(r"::<anonymous lambda>'"), "::'"))
+ENGINE_TEXT_LIMITS = ((re.compile(r"'GDNCScript'"), "'GDScript'"), (re.compile(r"'GDNCFunctionState(::|')"), r"'GDScriptFunctionState\1"), (re.compile(r"::<anonymous lambda>'"), "::'"))
 # The line the engine adds after a failed load through the ResourceLoader
 # class (core_bind.cpp), the only loader an extension can call; the
 # interpreter's load() calls the engine's own, which does not add it.
@@ -255,6 +255,35 @@ def compare(test, interpreted, compiled, release=False, helpers=()):
     # released as interpreted ones are, even from objects a test leaks.
     if leaks(interpreted.stderr) != leaks(compiled.stderr):
         return "leaks at exit differ"
+    return None
+
+
+# A test of GDNC's own whose interpreted run stops at a runtime error in
+# test() itself, with statements left, compares nothing after it: both runs
+# stop there and pass. Each error belongs in a function of its own, ended
+# by it; test() may end on one, or go on only to print that it is not
+# reached.
+NOT_REACHED = re.compile(r'^print\("(not reached|unreached|unreachable)\b')
+
+
+def cut_short(test, stderr, source):
+    """The line of a runtime error in ``stderr`` that ends ``test``'s
+    test() with statements still to run (``source``: the test's lines), or
+    None. Only GDNC's own tests (res://gdnc/), in a debug run."""
+    if not test.startswith("res://gdnc/"):
+        return None
+    for _, line, _ in runtime_errors(stderr, test):
+        function = next((source[i] for i in range(min(line, len(source)) - 1, -1, -1) if source[i].startswith(("func ", "static func "))), "")
+        if not function.startswith("func test("):
+            continue
+        left = []
+        for text in source[line:]:
+            if text and not text[0].isspace():
+                break
+            if text.strip() and not text.strip().startswith("#"):
+                left.append(text.strip())
+        if left and not NOT_REACHED.match(left[0]):
+            return line
     return None
 
 
@@ -515,7 +544,12 @@ def run_all(tests, target, strip_names=False, show_diff=False):
                 results[test] = ("UNSUPPORTED", set_aside[test] + " (set aside with --release)")
                 supported.remove(test)
         if supported:
-            probe = target.run(supported[0], True, verbose=True)
+            try:
+                probe = target.run(supported[0], True, verbose=True)
+            except subprocess.TimeoutExpired as hung:
+                # The bridge reports at start-up, before the test that hangs
+                # (which its own run reports as timed out).
+                probe = subprocess.CompletedProcess(hung.cmd, None, *(text.decode(errors="replace") if isinstance(text, bytes) else text or "" for text in (hung.stdout, hung.stderr)))
             if "GDNC: bridge active" not in probe.stdout:
                 raise CheckFailed(f"the bridge did not activate in a compiled run\n{probe.stdout[-3000:]}\n{probe.stderr[-3000:]}")
             # Each native path the runtime checks at start-up reports itself
@@ -542,7 +576,12 @@ def run_all(tests, target, strip_names=False, show_diff=False):
             if target.name.startswith("windows-") and test in WINDOWS_NAN_BLIND:
                 interpreted, compiled = (run if run is None else subprocess.CompletedProcess(run.args, run.returncode, BYTES_HASH.sub("", run.stdout), run.stderr)
                                          for run in (interpreted, compiled))
-            reason = compare(test, interpreted, compiled, release=getattr(target, "config", None) == "template_release", helpers=needed_helpers(test))
+            release = getattr(target, "config", None) == "template_release"
+            reason = compare(test, interpreted, compiled, release=release, helpers=needed_helpers(test))
+            if reason is None and not release:
+                short = cut_short(test, interpreted.stderr, (PROJECT / test.removeprefix("res://")).read_text().splitlines())
+                if short is not None:
+                    reason = f"test() stops at the runtime error on line {short} with code left: move it into a function of its own"
             if reason is not None and show_diff and compiled is not None:
                 for label, a, b in (("output", game_lines(interpreted.stdout), game_lines(compiled.stdout)),
                                     ("engine errors", engine_errors(interpreted.stderr), engine_errors(compiled.stderr)),
@@ -584,6 +623,16 @@ def self_test():
     )
     gdnc_err = "ERROR: res://errors/a.gd:5: Out of bounds get index '4'\n   at: push_error (core/variant/variant_utility.cpp:1)\n"
     assert error_locations(interpreted_err, "res://errors/a.gd") == [("res://errors/a.gd", 5)]
+
+    # cut_short(): an error in test() with code left, not one that ends it,
+    # is followed by a not-reached print, or is in another function.
+    stopped = lambda line: f"SCRIPT ERROR: x\n   at: test (res://gdnc/t.gd:{line})\n"
+    source = ["func helper():", "\tvar a = null", "\ta.x()", "\tprint(1)", "", "", "func test():", "\tvar b = null", "\tb.x()", "\tprint(2)", "\tb.y() # comment", "\tprint(\"not reached\")"]
+    assert cut_short("res://gdnc/t.gd", stopped(9), source) == 9
+    assert cut_short("res://gdnc/t.gd", stopped(11), source) is None
+    assert cut_short("res://gdnc/t.gd", stopped(12), source) is None
+    assert cut_short("res://gdnc/t.gd", stopped(3), source) is None
+    assert cut_short("res://runtime/t.gd", stopped(9), source) is None
     assert error_locations(gdnc_err, "res://errors/a.gd") == [("res://errors/a.gd", 5)]
     assert error_locations("ERROR: res://errors/b.gd:3: x", "res://errors/a.gd") == []
     assert error_locations("ERROR: res://errors/b.gd:3: x", "res://errors/a.gd", ["res://errors/b.gd"]) == [("res://errors/b.gd", 3)]
@@ -611,6 +660,7 @@ def self_test():
     assert compare("res://a.gd", ok, subprocess.CompletedProcess([], 1, "out\n", "")) == "exit code 1, interpreted 0"
     assert compare("res://a.gd", ok, ok) is None
     assert printed("GDNC: engine error code [x] rationale [type 'GDNCScript'.]\n") == ["GDNC: engine error code [x] rationale [type 'GDScript'.]"]
+    assert printed("GDNC: engine error code [x] rationale [from 'callv': 'GDNCFunctionState::_signal_callback': y]\n") == ["GDNC: engine error code [x] rationale [from 'callv': 'GDScriptFunctionState::_signal_callback': y]"]
     assert printed("<RefCounted#-9223372010615208566> <Node#42>\n") == ["<RefCounted#id> <Node#id>"], printed("<RefCounted#-92> <Node#42>\n")
     reported = subprocess.CompletedProcess([], 0, "out\n", "ERROR: res://a.gd:3: Division by zero error in operator '/'.\n")
     assert compare("res://a.gd", ok, reported) == "error locations differ"

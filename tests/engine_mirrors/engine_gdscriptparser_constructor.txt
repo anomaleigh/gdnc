@@ -1,0 +1,4 @@
+GDScriptParser::GDScriptParser() {
+	// Register valid annotations.
+	if (unlikely(valid_annotations.is_empty())) {
+		// Script annotations.

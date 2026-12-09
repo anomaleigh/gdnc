@@ -1,0 +1,3 @@
+	p_script->clearing = true;
+
+	p_script->cancel_pending_functions(true);

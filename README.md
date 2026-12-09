@@ -72,7 +72,8 @@ Scripts a game creates at run time (`GDScript.new()`) run
 interpreted, as mods do. Evaluating expressions in Godot's debugger is not
 supported in compiled builds. Compiled scripts are `GDScript`s to
 GDScript code, but the engine's own messages and the editor's remote
-inspector call them `GDNCScript`. Containers typed `GDScript` are typed
+inspector call them `GDNCScript` (and a coroutine's state
+`GDNCFunctionState`). Containers typed `GDScript` are typed
 `Script` in compiled builds (`get_typed_class_name()` says `Script`), since
 the engine's type check would refuse a compiled script. In a few places
 GDScript behaves differently in the editor than in exported games;

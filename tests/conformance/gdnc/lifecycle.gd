@@ -46,5 +46,11 @@ func test():
 	var third = script.new("third", 3)
 	print(third)
 	third.free()
-	print(script.new()) # Error: _init needs an argument; no instance.
+	new_without_arguments(script)
 	print("after")
+
+
+# The error ends only this function.
+func new_without_arguments(p_script) -> void:
+	print(p_script.new()) # Error: _init needs an argument; no instance.
+	print("not reached")

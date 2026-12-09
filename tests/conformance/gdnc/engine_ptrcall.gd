@@ -16,12 +16,16 @@ func test():
 	set_process_priority(3)
 	print(get_process_priority())
 	node.free()
-	call_freed(node)
+	call_freed()
 	call_null()
 	print("end")
 
 
-func call_freed(node: Node2D):
+# Freed here: passed in, a freed object would fail the call to this
+# function, not the method's.
+func call_freed():
+	var node := Node2D.new()
+	node.free()
 	node.set_rotation(1.0) # Runtime error: freed instance.
 	print("not reached")
 

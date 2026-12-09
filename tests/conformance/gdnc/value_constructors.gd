@@ -2,10 +2,24 @@
 # untyped values holding an int, float or bool (and through the engine
 # otherwise: a String to parse, a value with no conversion), and math
 # values made from math values, constants among them.
+# Each conversion in its own function: one with no constructor (bool of a
+# String, any of null) is a runtime error that ends only that function.
+func as_int(value):
+	return int(value)
+
+
+func as_float(value):
+	return float(value)
+
+
+func as_bool(value):
+	return bool(value)
+
+
 func test():
 	var values: Array = [7, -2.75, 0.5, true, false, 0, 0.0, -0.0, "42", "3.5x", null]
 	for value in values:
-		print(int(value), " ", float(value), " ", bool(value))
+		print(as_int(value), " ", as_float(value), " ", as_bool(value))
 	var nan = NAN
 	print(bool(nan), " ", float(nan))
 	var x := Vector3(1, 2, 3)

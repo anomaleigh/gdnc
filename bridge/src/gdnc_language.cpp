@@ -248,15 +248,15 @@ static int32_t fill_profile(ScriptLanguageExtensionProfilingInfo *p_array, int32
 	EngineProfilingInfo *entries = reinterpret_cast<EngineProfilingInfo *>(p_array);
 	int32_t count = 0;
 	for (gdnc::DebugFunction *function = gdnc::first_debug_function(); function != nullptr && count < p_max; function = function->next_registered) {
-		const uint64_t calls = p_last_frame ? function->last_frame_call_count : function->call_count;
+		const uint64_t calls = p_last_frame ? function->last_frame_call_count : function->call_count.load();
 		if (calls == 0) {
 			continue;
 		}
 		EngineProfilingInfo &entry = entries[count++];
 		entry.signature = StringName(function->signature());
 		entry.call_count = calls;
-		entry.total_time = p_last_frame ? function->last_frame_total_time : function->total_time;
-		entry.self_time = p_last_frame ? function->last_frame_self_time : function->self_time;
+		entry.total_time = p_last_frame ? function->last_frame_total_time : function->total_time.load();
+		entry.self_time = p_last_frame ? function->last_frame_self_time : function->self_time.load();
 		entry.internal_time = 0; // Time in native calls, which GDNC does not separate.
 	}
 	return count;
