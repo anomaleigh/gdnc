@@ -178,6 +178,7 @@ PASS res://gdnc/lambda_call_checks.gd
 PASS res://gdnc/lambda_lifetimes.gd
 PASS res://gdnc/lambdas.gd
 PASS res://gdnc/leaked_at_exit.gd
+PASS res://gdnc/len_values.gd
 PASS res://gdnc/lent_arguments.gd
 PASS res://gdnc/lent_array_elements.gd
 PASS res://gdnc/lent_member_reads.gd
@@ -200,6 +201,7 @@ PASS res://gdnc/native_entry_arguments.gd
 PASS res://gdnc/native_new_targets.gd
 PASS res://gdnc/native_packed_access.gd
 PASS res://gdnc/native_property_direct.gd
+PASS res://gdnc/native_property_scripted.gd
 PASS res://gdnc/new_virtual_base.gd
 PASS res://gdnc/node_path_constants.gd
 PASS res://gdnc/null_comparisons.gd
@@ -247,6 +249,7 @@ PASS res://gdnc/set_script_native_type.gd
 PASS res://gdnc/setters_getters.gd
 PASS res://gdnc/shared_value_copies.gd
 PASS res://gdnc/signals.gd
+PASS res://gdnc/static_builtin_methods.gd
 PASS res://gdnc/static_function_callables.gd
 PASS res://gdnc/static_init_threads_cycle.gd
 PASS res://gdnc/static_members.gd
@@ -259,9 +262,11 @@ PASS res://gdnc/super_engine_method.gd
 PASS res://gdnc/temporary_values.gd
 PASS res://gdnc/textual_constructors.gd
 PASS res://gdnc/threaded_load.gd
+PASS res://gdnc/trivial_assign.gd
 PASS res://gdnc/typed_array_scripts.gd
 PASS res://gdnc/typed_assign_moves.gd
 PASS res://gdnc/typed_builtin_calls.gd
+PASS res://gdnc/typed_constructors.gd
 PASS res://gdnc/typed_container_checks.gd
 PASS res://gdnc/typed_container_returns.gd
 PASS res://gdnc/typed_conversions.gd
@@ -281,13 +286,15 @@ PASS res://gdnc/untyped_compiled_calls.gd
 PASS res://gdnc/untyped_dictionary_calls.gd
 PASS res://gdnc/untyped_in_place.gd
 PASS res://gdnc/untyped_numbers.gd
+PASS res://gdnc/untyped_packed_access.gd
 PASS res://gdnc/untyped_property_values.gd
 PASS res://gdnc/untyped_shift_negative.gd
-PASS res://gdnc/value_constants.gd
 PASS res://gdnc/utility_argument_errors.gd
 PASS res://gdnc/utility_argument_errors_variant.gd
 PASS res://gdnc/utility_functions_more.gd
+PASS res://gdnc/utility_typed_numbers.gd
 PASS res://gdnc/validate_property.gd
+PASS res://gdnc/value_constants.gd
 PASS res://gdnc/value_constructors.gd
 PASS res://gdnc/value_fields.gd
 PASS res://gdnc/value_types.gd

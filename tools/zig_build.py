@@ -409,6 +409,13 @@ def compile_objects(target, config, files, obj_dir, debug_roots=()):
     # must not depend on where the toolchain was built.
     flags = [*compile_flags(target, config), f"-fmacro-prefix-map={REPO}/="]
     debug_flags = [flag if flag != "-g0" else "-g" for flag in flags]
+    # The bridge's functions start on a 64-byte boundary, so code placement
+    # cannot move a runtime function the game's code calls when code before
+    # it grows or shrinks (identical code otherwise ran 3 to 9 % slower or
+    # faster after unrelated changes; docs/benchmarks.md). Not godot-cpp's
+    # or the game's: aligning every function was slower
+    # (docs/benchmarks-history.md).
+    bridge_flags = ["-falign-functions=64"]
     # godot-cpp never includes the bridge's headers, so a bridge change
     # recompiles only the bridge and generated code, not godot-cpp too.
     binding_roots = [GODOT_CPP / "include", gen_dir(target) / "include", GODOT_CPP / "gdextension"]
@@ -416,7 +423,7 @@ def compile_objects(target, config, files, obj_dir, debug_roots=()):
     headers = max(binding_headers, newest_header_time([BRIDGE_SRC]))
     # Objects built with other flags are stale, whatever their time.
     flags_file = obj_dir / "flags.txt"
-    if not flags_file.exists() or flags_file.read_text() != " ".join(flags):
+    if not flags_file.exists() or flags_file.read_text() != " ".join(flags + bridge_flags):
         binding_headers = headers = float("inf")
 
     jobs = []
@@ -428,14 +435,15 @@ def compile_objects(target, config, files, obj_dir, debug_roots=()):
         if not obj.exists() or obj.stat().st_mtime < max(source.stat().st_mtime, newest):
             obj.parent.mkdir(parents=True, exist_ok=True)
             own = any(Path(source).resolve().is_relative_to(root) for root in debug_roots)
-            jobs.append([*compiler(target), *(debug_flags if own else flags), "-c", str(source), "-o", str(obj)])
+            bridge = bridge_flags if Path(source).resolve().is_relative_to(BRIDGE_SRC.resolve()) else []
+            jobs.append([*compiler(target), *(debug_flags if own else flags), *bridge, "-c", str(source), "-o", str(obj)])
     with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
         env = environment(target)
         for ok, output in pool.map(lambda job: run(job, env), jobs):
             if not ok:
                 raise RuntimeError(f"compile failed:\n{output[-4000:]}")
     obj_dir.mkdir(parents=True, exist_ok=True)
-    flags_file.write_text(" ".join(flags))
+    flags_file.write_text(" ".join(flags + bridge_flags))
     return objects
 
 

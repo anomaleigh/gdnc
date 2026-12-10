@@ -41,7 +41,7 @@ static Dictionary read_export_record(const String &p_folder) {
 	const String text = FileAccess::get_file_as_string(p_folder.path_join(EXPORT_RECORD));
 	for (const String &line : text.split("\n", false)) {
 		if (!line.begins_with("#") && line.contains("=")) {
-			record[line.get_slice("=", 0).strip_edges()] = line.get_slice("=", 1).strip_edges();
+			record[line.get_slice("=", 0).strip_edges()] = line.substr(line.find("=") + 1).strip_edges();
 		}
 	}
 	return record;

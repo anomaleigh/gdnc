@@ -15,8 +15,8 @@ version.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports, typed code doing heavy
-  computation runs up to 17× faster than interpreted. Untyped logic runs
-  3.4–4.7× faster, and engine-heavy code 1.2–1.7× faster, since most of its
+  computation runs up to 16× faster than interpreted. Untyped logic runs
+  3.3–4.6× faster, and engine-heavy code 1.2–1.7× faster, since most of its
   time is spent in the engine. A real game's computer-against-computer
   matches run 5.7× faster ([benchmarks](docs/benchmarks.md)).
 - **Nothing new to learn.** No annotations, no special subset, no changes
@@ -159,23 +159,24 @@ It includes code from [Godot](https://godotengine.org) and
 
 Every platform Godot's official export templates support. "Run here" means a
 compiled export was run there and matched the interpreted game; the
-conformance suite (Godot's GDScript tests and GDNC's, 496 of them) passes
-where a count is given, each test compared between a compiled and an
-interpreted export made with Godot's official template. Checked 2026-12-09
-against Godot 4.8 rc3.
+conformance suite (Godot's GDScript tests and GDNC's) passes where a count
+is given, each test compared between a compiled and an interpreted export
+made with Godot's official template. Checked against Godot 4.8 rc3: macOS
+arm64 and Windows on 2026-12-10 (510 tests), the others on 2026-12-09
+(496).
 
 | Platform | Architecture | Built | Run here | Conformance | Status |
 | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 496/496 | done |
+| macOS | arm64 | yes | yes | 510/510 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | done |
 | Linux | x86-64 | yes | yes (Docker) | — | done |
 | Linux | arm64 | yes | yes (Docker) | — | done |
 | Linux | x86-32 | yes | yes (Docker, emulated) | 496/496 | done |
 | Linux | arm32 | yes | yes (Docker, emulated) | 496/496 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 495/496 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 509/510 | done |
 | Windows | arm64 | yes | not yet | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 495/496 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 509/510 | done |
 | Android | arm64, arm32, x86-64, x86 | yes | no (no emulator installed) | — | built only |
 | iOS | arm64 | device and simulator | yes (simulator) | 496/496 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | built only |
@@ -192,3 +193,13 @@ to `add_child()` crashes Godot's own Windows build, interpreted too. There
 the inline maths tests compare results with every NaN alike, as Godot's
 Windows build can give a NaN another sign (requirements.md, the sign of a
 NaN).
+
+## AI-Assisted Development
+
+GDNC was developed with the assistance of Claude (Anthropic), used as an
+agentic AI development partner throughout the project. Claude contributed
+to the implementation, testing, debugging, and documentation, working
+collaboratively under human direction and oversight.
+
+All architectural decisions, design direction, and final development
+decisions remain the responsibility of the project author.

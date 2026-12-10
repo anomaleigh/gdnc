@@ -42,6 +42,7 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 import random
 import shutil
 import sys
@@ -53,6 +54,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conformance  # noqa: E402
 import test_targets  # noqa: E402
 from spike1_check import CheckFailed  # noqa: E402
+
+# Every fuzz script is new, so its objects are never reused: caching them only
+# fills build/scons-cache (an 8-hour run added 11 GB).
+os.environ.pop("SCONS_CACHE", None)
 
 REPO = Path(__file__).resolve().parent.parent
 WORK = REPO / "build" / "fuzz"
@@ -849,6 +854,7 @@ def run_scripts(scripts, release, show_diff=False):
     mode = "release" if release else "debug"
     conformance.PROJECT, conformance.EMIT_DIR = WORK / "project", WORK / "emit"
     conformance.INTERPRETED_CACHE = WORK / f"interpreted-{mode}"
+    conformance.CHECK_CUT_SHORT = False
     conformance.make_project(scripts)
     tests = [f"res://gdnc/{name}" for name in scripts]
     results = conformance.run_all(tests, test_targets.target(TARGET, conformance.PROJECT, release=release), strip_names=release, show_diff=show_diff)

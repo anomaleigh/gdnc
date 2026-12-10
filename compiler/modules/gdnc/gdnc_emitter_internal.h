@@ -278,6 +278,8 @@ class ScriptEmitter {
 	bool emit_prologue();
 	String self_reference() const;
 	bool line_leaves_function(int p_start) const;
+	bool runs_no_script(const IROp &p_op) const;
+	static bool may_hold_object(const IRAddress &p_address);
 	// Per op of the function: whether it is in a loop iterating a value that
 	// may be an object (find_object_loops()).
 	Vector<bool> in_object_loop;

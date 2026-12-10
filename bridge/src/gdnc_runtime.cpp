@@ -713,7 +713,9 @@ static bool direct_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base,
 		return false;
 	}
 	// object_has_script_method() is false without a script instance, which
-	// is read natively where its offset is known (InstanceLookup).
+	// is read natively where its offset is known (InstanceLookup), and for
+	// a GDNC one is its class's answer (instance_has_method()), found here
+	// without the trip through the engine.
 	const int32_t offset = instance_lookup.script_instance_offset.load(std::memory_order_acquire);
 	if (offset >= 0) {
 		const void *script_instance;
@@ -721,6 +723,9 @@ static bool direct_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base,
 		if (script_instance == nullptr) {
 			return true;
 		}
+	}
+	if (const CompiledClass *compiled = instance_class(p_base)) {
+		return !compiled->methods_by_id.has(name_id(&p_hook));
 	}
 	return !gdextension_interface::object_has_script_method(p_base, p_hook._native_ptr());
 }
@@ -935,6 +940,14 @@ Variant method_callable(const Variant &p_object, const StringName &p_method) {
 
 bool construct_call(Variant::Type p_type, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
 	if (p_type == Variant::CALLABLE && static_function_callable(p_args, p_argc, r_ret)) {
+		return true;
+	}
+	// A value of the type already (`Basis(b)` of an untyped b holding one):
+	// a copy, as Variant::construct()'s copy constructor makes it and
+	// assign() makes it (as cast_builtin()); not a packed array, whose copy
+	// gets its own PackedArrayRef where a Variant copy shares it.
+	if (p_argc == 1 && type_of(*p_args[0]) == p_type && !is_packed_array(p_type) && p_type != Variant::OBJECT) {
+		assign(r_ret, *p_args[0]);
 		return true;
 	}
 	LocalVariant result;
@@ -1210,6 +1223,12 @@ void format_validated(const Variant &p_format, const Variant &p_values, Variant 
 	assign(r_target, std::move(result));
 }
 
+// PackedByteArray to PackedFloat64Array, consecutive in Variant::Type.
+static_assert(Variant::PACKED_FLOAT64_ARRAY - Variant::PACKED_BYTE_ARRAY == 4 && Variant::PACKED_INT32_ARRAY == Variant::PACKED_BYTE_ARRAY + 1 && Variant::PACKED_FLOAT32_ARRAY == Variant::PACKED_INT64_ARRAY + 1);
+static bool is_packed_numeric(Variant::Type p_type) {
+	return p_type >= Variant::PACKED_BYTE_ARRAY && p_type <= Variant::PACKED_FLOAT64_ARRAY;
+}
+
 bool get_keyed(const Variant &p_base, const Variant &p_index, Variant &r_ret) {
 	if (type_of(p_base) == Variant::DICTIONARY) {
 		const uint8_t *element;
@@ -1222,9 +1241,9 @@ bool get_keyed(const Variant &p_base, const Variant &p_index, Variant &r_ret) {
 			case DictionaryFind::ENGINE:
 				break;
 		}
-	} else if (type_of(p_base) == Variant::ARRAY && type_of(p_index) == Variant::INT) {
-		// Variant::get() reads an Array at an int index with its indexed
-		// getter, which get_indexed() reads natively.
+	} else if ((type_of(p_base) == Variant::ARRAY || is_packed_numeric(type_of(p_base))) && type_of(p_index) == Variant::INT) {
+		// Variant::get() reads an Array or a packed array at an int index
+		// with its indexed getter, which get_indexed() reads natively.
 		return get_indexed(p_base, to_int(p_index), r_ret);
 	}
 	if (is_trivial(type_of(r_ret))) {
@@ -1254,7 +1273,34 @@ bool get_keyed(const Variant &p_base, const Variant &p_index, Variant &r_ret) {
 	return true;
 }
 
+// `p_base[p_index]` of a numeric packed array held untyped, read as typed
+// code reads one (packed_get()): VariantIndexedSetGet_<array>::get() makes
+// an int or a float of the element.
+template <typename A, typename T>
+static bool packed_get_value(const Variant &p_base, int64_t p_index, Variant &r_ret) {
+	T value;
+	if (!packed_get<A>(p_base, p_index, value)) {
+		return false;
+	}
+	assign(r_ret, value);
+	return true;
+}
+
 bool get_indexed_engine(const Variant &p_base, int64_t p_index, Variant &r_ret) {
+	switch (type_of(p_base)) {
+		case Variant::PACKED_BYTE_ARRAY:
+			return packed_get_value<PackedByteArray, int64_t>(p_base, p_index, r_ret);
+		case Variant::PACKED_INT32_ARRAY:
+			return packed_get_value<PackedInt32Array, int64_t>(p_base, p_index, r_ret);
+		case Variant::PACKED_INT64_ARRAY:
+			return packed_get_value<PackedInt64Array, int64_t>(p_base, p_index, r_ret);
+		case Variant::PACKED_FLOAT32_ARRAY:
+			return packed_get_value<PackedFloat32Array, double>(p_base, p_index, r_ret);
+		case Variant::PACKED_FLOAT64_ARRAY:
+			return packed_get_value<PackedFloat64Array, double>(p_base, p_index, r_ret);
+		default:
+			break;
+	}
 	GDExtensionBool valid = false;
 	GDExtensionBool oob = false;
 	if (is_trivial(type_of(r_ret))) {
@@ -1279,6 +1325,46 @@ bool get_indexed_engine(const Variant &p_base, int64_t p_index, Variant &r_ret) 
 }
 
 bool set_indexed_engine(Variant &r_base, int64_t p_index, const Variant &p_value) {
+	// A numeric packed array held untyped, written as typed code writes one
+	// (packed_set()): VariantIndexedSetGet_<array>::set() casts an int or a
+	// float to the element type. A float into an integer array is left to
+	// the engine: casting one out of the element's range is undefined.
+	const Variant::Type value_type = type_of(p_value);
+	switch (type_of(r_base)) {
+		case Variant::PACKED_BYTE_ARRAY:
+			if (value_type == Variant::INT) {
+				return packed_set<PackedByteArray>(r_base, p_index, to_int(p_value));
+			}
+			break;
+		case Variant::PACKED_INT32_ARRAY:
+			if (value_type == Variant::INT) {
+				return packed_set<PackedInt32Array>(r_base, p_index, to_int(p_value));
+			}
+			break;
+		case Variant::PACKED_INT64_ARRAY:
+			if (value_type == Variant::INT) {
+				return packed_set<PackedInt64Array>(r_base, p_index, to_int(p_value));
+			}
+			break;
+		case Variant::PACKED_FLOAT32_ARRAY:
+			if (value_type == Variant::INT) {
+				return packed_set<PackedFloat32Array>(r_base, p_index, to_int(p_value));
+			}
+			if (value_type == Variant::FLOAT) {
+				return packed_set<PackedFloat32Array>(r_base, p_index, to_float(p_value));
+			}
+			break;
+		case Variant::PACKED_FLOAT64_ARRAY:
+			if (value_type == Variant::INT) {
+				return packed_set<PackedFloat64Array>(r_base, p_index, to_int(p_value));
+			}
+			if (value_type == Variant::FLOAT) {
+				return packed_set<PackedFloat64Array>(r_base, p_index, to_float(p_value));
+			}
+			break;
+		default:
+			break;
+	}
 	GDExtensionBool valid = false;
 	GDExtensionBool oob = false;
 	gdextension_interface::variant_set_indexed(r_base._native_ptr(), p_index, p_value._native_ptr(), &valid, &oob);
@@ -1324,7 +1410,7 @@ static bool dictionary_overwrite(const Variant &p_dictionary, const Variant &p_k
 bool set_keyed(Variant &r_base, const Variant &p_index, const Variant &p_value) {
 	// Variant::set() writes an Array at an int index with its indexed
 	// setter, which set_indexed() writes natively where it can.
-	if (type_of(r_base) == Variant::ARRAY && type_of(p_index) == Variant::INT) {
+	if ((type_of(r_base) == Variant::ARRAY || is_packed_numeric(type_of(r_base))) && type_of(p_index) == Variant::INT) {
 		return set_indexed(r_base, to_int(p_index), p_value);
 	}
 	if (type_of(r_base) == Variant::DICTIONARY && dictionary_overwrite(r_base, p_index, p_value)) {
@@ -1682,6 +1768,40 @@ static void find_refcount_offset() {
 	if (!released) {
 		refcount_offset = -1;
 	}
+}
+
+int32_t object_id_offset = -1;
+
+// Finds Object::_instance_id (object_id_offset): the one 64-bit word, among
+// Object's own fields (before RefCounted::refcount), that holds
+// get_instance_id() in a plain object and in two reference-counted ones,
+// whose IDs all differ. Anything else leaves it to the engine.
+static void find_object_id_offset() {
+	object_id_offset = -1;
+	if (refcount_offset < 0) {
+		return;
+	}
+	Ref<RefCounted> first;
+	first.instantiate();
+	Ref<RefCounted> second;
+	second.instantiate();
+	const GDExtensionObjectPtr objects[] = { Engine::get_singleton()->_owner, first->_owner, second->_owner };
+	int32_t found = -1;
+	for (int32_t offset = 8; offset + 8 <= refcount_offset; offset += 8) {
+		bool matches = true;
+		for (const GDExtensionObjectPtr object : objects) {
+			uint64_t word;
+			std::memcpy(&word, static_cast<const uint8_t *>(object) + offset, sizeof(word));
+			matches = matches && word == gdextension_interface::object_get_instance_id(object);
+		}
+		if (matches) {
+			if (found >= 0) {
+				return;
+			}
+			found = offset;
+		}
+	}
+	object_id_offset = found;
 }
 
 bool container_refcount_native = false;
@@ -2245,6 +2365,7 @@ bool check_variant_layout() {
 		return false;
 	}
 	find_refcount_offset();
+	find_object_id_offset();
 	check_container_refcounts();
 	check_internal_layout();
 	check_packed_layout();
@@ -2814,6 +2935,30 @@ void assign_counted(Variant &r_target, const Variant &p_value) {
 		std::memcpy(r_target._native_ptr(), p_value._native_ptr(), sizeof(Variant)); // Vectors, colors...: a plain copy too.
 		return;
 	}
+	// A value held behind a pointer, into a Variant already holding one of
+	// its type: copied into its storage, as the engine's Variant::operator=()
+	// does, where godot-cpp's freed it and allocated another.
+	if (target_type == value_type) {
+		switch (value_type) {
+			case Variant::TRANSFORM2D:
+				*internal_pointer<Transform2D>(r_target) = *internal_pointer<Transform2D>(p_value);
+				return;
+			case Variant::AABB:
+				*internal_pointer<AABB>(r_target) = *internal_pointer<AABB>(p_value);
+				return;
+			case Variant::BASIS:
+				*internal_pointer<Basis>(r_target) = *internal_pointer<Basis>(p_value);
+				return;
+			case Variant::TRANSFORM3D:
+				*internal_pointer<Transform3D>(r_target) = *internal_pointer<Transform3D>(p_value);
+				return;
+			case Variant::PROJECTION:
+				*internal_pointer<Projection>(r_target) = *internal_pointer<Projection>(p_value);
+				return;
+			default:
+				break;
+		}
+	}
 	// An object's ID, or a container's data pointer. Likewise a String's,
 	// StringName's, NodePath's or packed array's data: the same value, which
 	// the engine's assignment would unreference and reference again.
@@ -3021,6 +3166,19 @@ Error class_set_property(GDExtensionObjectPtr p_object, const StringName &p_name
 	int64_t ret = ERR_UNAVAILABLE;
 	ptrcall_method_bind(cache, ClassDBSingleton::get_singleton()->_owner, args, &ret);
 	return Error(ret);
+}
+
+void object_result_engine(GDExtensionObjectPtr p_object, bool p_owned, Variant &r_value) {
+	if (p_owned) {
+		struct ObjData {
+			uint64_t id;
+			GDExtensionObjectPtr object;
+		};
+		write_trivial(r_value, Variant::OBJECT, ObjData{ gdextension_interface::object_get_instance_id(p_object), p_object });
+		return;
+	}
+	static const GDExtensionVariantFromTypeConstructorFunc construct = gdextension_interface::get_variant_from_type_constructor(GDEXTENSION_VARIANT_TYPE_OBJECT);
+	construct(r_value._native_ptr(), &p_object);
 }
 
 } // namespace gdnc

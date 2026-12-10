@@ -288,7 +288,9 @@ without exporting. It asks for the compiled build through the environment
 unchanged; running the game from a terminal with `-- --gdnc` does the same.
 It runs the game as the editor's Play button does: its output goes to the
 Output panel, the Stop button stops it, and the debugger stops at
-breakpoints ([debugging](debugging.md)). It needs a main scene: in a
+breakpoints ([debugging](debugging.md)). Like Play, it runs a debug build
+with the debugger attached, which costs speed in both: measure a game's
+speed in an exported release build. It needs a main scene: in a
 project without one (or whose main scene is missing), it says so and runs
 nothing, where Play would ask for one and then run it interpreted. The build replaces the library games run from the editor
 load; if it fails, the plain bridge is put back, so the project still

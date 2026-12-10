@@ -59,6 +59,7 @@ import difflib
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -69,7 +70,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_targets  # noqa: E402
-from spike1_check import CLI, GDNC, GODOT, CheckFailed, game_lines, import_project  # noqa: E402
+from spike1_check import CLI, GDNC, GODOT, CheckFailed, game_lines, import_project, prune_scons_cache  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 TESTS = REPO / "thirdparty" / "godot" / "modules" / "gdscript" / "tests" / "scripts"
@@ -82,6 +83,9 @@ PROJECT = REPO / "build" / "conformance" / "project"
 EMIT_DIR = REPO / "build" / "conformance" / "emit"
 # Interpreted results, reused while Godot and the project's files are unchanged.
 INTERPRETED_CACHE = REPO / "build" / "conformance" / "interpreted"
+# Fail a test whose test() stops at a runtime error with code left (cut_short()).
+# fuzz.py turns it off: its scripts may divide by zero on purpose.
+CHECK_CUT_SHORT = True
 # Tests that crash Godot's release interpreter: never run in release (a
 # crash opens macOS's "quit unexpectedly" dialog). Check a new test that
 # raises a runtime error in a debug run before letting --release run it.
@@ -578,7 +582,7 @@ def run_all(tests, target, strip_names=False, show_diff=False):
                                          for run in (interpreted, compiled))
             release = getattr(target, "config", None) == "template_release"
             reason = compare(test, interpreted, compiled, release=release, helpers=needed_helpers(test))
-            if reason is None and not release:
+            if reason is None and not release and CHECK_CUT_SHORT:
                 short = cut_short(test, interpreted.stderr, (PROJECT / test.removeprefix("res://")).read_text().splitlines())
                 if short is not None:
                     reason = f"test() stops at the runtime error on line {short} with code left: move it into a function of its own"
@@ -676,6 +680,16 @@ def self_test():
         for name in ("runtime/features/x.gd", "runtime/features/helper.notest.gd", "runtime/errors/y.gd"):
             (root / name).touch()
         assert find_tests(root) == ["res://runtime/features/x.gd", "res://runtime/errors/y.gd"], find_tests(root)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cache = Path(tmp)
+        (cache / "config").write_text("{}")
+        (cache / "ab").mkdir()
+        for age, name in enumerate(["new", "mid", "old"]):
+            (cache / "ab" / name).write_bytes(b"x" * 10)
+            os.utime(cache / "ab" / name, (1000 - age, 1000 - age))
+        prune_scons_cache(cache, 25)
+        assert sorted(p.name for p in cache.rglob("*") if p.is_file()) == ["config", "mid", "new"]
     print("PASS self-test")
 
 

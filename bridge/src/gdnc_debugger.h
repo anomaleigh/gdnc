@@ -31,6 +31,9 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <type_traits>
+#include <vector>
 
 namespace gdnc {
 
@@ -57,6 +60,13 @@ struct DebugFunction {
 
 	DebugFunction *next_registered = nullptr;
 
+	// Whether lines are breakpoints, as the engine last answered, so that a
+	// line asks it again only after something may have changed them
+	// (debug_line_due()): per slot, the debug_epoch it was asked in (high
+	// half), the line (bits 1-31) and whether it is one (bit 0). Slot
+	// `line & 15`; two lines sharing one only ask more often.
+	std::atomic<uint64_t> breakpoint_lines[16] = {};
+
 	DebugFunction(const char *p_name, const char *p_source, int p_line);
 
 	// The source path, built once (breakpoints are looked up by it).
@@ -72,17 +82,66 @@ private:
 	friend void release_debug_names();
 };
 
-// The locals of a frame, as names and values, collected on demand.
+// The locals of a frame, as names and values: a snapshot generated code
+// takes where a debugger may read it (GDNC_LINE). A Variant local is in
+// memory already, so the snapshot keeps where it is and the debugger reads
+// its value when it lists it; a plain value (int, float, Vector2...), which
+// may be in a register, is copied, into the same slot each time. So taking
+// one makes no engine call and allocates nothing after the frame's first;
+// the names are the generated code's string literals, made into Strings
+// only when listed.
 struct DebugLocals {
-	godot::PackedStringArray names;
-	godot::Array values;
+	std::vector<const char *> names;
+	std::vector<const godot::Variant *> places; // A Variant local's, or nullptr: `values` holds a copy.
+	std::vector<godot::Variant> values; // Plain values only: no reference to keep anything alive.
+	size_t count = 0;
+	size_t noted = 0; // Slots whose name and place this frame has set.
 
+	// A frame's snapshots add the same locals in the same order (its
+	// function's snapshot lambda), so after its first only plain values
+	// are written: a Variant local's place and every name stay. Lists are
+	// reused by the thread's later frames (DebugFrame::new_locals()).
 	template <typename T>
-	void add(const char *p_name, const T &p_value) {
-		names.push_back(godot::String::utf8(p_name));
-		values.push_back(as_variant(p_value));
+	[[gnu::always_inline]] void add(const char *p_name, const T &p_value) {
+		if (unlikely(count == noted)) {
+			note(p_name, nullptr);
+		}
+		assign(values[count++], p_value);
+	}
+	template <typename T>
+	[[gnu::always_inline]] void add(const char *p_name, std::reference_wrapper<const T> p_value) {
+		static_assert(std::is_same_v<T, LocalVariant> || std::is_same_v<T, godot::Variant>, "debug_value() passes only Variants by reference");
+		if (unlikely(count == noted)) {
+			note(p_name, &as_variant(p_value.get()));
+		}
+		count++;
+	}
+
+private:
+	void note(const char *p_name, const godot::Variant *p_place) {
+		if (noted == values.size()) {
+			names.push_back(p_name);
+			places.push_back(p_place);
+			values.emplace_back();
+		} else {
+			names[noted] = p_name;
+			places[noted] = p_place;
+		}
+		noted++;
 	}
 };
+
+// A local as the snapshot takes it (DebugLocals::add()): a plain value
+// (int, float, Vector2...) copied, which leaves it in a register; a Variant
+// by reference, as copying one is an engine call.
+template <typename T>
+[[gnu::always_inline]] inline auto debug_value(const T &p_value) {
+	if constexpr (std::is_trivially_copyable_v<T>) {
+		return p_value;
+	} else {
+		return std::cref(p_value);
+	}
+}
 
 // A running compiled function on its thread's call stack: what get_stack(),
 // print_stack(), backtraces and the debugger's stack read. Constructed at
@@ -127,6 +186,12 @@ public:
 	const ClassInfo *class_info;
 	void *self; // The instance's member storage, or nullptr (static function, lambda without self).
 	GDExtensionObjectPtr owner; // The instance's object, or nullptr (no wrapper: see object_signal()).
+	// While a debugger is attached: the lines left before the engine is
+	// asked again (debug_line_due()); 0 asks at the next line, as while
+	// stepping. `after_call`: the line before called out, where a stop or a
+	// poll may have changed the breakpoints and the stepping.
+	int32_t countdown = 0;
+	bool after_call = false;
 
 	DebugFrame(DebugFunction &p_function, const ClassInfo *p_class_info, void *p_self, GDExtensionObjectPtr p_owner) :
 			StackFrame(p_function), class_info(p_class_info), self(p_self), owner(p_owner) {
@@ -138,15 +203,23 @@ public:
 	DebugFrame &operator=(const DebugFrame &) = delete;
 
 	// The locals snapshot, emptied for generated code to fill.
-	DebugLocals &refresh_locals();
+	DebugLocals &refresh_locals() {
+		if (unlikely(locals == nullptr)) {
+			locals = new_locals();
+		}
+		locals->count = 0;
+		return *locals;
+	}
 	// The locals as of the last snapshot (none if no debugger is attached).
-	void list_locals(DebugLocals &r_locals) const;
+	void list_locals(godot::PackedStringArray &r_names, godot::Array &r_values) const;
 
 private:
 	DebugLocals *locals = nullptr; // Allocated on first use.
 	uint64_t start_time = 0;
 	uint64_t callee_time = 0;
 
+	static DebugLocals *new_locals();
+	static void release_locals(DebugLocals *p_locals);
 	void enter();
 	void exit();
 };
@@ -158,8 +231,42 @@ private:
 // Whether the script profiler runs (GDNCLanguage::_profiling_start()).
 [[gnu::visibility("hidden")]] extern bool profiling;
 
-// Called by GDNC_LINE while a debugger is attached: breakpoints, stepping.
-void debug_line(DebugFrame &p_frame);
+// Bumped wherever the engine's breakpoints or stepping may have changed: a
+// poll of the debugger, a stop of compiled code, a compiled function called
+// by the engine (after its idle poll), and a call out where another script
+// language may have stopped or polled. So after a call out, an unchanged
+// epoch means no stop or poll happened in it: the next line's cached
+// answer stands, and only a changed one makes it ask the engine again.
+// Starts at 1, so no zeroed cache slot matches it.
+[[gnu::visibility("hidden")]] extern std::atomic<uint32_t> debug_epoch;
+// Whether a script language other than GDScript and GDNC is loaded (C#...),
+// whose stops compiled code cannot see: a call out then makes the next line
+// ask the engine again. Set when compiled code is first called by the engine.
+[[gnu::visibility("hidden")]] extern bool debug_other_languages;
+// Called by GDNCLanguage::debug_break() after any stop of compiled code: the
+// breakpoints and the stepping may have changed.
+void debug_stopped();
+
+// Whether line `p_line` must ask the engine (debug_line()): every
+// DEBUG_LINE_INTERVAL lines, which polls the debugger and reads the stepping
+// state; at every line while stepping or after a call out; and at a line
+// that is a breakpoint or not known to be none since the breakpoints last
+// may have changed. Otherwise the line costs a decrement and a compare, as
+// OPCODE_LINE's inline checks cost the interpreter little: asking the engine
+// at every line made a debugged run up to 2.6 times slower than it.
+[[gnu::always_inline]] inline bool debug_line_due(DebugFrame &p_frame, int p_line) {
+	if (--p_frame.countdown <= 0) {
+		return true;
+	}
+	const uint64_t known = (uint64_t(debug_epoch.load(std::memory_order_relaxed)) << 32) | (uint64_t(uint32_t(p_line)) << 1);
+	return p_frame.function.breakpoint_lines[p_line & 15].load(std::memory_order_relaxed) != known; // Bit 0 set: a breakpoint.
+}
+
+// GDNC_LINE's check where debug_line_due(): as OPCODE_LINE, whether to stop
+// at the frame's line (a breakpoint, a step); when not, it has polled the
+// debugger if due. A stop takes the locals snapshot, then debug_line_stop().
+bool debug_line(DebugFrame &p_frame);
+void debug_line_stop(DebugFrame &p_frame);
 // The `breakpoint` statement while a debugger is attached (GDNC_BREAKPOINT).
 void breakpoint_statement();
 
@@ -195,39 +302,72 @@ DebugFunction *first_debug_function();
 // attached. gdnc_debugging is the function's own copy of debugger_active,
 // so the compiler sees it cannot change inside a loop.
 //
+// The interpreter's debugger reads a frame's locals only when it stops;
+// compiled locals live in registers, so the snapshot is taken where a stop
+// may read them: when this line stops, before a runtime error
+// (GDNC_SNAPSHOT) or the `breakpoint` statement, and at every line that may
+// leave the function (GDNC_CALL_LINE), where code it runs may stop with
+// this frame below. A snapshot at every line made a debugged run up to 30
+// times slower than the interpreter's.
+//
 // The line itself is stored only while a debugger is attached, or
 // (GDNC_CALL_LINE) on lines that may leave the function: a callee,
 // get_stack() or an error then sees where the call came from. Lines of plain
 // arithmetic and assignments store nothing.
+//
+// The engine is asked only where debug_line_due() says: a poll there may
+// stop (a pause from the editor), so the snapshot comes first.
 #define GDNC_LINE(m_line, m_snapshot) \
 	do { \
 		if (unlikely(gdnc_debugging)) { \
 			gdnc_frame.line = (m_line); \
-			m_snapshot; \
-			gdnc::debug_line(gdnc_frame); \
+			if (unlikely(gdnc::debug_line_due(gdnc_frame, (m_line)))) { \
+				m_snapshot; \
+				if (unlikely(gdnc::debug_line(gdnc_frame))) { \
+					gdnc::debug_line_stop(gdnc_frame); \
+				} \
+			} \
 		} \
 	} while (false)
 #define GDNC_CALL_LINE(m_line, m_snapshot) \
 	do { \
 		gdnc_frame.line = (m_line); \
-		GDNC_LINE(m_line, m_snapshot); \
+		if (unlikely(gdnc_debugging)) { \
+			m_snapshot; \
+			if (unlikely(gdnc::debug_line_due(gdnc_frame, (m_line))) && unlikely(gdnc::debug_line(gdnc_frame))) { \
+				gdnc::debug_line_stop(gdnc_frame); \
+			} \
+			gdnc_frame.after_call = true; \
+			if (unlikely(gdnc::debug_other_languages)) { \
+				gdnc::debug_epoch.fetch_add(1, std::memory_order_relaxed); \
+			} \
+		} \
+	} while (false)
+// Before a runtime error, which stops an attached debugger here.
+#define GDNC_SNAPSHOT(m_snapshot) \
+	do { \
+		if (unlikely(gdnc_debugging)) { \
+			m_snapshot; \
+		} \
 	} while (false)
 #else
 #define GDNC_LINE(m_line, m_snapshot) ((void)0)
 #define GDNC_CALL_LINE(m_line, m_snapshot) ((void)0)
+#define GDNC_SNAPSHOT(m_snapshot) ((void)0)
 #endif
 
 // The `breakpoint` statement, as OPCODE_BREAKPOINT: a stop in an attached
 // debugger, in debug builds only.
 #ifdef DEBUG_ENABLED
-#define GDNC_BREAKPOINT() \
+#define GDNC_BREAKPOINT(m_snapshot) \
 	do { \
 		if (unlikely(gdnc_debugging)) { \
+			m_snapshot; \
 			gdnc::breakpoint_statement(); \
 		} \
 	} while (false)
 #else
-#define GDNC_BREAKPOINT() ((void)0)
+#define GDNC_BREAKPOINT(m_snapshot) ((void)0)
 #endif
 
 // GDNC_CALL_LINE in a project whose release builds keep the call stack

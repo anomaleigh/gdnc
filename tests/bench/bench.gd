@@ -71,6 +71,11 @@
 # value (a conditional expression), as AI code picks one side's pieces:
 # each assignment checks the Array's element type and script.
 #
+# game_scripted_props reads and writes engine properties of a scripted node
+# held in a variable of its engine class, as code reaches another node
+# (`body.position` in a collision handler): Object::get() and set() ask
+# the node's script for _get() and _set() first.
+#
 # The grit_* benchmarks are Grit's (grit_compute.gd, grit_simulation.gd),
 # with Grit's inputs: integer and float loops, particles, string building,
 # an untyped Dictionary, node creation, and node properties.
@@ -165,6 +170,8 @@ class Ship extends Node2D:
 var counter := 0
 var packed_store := PackedInt32Array()
 var bonus := 3
+var sieve_primes: Array[int] = []
+var sieve_count := 0
 
 
 func _ready() -> void:
@@ -300,6 +307,16 @@ func _ready() -> void:
 	report("game_packed_temporaries", game_packed_temporaries(N), start)
 	start = Time.get_ticks_usec()
 	report("game_typed_checks", game_typed_checks(N, pieces), start)
+	start = Time.get_ticks_usec()
+	report("game_scripted_props", game_scripted_props(N), start)
+	start = Time.get_ticks_usec()
+	report("game_sieve", game_sieve(N * 5), start)
+	start = Time.get_ticks_usec()
+	report("game_sieve_untyped", game_sieve_untyped(N * 5), start)
+	start = Time.get_ticks_usec()
+	report("game_sieve_array", game_sieve_array(N * 5), start)
+	start = Time.get_ticks_usec()
+	report("untyped_len", untyped_len(N), start)
 	run_grit()
 	get_tree().quit()
 
@@ -1319,4 +1336,137 @@ func game_typed_checks(n: int, pieces: Array[Piece]) -> int:
 	for i in range(n / 16):
 		var side: Array[Piece] = pieces if i & 1 else others
 		total += side.size()
+	return total
+
+
+func game_scripted_props(n: int) -> float:
+	var ship: Node2D = Ship.new()
+	var total := 0.0
+	for i in range(n / 16):
+		ship.position = Vector2(i & 7, 1.0)
+		ship.rotation = float(i & 3)
+		total += ship.position.x + ship.rotation
+	ship.free()
+	return total
+
+
+# The primes up to `limit` by a segmented sieve of Eratosthenes, as a
+# user wrote it to compare GDNC with C++: the small primes in a packed
+# array, each segment a PackedByteArray crossed off and counted.
+func game_sieve(limit: int) -> int:
+	var root := int(sqrt(float(limit))) + 1
+	var small := PackedByteArray()
+	small.resize(root + 1)
+	small.fill(1)
+	var primes := PackedInt64Array()
+	for i in range(2, root + 1):
+		if small[i] == 1:
+			primes.append(i)
+			var j := i * i
+			while j <= root:
+				small[j] = 0
+				j += i
+	var count := 0
+	var segment_size := 32768
+	var segment := PackedByteArray()
+	segment.resize(segment_size)
+	var low := 0
+	while low <= limit:
+		var high := mini(low + segment_size - 1, limit)
+		segment.fill(1)
+		for p in primes:
+			var j := maxi(p * p, (low + p - 1) / p * p)
+			while j <= high:
+				segment[j - low] = 0
+				j += p
+		for i in range(maxi(low, 2), high + 1):
+			if segment[i - low] == 1:
+				count += 1
+		low += segment_size
+	return count
+
+
+# The same count as a textbook segmented sieve is often written, the way a
+# user first measured GDNC against C++: the marks in an Array[bool], segments
+# of √limit, the small primes and the count in members, and each segment's
+# first multiple found through floori(). Counts the primes below `limit`.
+func game_sieve_array(limit: int) -> int:
+	sieve_primes.clear()
+	sieve_count = 0
+	var size := floori(sqrt(limit)) + 1
+	var marks: Array[bool] = []
+	marks.resize(size)
+	marks.fill(true)
+	for p in range(2, size):
+		if marks[p]:
+			sieve_primes.append(p)
+			sieve_count += 1
+			for m in range(p * p, size, p):
+				marks[m] = false
+	var low := size
+	var high := 2 * size
+	while low < limit:
+		if high > limit:
+			high = limit
+		marks.fill(true)
+		for i in range(sieve_primes.size()):
+			var start := int(floori(low / sieve_primes[i]) * sieve_primes[i])
+			if start < low:
+				start += sieve_primes[i]
+			for m in range(start, high, sieve_primes[i]):
+				marks[m - low] = false
+		for n in range(low, high):
+			if marks[n - low]:
+				sieve_count += 1
+		low += size
+		high += size
+	return sieve_count
+
+
+# game_sieve written without types, as much GDScript is: the packed arrays
+# and numbers in untyped variables, the small primes in an untyped Array.
+func game_sieve_untyped(limit):
+	var root = int(sqrt(float(limit))) + 1
+	var small = PackedByteArray()
+	small.resize(root + 1)
+	small.fill(1)
+	var primes = []
+	for i in range(2, root + 1):
+		if small[i] == 1:
+			primes.append(i)
+			var j = i * i
+			while j <= root:
+				small[j] = 0
+				j += i
+	var count = 0
+	var segment_size = 32768
+	var segment = PackedByteArray()
+	segment.resize(segment_size)
+	var low = 0
+	while low <= limit:
+		var high = mini(low + segment_size - 1, limit)
+		segment.fill(1)
+		for p in primes:
+			var j = maxi(p * p, (low + p - 1) / p * p)
+			while j <= high:
+				segment[j - low] = 0
+				j += p
+		for i in range(maxi(low, 2), high + 1):
+			if segment[i - low] == 1:
+				count += 1
+		low += segment_size
+	return count
+
+
+
+# len() of untyped Arrays, Strings, Dictionaries and packed arrays, as loops
+# bounded by a container's length call it.
+func untyped_len(n):
+	var items = [1, 2, 3]
+	var text = "hello"
+	var table = {"a": 1}
+	var bytes = PackedByteArray([1, 2])
+	var total = 0
+	for i in n / 4:
+		total += len(items) + len(text) + len(table) + len(bytes)
 	return total

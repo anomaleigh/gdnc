@@ -37,8 +37,29 @@ GODOT = os.environ.get("GODOT", "/Applications/Godot.app/Contents/MacOS/Godot")
 # Bridge builds keep their objects in a shared cache, keyed by content (godot-cpp's
 # SConstruct reads SCONS_CACHE): `gdnc emit` rewrites the generated C++ folder each
 # run, so without it every harness run recompiles every script.
-# shortcut: scons never prunes the cache; delete build/scons-cache if it grows large.
-os.environ.setdefault("SCONS_CACHE", str(REPO / "build" / "scons-cache"))
+SCONS_CACHE = REPO / "build" / "scons-cache"
+SCONS_CACHE_LIMIT = 5 * 1024**3
+
+
+def prune_scons_cache(cache=SCONS_CACHE, limit=SCONS_CACHE_LIMIT):
+    """Deletes the least recently used objects until the cache is under the limit.
+    SCons never prunes it, but it sets a file's date each time it takes it from the
+    cache. Only the subfolders hold objects: the top-level config file stays."""
+    files = []
+    for folder in cache.iterdir() if cache.is_dir() else []:
+        for path in folder.iterdir() if folder.is_dir() else []:
+            st = path.stat()
+            files.append((st.st_mtime, st.st_size, path))
+    kept = 0
+    for _, size, path in sorted(files, reverse=True):
+        kept += size
+        if kept > limit:
+            path.unlink(missing_ok=True)
+
+
+if "SCONS_CACHE" not in os.environ:
+    os.environ["SCONS_CACHE"] = str(SCONS_CACHE)
+    prune_scons_cache()
 
 # Exported macOS apps go to the system temporary folder, not the repository.
 # macOS asks for permission whenever an app touches a protected

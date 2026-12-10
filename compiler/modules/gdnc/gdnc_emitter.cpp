@@ -438,7 +438,7 @@ String ScriptEmitter::set_empty_result() {
 // empty value: a compiled caller may read it natively (docs/debugging.md,
 // "Release builds after a runtime error").
 String ScriptEmitter::fail_runtime(const String &p_message_expr) {
-	const String report = vformat("gdnc::runtime_error(SCRIPT_PATH, %d, %s);", op_line, p_message_expr);
+	const String report = vformat("GDNC_SNAPSHOT(%s); gdnc::runtime_error(SCRIPT_PATH, %d, %s);", debug_snapshot(), op_line, p_message_expr);
 	const String empty = set_empty_result();
 	if (empty == "gdnc::clear(*r_ret);" || is_native(kind_of(function->return_type))) {
 		return vformat("%s %s return;", report, empty);
@@ -461,7 +461,7 @@ String ScriptEmitter::fail_runtime_or(const String &p_message_expr, const String
 		release += vformat("%sclass%d = -1;", release.is_empty() ? "" : " ", kept.value);
 	}
 	release = release.is_empty() ? String() : "#else" + indent + release + indent;
-	return vformat("gdnc::runtime_error(SCRIPT_PATH, %d, %s);%s#ifdef DEBUG_ENABLED%s%s return;%s%s#endif", op_line, p_message_expr,
+	return vformat("GDNC_SNAPSHOT(%s); gdnc::runtime_error(SCRIPT_PATH, %d, %s);%s#ifdef DEBUG_ENABLED%s%s return;%s%s#endif", debug_snapshot(), op_line, p_message_expr,
 			indent, indent, set_empty_result(), indent, release);
 }
 
@@ -568,7 +568,7 @@ uint32_t op_flags(const StringName &p_op) {
 		{ "assign_false", W | S | V | I },
 		{ "assign_default_parameter", I },
 		{ "binary_operator", W | S | V | I | P },
-		{ "unary_operator", W | S | V | P },
+		{ "unary_operator", W | S | V | I | P },
 		{ "call", W | S | V },
 		{ "call_self", W | S | V },
 		{ "call_utility", W | S | V },
@@ -614,16 +614,18 @@ uint32_t op_flags(const StringName &p_op) {
 		{ "endfor", C | I },
 		{ "break", I },
 		{ "continue", I },
-		{ "start_while_condition", O },
-		{ "endwhile", C },
-		{ "start_ternary", O },
-		{ "end_ternary", C },
-		{ "and_left_operand", O },
-		{ "end_and", C },
-		{ "or_left_operand", O },
-		{ "end_or", C },
+		{ "start_while_condition", O | I },
+		{ "endwhile", C | I },
+		{ "start_ternary", O | I },
+		{ "end_ternary", C | I },
+		{ "and_left_operand", O | I },
+		{ "and_right_operand", I },
+		{ "end_and", C | I },
+		{ "or_left_operand", O | I },
+		{ "or_right_operand", I },
+		{ "end_or", C | I },
 		{ "jump_if_shared", O | I },
-		{ "end_jump_if_shared", C },
+		{ "end_jump_if_shared", C | I },
 	};
 	static const HashMap<StringName, uint32_t> flags = [] {
 		HashMap<StringName, uint32_t> map;
@@ -1031,7 +1033,7 @@ bool ScriptEmitter::emit_op(const IROp &p_op) {
 		return emit_assert(p_op);
 	}
 	if (op == "breakpoint") {
-		line("GDNC_BREAKPOINT();");
+		line(vformat("GDNC_BREAKPOINT(%s);", debug_snapshot()));
 		return true;
 	}
 	if (op == "jump_if_shared") {
@@ -1438,7 +1440,12 @@ String ScriptEmitter::debug_frame(int p_index) const {
 
 // The statement GDNC_LINE runs to refresh the frame's locals snapshot.
 String ScriptEmitter::debug_snapshot() const {
-	return "gdnc_locals(gdnc_frame.refresh_locals()" + debug_snapshot_arguments() + ")";
+	String arguments = debug_snapshot_arguments();
+	if (!arguments.is_empty()) {
+		// ", a, b" -> ", gdnc::debug_value(a), gdnc::debug_value(b)"
+		arguments = ", gdnc::debug_value(" + arguments.substr(2).replace(", ", "), gdnc::debug_value(") + ")";
+	}
+	return "gdnc_locals(gdnc_frame.refresh_locals()" + arguments + ")";
 }
 
 // Whether function `p_function` of script `p_script` also gets a native
@@ -1798,10 +1805,178 @@ bool ScriptEmitter::line_leaves_function(int p_start) const {
 		return true;
 	}
 	const int line_number = function->ops[p_start].line;
-	for (int i = p_start; i < function->ops.size() && function->ops[i].line == line_number; i++) {
-		if (!(op_flags(function->ops[i].op) & OP_INSIDE)) {
+	int end = p_start;
+	while (end < function->ops.size() && function->ops[end].line == line_number) {
+		end++;
+	}
+	for (int i = p_start; i < end; i++) {
+		const IROp &op = function->ops[i];
+		if (op.op == StringName("clear_temporaries")) {
+			// Releasing a temporary frees an object only if it held the
+			// last reference: one this line made, which only code outside
+			// the function can (the other ops are checked here too). One
+			// written on another line (a statement over several) may.
+			for (const IRAddress &temporary : list(op, "addresses")) {
+				bool written_here = false;
+				for (int j = p_start; j < i && !written_here; j++) {
+					const IRField *target = find_field(function->ops[j], "target");
+					written_here = target != nullptr && target->kind == IRField::ADDRESS && target->address.mode == Address::TEMPORARY && target->address.slot == temporary.slot;
+				}
+				if (!written_here) {
+					return true;
+				}
+			}
+			continue;
+		}
+		if (!(op_flags(op.op) & OP_INSIDE) && !runs_no_script(op)) {
 			return true;
 		}
+		// A variable written over releases its old value: one that may be an
+		// object's last reference, freed with its script's code. (A
+		// temporary a statement used is cleared above, by its line.)
+		const IRField *target = (op_flags(op.op) & OP_WRITES) ? find_field(op, "target") : nullptr;
+		if (target != nullptr && target->kind == IRField::ADDRESS && target->address.mode != Address::TEMPORARY && may_hold_object(target->address)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Whether a value of the address's type may hold a reference to an object:
+// an object or Variant, a Callable (a lambda's captures), or an Array or
+// Dictionary not typed to hold builtin values only.
+bool ScriptEmitter::may_hold_object(const IRAddress &p_address) {
+	const auto value_type = [](const GDScriptDataType &p_type) {
+		return p_type.kind == GDScriptDataType::BUILTIN && p_type.builtin_type != Variant::NIL && p_type.builtin_type != Variant::OBJECT && p_type.builtin_type != Variant::CALLABLE;
+	};
+	const GDScriptDataType &type = p_address.type;
+	if (p_address.mode == Address::CONSTANT && type.kind != GDScriptDataType::BUILTIN) {
+		const Variant::Type constant = p_address.constant.get_type();
+		return constant == Variant::OBJECT || constant == Variant::CALLABLE || constant == Variant::ARRAY || constant == Variant::DICTIONARY;
+	}
+	if (!value_type(type)) {
+		return true;
+	}
+	if (type.builtin_type == Variant::ARRAY) {
+		return !type.has_container_element_type(0) || !value_type(type.get_container_element_type(0));
+	}
+	if (type.builtin_type == Variant::DICTIONARY) {
+		return !type.has_container_element_type(0) || !value_type(type.get_container_element_type(0)) || !type.has_container_element_type(1) || !value_type(type.get_container_element_type(1));
+	}
+	return false;
+}
+
+// Whether an op the table does not keep inside (OP_INSIDE) still runs no
+// script code for its operands' types, so its line stays inside for
+// line_leaves_function(): code that may run a script is one that may stop a
+// debugger with this frame below. An Object may run one (_get(), _set(), a
+// setter, _to_string(), its script's code when freed), and so may a Callable
+// or Signal (call(), emit()), a method taking one (Array.sort_custom()),
+// and a Variant parameter, which may hold an object to stringify
+// (String.format()). The rest run engine code only:
+// - `base[index]` and `base.name` on a base typed as a builtin value
+//   (written: one that cannot hold an object);
+// - a method of a builtin value with no parameter of those kinds, on one
+//   that cannot hold an object (may_hold_object());
+// - an engine math or random utility function (maxi(), lerp()...), and
+//   another given builtin values that cannot hold objects;
+// - a builtin value constructed from those;
+// - the GDScript utilities that read their values only.
+bool ScriptEmitter::runs_no_script(const IROp &p_op) const {
+	const auto builtin = [](const IRAddress &p_address) {
+		// A constant by its value's type (its address may carry none).
+		const bool constant = p_address.mode == Address::CONSTANT && p_address.type.kind != GDScriptDataType::BUILTIN;
+		const Variant::Type type = constant ? p_address.constant.get_type() : p_address.type.builtin_type;
+		return (constant || p_address.type.kind == GDScriptDataType::BUILTIN) && type != Variant::NIL && type != Variant::OBJECT && type != Variant::CALLABLE && type != Variant::SIGNAL;
+	};
+	const auto builtin_value = [](const GDScriptDataType &p_type) {
+		return p_type.kind == GDScriptDataType::BUILTIN && p_type.builtin_type != Variant::NIL && p_type.builtin_type != Variant::OBJECT && p_type.builtin_type != Variant::CALLABLE && p_type.builtin_type != Variant::SIGNAL;
+	};
+	const auto plain_parameter = [](Variant::Type p_type) {
+		return p_type != Variant::NIL && p_type != Variant::OBJECT && p_type != Variant::CALLABLE && p_type != Variant::SIGNAL;
+	};
+	const auto address_of = [&](const char *p_key) -> const IRAddress * {
+		const IRField *field = find_field(p_op, p_key);
+		return field != nullptr && field->kind == IRField::ADDRESS ? &field->address : nullptr;
+	};
+	const StringName &op = p_op.op;
+	if (op == StringName("get") || op == StringName("get_named")) {
+		const IRAddress *base = address_of("source");
+		return base != nullptr && builtin(*base);
+	}
+	if (op == StringName("set") || op == StringName("set_named")) {
+		// An element written over is released: in an Array or Dictionary
+		// that may hold an object, that may free it and run its script.
+		const IRAddress *base = address_of("target");
+		if (base == nullptr || !builtin(*base)) {
+			return false;
+		}
+		const Variant::Type type = base->type.builtin_type;
+		if (type == Variant::ARRAY) {
+			return base->type.has_container_element_type(0) && builtin_value(base->type.get_container_element_type(0));
+		}
+		if (type == Variant::DICTIONARY) {
+			return base->type.has_container_element_type(1) && builtin_value(base->type.get_container_element_type(1));
+		}
+		return true;
+	}
+	if (op == StringName("call_builtin_type")) {
+		// An Array's or Dictionary's methods may release an element
+		// (pop_back(), clear()...) or hand out its last reference.
+		const IRAddress *base = address_of("base");
+		if (base == nullptr || !builtin(*base) || may_hold_object(*base)) {
+			return false;
+		}
+		const Variant::Type type = base->type.builtin_type;
+		const StringName method = text(p_op, "method");
+		if (!Variant::has_builtin_method(type, method) || Variant::is_builtin_method_vararg(type, method)) {
+			return false;
+		}
+		for (int i = 0; i < Variant::get_builtin_method_argument_count(type, method); i++) {
+			if (!plain_parameter(Variant::get_builtin_method_argument_type(type, method, i))) {
+				return false;
+			}
+		}
+		return Variant::get_builtin_method_return_type(type, method) != Variant::OBJECT;
+	}
+	if (op == StringName("call_utility")) {
+		// With builtin values only, nothing reaches the function that could
+		// run a script, whatever its parameters take (max(), lerp()...); but
+		// printing reaches loggers, which a script may be, and
+		// bytes_to_var_with_objects() makes objects.
+		const String name = text(p_op, "function");
+		if (!Variant::has_utility_function(name) || name.begins_with("print") || name.begins_with("push_") || name == "bytes_to_var_with_objects" || name == "str_to_var") {
+			return false;
+		}
+		// Godot's math and random functions take any value but only compare,
+		// compute or refuse it: an object reaching one runs no script.
+		if (Variant::get_utility_function_type(name) != Variant::UTILITY_FUNC_TYPE_GENERAL) {
+			return true;
+		}
+		// No container: str() and var_to_str() of one call its objects'
+		// _to_string().
+		for (const IRAddress &arg : list(p_op, "args")) {
+			if (!builtin(arg) || may_hold_object(arg)) {
+				return false;
+			}
+		}
+		return true;
+	}
+	if (op == StringName("construct")) {
+		if (!plain_parameter(Variant::get_type_by_name(text(p_op, "type")))) {
+			return false;
+		}
+		// No container: String(array) calls its objects' _to_string().
+		for (const IRAddress &arg : list(p_op, "args")) {
+			if (!builtin(arg) || may_hold_object(arg)) {
+				return false;
+			}
+		}
+		return true;
+	}
+	if (op == StringName("call_gdscript_utility")) {
+		const String name = text(p_op, "function");
+		return name == "len" || name == "range" || name == "char" || name == "ord" || name == "Color8" || name == "type_exists" || name == "is_instance_of";
 	}
 	return false;
 }

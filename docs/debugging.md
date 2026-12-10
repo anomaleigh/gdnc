@@ -33,6 +33,23 @@ out of the function (so an error or a backtrace from there names the
 line). Release builds compile none of it, unless the project keeps call
 stacks in release (below).
 
+With a debugger attached, compiled code asks the engine about breakpoints
+and stepping only when something may have changed the answer: after a
+stop, on a new frame, at a poll every 64 lines (which also reads the
+editor's messages, a pause or a breakpoint set while the game runs), and,
+in a game with a third script language such as C#, after every call out of
+the function. A function's locals are copied for the debugger only where a
+stop may read them: at a stop, before a runtime error, and on lines that
+may run other code (a call, or freeing an object whose script runs).
+`tools/bench.py --debugger` checks that every benchmark stays faster than
+interpreted this way.
+
+Known limit: GDScript the game runs interpreted (a script made at run
+time with `GDScript.new()`, or one in a folder Godot ignores) stops in the
+debugger as usual, but a breakpoint set or a step started while stopped
+there reaches the compiled function it returns to only at that
+function's next poll: up to 64 lines later, or on the next frame.
+
 ## Call stacks in release builds
 
 Godot's release interpreter keeps the call stack only when the project

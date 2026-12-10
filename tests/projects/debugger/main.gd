@@ -24,6 +24,8 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	frames += 1
 	total = add_up(frames)
+	plain_sum(frames + 2)
+	release_sum(frames)
 	if frames == limit:
 		print("total ", total)
 		get_tree().quit()

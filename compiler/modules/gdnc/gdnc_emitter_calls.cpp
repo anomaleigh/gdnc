@@ -235,8 +235,102 @@ bool ScriptEmitter::emit_call_native_static(const IROp &p_op) {
 }
 
 // `Type.method(args)` on a builtin type (write_call_builtin_type_static()).
+// With every argument of exactly its parameter's type (or any value for a
+// Variant parameter), the engine's method through its pointer, with no
+// base, as the interpreter's write_call_builtin_type() makes the call
+// validated (CALL_BUILTIN_TYPE_VALIDATED); otherwise by name, as its
+// OPCODE_CALL_BUILTIN_STATIC. An untyped argument passes where it holds the
+// parameter's type (any number for a float, converted as the call by name
+// converts it), tested at the call, as emit_value_method() does; anything
+// else makes the call by name.
 bool ScriptEmitter::emit_call_builtin_type_static(const IROp &p_op) {
 	const Vector<IRAddress> &args = list(p_op, "args");
+	const IRAddress &target = address(p_op, "target");
+	const Variant::Type type = Variant::get_type_by_name(text(p_op, "type"));
+	const StringName name = text(p_op, "method");
+	bool validated = Variant::has_builtin_method(type, name) && Variant::is_builtin_method_static(type, name) && !Variant::is_builtin_method_vararg(type, name);
+	const int count = validated ? Variant::get_builtin_method_argument_count(type, name) : 0;
+	const Vector<Variant> defaults = validated ? Variant::get_builtin_method_default_arguments(type, name) : Vector<Variant>();
+	validated = validated && can_pass_defaults(args.size(), count, defaults, [&](int i) { return Variant::get_builtin_method_argument_type(type, name, i); });
+	const auto untyped = [&](int i) { return kind_of(args[i].type) == Kind::VARIANT && !args[i].type.has_type(); };
+	Vector<String> guards;
+	for (int i = 0; validated && i < args.size(); i++) {
+		const Variant::Type parameter = Variant::get_builtin_method_argument_type(type, name, i);
+		const Kind kind = kind_of(args[i].type);
+		if (parameter != Variant::NIL && parameter != Variant::OBJECT && untyped(i)) {
+			const String value = vformat("gdnc::as_variant(%s)", read(args[i]));
+			guards.push_back(parameter == Variant::FLOAT ? vformat("gdnc::is_number(%s)", value) : vformat("gdnc::type_of(%s) == %s", value, type_enum(parameter)));
+			continue;
+		}
+		validated = parameter == Variant::NIL || (parameter != Variant::OBJECT && (is_native(kind) ? builtin_type_of(kind) == parameter : is_heap_builtin(args[i]) && args[i].type.builtin_type == parameter));
+	}
+	const bool returns = validated && Variant::has_builtin_method_return_value(type, name);
+	const Variant::Type return_type = returns ? Variant::get_builtin_method_return_type(type, name) : Variant::NIL;
+	validated = validated && (returns ? return_type != Variant::OBJECT && return_type != Variant::NIL : target.mode == Address::NIL);
+	if (validated) {
+		if (!guards.is_empty()) {
+			line(vformat("if (%s) {", String(" && ").join(guards)));
+			depth++;
+		}
+		line("{");
+		depth++;
+		line(vformat("static const GDExtensionPtrBuiltInMethod method = gdnc::ptr_builtin_method(%s, %s, INT64_C(%d));", type_enum(type), cached_name(name), (int64_t)Variant::get_builtin_method_hash(type, name)));
+		Vector<String> pointers;
+		for (int i = 0; i < args.size(); i++) {
+			const Kind kind = kind_of(args[i].type);
+			const Variant::Type parameter = Variant::get_builtin_method_argument_type(type, name, i);
+			if (parameter != Variant::NIL && untyped(i)) {
+				// Guarded above: a number for a float, the parameter's type otherwise.
+				const String value = vformat("gdnc::as_variant(%s)", read(args[i]));
+				const Kind to = kind_of_builtin(parameter);
+				if (to == Kind::FLOAT) {
+					line(vformat("const double a%d = gdnc::number_of(%s);", i, value));
+					pointers.push_back(vformat("&a%d", i));
+				} else if (is_native(to)) {
+					line(vformat("const %s a%d = %s;", cpp_type(to), i, read_local_variant_expr(value, to)));
+					pointers.push_back(vformat("&a%d", i));
+				} else {
+					pointers.push_back(vformat("gdnc::internal_value<%s>(%s)", Variant::get_type_name(parameter), value));
+				}
+			} else if (parameter == Variant::NIL) {
+				pointers.push_back(variant_argument(args[i], i)); // A Variant parameter takes a Variant.
+			} else if (is_native(kind)) {
+				pointers.push_back("&" + native_lvalue(args[i], kind, vformat("a%d", i)));
+			} else {
+				pointers.push_back(heap_argument(args[i], i));
+			}
+		}
+		for (int i = args.size(); i < count; i++) {
+			pointers.push_back(default_argument(Variant::get_builtin_method_argument_type(type, name, i), defaults[i - (count - defaults.size())], i));
+		}
+		String arguments = "nullptr";
+		if (!pointers.is_empty()) {
+			line(vformat("const GDExtensionConstTypePtr args[] = { %s };", String(", ").join(pointers)));
+			arguments = "args";
+		}
+		const Kind return_kind = returns ? kind_of_builtin(return_type) : Kind::VARIANT;
+		if (returns) {
+			// A result with heap storage is a godot-cpp value of that type, which the method assigns.
+			const String storage = is_native(return_kind) ? cpp_type(return_kind) : String(Variant::get_type_name(return_type));
+			if (storage == "String") {
+				declare_storage("String", "ret");
+			} else {
+				line(vformat("%s ret = %s;", storage, is_native(return_kind) ? zero_value(return_kind) : storage + "()"));
+			}
+		}
+		line(vformat("method(nullptr, %s, %s, %d);", arguments, returns ? "&ret" : "nullptr", count));
+		if (returns && target.mode != Address::NIL) {
+			line(store(target, is_native(return_kind) ? through_variant("ret", return_kind, kind_of(target.type)) : String("std::move(ret)")));
+		}
+		depth--;
+		line("}");
+		if (guards.is_empty()) {
+			return true;
+		}
+		depth--;
+		line("} else {");
+		depth++;
+	}
 	line("{");
 	depth++;
 	const String arguments = argument_array(args);
@@ -253,6 +347,10 @@ bool ScriptEmitter::emit_call_builtin_type_static(const IROp &p_op) {
 	}
 	depth--;
 	line("}");
+	if (validated) {
+		depth--;
+		line("}"); // The guards' else.
+	}
 	return true;
 }
 
@@ -262,6 +360,29 @@ bool ScriptEmitter::emit_call_builtin_type_static(const IROp &p_op) {
 // in gdscript_byte_codegen.cpp: a variadic function, or arguments not all
 // of the declared builtin types); gdnc::utility_argument_error() has the
 // checks. Calls through GDExtension report no errors of their own.
+// Typed ints and floats pass every check of the functions taking Variants
+// (variant_utility_checks(), watched: utility_check_*) but lerp()'s, which
+// wants its first two of one type; and any typed parameter's.
+static bool numbers_pass_check(const Vector<IRAddress> &p_args, const String &p_name) {
+	const bool vararg = Variant::is_utility_function_vararg(p_name);
+	if (!vararg && p_args.size() != Variant::get_utility_function_argument_count(p_name)) {
+		return false;
+	}
+	for (int i = 0; i < p_args.size(); i++) {
+		const GDScriptDataType &type = p_args[i].type;
+		if (type.kind != GDScriptDataType::BUILTIN || (type.builtin_type != Variant::INT && type.builtin_type != Variant::FLOAT)) {
+			return false;
+		}
+		if (!vararg) {
+			const Variant::Type parameter = Variant::get_utility_function_argument_type(p_name, i);
+			if (parameter != Variant::NIL && !Variant::can_convert_strict(type.builtin_type, parameter)) {
+				return false;
+			}
+		}
+	}
+	return p_name != "lerp" || p_args[0].type.builtin_type == p_args[1].type.builtin_type;
+}
+
 void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &p_name) {
 	const Vector<IRAddress> &args = list(p_op, "args");
 	// As write_call_utility() decides (watched: codegen_write_call_utility):
@@ -279,7 +400,7 @@ void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &
 	// min() have checks of their own (variant_utility_checks() in
 	// bridge/src/gdnc_runtime.cpp).
 	const bool checked = !vararg || p_name == "max" || p_name == "min";
-	if (validated || args.is_empty() || !checked) {
+	if (validated || args.is_empty() || !checked || numbers_pass_check(args, p_name)) {
 		return;
 	}
 	line("#ifdef DEBUG_ENABLED");
@@ -535,6 +656,18 @@ bool ScriptEmitter::emit_call_gdscript_utility(const IROp &p_op) {
 		line("} else {");
 		depth++;
 	}
+	// len(x): the size read natively (gdnc::length_of()); only a value
+	// without one takes the call below, which reports it.
+	const bool length = name == "len" && args.size() == 1;
+	if (length) {
+		line("int64_t length;");
+		line(vformat("if (gdnc::length_of(gdnc::as_variant(%s), length)) {", read(args[0])));
+		depth++;
+		line(store(address(p_op, "target"), through_variant("length", Kind::INT, kind_of(address(p_op, "target").type))));
+		depth--;
+		line("} else {");
+		depth++;
+	}
 	const String arguments = argument_array(args);
 	declare_storage("Variant", "ret");
 	declare_storage("String", "error");
@@ -544,7 +677,7 @@ bool ScriptEmitter::emit_call_gdscript_utility(const IROp &p_op) {
 	depth--;
 	line("}");
 	line(store(address(p_op, "target"), "ret"));
-	if (instance_of >= 0) {
+	if (instance_of >= 0 || length) {
 		depth--;
 		line("}");
 	}

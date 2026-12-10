@@ -5,6 +5,76 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc3.2 for Godot 4.8 rc3 (2026-12-10)
+
+### Changed
+
+- **The compiling window looks like Godot's export progress window**: the
+  editor theme's popup panel, title, progress bar and a centred Cancel
+  button. It used the editor's background colour and blended into it.
+- **Engine properties of a scripted node are faster** to read and write
+  through a variable of its engine class (`body.position`, where `body`
+  has a compiled script without `_get`/`_set`): about 19 % on such
+  access (game_scripted_props).
+- **Steadier speed from release to release**: the runtime's functions
+  start on 64-byte boundaries, so a change to one no longer makes
+  unrelated code a few per cent slower or faster by moving it. The
+  library is about 32 KB larger.
+- **Engine methods returning nodes are faster** (`get_child()`,
+  `get_parent()`, `get_node()`): the result is stored without an engine
+  call, about 7 % on such calls (engine_object_calls).
+- **Untyped packed arrays are faster to index**: `values[i]` on a
+  `PackedByteArray`, `PackedInt32Array`, `PackedInt64Array`,
+  `PackedFloat32Array` or `PackedFloat64Array` held in an untyped variable
+  no longer goes through the engine for each element: an untyped sieve of
+  Eratosthenes runs about 25 % faster (game_sieve_untyped).
+- **`len()` is no longer slower than interpreted**: it read a container's
+  size by calling `size()` by name through the engine, which made a loop
+  calling it about 3.5× slower than interpreted. Sizes are now read
+  natively: about ten times as fast as before (untyped_len).
+- **Vectors, colours and transforms in untyped variables are faster**:
+  storing a Vector2, Color, Rect2 or another value held in place into an
+  untyped variable took three engine calls, and a Transform2D, Basis, AABB,
+  Transform3D or Projection was freed and allocated again each time; both
+  are now written directly, as the interpreter does (game_untyped_values
+  about 9 % faster). Constructing a value with typed arguments
+  (`Plane(a, b)`, `Basis(q)`, `float(text)`, `Array(packed)`) calls the
+  engine's constructor directly instead of looking it up by argument
+  types each time, and `T(x)` of an untyped `x` already of type T copies
+  it. Several such patterns had been slower compiled than interpreted;
+  `tools/matrix_check.py`, a new check generated from the engine's API,
+  found them.
+- **Static methods of builtin types are no longer slower than interpreted**:
+  `Color.hex()`, `Vector2.from_angle()`, `String.num()`,
+  `Projection.create_perspective()` and the others are called through the
+  engine's method pointer when their arguments have the parameter types,
+  as the interpreter's validated call is, instead of by name (up to 3.4×
+  slower before). Untyped arguments are checked at the call.
+- **The release build pins its zig installer** (mlugg/setup-zig) to a
+  commit rather than a tag that can be moved: the zig it installs is the
+  one every host pack ships.
+
+### Fixed
+
+- **Compiled code is no longer slower than interpreted under the
+  editor's debugger** (Run Compiled, or any debug build with a debugger
+  attached). Each line copied every local for the debugger and asked the
+  engine about breakpoints: an untyped sieve of Eratosthenes ran about
+  30× slower than interpreted. Compiled code now asks only when a stop,
+  a new frame, a breakpoint change or a poll every 64 lines may have
+  changed the answer, and records the locals only where a stop may read
+  them; every benchmark is now faster than interpreted with a debugger
+  attached (the sieve about 1.5×), and `tools/bench.py --debugger`
+  checks it. Breakpoints, stepping, the locals view and the profiler
+  behave as before. Debug builds also skip the argument checks of
+  `max()`, `clamp()`, `lerp()` and the other utility functions taking any
+  value where typed numbers always pass them. Reported by
+  [AntzGames](https://youtube.com/@AntzGames).
+- **Cancel while waiting for another editor's GDNC export** no longer
+  goes on without the toolchain lock. It could apply a downloaded GDNC
+  update to the toolchain folder that other editor was building from,
+  mixing two releases' headers and runtime in its library.
+
 ## 1.0.0-rc3.1 for Godot 4.8 rc3 (2026-12-09)
 
 ### Fixed

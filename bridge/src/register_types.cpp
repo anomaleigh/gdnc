@@ -106,6 +106,7 @@ void initialize_gdnc_module(ModuleInitializationLevel p_level) {
 
 	UtilityFunctions::print_verbose("GDNC: bridge active");
 	UtilityFunctions::print_verbose(gdnc::refcount_offset >= 0 ? vformat("GDNC: native reference counting (RefCounted::refcount at %d)", gdnc::refcount_offset) : String("GDNC: native reference counting off (refcount not found)"));
+	UtilityFunctions::print_verbose(gdnc::object_id_offset >= 0 ? vformat("GDNC: native object IDs (Object::_instance_id at %d)", gdnc::object_id_offset) : String("GDNC: native object IDs off (ID not found)"));
 	UtilityFunctions::print_verbose(gdnc::container_refcount_native ? "GDNC: native reference counting of Arrays and Dictionaries" : "GDNC: native reference counting of Arrays and Dictionaries off (layout not as expected)");
 	UtilityFunctions::print_verbose(gdnc::name_refcount_native ? "GDNC: native reference counting of StringNames and NodePaths" : "GDNC: native reference counting of StringNames and NodePaths off (layout not as expected)");
 	UtilityFunctions::print_verbose(gdnc::packed_refcount_offset >= 0 ? vformat("GDNC: native reference counting of packed arrays (count at %d)", gdnc::packed_refcount_offset) : String("GDNC: native reference counting of packed arrays off (count not found)"));

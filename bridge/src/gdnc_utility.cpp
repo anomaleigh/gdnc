@@ -243,27 +243,15 @@ void len(const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallErro
 		return;
 	}
 	const Variant &value = *p_args[0];
-	switch (value.get_type()) {
-		case Variant::STRING:
+	int64_t length;
+	if (length_of(value, length)) {
+		assign(r_ret, length);
+		return;
+	}
+	switch (type_of(value)) {
 		case Variant::STRING_NAME:
 			r_ret = String(value).length();
 			return;
-		case Variant::DICTIONARY:
-		case Variant::ARRAY:
-		case Variant::PACKED_BYTE_ARRAY:
-		case Variant::PACKED_INT32_ARRAY:
-		case Variant::PACKED_INT64_ARRAY:
-		case Variant::PACKED_FLOAT32_ARRAY:
-		case Variant::PACKED_FLOAT64_ARRAY:
-		case Variant::PACKED_STRING_ARRAY:
-		case Variant::PACKED_VECTOR2_ARRAY:
-		case Variant::PACKED_VECTOR3_ARRAY:
-		case Variant::PACKED_COLOR_ARRAY:
-		case Variant::PACKED_VECTOR4_ARRAY: {
-			Variant receiver = value;
-			r_ret = receiver.call("size");
-			return;
-		}
 		default:
 			r_ret = vformat("Value of type '%s' can't provide a length.", Variant::get_type_name(value.get_type()));
 			r_error = { GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT, 0, Variant::NIL };
@@ -321,7 +309,9 @@ void is_instance_of(const Variant **p_args, int p_argc, Variant &r_ret, GDExtens
 void call_gdscript_utility(const char *p_name, const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallError &r_error) {
 	r_error = {};
 	const auto is = [p_name](const char *p_function) { return std::strcmp(p_name, p_function) == 0; };
-	if (is("convert")) {
+	if (is("len")) { // First: the one called in loops.
+		len(p_args, p_argc, r_ret, r_error);
+	} else if (is("convert")) {
 		if (bad_count(p_argc, 2, 2, r_ret, r_error) || bad_type(p_args, 1, Variant::INT, r_ret, r_error)) {
 			return;
 		}
@@ -400,8 +390,6 @@ void call_gdscript_utility(const char *p_name, const Variant **p_args, int p_arg
 			return;
 		}
 		r_ret = stack_info("source", "function"); // As get_stack() reports.
-	} else if (is("len")) {
-		len(p_args, p_argc, r_ret, r_error);
 	} else if (is("is_instance_of")) {
 		is_instance_of(p_args, p_argc, r_ret, r_error);
 	} else {

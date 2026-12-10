@@ -24,6 +24,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <type_traits>
+#include <new>
 #include <utility>
 
 #if defined(__aarch64__)
@@ -1141,6 +1142,10 @@ inline std::atomic<uint32_t> *refcount_of(GDExtensionObjectPtr p_object) {
 	return reinterpret_cast<std::atomic<uint32_t> *>(static_cast<uint8_t *>(p_object) + refcount_offset);
 }
 
+// Object::_instance_id, found at initialisation (find_object_id_offset());
+// -1 leaves get_instance_id() to the engine.
+[[gnu::visibility("hidden")]] extern int32_t object_id_offset;
+
 // Adds `p_delta` to `r_count` if it is at least `p_minimum`, atomically.
 template <typename T>
 inline bool add_if_at_least(std::atomic<T> &r_count, T p_minimum, int32_t p_delta) {
@@ -1790,6 +1795,55 @@ inline int64_t string_length(const godot::Variant &p_string) {
 	return size > 0 ? size - 1 : 0;
 }
 
+// len(p_value) for a String, Array, Dictionary or packed array, read
+// natively (GDScriptUtilityFunctions::len()); false for any other value
+// (a StringName too), which takes gdscript_utility("len").
+inline bool length_of(const godot::Variant &p_value, int64_t &r_length) {
+	switch (type_of(p_value)) {
+		case godot::Variant::STRING:
+			r_length = string_length(p_value);
+			return true;
+		case godot::Variant::ARRAY:
+			r_length = array_size(p_value);
+			return true;
+		case godot::Variant::DICTIONARY:
+			r_length = dictionary_size(p_value);
+			return true;
+		case godot::Variant::PACKED_BYTE_ARRAY:
+			r_length = packed_size<godot::PackedByteArray>(p_value);
+			return true;
+		case godot::Variant::PACKED_INT32_ARRAY:
+			r_length = packed_size<godot::PackedInt32Array>(p_value);
+			return true;
+		case godot::Variant::PACKED_INT64_ARRAY:
+			r_length = packed_size<godot::PackedInt64Array>(p_value);
+			return true;
+		case godot::Variant::PACKED_FLOAT32_ARRAY:
+			r_length = packed_size<godot::PackedFloat32Array>(p_value);
+			return true;
+		case godot::Variant::PACKED_FLOAT64_ARRAY:
+			r_length = packed_size<godot::PackedFloat64Array>(p_value);
+			return true;
+		case godot::Variant::PACKED_STRING_ARRAY:
+			r_length = packed_size<godot::PackedStringArray>(p_value);
+			return true;
+		case godot::Variant::PACKED_VECTOR2_ARRAY:
+			r_length = packed_size<godot::PackedVector2Array>(p_value);
+			return true;
+		case godot::Variant::PACKED_VECTOR3_ARRAY:
+			r_length = packed_size<godot::PackedVector3Array>(p_value);
+			return true;
+		case godot::Variant::PACKED_COLOR_ARRAY:
+			r_length = packed_size<godot::PackedColorArray>(p_value);
+			return true;
+		case godot::Variant::PACKED_VECTOR4_ARRAY:
+			r_length = packed_size<godot::PackedVector4Array>(p_value);
+			return true;
+		default:
+			return false;
+	}
+}
+
 // `p_a == p_b` for the characters of two Strings (CowData::_ptr, null for
 // an empty String), as same_string() below; only with string_size_native.
 inline bool same_string_data(const uint8_t *p_a, const uint8_t *p_b) {
@@ -2151,9 +2205,66 @@ inline void evaluate_not(const godot::Variant &p_value, godot::Variant &r_ret, b
 	}
 }
 
+// The Variant type of T when T is a value Variant holds in place with no
+// reference count (is_trivial()), NIL otherwise.
+template <typename T>
+constexpr godot::Variant::Type trivial_type() {
+	using V = godot::Variant;
+	if constexpr (std::is_same_v<T, godot::Vector2>) {
+		return V::VECTOR2;
+	} else if constexpr (std::is_same_v<T, godot::Vector2i>) {
+		return V::VECTOR2I;
+	} else if constexpr (std::is_same_v<T, godot::Rect2>) {
+		return V::RECT2;
+	} else if constexpr (std::is_same_v<T, godot::Rect2i>) {
+		return V::RECT2I;
+	} else if constexpr (std::is_same_v<T, godot::Vector3>) {
+		return V::VECTOR3;
+	} else if constexpr (std::is_same_v<T, godot::Vector3i>) {
+		return V::VECTOR3I;
+	} else if constexpr (std::is_same_v<T, godot::Vector4>) {
+		return V::VECTOR4;
+	} else if constexpr (std::is_same_v<T, godot::Vector4i>) {
+		return V::VECTOR4I;
+	} else if constexpr (std::is_same_v<T, godot::Plane>) {
+		return V::PLANE;
+	} else if constexpr (std::is_same_v<T, godot::Quaternion>) {
+		return V::QUATERNION;
+	} else if constexpr (std::is_same_v<T, godot::Color>) {
+		return V::COLOR;
+	} else if constexpr (std::is_same_v<T, godot::RID>) {
+		return V::RID;
+	} else {
+		return V::NIL;
+	}
+}
+
+// A value of a type a Variant holds in place (a Vector2, a Color...)
+// written into the Variant, as assign() writes an int (and a Transform2D,
+// AABB, Basis, Transform3D or Projection into one already holding one, in
+// its storage): godot-cpp's
+// conversion built a temporary Variant through the engine, copied it and
+// destroyed it, three engine calls to store a few bytes.
 template <typename T>
 inline void assign(godot::Variant &r_target, const T &p_value) {
-	r_target = p_value;
+	if constexpr (trivial_type<T>() != godot::Variant::NIL) {
+		static_assert(sizeof(T) <= 16, "held in the Variant's 16 bytes of data");
+		if (!is_trivial(type_of(r_target))) {
+			release_counted(r_target);
+		}
+		write_trivial(r_target, trivial_type<T>(), p_value);
+	} else if constexpr (std::is_same_v<T, godot::Transform2D> || std::is_same_v<T, godot::AABB> || std::is_same_v<T, godot::Basis> || std::is_same_v<T, godot::Transform3D> || std::is_same_v<T, godot::Projection>) {
+		// Held behind a pointer: into a Variant already holding one, copied
+		// into it, as the engine's Variant::operator=() does, where
+		// godot-cpp's conversion made, copied and freed another.
+		if (type_of(r_target) == godot::internal::VariantInternalType<T>::type) {
+			*internal_pointer<T>(r_target) = p_value;
+		} else {
+			r_target = p_value;
+		}
+	} else {
+		r_target = p_value;
+	}
 }
 // From a String about to be discarded (a method's or str()'s result): into
 // a target already holding a String, swapped in place of the old one (as
@@ -2267,8 +2378,13 @@ godot::Variant object_variant(GDExtensionObjectPtr p_object);
 // (VariantInternal::object_assign(): ref_pointer(), type OBJECT for null
 // too). With `p_owned`, a Ref<T> result, the pointer holds the reference
 // the Ref left: it passes to the Variant, whose ID is read once. A raw
-// pointer goes through the engine's constructor, which references a
-// RefCounted object as ref_pointer() does.
+// pointer to an object that is not reference-counted (its ID's high bit,
+// ObjectID::is_ref_counted()) is stored the same way, all ref_pointer()
+// does for one; a reference-counted one goes through the engine's
+// constructor, which references it as ref_pointer() does (init_ref()).
+// object_result_engine() is all of this through the engine, for a
+// reference-counted raw pointer or where the ID is not read natively.
+void object_result_engine(GDExtensionObjectPtr p_object, bool p_owned, godot::Variant &r_value);
 inline void object_result(GDExtensionObjectPtr p_object, bool p_owned, godot::Variant &r_value) {
 	release(r_value);
 	struct ObjData {
@@ -2277,12 +2393,17 @@ inline void object_result(GDExtensionObjectPtr p_object, bool p_owned, godot::Va
 	};
 	if (p_object == nullptr) {
 		write_trivial(r_value, godot::Variant::OBJECT, ObjData{ 0, nullptr });
-	} else if (p_owned) {
-		write_trivial(r_value, godot::Variant::OBJECT, ObjData{ godot::gdextension_interface::object_get_instance_id(p_object), p_object });
-	} else {
-		static const GDExtensionVariantFromTypeConstructorFunc construct = godot::gdextension_interface::get_variant_from_type_constructor(GDEXTENSION_VARIANT_TYPE_OBJECT);
-		construct(r_value._native_ptr(), &p_object);
+		return;
 	}
+	if (object_id_offset >= 0) {
+		uint64_t id;
+		std::memcpy(&id, static_cast<const uint8_t *>(p_object) + object_id_offset, sizeof(id));
+		if (p_owned || (id >> 63) == 0) {
+			write_trivial(r_value, godot::Variant::OBJECT, ObjData{ id, p_object });
+			return;
+		}
+	}
+	object_result_engine(p_object, p_owned, r_value);
 }
 // The reference GDScriptFunction::call() holds on a RefCounted instance's
 // object while one of its functions runs (stack[ADDR_STACK_SELF], a
@@ -3034,6 +3155,18 @@ inline bool sign_number(const void *const *p_args, godot::Variant &r_ret) {
 // pointers into the engine, valid for the life of the process.
 inline GDExtensionPtrOperatorEvaluator ptr_operator(godot::Variant::Operator p_op, godot::Variant::Type p_left, godot::Variant::Type p_right) {
 	return godot::gdextension_interface::variant_get_ptr_operator_evaluator(GDExtensionVariantOperator(p_op), GDExtensionVariantType(p_left), GDExtensionVariantType(p_right));
+}
+// Raw storage for a value one of the engine's pointer constructors builds
+// in place (memnew_placement): a godot-cpp Array or Dictionary built first
+// would hold an allocation the constructor writes over.
+template <typename T>
+struct Constructed {
+	alignas(T) uint8_t storage[sizeof(T)];
+	T &get() { return *std::launder(reinterpret_cast<T *>(storage)); }
+	~Constructed() { get().~T(); }
+};
+inline GDExtensionPtrConstructor ptr_constructor(godot::Variant::Type p_type, int32_t p_index) {
+	return godot::gdextension_interface::variant_get_ptr_constructor(GDExtensionVariantType(p_type), p_index);
 }
 inline GDExtensionPtrBuiltInMethod ptr_builtin_method(godot::Variant::Type p_type, const godot::StringName &p_name, int64_t p_hash) {
 	return godot::gdextension_interface::variant_get_ptr_builtin_method(GDExtensionVariantType(p_type), p_name._native_ptr(), p_hash);

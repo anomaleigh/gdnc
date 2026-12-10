@@ -3,6 +3,315 @@
 Earlier measurements behind [benchmarks.md](benchmarks.md), newest first,
 all of release exports, with the work behind each change.
 
+## Latest figures before the coroutine fixes and bridge speed-ups (2026-12-09)
+
+The table that stood at the top of this file before the work below (nine
+runs each, same machine; game_scripted_props, game_sieve and
+game_sieve_untyped were added during that work). Real projects were not
+measured again.
+
+Release exports on Godot 4.8 rc3, measured 2026-12-09 04:13 GMT:
+
+| Benchmark | Interpreted | Compiled | Speed-up |
+| --- | ---: | ---: | ---: |
+| typed_int | 61.9 ms | 3.7 ms | 16.85× |
+| typed_float | 41.6 ms | 4.9 ms | 8.56× |
+| untyped_logic | 80.0 ms | 21.2 ms | 3.77× |
+| vector_math | 17.5 ms | 8.3 ms | 2.11× |
+| node_properties | 15.2 ms | 9.2 ms | 1.66× |
+| engine_calls | 9.3 ms | 7.5 ms | 1.24× |
+| typed_builtin | 8.3 ms | 2.5 ms | 3.27× |
+| indexing | 28.9 ms | 4.5 ms | 6.39× |
+| dynamic_calls | 13.4 ms | 2.8 ms | 4.73× |
+| signal_dispatch | 35.8 ms | 16.7 ms | 2.14× |
+| typed_calls | 42.2 ms | 2.6 ms | 16.02× |
+| game_members | 8.7 ms | 0.5 ms | 16.70× |
+| game_copies | 4.6 ms | 1.5 ms | 3.14× |
+| game_typed_arrays | 19.6 ms | 2.7 ms | 7.15× |
+| game_object_calls | 32.2 ms | 2.8 ms | 11.48× |
+| game_conversions | 25.6 ms | 6.8 ms | 3.77× |
+| game_loops | 23.6 ms | 5.8 ms | 4.07× |
+| game_match | 55.3 ms | 2.6 ms | 21.13× |
+| game_values | 22.8 ms | 5.1 ms | 4.51× |
+| game_helpers | 129.1 ms | 12.6 ms | 10.27× |
+| game_untyped_members | 26.9 ms | 9.2 ms | 2.91× |
+| game_strings | 26.2 ms | 11.8 ms | 2.22× |
+| game_grid | 19.5 ms | 0.4 ms | 51.94× |
+| game_packed | 20.5 ms | 2.1 ms | 9.84× |
+| game_names | 27.0 ms | 8.5 ms | 3.19× |
+| game_vectors | 12.0 ms | 1.6 ms | 7.52× |
+| game_ui | 9.9 ms | 6.8 ms | 1.46× |
+| game_validity | 59.7 ms | 24.0 ms | 2.49× |
+| game_hierarchy | 36.7 ms | 7.5 ms | 4.88× |
+| dict_string_keys | 13.5 ms | 4.7 ms | 2.88× |
+| dict_name_keys | 7.3 ms | 2.5 ms | 2.87× |
+| dict_typed | 12.7 ms | 4.5 ms | 2.79× |
+| dict_iterate | 6.8 ms | 2.6 ms | 2.63× |
+| dict_get_default | 46.6 ms | 12.8 ms | 3.64× |
+| untyped_containers | 36.2 ms | 10.6 ms | 3.40× |
+| script_engine_props | 18.9 ms | 15.0 ms | 1.26× |
+| engine_object_calls | 10.6 ms | 5.6 ms | 1.91× |
+| game_autoloads | 14.4 ms | 3.5 ms | 4.07× |
+| game_spawn | 12.9 ms | 3.1 ms | 4.20× |
+| game_typed_literals | 18.9 ms | 12.5 ms | 1.51× |
+| game_typed_loops | 11.0 ms | 2.7 ms | 4.13× |
+| game_utilities | 28.0 ms | 3.7 ms | 7.60× |
+| game_callables | 9.4 ms | 4.9 ms | 1.92× |
+| game_casts | 9.6 ms | 4.5 ms | 2.13× |
+| game_coroutines | 14.1 ms | 2.8 ms | 5.00× |
+| game_duplicate | 9.8 ms | 8.5 ms | 1.15× |
+| game_lambdas | 14.3 ms | 7.7 ms | 1.86× |
+| game_self_lambdas | 10.5 ms | 4.6 ms | 2.30× |
+| game_variant_utilities | 20.3 ms | 7.4 ms | 2.74× |
+| engine_variant_args | 14.8 ms | 9.5 ms | 1.55× |
+| game_await | 9.4 ms | 9.1 ms | 1.04× |
+| game_self_args | 10.6 ms | 2.8 ms | 3.85× |
+| game_member_lines | 18.6 ms | 1.7 ms | 10.99× |
+| game_untyped_values | 25.2 ms | 6.4 ms | 3.91× |
+| game_setters | 15.3 ms | 2.2 ms | 6.81× |
+| game_instances | 20.9 ms | 11.9 ms | 1.75× |
+| game_script_values | 12.8 ms | 5.6 ms | 2.29× |
+| engine_defaults | 12.3 ms | 9.6 ms | 1.28× |
+| game_folded_constants | 109.7 ms | 2.7 ms | 40.59× |
+| game_folded_divisors | 44.2 ms | 2.0 ms | 22.34× |
+| game_packed_temporaries | 10.3 ms | 2.3 ms | 4.59× |
+| game_typed_checks | 10.1 ms | 9.0 ms | 1.12× |
+| grit_sum_to | 100.1 ms | < 0.1 ms | > 1001× |
+| grit_collatz_steps | 766.4 ms | 25.8 ms | 29.73× |
+| grit_count_primes | 110.4 ms | 4.8 ms | 23.16× |
+| grit_mandelbrot | 189.4 ms | 8.9 ms | 21.21× |
+| grit_particles | 18.7 ms | 2.9 ms | 6.47× |
+| grit_build_text | 13.1 ms | 10.6 ms | 1.23× |
+| grit_count_keys | 48.1 ms | 13.1 ms | 3.68× |
+| grit_spawn_nodes | 15.3 ms | 14.9 ms | 1.03× |
+| grit_node_properties | 44.5 ms | 23.8 ms | 1.87× |
+| grit_self_properties | 30.3 ms | 18.1 ms | 1.68× |
+
+## Coroutine fixes, bridge speed-ups and code placement (2026-12-09 to 2026-12-10)
+
+Since this table, the coroutine fixes of 2026-12-09 (a script's reload
+cancels its waiting coroutines; an `await` is safe from a signal emitted
+on another thread; `_signal_callback` called by hand behaves as
+interpreted) made game_coroutines about 3 % slower and left game_await
+within 1 % (nine interleaved runs of the compiler and runtime from before
+and after). A coroutine's frame now carries what a waiting coroutine needs
+for those fixes, and sets it on every call, even one that never waits.
+Leaving it unset until the first wait was faster but unsafe, so the 3 % is
+accepted as the cost of the fixes.
+
+The later thread-safety fixes to coroutines left game_coroutines and
+game_await unchanged (fifteen interleaved runs), but made
+game_self_lambdas about 9 % slower and game_names, dynamic_calls and
+typed_builtin 3 to 4 %. That is code placement, not the fixes: only the
+coroutine code grew, and every function after it in the library moved 92
+bytes with identical machine code, which put game_self_lambdas' loop 4
+bytes before a 64-byte boundary. Padding the coroutine code would move it
+back until the next change moves it again; the remedies tried before
+(64-byte alignment, a shuffled-layout A/B) are in
+[benchmarks-history.md](benchmarks-history.md).
+
+Since then, engine properties of a node with a compiled script, reached
+through a variable of its engine class (`body.position`), skip an engine
+call: whether the script has `_get` or `_set` is read from its compiled
+class, where the engine asked the script instance. game_scripted_props,
+a new benchmark of that pattern, is 19 % faster; the other benchmarks
+moved −0.4 % overall, none outside its runs' spread (nine interleaved
+runs of the runtime from before and after). A first version added a
+function ahead of the engine-call helpers, moving them 100 bytes, and
+left engine_calls and game_packed_temporaries 6 to 7 % slower with
+identical machine code; this one adds no function.
+
+GDNC's runtime functions (bridge/src, not godot-cpp's or the game's) now
+start on a 64-byte boundary (`-falign-functions=64`, tools/zig_build.py),
+so a change to one no longer moves the others: until then, a function
+added to gdnc_instance.cpp or a few bytes more in gdnc_callable.cpp moved
+the engine-call and Dictionary helpers after them and made engine_calls
+and game_values 5 to 8 % slower with identical machine code. Against the
+runtime before, nine interleaved runs: −0.2 % overall, none outside its
+runs' spread; the library is 32 KB larger (1.51 to 1.54 MB for
+tests/bench). Three layouts that put the game's code ahead of the runtime
+(zig's Mach-O linker orders objects by file name), which would also have
+kept runtime changes from moving the game's loops, made dict_string_keys,
+dict_typed and dict_iterate 6 to 12 % slower each time, with the
+functions aligned or not; they were dropped. A runtime change can still
+move the game's code after it.
+
+Engine methods that return an object that is not reference-counted
+(`get_child()`, `get_parent()`, `get_node()`) store it in their result
+without an engine call: the object's ID is read from its memory
+(Object::_instance_id, found and checked at start-up) and written with
+the pointer, all the engine's constructor does for such an object. A
+reference-counted one still goes through the engine. engine_object_calls
+is 7.3 % faster; the other benchmarks moved −0.1 % overall, none outside
+its runs' spread (nine interleaved runs).
+
+game_sieve, a segmented sieve of Eratosthenes up to 20,000,000 as a user
+wrote it to compare GDNC with C++, measured 745.6 ms interpreted and
+62.7 ms compiled (11.9×, three runs). Each element read or write keeps
+GDScript's bounds check and copy-on-write check, where C++ writes the
+byte.
+
+Numeric packed arrays held in untyped variables (`var segment =
+PackedByteArray()`) are now read and written natively, as typed ones are;
+each element went through the engine before. game_sieve_untyped, the same
+sieve without types (to 4,000,000), is 25.5 % faster (117.9 to 87.9 ms);
+the other benchmarks moved −0.3 % overall, none outside its runs' spread
+(nine interleaved runs). The rest of its time is untyped arithmetic, which
+checks types at every operation as GDScript must: typed (game_sieve,
+scaled to the same limit), the same sieve runs about seven times as fast.
+
+Since the table above, `len()` reads a String's, Array's, Dictionary's or
+packed array's size natively, inline in the compiled code; it called
+`size()` by name through the engine, which left a loop calling it about
+3.5× slower than interpreted. untyped_len (new) went from 205.7 to 19.5 ms
+(−90.5 %); the others moved −0.6 % overall, none outside its runs' spread
+(nine interleaved runs).
+
+Values stored into untyped variables and constructors followed, found by
+`tools/matrix_check.py` (a check generated from the engine's API that
+times every operator, method, member, index, constructor and utility
+function, untyped and typed, interpreted and compiled): a Vector2, Color
+or other value a Variant holds in place is written into it directly, a
+Transform2D, Basis, AABB, Transform3D or Projection copied into the one it
+already holds, and typed constructors call the engine's constructor
+through its pointer. Nine interleaved runs: game_untyped_values −9.0 %,
+untyped_logic −2.2 %; game_sieve +8.5 % and game_autoloads +9.8 % are
+code placement (their machine code is identical in both builds; game_sieve
+moved from 4 to 60 bytes into its 64-byte line); the others +0.5 %
+overall. The matrix's slower cases went from 645 to 540 of 3,602.
+
+Aligning the game's compiled code, so that identical code stops moving
+with unrelated changes, was measured and dropped (nine interleaved runs
+each against 926e58f): every compiled function on a 64-byte boundary gave
+game_sieve back its 8 % but made untyped_len 7.6 % and indexing 4.4 %
+slower (+0.5 % overall); every loop start on one (`-falign-loops=64`)
+also gave game_sieve 8 % but +0.4 % overall, game_sieve_untyped +3.8 %.
+A slowdown whose machine code is identical in both builds is still told
+apart by comparing it (the placement proof above).
+
+game_sieve_array and untyped_len were added to the table from a later
+nine-run measurement on the same machine (4ba888d plus game_sieve_array);
+game_sieve and game_sieve_untyped measured 746.7/62.9 ms and
+1145.7/447.3 ms in it, within 1 % and 2 % of the table's.
+
+## Latest figures before the output review and Godot 4.8 rc3 (2026-12-08)
+
+The table that stood at the top of benchmarks.md before the work below (nine
+runs each, same machine). game_vectors has since gained Color methods, so
+its row measures less work than today's. Real projects then: battle-board
+5.62× (board AI 5.60×, fight AI 6.25×, fight simulation 6.65×), monsters
+1.66×.
+
+Release exports on Godot 4.8 rc2, measured 2026-12-08 15:31 GMT:
+
+| Benchmark | Interpreted | Compiled | Speed-up |
+| --- | ---: | ---: | ---: |
+| typed_int | 64.5 ms | 3.7 ms | 17.54× |
+| typed_float | 44.3 ms | 4.9 ms | 9.10× |
+| untyped_logic | 79.9 ms | 20.5 ms | 3.91× |
+| vector_math | 18.0 ms | 7.9 ms | 2.29× |
+| node_properties | 15.6 ms | 9.5 ms | 1.65× |
+| engine_calls | 9.6 ms | 8.0 ms | 1.20× |
+| typed_builtin | 8.8 ms | 2.6 ms | 3.37× |
+| indexing | 30.0 ms | 4.7 ms | 6.41× |
+| dynamic_calls | 13.7 ms | 2.8 ms | 4.82× |
+| signal_dispatch | 35.8 ms | 16.3 ms | 2.19× |
+| typed_calls | 42.8 ms | 2.5 ms | 17.00× |
+| game_members | 8.6 ms | 0.5 ms | 17.16× |
+| game_copies | 4.5 ms | 1.5 ms | 2.94× |
+| game_typed_arrays | 19.8 ms | 2.7 ms | 7.24× |
+| game_object_calls | 32.4 ms | 2.8 ms | 11.58× |
+| game_conversions | 25.6 ms | 6.7 ms | 3.80× |
+| game_loops | 24.5 ms | 5.8 ms | 4.19× |
+| game_match | 55.5 ms | 2.6 ms | 21.55× |
+| game_values | 22.7 ms | 5.0 ms | 4.57× |
+| game_helpers | 128.2 ms | 12.7 ms | 10.13× |
+| game_untyped_members | 26.9 ms | 9.3 ms | 2.90× |
+| game_strings | 26.3 ms | 11.8 ms | 2.23× |
+| game_grid | 19.7 ms | 0.7 ms | 26.90× |
+| game_packed | 20.6 ms | 2.1 ms | 9.78× |
+| game_names | 26.3 ms | 8.5 ms | 3.11× |
+| game_vectors | 9.6 ms | 1.6 ms | 6.05× |
+| game_ui | 10.0 ms | 6.8 ms | 1.47× |
+| game_validity | 59.1 ms | 23.8 ms | 2.48× |
+| game_hierarchy | 36.6 ms | 7.4 ms | 4.97× |
+| dict_string_keys | 13.6 ms | 4.7 ms | 2.90× |
+| dict_name_keys | 7.4 ms | 2.5 ms | 2.96× |
+| dict_typed | 12.8 ms | 4.5 ms | 2.85× |
+| dict_iterate | 6.8 ms | 2.6 ms | 2.63× |
+| dict_get_default | 46.3 ms | 12.2 ms | 3.79× |
+| untyped_containers | 36.1 ms | 10.5 ms | 3.43× |
+| script_engine_props | 19.2 ms | 15.2 ms | 1.27× |
+| engine_object_calls | 10.8 ms | 5.5 ms | 1.95× |
+| game_autoloads | 14.7 ms | 3.5 ms | 4.17× |
+| game_spawn | 12.3 ms | 3.0 ms | 4.06× |
+| game_typed_literals | 18.8 ms | 12.4 ms | 1.52× |
+| game_typed_loops | 11.0 ms | 2.6 ms | 4.19× |
+| game_utilities | 27.7 ms | 3.7 ms | 7.49× |
+| game_callables | 9.5 ms | 4.7 ms | 2.03× |
+| game_casts | 9.6 ms | 4.4 ms | 2.20× |
+| game_coroutines | 13.8 ms | 5.4 ms | 2.56× |
+| game_duplicate | 9.7 ms | 8.3 ms | 1.18× |
+| game_lambdas | 14.4 ms | 7.4 ms | 1.93× |
+| game_self_lambdas | 10.5 ms | 4.6 ms | 2.27× |
+| game_variant_utilities | 20.4 ms | 7.3 ms | 2.80× |
+| engine_variant_args | 14.8 ms | 9.4 ms | 1.57× |
+| game_await | 9.3 ms | 8.8 ms | 1.07× |
+| game_self_args | 10.2 ms | 2.7 ms | 3.79× |
+| game_member_lines | 18.6 ms | 1.7 ms | 10.77× |
+| game_untyped_values | 25.0 ms | 6.6 ms | 3.82× |
+| game_setters | 15.3 ms | 2.3 ms | 6.68× |
+| game_instances | 20.9 ms | 12.2 ms | 1.71× |
+| game_script_values | 13.0 ms | 5.5 ms | 2.35× |
+| engine_defaults | 12.1 ms | 9.4 ms | 1.28× |
+| game_folded_constants | 113.3 ms | 2.7 ms | 42.71× |
+| game_folded_divisors | 45.6 ms | 1.9 ms | 23.93× |
+| game_packed_temporaries | 10.4 ms | 2.2 ms | 4.64× |
+| game_typed_checks | 10.2 ms | 8.6 ms | 1.19× |
+| grit_sum_to | 110.1 ms | < 0.1 ms | > 1101× |
+| grit_collatz_steps | 772.5 ms | 25.1 ms | 30.74× |
+| grit_count_primes | 110.7 ms | 4.5 ms | 24.43× |
+| grit_mandelbrot | 187.9 ms | 8.9 ms | 21.06× |
+| grit_particles | 19.4 ms | 2.9 ms | 6.75× |
+| grit_build_text | 12.7 ms | 10.0 ms | 1.28× |
+| grit_count_keys | 48.6 ms | 12.9 ms | 3.76× |
+| grit_spawn_nodes | 15.3 ms | 14.9 ms | 1.03× |
+| grit_node_properties | 44.9 ms | 24.2 ms | 1.86× |
+| grit_self_properties | 31.3 ms | 20.4 ms | 1.54× |
+
+## The output review and Godot 4.8 rc3 (2026-12-09)
+
+A review of the generated C++ and the runtime it calls:
+
+- Constants of value types (Vector2, Color, Rect2 and the like) are C++
+  values, not Variants read on each use (game_grid).
+- A function that uses `await` runs on the stack until it first
+  suspends, and `await` of a value that is not a signal or object costs
+  no call (game_coroutines).
+- An engine object is made directly into its variable (game_instances).
+- Color's lerp(), darkened(), lightened(), blend(), inverted(),
+  get_luminance() and is_equal_approx() are computed inline, as Vector
+  methods already were; game_vectors now calls them. Color.clamp() stays
+  an engine call: 32-bit ARM rounds it differently.
+
+An interleaved A/B of the compiler and runtime from before and after (nine
+runs each, both on Godot 4.8 rc3) found every benchmark within 3 %, except
+game_vectors −58.6 %, game_coroutines −48.5 %, game_grid −47.8 %,
+game_validity −8.1 %, game_copies −5.7 %, grit_self_properties −5.4 %,
+game_callables −5.0 %, game_spawn −4.3 %, game_instances −3.9 %,
+game_casts +5.1 % and untyped_logic +3.4 %. untyped_logic's release
+machine code is identical in both builds; game_casts' loop is the same
+C++, and only the three objects it makes before the loop are made
+differently: code placement.
+
+The same GDNC library on Godot's rc2 and rc3 release templates (nine runs
+each, `bench.py --template-ab`) found every benchmark within 3 %, except
+game_typed_checks +4.6 % and grit_build_text +4.4 % on rc3 (Godot's
+build, not GDNC's), and engine properties faster on rc3: grit_self_properties
+−7.2 %, engine_calls −5.9 %, script_engine_props −5.4 %,
+grit_node_properties −5.4 % and node_properties −4.9 %. battle-board's
+matches went from 5.62× to 5.68× faster than interpreted.
+
 ## Latest figures before the optimisation round (2026-12-08)
 
 The table that stood at the top of benchmarks.md before the work below (nine

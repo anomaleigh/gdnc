@@ -768,6 +768,12 @@ static String find_toolchain_locked(const String &p_target, bool p_apply_update,
 }
 
 String find_toolchain(const PackedStringArray &p_targets, String &r_error) {
+	// Cancelled while waiting for the ToolchainLock, which is then not held:
+	// another editor may be building from the cache this would change.
+	if (work_cancelled()) {
+		r_error = "cancelled";
+		return String();
+	}
 	// Waiting for the background download, if it runs, unless cancelled
 	// (which leaves the download running).
 	std::unique_lock<std::mutex> lock(toolchain_mutex, std::defer_lock);

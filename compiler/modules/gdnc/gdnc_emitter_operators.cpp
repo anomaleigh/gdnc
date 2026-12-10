@@ -1227,6 +1227,52 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 			return true;
 		}
 	}
+	// Any other builtin type from arguments of exactly one of its
+	// constructors' types (Plane(a, b, c), Basis(quaternion),
+	// float(string), Array(packed_array), StringName(string)...): that constructor, through its pointer, as the
+	// interpreter's CONSTRUCT_VALIDATED calls it (the same engine code, so
+	// the same result and errors), instead of the lookup by argument types
+	// and the Variants of construct_call(). The engine's constructors build
+	// in place over raw storage: a value type's default holds nothing to
+	// leak; any other result is built in raw storage (gdnc::Constructed).
+	const Kind result_kind = kind_of_builtin(type);
+	const bool heap_result = !is_native(result_kind) && type != Variant::NIL && type != Variant::OBJECT && type != Variant::CALLABLE && type != Variant::SIGNAL;
+	if (is_native(result_kind) || heap_result) {
+		int constructor = -1;
+		for (int c = 0; constructor < 0 && c < Variant::get_constructor_count(type); c++) {
+			bool exact = Variant::get_constructor_argument_count(type, c) == args.size();
+			for (int i = 0; exact && i < args.size(); i++) {
+				const Variant::Type parameter = Variant::get_constructor_argument_type(type, c, i);
+				const Kind arg_kind = kind_of(args[i].type);
+				exact = parameter != Variant::NIL && parameter != Variant::OBJECT &&
+						(is_native(arg_kind) ? builtin_type_of(arg_kind) == parameter : (is_heap_builtin(args[i]) && args[i].type.builtin_type == parameter));
+			}
+			constructor = exact ? c : -1;
+		}
+		if (constructor >= 0) {
+			line("{");
+			depth++;
+			line(vformat("static const GDExtensionPtrConstructor constructor = gdnc::ptr_constructor(%s, %d);", type_enum(type), constructor));
+			Vector<String> pointers;
+			for (int i = 0; i < args.size(); i++) {
+				const Kind arg_kind = kind_of(args[i].type);
+				pointers.push_back(is_native(arg_kind) ? "&" + native_lvalue(args[i], arg_kind, vformat("a%d", i)) : heap_argument(args[i], i));
+			}
+			line(vformat("const GDExtensionConstTypePtr args[] = { %s };", String(", ").join(pointers)));
+			if (heap_result) {
+				line(vformat("gdnc::Constructed<%s> ret;", Variant::get_type_name(type)));
+				line("constructor(ret.storage, args);");
+				line(store(target, "std::move(ret.get())"));
+			} else {
+				line(vformat("%s ret = %s;", cpp_type(result_kind), zero_value(result_kind)));
+				line("constructor(&ret, args);");
+				line(store(target, through_variant("ret", result_kind, kind)));
+			}
+			depth--;
+			line("}");
+			return true;
+		}
+	}
 	// Components some of which are untyped (Vector2(v, 0.5), Color(r, g,
 	// b) from untyped values): where each holds an int or a float (an int
 	// for an int component), as the typed components above, since the

@@ -183,7 +183,8 @@ the runtime), which utility calls the interpreter validates at compile time
 builtin members are plain fields (`setget_struct_members`:
 `is_plain_field()`), and the argument checks and messages of the utility
 functions taking Variants (`utility_check_*`: `variant_utility_checks()`
-in `bridge/src/gdnc_runtime.cpp`). Bring each in line with the engine's
+in `bridge/src/gdnc_runtime.cpp`, and `numbers_pass_check()` in the
+emitter, which skips the checks typed numbers always pass). Bring each in line with the engine's
 change; the conformance suite covers their behaviour.
 
 **Vector, transform and colour maths.** Some operators and methods of
@@ -456,8 +457,8 @@ converted to binary).
 
 **Engine memory read natively.** Reference counts, Array storage, packed
 array elements, String lengths, the values inside Variants (String, Array,
-Dictionary...), Dictionary entries with int, StringName and String keys, and an
-object's script instance are read straight from the engine's memory. Each
+Dictionary...), Dictionary entries with int, StringName and String keys, an
+object's ID and an object's script instance are read straight from the engine's memory. Each
 layout is found and checked against the engine's own answers when the
 library loads; if a release changes it, that path turns itself off and the
 engine's slower path is used instead. Nothing breaks, but the speed is lost
@@ -472,7 +473,9 @@ Some native paths also copy the engine's rules for the data they read,
 which a layout check cannot see. Diff these on every upgrade and port any
 change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
 
-- **Packed arrays** (`packed_get()`, `packed_set()` in `gdnc_runtime.h`):
+- **Packed arrays** (`packed_get()`, `packed_set()` in `gdnc_runtime.h`,
+  which `get_indexed_engine()` and `set_indexed_engine()` also use for
+  numeric packed arrays held untyped; `untyped_packed_access.gd`):
   elements are read in place and written in place only while the array
   alone holds them. Check `core/templates/cowdata.h` (the header, and when
   a write copies), `Variant::PackedArrayRef` in `core/variant/variant.h`,

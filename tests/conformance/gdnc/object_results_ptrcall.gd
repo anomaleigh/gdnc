@@ -3,7 +3,8 @@
 # holding a RefCounted, Ref results with and without a target (the
 # reference the Ref leaves must go: the object is freed when the
 # interpreter frees it), a target reused across types, and a Ref result
-# replacing the last reference to the target's old object.
+# replacing the last reference to the target's old object, and the IDs
+# results hold (found again, and invalid once the object is freed).
 extends Node
 
 
@@ -66,6 +67,17 @@ func test():
 	print(main_loop is SceneTree)
 	var single = Engine.get_singleton("Engine")
 	print(single == Engine)
+
+	var again = parent.get_child(0)
+	print(again.get_instance_id() == child.get_instance_id(), " ", instance_from_id(again.get_instance_id()) == child)
+	var region = image.get_region(Rect2i(0, 0, 1, 1))
+	print(instance_from_id(region.get_instance_id()) == region, " ", is_instance_valid(region))
+	var doomed := Node.new()
+	parent.add_child(doomed)
+	var doomed_result = parent.get_child(1)
+	print(is_instance_valid(doomed_result))
+	doomed.free()
+	print(is_instance_valid(doomed_result))
 
 	holder.free()
 	parent.free()

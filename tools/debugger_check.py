@@ -13,9 +13,19 @@ debugger (tools/remote_debugger.py), and runs the same session:
    for main.gd's object), then read the stack and the variables of the
    innermost frame, and inspect `self` as the editor's remote scene tree
    does (scene:inspect_objects);
-4. step into square(), then step over, reading the stack each time;
-5. clear the breakpoint, start the script profiler and continue to the
-   end, collecting the functions the profiler reports.
+4. step into square(), then step over, reading the stack each time, and
+   in square() the variables of its caller, add_up();
+5. clear the breakpoint, set one on a plain line of plain_sum()'s loop
+   (no call there: compiled code takes the locals snapshot only when it
+   stops), and read the stack and variables on the loop's second pass;
+6. clear that one and continue to the runtime error plain_sum() makes on
+   the next frame, on another plain line, and read its stack and
+   variables;
+7. set a breakpoint in the script of an object release_sum() frees on that
+   frame, by writing over the member holding it, and read the stack and
+   the variables of release_sum(), set on the plain line before;
+8. start the script profiler and continue to the end, collecting the
+   functions the profiler reports.
 
 Compiled must match interpreted:
 - the refused script's and the breakpoint statement's stops (whether they
@@ -53,6 +63,8 @@ REPO = Path(__file__).resolve().parent.parent
 PROJECT = REPO / "tests" / "projects" / "debugger"
 SOURCE = "res://adder.gd"
 BREAKPOINT = 18  # sum += square(i)
+PLAIN_LINE = 36  # sum += last, in plain_sum()
+RELEASED = ("res://held.gd", 13)  # In the freed object's _notification()
 TIMEOUT = 60
 PROPERTY_USAGE_CATEGORY = 128
 
@@ -76,9 +88,9 @@ def stack(server):
     return [tuple(dump[i:i + 3]) for i in range(1, len(dump), 3)]
 
 
-def variables(server):
-    """The innermost frame's variables, in order: [(kind, name, value)], kind 0 local, 1 member, 2 global."""
-    server.send("get_stack_frame_vars", [0])
+def variables(server, level=0):
+    """A frame's variables (level 0 the innermost), in order: [(kind, name, value)], kind 0 local, 1 member, 2 global."""
+    server.send("get_stack_frame_vars", [level])
     (count,) = server.wait_for("stack_frame_vars", TIMEOUT)
     result = []
     for _ in range(count):
@@ -141,9 +153,27 @@ def session(label, compiled):
         seen["inspected"] = inspect(server, next(value for kind, name, value in seen["variables"] if (kind, name) == (1, "self")))
         resume(server, "step")
         seen["step"] = stack(server)
+        seen["caller variables"] = variables(server, 1)
         resume(server, "next")
         seen["next"] = stack(server)
         server.send("breakpoint", [SOURCE, BREAKPOINT, False])
+        server.send("breakpoint", [SOURCE, PLAIN_LINE, True])
+        resume(server, "continue")
+        resume(server, "continue")  # The loop's second pass.
+        seen["plain line"] = stack(server)
+        seen["plain line variables"] = variables(server)
+        server.send("breakpoint", [SOURCE, PLAIN_LINE, False])
+        server.send("continue")
+        error = server.wait_for("debug_enter", TIMEOUT)
+        if error is None:
+            raise CheckFailed(f"{label}: no stop for plain_sum()'s division by zero")
+        seen["error"] = (error[0], error[1], stack(server))
+        seen["error variables"] = variables(server)
+        server.send("breakpoint", [*RELEASED, True])
+        resume(server, "continue")
+        seen["released"] = stack(server)
+        seen["released caller variables"] = variables(server, 1)
+        server.send("breakpoint", [*RELEASED, False])
         server.send("profiler:servers", [True])
         server.send("continue")
         signatures = set()
@@ -162,22 +192,23 @@ def session(label, compiled):
 
 def compare(interpreted, compiled):
     """Compiled code must show the debugger what interpreted code does."""
-    for key in ("refused", "statement"):
+    for key in ("refused", "statement", "error"):
         if interpreted[key] != compiled[key]:
             raise CheckFailed(f"{key}: stops differ\n  interpreted {interpreted[key]}\n  compiled    {compiled[key]}")
-    for key in ("breakpoint", "step", "next"):
+    for key in ("breakpoint", "step", "next", "plain line", "released"):
         if interpreted[key] != compiled[key]:
             raise CheckFailed(f"{key}: stacks differ\n  interpreted {interpreted[key]}\n  compiled    {compiled[key]}")
-    compiled_locals = {name: value for kind, name, value in compiled["variables"] if kind == 0}
-    for kind, name, value in interpreted["variables"]:
-        if kind != 0 or name.startswith("@"):
-            # Members are compared below; globals: the interpreter lists its own, e.g. native classes.
-            # "@" names: the interpreter's hidden loop variables (@counter_pos...).
-            continue
-        if name not in compiled_locals:
-            raise CheckFailed(f"variables: compiled code lacks local '{name}'\n  {compiled['variables']}")
-        if comparable(compiled_locals[name]) != comparable(value):
-            raise CheckFailed(f"variables: '{name}' is {compiled_locals[name]!r} compiled, {value!r} interpreted")
+    for key in ("variables", "caller variables", "plain line variables", "error variables", "released caller variables"):
+        compiled_locals = {name: value for kind, name, value in compiled[key] if kind == 0}
+        for kind, name, value in interpreted[key]:
+            if kind != 0 or name.startswith("@"):
+                # Members are compared below; globals: the interpreter lists its own, e.g. native classes.
+                # "@" names: the interpreter's hidden loop variables (@counter_pos...).
+                continue
+            if name not in compiled_locals:
+                raise CheckFailed(f"{key}: compiled code lacks local '{name}'\n  {compiled[key]}")
+            if comparable(compiled_locals[name]) != comparable(value):
+                raise CheckFailed(f"{key}: '{name}' is {compiled_locals[name]!r} compiled, {value!r} interpreted")
     members = {label: [(name, comparable(value)) for kind, name, value in seen["variables"] if kind == 1] for label, seen in (("interpreted", interpreted), ("compiled", compiled))}
     if members["interpreted"] != members["compiled"]:
         raise CheckFailed(f"variables: members differ\n  interpreted {members['interpreted']}\n  compiled    {members['compiled']}")
@@ -194,6 +225,8 @@ def main():
         interpreted = session("interpreted", compiled=False)
         compiled = session("compiled", compiled=True)
         compare(interpreted, compiled)
+        for key in ("plain line variables", "error variables", "released caller variables"):
+            print(f"{key}: {[(name, value) for kind, name, value in compiled[key] if kind == 0]}")
         print(f"PASS debugger (stopped at {compiled['breakpoint'][0]}, stepped to {compiled['step'][0]} and {compiled['next'][0]}; "
               f"{len(compiled['variables'])} variables; profiled {len(compiled['profiled'])} functions)")
     except CheckFailed as failure:

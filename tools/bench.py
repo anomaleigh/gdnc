@@ -19,8 +19,13 @@ build (after), for an interleaved A/B measurement of a
 change. Make the earlier toolchain with `package_toolchain.py --link-zig`
 on that commit and copy its folder out of build/ first.
 
+With --debugger, both exports are debug builds run with a debugger
+attached (`-d`, as Run Compiled and the editor's Play button attach
+one): compiled code must not be slower than interpreted there either.
+
 Usage:
     python3 tools/bench.py [--runs N] [--write docs/benchmarks.md]
+    python3 tools/bench.py --debugger [--runs N]
     python3 tools/bench.py --template-ab <previous release>/macos.zip [--runs N]
     python3 tools/bench.py --ab <earlier toolchain folder> [--runs N] [--raw FILE]
 """
@@ -98,40 +103,44 @@ gdnc/compile_scripts=false
 """
 
 
-def run_app(app):
-    """Run an exported benchmark app once; return its parsed results."""
-    result = subprocess.run([str(app_binary(app)), "--headless"], capture_output=True, text=True, timeout=600, cwd=EXPORTS)
+def run_app(app, debugger=False):
+    """Run an exported benchmark app once (with ``debugger``, under Godot's
+    command-line debugger, which nothing stops); return its parsed results."""
+    result = subprocess.run([str(app_binary(app)), "--headless"] + (["-d"] if debugger else []), stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=600, cwd=EXPORTS)
     parsed = parse(result.stdout)
     if result.returncode != 0 or not parsed:
         raise CheckFailed(f"{app.name} failed (exit code {result.returncode})\n{result.stdout}\n{result.stderr}")
     return parsed
 
 
-def release_runs(runs, other_template=None, other_toolchain=None):
-    """Export the benchmarks in release, interpreted and compiled; return the
-    runs of each. With ``other_template``, the "Interpreted" export is
-    compiled too, on that release template; with ``other_toolchain``, it is
-    compiled by that toolchain."""
+def export_apps(project, work, out_name, other_template=None, other_toolchain=None, debug=False):
+    """Export ``project`` (copied to ``work``) for macOS twice, "Interpreted"
+    and "Compiled", into EXPORTS/``out_name``; return {preset: app}. With
+    ``other_template``, the "Interpreted" export is compiled too, on that
+    release template; with ``other_toolchain``, it is compiled by that
+    toolchain. ``debug`` exports with debug templates (compiled: the
+    debug library; interpreted: the inert editor library)."""
     presets = RELEASE_PRESETS
     if other_toolchain:
         presets = presets.replace("gdnc/compile_scripts=false", "gdnc/compile_scripts=true")
     if other_template:
         presets = presets.replace("gdnc/compile_scripts=false", f'gdnc/compile_scripts=true\ncustom_template/release="{other_template}"')
-    shutil.rmtree(RELEASE_WORK, ignore_errors=True)
-    shutil.copytree(PROJECT, RELEASE_WORK, ignore=shutil.ignore_patterns(".godot", "*.dylib", "*.dSYM", "export_presets.cfg"))
-    (RELEASE_WORK / "export_presets.cfg").write_text(presets)
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.copytree(project, work, ignore=shutil.ignore_patterns(".godot", "*.dylib", "*.dSYM", "export_presets.cfg"))
+    (work / "export_presets.cfg").write_text(presets)
     toolchain = package(link_zig=True, targets=["macos-arm64"])
     env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
-    import_project(RELEASE_WORK)
+    import_project(work)
     # The editor library, which carries the export plugin.
-    bin_dir = RELEASE_WORK / "bin"
-    built = subprocess.run([str(toolchain / "gdnc"), "--headless", "--path", str(RELEASE_WORK), "--script", str(toolchain / "gdnc_cli.gd"), "--",
+    bin_dir = work / "bin"
+    built = subprocess.run([str(toolchain / "gdnc"), "--headless", "--path", str(work), "--script", str(toolchain / "gdnc_cli.gd"), "--",
                             "build", "--target", "macos-arm64", "--config", "template_debug", str(bin_dir / zig_build.library_name("macos-arm64", "template_debug"))],
                            capture_output=True, text=True, timeout=900)
     if "gdnc: built" not in built.stdout:
         raise CheckFailed(f"building the editor library failed\n{built.stdout[-3000:]}\n{built.stderr[-3000:]}")
 
-    out = EXPORTS / "bench"
+    out = EXPORTS / out_name
     out.mkdir(parents=True, exist_ok=True)
     (out / ".gdignore").touch()
     apps = {}
@@ -139,7 +148,7 @@ def release_runs(runs, other_template=None, other_toolchain=None):
         export_env = env
         if preset == "Interpreted" and other_toolchain:
             export_env = dict(os.environ, GDNC_TOOLCHAIN=str(other_toolchain))
-        elif preset == "Interpreted" and not other_template:
+        elif preset == "Interpreted" and not other_template and not debug:
             # The release bridge with no compiled scripts, which the
             # project's .gdextension names: inert in an interpreted game.
             bridge = subprocess.run(["scons", "-C", str(BRIDGE), "target=template_release", f"-j{os.cpu_count()}"], capture_output=True, text=True, timeout=3600)
@@ -148,11 +157,20 @@ def release_runs(runs, other_template=None, other_toolchain=None):
             shutil.copy2(BRIDGE / "bin" / "libgdnc.macos.template_release.dylib", bin_dir)
         app = out / f"{preset}.app"
         shutil.rmtree(app, ignore_errors=True)
-        exported = subprocess.run([GODOT, "--headless", "--path", str(RELEASE_WORK), "--export-release", preset, str(app)], capture_output=True, text=True, timeout=1800, env=export_env)
+        exported = subprocess.run([GODOT, "--headless", "--path", str(work), "--export-debug" if debug else "--export-release", preset, str(app)],
+                                  capture_output=True, text=True, timeout=1800, env=export_env)
         if exported.returncode != 0 or not app.exists():
             raise CheckFailed(f"exporting {preset} failed\n{exported.stdout[-3000:]}\n{exported.stderr[-3000:]}")
         apps[preset] = app
-    return alternate(runs, lambda: run_app(apps["Interpreted"]), lambda: run_app(apps["Compiled"]))
+    return apps
+
+
+def release_runs(runs, other_template=None, other_toolchain=None, debugger=False):
+    """Export the benchmarks in release (with ``debugger``, debug builds run
+    under a debugger), interpreted and compiled (export_apps()); return the
+    runs of each."""
+    apps = export_apps(PROJECT, RELEASE_WORK, "bench", other_template, other_toolchain, debug=debugger)
+    return alternate(runs, lambda: run_app(apps["Interpreted"], debugger), lambda: run_app(apps["Compiled"], debugger))
 
 
 def alternate(runs, interpreted, compiled):
@@ -247,14 +265,17 @@ def main():
     parser.add_argument("--raw", type=Path, help="also write every run's microseconds to this JSON file (for A/B comparisons: the table rounds to 0.1 ms)")
     parser.add_argument("--template-ab", type=Path, metavar="MACOS_ZIP", help="compare the compiled benchmarks on another release's macOS template (before) with the pinned one (after)")
     parser.add_argument("--ab", type=Path, metavar="TOOLCHAIN", help="compare the benchmarks compiled by an earlier toolchain folder (before) with the current build (after)")
+    parser.add_argument("--debugger", action="store_true", help="debug builds run with a debugger attached, as from the editor (no --write)")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
+    if args.debugger and (args.write or args.ab or args.template_ab):
+        parser.error("--debugger measures debug builds: not with --write, --ab or --template-ab")
     if args.self_test:
         self_test()
         return 0
     try:
         try:
-            interpreted, compiled = release_runs(args.runs, args.template_ab and args.template_ab.resolve(), args.ab and args.ab.resolve())
+            interpreted, compiled = release_runs(args.runs, args.template_ab and args.template_ab.resolve(), args.ab and args.ab.resolve(), args.debugger)
         finally:
             # Hundreds of MB, and nothing reuses them.
             shutil.rmtree(EXPORTS / "bench", ignore_errors=True)

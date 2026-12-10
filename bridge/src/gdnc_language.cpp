@@ -89,6 +89,7 @@ void GDNCLanguage::debug_break(const String &p_error, bool p_allow_continue) {
 	debug_error = p_error;
 	EngineDebugger::get_singleton()->script_debug(this, p_allow_continue, p_error != "Breakpoint");
 	debug_error = String();
+	gdnc::debug_stopped(); // The breakpoints and stepping may have changed.
 }
 
 void GDNCLanguage::debug_break_parse(const String &p_file, int p_line, const String &p_error) {
@@ -160,10 +161,11 @@ Dictionary GDNCLanguage::_debug_get_stack_level_locals(int32_t p_level, int32_t 
 	if (frame == nullptr) {
 		return result;
 	}
-	gdnc::DebugLocals locals;
-	frame->list_locals(locals);
-	result["locals"] = locals.names;
-	result["values"] = locals.values;
+	PackedStringArray names;
+	Array values;
+	frame->list_locals(names, values);
+	result["locals"] = names;
+	result["values"] = values;
 	return result;
 }
 

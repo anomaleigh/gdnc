@@ -1,0 +1,5 @@
+		EngineDebugger::get_singleton()->iteration(frame_time, process_ticks, physics_process_ticks, physics_step);
+	}
+
+	frames++;
+	Engine::get_singleton()->_process_frames++;

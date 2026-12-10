@@ -104,7 +104,7 @@ MIRRORS = [
     ("operator_ModNZ_int", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorModNZ<int64_t, int64_t, int64_t>", f"{RUNTIME_H}: int_mod(); {EMITTER}: emit_binary_operator()"),
     # Indexed access of packed arrays (packed_get(), packed_set()) and
     # Variant::is_type_shared() (is_shared()).
-    ("setget_typed_numeric", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(", f"{RUNTIME_H}: packed_get(), packed_set()"),
+    ("setget_typed_numeric", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(", f"{RUNTIME_H}: packed_get(), packed_set(); bridge/src/gdnc_runtime.cpp: get_indexed_engine(), set_indexed_engine()"),
     ("setget_typed", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED\(", f"{RUNTIME_H}: packed_get(), packed_set()"),
     ("setget_packed_types", "core/variant/variant_setget.cpp", "lines:10", r"^INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(PackedByteArray,", f"{EMITTER}: emit_indexed()"),
     ("variant_iter_get", "core/variant/variant_setget.cpp", "block", r"^Variant Variant::iter_get\(", f"{RUNTIME_H}: iter_get()"),
@@ -261,7 +261,7 @@ MIRRORS = [
     # The members a builtin type's getter and setter read and write as plain fields.
     ("setget_struct_members", "core/variant/variant_setget.h", "lines:67", r"^SETGET_NUMBER_STRUCT\(Vector2, double, x\)$", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: is_plain_field()"),
     # The argument checks and messages of the utility functions taking Variants.
-    *[(f"utility_check_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(", "bridge/src/gdnc_runtime.cpp: variant_utility_checks()")
+    *[(f"utility_check_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(", "bridge/src/gdnc_runtime.cpp: variant_utility_checks(); compiler/modules/gdnc/gdnc_emitter_calls.cpp: numbers_pass_check()")
       for name in ("floor", "ceil", "round", "snapped", "lerp", "wrap", "weakref")],
     # Which library of a .gdextension a game loads, and which an export ships.
     ("gdextension_find_extension_library", "core/extension/gdextension_library_loader.cpp", "block", r"^String GDExtensionLibraryLoader::find_extension_library\(", "bridge/src/gdnc_toolchain.cpp: library_path()"),
@@ -336,7 +336,8 @@ MIRRORS = [
     ("engine_objdata_ref_pointer", "core/variant/variant.cpp", "block", r"^void Variant::ObjData::ref_pointer\(", f"{RUNTIME_H}: object_result()"),
     # A number written over a value with reference counts: the old value is
     # released first, as reference() clears its target first.
-    ("engine_variant_reference", "core/variant/variant.cpp", "block", r"^void Variant::reference\(", f"{RUNTIME_H}: assign() of an int, float or bool"),
+    ("engine_variant_reference", "core/variant/variant.cpp", "block", r"^void Variant::reference\(", f"{RUNTIME_H}: assign() of an int, float, bool or a value held in place (trivial_type())"),
+    ("engine_variant_assign", "core/variant/variant.cpp", "block", r"^void Variant::operator=\(const Variant &p_variant\)", f"{RUNTIME_H}: assign() of a Transform2D, AABB, Basis, Transform3D or Projection; bridge/src/gdnc_runtime.cpp: assign_counted()"),
     # A Callable or Signal of an object and a name built where the Variant holds it, its type written after.
     ("engine_variant_from_callable", "core/variant/variant.cpp", "block", r"^Variant::Variant\(const Callable &p_callable\)", f"{RUNTIME_CPP}: object_and_name()"),
     ("engine_variant_from_signal", "core/variant/variant.cpp", "block", r"^Variant::Variant\(const Signal &p_callable\)", f"{RUNTIME_CPP}: object_and_name()"),
@@ -353,7 +354,7 @@ MIRRORS = [
     # Untyped values (ScriptEmitter::emit_untyped_field(), property_argument()): a field read in place as Variant::get_named() reads a value type's member first; an int passed to a float setter as VariantCaster converts it.
     ("engine_variant_get_named", "core/variant/variant_setget.cpp", "block", r"^Variant Variant::get_named\(", "compiler/modules/gdnc/gdnc_emitter_members.cpp: emit_untyped_field()"),
     ("engine_variant_caster", "core/variant/variant_caster.h", "block", r"^struct VariantCaster \{", "compiler/modules/gdnc/gdnc_emitter_calls.cpp: property_argument()"),
-    ("engine_variant_construct_registered", "core/variant/variant_construct.cpp", "block", r"^void Variant::_register_variant_constructors\(", f"{RUNTIME_CPP}: cast_builtin()"),
+    ("engine_variant_construct_registered", "core/variant/variant_construct.cpp", "block", r"^void Variant::_register_variant_constructors\(", f"{RUNTIME_CPP}: cast_builtin(), construct_call()"),
     # An indexed engine property's accessor, called with its index first (gdnc::get/set_indexed_property()).
     ("engine_object_get_native", "core/object/object.cpp", "block", r"^bool Object::get_native\(", f"{RUNTIME_CPP}: get_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
     ("engine_object_set_native", "core/object/object.cpp", "block", r"^bool Object::set_native\(", f"{RUNTIME_CPP}: set_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
@@ -397,6 +398,11 @@ MIRRORS = [
     ("vm_iterate", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ITERATE\) \{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op()"),
     ("vm_jump_to_def_argument", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_JUMP_TO_DEF_ARGUMENT\)", "compiler/modules/gdnc/gdnc_emitter.cpp"),
     ("vm_line", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_LINE\)", "bridge/src/gdnc_debugger.cpp; bridge/src/gdnc_debugger.h"),
+    # How often a poll reads the editor's messages (DEBUG_LINE_INTERVAL's
+    # sum), and that the frame count changes just after the idle poll
+    # (DebugFrame::enter() asks the breakpoints again on a new frame).
+    ("engine_enginedebugger_line_poll", "core/debugger/engine_debugger.h", "block", r"^\tvoid line_poll\(\) \{", "bridge/src/gdnc_debugger.cpp: DEBUG_LINE_INTERVAL"),
+    ("main_iteration_debugger", "main/main.cpp", "lines:5", r"EngineDebugger::get_singleton\(\)->iteration\(frame_time", "bridge/src/gdnc_debugger.cpp: DebugFrame::enter()"),
     ("vm_operator", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_OPERATOR\)", "bridge/src/gdnc_runtime.h: evaluate_numbers(), evaluate_at(); bridge/src/gdnc_runtime.cpp: evaluate_at_place()"),
     ("vm_return_typed_native", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_RETURN_TYPED_NATIVE\)", "bridge/src/gdnc_runtime.cpp"),
     ("vm_return_typed_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_RETURN_TYPED_SCRIPT\)", "bridge/src/gdnc_runtime.cpp"),
@@ -418,6 +424,7 @@ MIRRORS = [
                    "core/math/vector4.cpp", "core/math/vector2i.h", "core/math/vector3i.h", "core/math/vector4i.h", "core/math/transform_3d.h",
                    "core/math/transform_3d.cpp", "core/math/basis.h", "core/math/basis.cpp", "core/math/aabb.h", "core/math/aabb.cpp",
                    "core/math/color.h", "core/math/color.cpp", "core/math/rect2.h", "core/math/rect2.cpp")],
+    ("engine_gdscriptutilityfunctions_len", "modules/gdscript/gdscript_utility_functions.cpp", "block", r"static inline void len\(", f"{RUNTIME_H}: length_of()"),
     ("file_gdscript_utility_functions", "modules/gdscript/gdscript_utility_functions.cpp", "file", None, "bridge/src/gdnc_utility.cpp"),
     # Constants the analyser folds whose value depends on the machine: the reductions whose steps a fold's recipe
     # follows, which the device replays; the utility functions, `**` and constructors whose result comes from the
@@ -452,6 +459,7 @@ MIRRORS = [
 # named for context. Every other engine function or interpreter opcode
 # named in a comment must be watched above (cited()).
 NOT_COPIES = {
+    "EngineDebugger::iteration": "named as the idle poll before the frame count, watched as main_iteration_debugger",
     "GDScriptAnalyzer::class_exists": "hooked by engine patch 0006, not copied",
     "LipO::create_file": "called",
     "ClassDB::instantiate_without_postinitialization_with_refcount": "named as why construct_object() calls the deprecated construct; nothing copied",

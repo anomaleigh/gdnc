@@ -34,13 +34,13 @@ void fn0_add_native(void *p_self, int64_t p0, gdnc::NativeResult<int64_t> *r_ret
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L9: total += n
-	GDNC_LINE(9, gdnc_locals(gdnc_frame.refresh_locals(), p0));
+	GDNC_LINE(9, gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0)));
 	// binary_operator
 	t0_i = gdnc::wrap_add(self->m0, p0);
 	// assign
 	self->m0 = t0_i;
 	// L10: return total
-	GDNC_LINE(10, gdnc_locals(gdnc_frame.refresh_locals(), p0));
+	GDNC_LINE(10, gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0)));
 	// return
 	gdnc::assign(*r_ret, static_cast<int64_t>(self->m0)); return;
 	return;
@@ -81,7 +81,7 @@ void fn1_implicit_new(void *p_self, const Variant *const *p_args, GDExtensionInt
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L5: var total := 0
-	GDNC_CALL_LINE(5, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_LINE(5, gdnc_locals(gdnc_frame.refresh_locals()));
 	// construct
 	self->m0 = 0;
 	// assign
