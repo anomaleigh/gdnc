@@ -3,6 +3,109 @@
 Earlier measurements behind [benchmarks.md](benchmarks.md), newest first,
 all of release exports, with the work behind each change.
 
+## Latest figures before len(), stored values and the debugger fix (2026-12-10)
+
+The table that stood at the top of this file before the work below (nine
+runs each, same machine; untyped_len and game_sieve_array were added from
+a later nine-run measurement). Real projects were not measured again.
+
+| Benchmark | Interpreted | Compiled | Speed-up |
+| --- | ---: | ---: | ---: |
+| typed_int | 61.7 ms | 3.9 ms | 15.72× |
+| typed_float | 41.5 ms | 4.9 ms | 8.52× |
+| untyped_logic | 79.7 ms | 20.8 ms | 3.83× |
+| vector_math | 17.5 ms | 8.4 ms | 2.09× |
+| node_properties | 15.4 ms | 8.9 ms | 1.73× |
+| engine_calls | 9.3 ms | 7.5 ms | 1.25× |
+| typed_builtin | 8.1 ms | 2.5 ms | 3.21× |
+| indexing | 29.4 ms | 4.7 ms | 6.32× |
+| dynamic_calls | 13.5 ms | 2.9 ms | 4.62× |
+| signal_dispatch | 35.7 ms | 16.3 ms | 2.20× |
+| typed_calls | 42.3 ms | 2.7 ms | 15.42× |
+| game_members | 8.6 ms | 0.5 ms | 16.39× |
+| game_copies | 4.5 ms | 1.5 ms | 3.13× |
+| game_typed_arrays | 20.2 ms | 2.7 ms | 7.36× |
+| game_object_calls | 32.4 ms | 2.8 ms | 11.64× |
+| game_conversions | 24.9 ms | 7.4 ms | 3.37× |
+| game_loops | 23.8 ms | 5.9 ms | 4.06× |
+| game_match | 55.2 ms | 2.6 ms | 21.25× |
+| game_values | 22.7 ms | 5.0 ms | 4.56× |
+| game_helpers | 128.6 ms | 12.9 ms | 10.00× |
+| game_untyped_members | 27.0 ms | 9.3 ms | 2.91× |
+| game_strings | 26.4 ms | 11.7 ms | 2.25× |
+| game_grid | 19.6 ms | 0.4 ms | 51.48× |
+| game_packed | 20.5 ms | 2.1 ms | 9.84× |
+| game_names | 26.4 ms | 8.6 ms | 3.07× |
+| game_vectors | 11.8 ms | 1.6 ms | 7.41× |
+| game_ui | 9.9 ms | 6.8 ms | 1.45× |
+| game_validity | 60.0 ms | 23.5 ms | 2.55× |
+| game_hierarchy | 37.2 ms | 7.6 ms | 4.91× |
+| dict_string_keys | 13.4 ms | 4.7 ms | 2.85× |
+| dict_name_keys | 7.3 ms | 2.5 ms | 2.90× |
+| dict_typed | 12.6 ms | 4.5 ms | 2.84× |
+| dict_iterate | 6.7 ms | 2.6 ms | 2.60× |
+| dict_get_default | 46.7 ms | 12.1 ms | 3.87× |
+| untyped_containers | 36.0 ms | 11.0 ms | 3.28× |
+| script_engine_props | 19.1 ms | 14.9 ms | 1.29× |
+| engine_object_calls | 10.5 ms | 5.2 ms | 2.02× |
+| game_autoloads | 14.4 ms | 3.5 ms | 4.06× |
+| game_spawn | 12.6 ms | 3.1 ms | 4.13× |
+| game_typed_literals | 18.8 ms | 12.4 ms | 1.52× |
+| game_typed_loops | 11.0 ms | 2.7 ms | 4.15× |
+| game_utilities | 28.4 ms | 4.0 ms | 7.11× |
+| game_callables | 9.5 ms | 4.9 ms | 1.96× |
+| game_casts | 9.6 ms | 4.5 ms | 2.13× |
+| game_coroutines | 13.9 ms | 2.9 ms | 4.80× |
+| game_duplicate | 10.0 ms | 8.4 ms | 1.18× |
+| game_lambdas | 14.2 ms | 7.5 ms | 1.89× |
+| game_self_lambdas | 10.6 ms | 4.5 ms | 2.34× |
+| game_variant_utilities | 20.3 ms | 7.5 ms | 2.71× |
+| engine_variant_args | 14.7 ms | 9.4 ms | 1.57× |
+| game_await | 9.4 ms | 9.0 ms | 1.05× |
+| game_self_args | 10.5 ms | 2.7 ms | 3.85× |
+| game_member_lines | 18.6 ms | 1.7 ms | 10.89× |
+| game_untyped_values | 25.1 ms | 6.4 ms | 3.93× |
+| game_setters | 15.4 ms | 2.3 ms | 6.64× |
+| game_instances | 20.8 ms | 11.7 ms | 1.78× |
+| game_script_values | 12.4 ms | 5.5 ms | 2.26× |
+| engine_defaults | 12.4 ms | 9.6 ms | 1.29× |
+| game_folded_constants | 116.1 ms | 2.7 ms | 42.87× |
+| game_folded_divisors | 44.2 ms | 2.0 ms | 22.09× |
+| game_packed_temporaries | 10.3 ms | 2.2 ms | 4.67× |
+| game_typed_checks | 10.3 ms | 8.8 ms | 1.17× |
+| game_scripted_props | 33.4 ms | 15.6 ms | 2.14× |
+| game_sieve | 740.4 ms | 62.8 ms | 11.78× |
+| game_sieve_untyped | 1144.3 ms | 457.4 ms | 2.50× |
+| game_sieve_array | 916.6 ms | 179.9 ms | 5.09× |
+| untyped_len | 44.4 ms | 19.1 ms | 2.32× |
+| grit_sum_to | 98.0 ms | < 0.1 ms | > 980× |
+| grit_collatz_steps | 771.4 ms | 27.5 ms | 28.00× |
+| grit_count_primes | 110.4 ms | 5.0 ms | 22.27× |
+| grit_mandelbrot | 190.8 ms | 9.5 ms | 20.07× |
+| grit_particles | 18.8 ms | 3.0 ms | 6.34× |
+| grit_build_text | 13.2 ms | 10.6 ms | 1.25× |
+| grit_count_keys | 48.2 ms | 13.1 ms | 3.67× |
+| grit_spawn_nodes | 15.2 ms | 14.9 ms | 1.02× |
+| grit_node_properties | 45.1 ms | 23.1 ms | 1.95× |
+| grit_self_properties | 29.9 ms | 17.9 ms | 1.67× |
+
+## len(), stored values, static builtin methods and the debugger (2026-12-10)
+
+Since this table, `len()` reads sizes natively, values stored into untyped
+variables and typed constructors skip godot-cpp's engine round trips,
+static builtin methods are called through the engine's method pointer,
+and compiled code is no longer slower than interpreted under the editor's
+debugger (debug builds only; release code never calls it). Each was
+measured with nine interleaved runs against the build before it; the
+details are in the CHANGELOG.
+
+Against the table above, game_untyped_values is 9 % faster (6.4 to
+5.8 ms), as the interleaved runs found, and grit_mandelbrot 5 %. Rows that
+moved the other way by up to 9 % (game_setters, game_autoloads,
+game_spawn) are 2 to 4 ms benchmarks where one table step (0.1 ms) is 3 to
+5 %: the interleaved runs flagged none of them but game_autoloads, whose
+10 % was code placement (identical machine code in both builds). Every benchmark stays faster compiled than interpreted.
+
 ## Latest figures before the coroutine fixes and bridge speed-ups (2026-12-09)
 
 The table that stood at the top of this file before the work below (nine

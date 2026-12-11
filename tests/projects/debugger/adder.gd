@@ -23,20 +23,20 @@ static func square(value: int) -> int:
 	return value * value
 
 
-# tools/debugger_check.py sets a breakpoint on the plain line `sum += last`
-# (no call: compiled code takes the locals snapshot only when it stops
-# there) and reads it on the loop's second pass. With a count of 4 the
-# division below fails, a runtime error on another plain line whose stop
-# shows the locals too.
+# tools/debugger_check.py stops on the plain line `sum += last` (no call:
+# the snapshot is taken only there) on the loop's second pass; a count of 4
+# fails the division, a runtime error whose stop shows the locals too.
+# `seen` is held natively (gdnc::NativeArray), shown as an Array; untyped
+# `total` is compiled as an int, shown as null until it is written.
 func plain_sum(count: int) -> int:
 	var sum := 0
-	var last := 0
+	var last := 0; var seen: Array[int] = []
 	for i in count:
-		last = i * 2
+		last = i * 2; seen.append(last)
 		sum += last
 	if count == 4:
 		last = sum / (count - 4)
-	return sum
+	var total = sum; return total
 
 
 # Writing over `held` frees the object and runs held.gd's code:

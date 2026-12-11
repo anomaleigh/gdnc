@@ -5,6 +5,84 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc4 for Godot 4.8 (2026-12-11)
+
+This release is for Godot 4.8 stable. The editor downloads the toolchain
+built for its own Godot release, so an editor still on 4.8 rc3 keeps
+using rc3's: update Godot to get this one.
+
+### Added
+
+- **The editor offers to update an outdated addon.** When the project's
+  addon is from another GDNC release than the toolchain, the editor asks
+  once per start; **Update and Restart** downloads the new
+  `gdnc-addon-<version>.zip`, checks it against its `.sha256` and that
+  it is from the toolchain's release, replaces the addon's files and
+  restarts the editor. If anything fails, nothing is changed and the
+  Output panel says how to update by hand. (Updating from rc3 to this
+  release is still by hand: rc3's addon has no dialog.)
+- **GDNC's source is skipped by Godot.** A `.gdignore` at the root of the
+  repository keeps the editor from parsing GDNC's own tests when the
+  source (GitHub's green Code → Download ZIP) is unzipped into a project
+  by mistake, which gave parse errors. The README's install step now says
+  to use the release's addon zip.
+
+### Changed
+
+- **Untyped locals holding only ints, floats or bools are compiled as
+  typed** (`var count = 0`, `var x = a * 0.5`, loop counters and loop
+  counts), as if declared with `:=`, wherever GDScript's own rules give
+  the same result. An untyped audio-style filter runs about 9× faster
+  (game_untyped_filter), loops over untyped counts indexing a packed
+  array about 17× faster (game_untyped_counts), `match` on an untyped
+  value 15 % faster (game_match). Errors keep the interpreter's messages,
+  and the debugger shows such a local as unset before its first write.
+- **Untyped locals holding one vector, Rect2, Color, Plane or Quaternion
+  are compiled as typed too**, and so are the results of `max()`, `min()`
+  and `clamp()` of one number type and of `lerp()` (`var health =
+  clamp(h, 0.0, 100.0)`, `var velocity = Vector2.ZERO`). Their methods,
+  members and arithmetic run natively: untyped movement code is about
+  2.6× faster (game_untyped_vectors −62 %), clamped game state about 14×
+  (game_untyped_clamps −93 %), `max()`, `min()` and `clamp()` of untyped
+  values about 2.8× (game_variant_utilities −64 %).
+- **Typed local arrays of bools, ints or floats are native buffers** when
+  they never leave their function (`var sieve: Array[bool] = []`): about
+  2.8× faster to fill and index (game_sieve_array −64 %,
+  game_typed_arrays −68 %, indexing −57 %).
+- **Fewer cases slower than interpreted**: `tools/matrix_check.py`, which
+  times each operator, constructor, method and index of every builtin
+  type typed and untyped, went from 540 slower cases to about 130, each
+  remaining one listed with its reason in `tests/matrix/known_slower.txt`.
+  Among the fixes: vectors, colours and matrices indexed natively
+  (`v[i]`, `basis[i] = c`); integer vector `/` and `%`; untyped float
+  vector, Color and Quaternion division; `in` on packed arrays and
+  Strings; typed bool comparisons; untyped indexed writes; String method
+  results; transform columns read and written as fields (game_vectors
+  −31 %); Transform2D, Basis, AABB, Transform3D and
+  Projection inside Variants read in place; value-type literals and
+  results stored into Variants in place; packed array results and
+  constructed packed arrays released without engine calls;
+  `type_exists()`; `Plane.intersect_3()` and the other value-type
+  methods returning a Variant.
+- **`ord()`, `Color8()` and four more utility functions** no longer go
+  through the engine.
+- **Untyped int `&`, `|` and `^`** are computed inline, as the engine's
+  operator evaluators do (game_callables −12 %).
+- **A known difference is documented** (requirements.md): in release
+  builds, where a step whose value GDScript types fails (an index out of
+  range, a method given an argument of the wrong type) and the code
+  carries on, the interpreter leaves null and compiled code the type's
+  zero (`0`, `0.0`, `false`). Debug builds stop at the error in both.
+
+### Fixed
+
+- **A failed compile no longer breaks the next export**: zig left an
+  empty object for macOS targets, which the next build linked and failed
+  with "unknown cpu architecture".
+- **The first editor start no longer prints an error** (`Couldn't open
+  directory at path ".../gdnc/update"`): the update check listed folders
+  before any download had made them. Reported by Barugon.
+
 ## 1.0.0-rc3.2 for Godot 4.8 rc3 (2026-12-10)
 
 ### Changed

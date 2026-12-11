@@ -1,0 +1,11 @@
+Variant::operator Basis() const {
+	if (type == BASIS) {
+		return *_data._basis;
+	} else if (type == QUATERNION) {
+		return *reinterpret_cast<const Quaternion *>(_data._mem);
+	} else if (type == TRANSFORM3D) { // unexposed in Variant::can_convert?
+		return _data._transform3d->basis;
+	} else {
+		return Basis();
+	}
+}

@@ -60,25 +60,29 @@ bool bad_type(const Variant **p_args, int p_arg, Variant::Type p_type, Variant &
 	return false;
 }
 
-// VALIDATE_ARG_CUSTOM (DEBUG_VALIDATE_ARG_CUSTOM: `p_debug_only`).
-bool bad_argument(bool p_condition, int p_arg, Variant::Type p_type, const String &p_message, Variant &r_ret, GDExtensionCallError &r_error, bool p_debug_only = false) {
+// VALIDATE_ARG_CUSTOM (DEBUG_VALIDATE_ARG_CUSTOM: `p_debug_only`). The
+// message (a C string or a String) becomes a String only when the check
+// fails: building one on every call made ord() and convert() slower than
+// interpreted.
+template <typename Message>
+bool bad_argument(bool p_condition, int p_arg, Variant::Type p_type, const Message &p_message, Variant &r_ret, GDExtensionCallError &r_error, bool p_debug_only = false) {
 #ifndef DEBUG_ENABLED
 	if (p_debug_only) {
 		return false;
 	}
 #endif
 	if (p_condition) {
-		r_ret = p_message;
+		r_ret = String(p_message);
 		r_error = { GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT, p_arg, p_type };
 		return true;
 	}
 	return false;
 }
 
-// GDFUNC_FAIL_COND_MSG.
-bool fails(bool p_condition, const String &p_message, Variant &r_ret, GDExtensionCallError &r_error) {
+// GDFUNC_FAIL_COND_MSG (the message a String only on failure, as above).
+bool fails(bool p_condition, const char *p_message, Variant &r_ret, GDExtensionCallError &r_error) {
 	if (p_condition) {
-		r_ret = p_message;
+		r_ret = String(p_message);
 		r_error.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
 		return true;
 	}
@@ -133,12 +137,16 @@ void range(const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallEr
 	if (fails(count > INT32_MAX, "Range too big.", r_ret, r_error) || fails(array.resize(count) != OK, "Cannot resize array.", r_ret, r_error)) {
 		return;
 	}
+	// Each element written natively (set_indexed()): Array::operator[]
+	// crossed into the engine for every one.
+	r_ret = array;
+	LocalVariant element;
 	int64_t index = 0;
 	// index < count: where a wrapped count is too small the engine writes past the array.
 	for (int64_t i = from; index < count && (step > 0 ? i < to : i > to); i = wrap_add(i, step)) {
-		array[index++] = i;
+		assign(element.get(), i);
+		set_indexed(r_ret, index++, element.get());
 	}
-	r_ret = array;
 }
 
 // A compiled instance's object, or null (inst_to_dict() takes GDScript
@@ -308,7 +316,9 @@ void is_instance_of(const Variant **p_args, int p_argc, Variant &r_ret, GDExtens
 
 void call_gdscript_utility(const char *p_name, const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallError &r_error) {
 	r_error = {};
-	const auto is = [p_name](const char *p_function) { return std::strcmp(p_name, p_function) == 0; };
+	// The first character compared inline: a strcmp() per name made the
+	// cheap ones (Color8(), char()) slower than interpreted.
+	const auto is = [p_name](const char *p_function) { return p_name[0] == p_function[0] && std::strcmp(p_name, p_function) == 0; };
 	if (is("len")) { // First: the one called in loops.
 		len(p_args, p_argc, r_ret, r_error);
 	} else if (is("convert")) {
@@ -319,28 +329,39 @@ void call_gdscript_utility(const char *p_name, const Variant **p_args, int p_arg
 		if (bad_argument(type < 0 || type >= Variant::VARIANT_MAX, 1, Variant::INT, "Invalid type argument for convert(), use TYPE_* constants.", r_ret, r_error, true)) {
 			return;
 		}
-		Variant result;
-		gdextension_interface::variant_construct(GDExtensionVariantType(type), &result, reinterpret_cast<const GDExtensionConstVariantPtr *>(p_args), 1, &r_error);
-		r_ret = result;
+		LocalVariant result; // Not godot::Variant: its constructor, copy and destructor are engine calls.
+		gdextension_interface::variant_construct(GDExtensionVariantType(type), &result.get(), reinterpret_cast<const GDExtensionConstVariantPtr *>(p_args), 1, &r_error);
+		assign(r_ret, result.get());
 	} else if (is("type_exists")) {
 		if (!bad_count(p_argc, 1, 1, r_ret, r_error) && !bad_type(p_args, 0, Variant::STRING_NAME, r_ret, r_error)) {
-			r_ret = ClassDBSingleton::get_singleton()->class_exists(*p_args[0]);
+			// A StringName read in place, not converted, and the result written
+			// in place: godot-cpp's conversions were engine calls.
+			const bool exists = type_of(*p_args[0]) == Variant::STRING_NAME ? ClassDBSingleton::get_singleton()->class_exists(*internal_pointer<StringName>(*p_args[0]))
+																			  : ClassDBSingleton::get_singleton()->class_exists(*p_args[0]);
+			assign(r_ret, exists);
 		}
 	} else if (is("char")) {
 		if (bad_count(p_argc, 1, 1, r_ret, r_error) || bad_type(p_args, 0, Variant::INT, r_ret, r_error)) {
 			return;
 		}
-		const int64_t code = *p_args[0];
-		if (!bad_argument(code <= 0 || (code & 0xFFFFF800) == 0xD800 || code > 0x10FFFF, 0, Variant::INT, vformat("%d is not a valid character code.", code), r_ret, r_error)) {
-			r_ret = String::chr(char32_t(code));
+		const int64_t code = to_int(*p_args[0]);
+		// The message is formatted only for a code that fails: formatting it
+		// on every call made char() far slower than interpreted.
+		if (code <= 0 || (code & 0xFFFFF800) == 0xD800 || code > 0x10FFFF) {
+			bad_argument(true, 0, Variant::INT, vformat("%d is not a valid character code.", code), r_ret, r_error);
+		} else {
+			assign(r_ret, String::chr(char32_t(code)));
 		}
 	} else if (is("ord")) {
 		if (bad_count(p_argc, 1, 1, r_ret, r_error) || bad_type(p_args, 0, Variant::STRING, r_ret, r_error)) {
 			return;
 		}
-		const String string = *p_args[0];
-		if (!bad_argument(string.length() != 1, 0, Variant::STRING, "Expected a string of length 1 (a character).", r_ret, r_error)) {
-			r_ret = int64_t(string[0]);
+		// A String's one character read in place; a StringName converted.
+		const bool native = string_size_native && type_of(*p_args[0]) == Variant::STRING;
+		const String string = native ? String() : String(*p_args[0]);
+		const int64_t length = native ? string_length(*p_args[0]) : string.length();
+		if (!bad_argument(length != 1, 0, Variant::STRING, "Expected a string of length 1 (a character).", r_ret, r_error)) {
+			assign(r_ret, int64_t(native ? reinterpret_cast<const char32_t *>(held_pointer(*p_args[0]))[0] : string[0]));
 		}
 	} else if (is("range")) {
 		range(p_args, p_argc, r_ret, r_error);
@@ -361,8 +382,8 @@ void call_gdscript_utility(const char *p_name, const Variant **p_args, int p_arg
 				return;
 			}
 		}
-		const int64_t alpha = p_argc == 4 ? int64_t(*p_args[3]) : 255;
-		r_ret = Color::from_rgba8(int64_t(*p_args[0]), int64_t(*p_args[1]), int64_t(*p_args[2]), alpha);
+		const int64_t alpha = p_argc == 4 ? to_int(*p_args[3]) : 255;
+		assign(r_ret, Color::from_rgba8(to_int(*p_args[0]), to_int(*p_args[1]), to_int(*p_args[2]), alpha));
 	} else if (is("print_debug")) {
 		String text;
 		for (int i = 0; i < p_argc; i++) {

@@ -111,6 +111,8 @@ PASS res://gdnc/await.gd
 PASS res://gdnc/await_instance_freed.gd
 PASS res://gdnc/await_signal_sources.gd
 PASS res://gdnc/await_waiting_list.gd
+PASS res://gdnc/bool_comparisons.gd
+PASS res://gdnc/bounded_for_loops.gd
 PASS res://gdnc/builtin_heap_results.gd
 PASS res://gdnc/builtin_operands.gd
 PASS res://gdnc/builtin_variant_parameters.gd
@@ -140,6 +142,7 @@ PASS res://gdnc/empty_constructors.gd
 PASS res://gdnc/empty_locals.gd
 PASS res://gdnc/engine_ptrcall.gd
 PASS res://gdnc/export_annotations.gd
+PASS res://gdnc/float_maths_division.gd
 PASS res://gdnc/float_negative_zero_constant.gd
 PASS res://gdnc/float_no_fused_multiply_add.gd
 PASS res://gdnc/float_to_int.gd
@@ -152,6 +155,7 @@ PASS res://gdnc/folded_math_lookup.gd
 PASS res://gdnc/folded_math_nested.gd
 PASS res://gdnc/foreign_script_instances.gd
 PASS res://gdnc/function_state_methods.gd
+PASS res://gdnc/gdscript_utility_values.gd
 PASS res://gdnc/generic_for_loops.gd
 PASS res://gdnc/heap_ptrcall.gd
 PASS res://gdnc/hook_result_errors.gd
@@ -159,6 +163,9 @@ PASS res://gdnc/in_freed_object.gd
 PASS res://gdnc/indexed_access.gd
 PASS res://gdnc/indexed_properties.gd
 PASS res://gdnc/indexed_write_errors.gd
+PASS res://gdnc/inferred_locals.gd
+PASS res://gdnc/inferred_utilities.gd
+PASS res://gdnc/inferred_values.gd
 PASS res://gdnc/inheritance.gd
 PASS res://gdnc/inline_math.gd
 PASS res://gdnc/inline_methods.gd
@@ -169,6 +176,7 @@ PASS res://gdnc/inst_to_dict.gd
 PASS res://gdnc/inst_to_dict_groups.gd
 PASS res://gdnc/instance_lookup.gd
 PASS res://gdnc/instance_script_refs.gd
+PASS res://gdnc/int_vector_division.gd
 PASS res://gdnc/int_vector_overflow.gd
 PASS res://gdnc/is_instance_of_gdscript.gd
 PASS res://gdnc/is_instance_of_scripts.gd
@@ -194,6 +202,7 @@ PASS res://gdnc/moved_temporaries.gd
 PASS res://gdnc/name_comparisons.gd
 PASS res://gdnc/native_array_reads.gd
 PASS res://gdnc/native_array_writes.gd
+PASS res://gdnc/native_arrays.gd
 PASS res://gdnc/native_class_value_threads.gd
 PASS res://gdnc/native_dictionary_reads.gd
 PASS res://gdnc/native_dictionary_string_keys.gd
@@ -213,7 +222,11 @@ PASS res://gdnc/operator_place_types.gd
 PASS res://gdnc/operators_and_keywords.gd
 PASS res://gdnc/overridden_calls.gd
 PASS res://gdnc/own_signal_emit.gd
+PASS res://gdnc/packed_array_results.gd
 PASS res://gdnc/packed_for_loops.gd
+PASS res://gdnc/packed_in.gd
+PASS res://gdnc/packed_method_results.gd
+PASS res://gdnc/packed_string_reads.gd
 PASS res://gdnc/pointer_call_defaults.gd
 PASS res://gdnc/property_by_name.gd
 PASS res://gdnc/property_get_then_set.gd
@@ -257,6 +270,8 @@ PASS res://gdnc/str_joined.gd
 PASS res://gdnc/str_values.gd
 PASS res://gdnc/string_concatenation.gd
 PASS res://gdnc/string_format_errors.gd
+PASS res://gdnc/string_in.gd
+PASS res://gdnc/string_index_reads.gd
 PASS res://gdnc/string_property_reads.gd
 PASS res://gdnc/super_engine_method.gd
 PASS res://gdnc/temporary_values.gd
@@ -283,8 +298,12 @@ PASS res://gdnc/untyped_arguments.gd
 PASS res://gdnc/untyped_array_for.gd
 PASS res://gdnc/untyped_array_index.gd
 PASS res://gdnc/untyped_compiled_calls.gd
+PASS res://gdnc/untyped_constructors.gd
+PASS res://gdnc/untyped_temporary_swaps.gd
 PASS res://gdnc/untyped_dictionary_calls.gd
 PASS res://gdnc/untyped_in_place.gd
+PASS res://gdnc/untyped_indexed_writes.gd
+PASS res://gdnc/untyped_int_bitwise.gd
 PASS res://gdnc/untyped_numbers.gd
 PASS res://gdnc/untyped_packed_access.gd
 PASS res://gdnc/untyped_property_values.gd
@@ -295,9 +314,14 @@ PASS res://gdnc/utility_functions_more.gd
 PASS res://gdnc/utility_typed_numbers.gd
 PASS res://gdnc/validate_property.gd
 PASS res://gdnc/value_constants.gd
+PASS res://gdnc/value_literal_variants.gd
+PASS res://gdnc/value_results_untyped.gd
+PASS res://gdnc/value_variant_results.gd
 PASS res://gdnc/value_constructors.gd
 PASS res://gdnc/value_fields.gd
+PASS res://gdnc/value_index.gd
 PASS res://gdnc/value_types.gd
+PASS res://gdnc/variant_assign_values.gd
 PASS res://gdnc/variant_ptrcalls.gd
 PASS res://gdnc/variant_utilities.gd
 PASS res://gdnc/vector_float_division_zero.gd
@@ -396,7 +420,6 @@ PASS res://runtime/errors/compat_get_property_list.gd
 PASS res://runtime/errors/constant_collections.gd
 PASS res://runtime/errors/construct_abstract_class.gd
 PASS res://runtime/errors/division_by_zero.gd
-PASS res://runtime/errors/for_loop_iterator_array_size.gd
 PASS res://runtime/errors/for_loop_iterator_type_not_match_specified.gd
 PASS res://runtime/errors/invalid_cast.gd
 PASS res://runtime/errors/invalid_property_assignment.gd

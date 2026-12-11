@@ -56,7 +56,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from package_toolchain import package  # noqa: E402
-from remote_debugger import DebuggerServer, ObjectID  # noqa: E402
+from remote_debugger import DebuggerServer, ObjectID, TypedArray  # noqa: E402
 from spike1_check import GODOT, CheckFailed, expect_output, remove_exports, run, import_project  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -103,6 +103,8 @@ def comparable(value):
     """``value`` with object IDs, which differ between runs, made equal."""
     if isinstance(value, ObjectID):
         return "<object>"
+    if isinstance(value, TypedArray):
+        return TypedArray(value.element_type, [comparable(item) for item in value])
     if isinstance(value, list):
         return [comparable(item) for item in value]
     return value

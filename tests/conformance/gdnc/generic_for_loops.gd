@@ -1,7 +1,9 @@
 # `for` over values that take the engine's iteration (iter_init, iter_next,
 # iter_get), whose container and counter compiled code keeps over
 # gdnc::LocalVariant: a Dictionary, a String, packed arrays, an untyped
-# variable holding each kind, a float, a Vector2i range, an object with
+# variable holding each kind (each packed type, empty ones and non-ASCII
+# characters among them), a packed array resized in its own loop, a float,
+# a Vector2i range, an object with
 # _iter_init(), nested loops with break and continue, a container changed
 # in the loop, and the container's last reference dropped inside it.
 class Countdown:
@@ -49,6 +51,26 @@ func test():
 	for x in Countdown.new(3):
 		out.append(x)
 	print(out)
+
+	# Untyped Strings and packed arrays of each kind, empty ones included.
+	var loose: Array = ["é😀z", "", PackedByteArray([1, 255]), PackedInt32Array([-7]), PackedInt64Array([1 << 40, -2]),
+			PackedFloat32Array([0.5, 1e30]), PackedFloat64Array([2.25]), PackedStringArray(["s", "", "t"]),
+			PackedVector2Array([Vector2(1, 2)]), PackedVector3Array([Vector3(1, 2, 3)]), PackedColorArray([Color.RED]),
+			PackedVector4Array([Vector4(1, 2, 3, 4)]), PackedInt64Array(), PackedStringArray()]
+	var each := []
+	for container in loose:
+		var items := []
+		for item in container:
+			items.append(item)
+		each.append([typeof(container), items])
+	print(each)
+	var shrinking = PackedInt64Array([1, 2, 3, 4])
+	var visited := []
+	for item in shrinking:
+		visited.append(item)
+		shrinking.resize(1)
+		shrinking.append(item * 10)
+	print(visited, " ", shrinking)
 
 	var pairs := []
 	for i in "abc":

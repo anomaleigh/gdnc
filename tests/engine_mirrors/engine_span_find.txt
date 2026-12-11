@@ -1,0 +1,8 @@
+constexpr int64_t Span<T>::find(const T &p_val, uint64_t p_from) const {
+	for (uint64_t i = p_from; i < size(); i++) {
+		if (ptr()[i] == p_val) {
+			return i;
+		}
+	}
+	return -1;
+}

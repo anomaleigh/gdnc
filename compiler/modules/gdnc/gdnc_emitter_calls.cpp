@@ -227,7 +227,7 @@ bool ScriptEmitter::emit_call_native_static(const IROp &p_op) {
 	depth--;
 	line("}");
 	if (address(p_op, "target").mode != Address::NIL) {
-		line(store(address(p_op, "target"), "ret"));
+		line(store_variant(address(p_op, "target"), "ret"));
 	}
 	depth--;
 	line("}");
@@ -343,7 +343,7 @@ bool ScriptEmitter::emit_call_builtin_type_static(const IROp &p_op) {
 	depth--;
 	line("}");
 	if (address(p_op, "target").mode != Address::NIL) {
-		line(store(address(p_op, "target"), "ret"));
+		line(store_variant(address(p_op, "target"), "ret"));
 	}
 	depth--;
 	line("}");
@@ -466,6 +466,59 @@ bool ScriptEmitter::emit_inline_utility(const IROp &p_op, const String &p_name) 
 	return true;
 }
 
+// max(), min() and clamp() of ints only or of floats only, and lerp() of
+// two ints or two floats, which the engine computes with Variants, here
+// natively as it computes them (watched: utility_max, utility_min,
+// utility_clamp, utility_check_lerp): max() and min() keep the first of
+// equal values (and a NaN met first), clamp() tests its low bound first,
+// and lerp() of either is lerpf() of them, a float. Such arguments pass
+// every check of these functions (numbers_pass_check()).
+bool ScriptEmitter::emit_number_utility(const IROp &p_op, const String &p_name) {
+	const IRAddress &target = address(p_op, "target");
+	const Vector<IRAddress> &args = list(p_op, "args");
+	const bool lerp = p_name == "lerp" && args.size() == 3;
+	if (target.mode == Address::NIL || !(lerp || ((p_name == "max" || p_name == "min") && args.size() >= 2) || (p_name == "clamp" && args.size() == 3))) {
+		return false;
+	}
+	const Kind kind = kind_of(args[0].type);
+	for (int i = 0; i < args.size(); i++) {
+		const Kind argument = kind_of(args[i].type);
+		if ((argument != Kind::INT && argument != Kind::FLOAT) || (argument != kind && !(lerp && i == 2))) {
+			return false;
+		}
+	}
+	if (lerp) {
+		line(store(target, through_variant(vformat("gdnc::utility::lerpf(double(%s), double(%s), double(%s))", read(args[0]), read(args[1]), read(args[2])), Kind::FLOAT, kind_of(target.type))));
+		return true;
+	}
+	line("{");
+	depth++;
+	for (int i = 0; i < args.size(); i++) {
+		line(vformat("const %s a%d = %s;", cpp_type(kind), i, read(args[i])));
+	}
+	line(vformat("%s value = a0;", cpp_type(kind)));
+	if (p_name == "clamp") {
+		// OP_LESS against the low bound, then OP_GREATER against the high one.
+		line("if (value < a1) {");
+		line("\tvalue = a1;");
+		line("}");
+		line("if (a2 < value) {");
+		line("\tvalue = a2;");
+		line("}");
+	} else {
+		// max(): OP_LESS (`value < arg`); min(): OP_GREATER (`arg < value`).
+		for (int i = 1; i < args.size(); i++) {
+			line(vformat(p_name == "max" ? "if (value < a%d) {" : "if (a%d < value) {", i));
+			line(vformat("\tvalue = a%d;", i));
+			line("}");
+		}
+	}
+	line(store(target, through_variant("value", kind, kind_of(target.type))));
+	depth--;
+	line("}");
+	return true;
+}
+
 // A utility function with Variant parameters (max, clamp, lerp, print...),
 // called through its pointer with the arguments as they are
 // (gdnc::call_utility()), its result written into a local: godot-cpp's
@@ -584,7 +637,7 @@ bool ScriptEmitter::emit_call_utility(const IROp &p_op) {
 		}
 		return true;
 	}
-	if (emit_inline_utility(p_op, name)) {
+	if (emit_inline_utility(p_op, name) || emit_number_utility(p_op, name)) {
 		return true;
 	}
 	emit_utility_argument_check(p_op, name);
@@ -676,7 +729,7 @@ bool ScriptEmitter::emit_call_gdscript_utility(const IROp &p_op) {
 	line(fail_runtime("error"));
 	depth--;
 	line("}");
-	line(store(address(p_op, "target"), "ret"));
+	line(store_variant(address(p_op, "target"), "ret"));
 	if (instance_of >= 0 || length) {
 		depth--;
 		line("}");
@@ -1332,10 +1385,10 @@ void ScriptEmitter::emit_native_call(const IROp &p_op, int p_owner, int p_functi
 			line(self_variant(name));
 		} else if (is_scalar(from)) {
 			line(vformat("gdnc::LocalVariant %s{ %s(%s) };", name, cpp_type(from), read(arg)));
-		} else if (is_value(from) && is_trivial_type(builtin_type_of(from)) && is_variable(arg)) {
+		} else if (is_value(from) && is_trivial_type(builtin_type_of(from)) && (is_variable(arg) || (arg.mode == Address::CONSTANT && is_value_literal(arg)))) {
 			line(vformat("gdnc::LocalVariant %s{ %s, %s };", name, variant_type_enum(from), read(arg)));
 		} else {
-			// (A math-type constant is already a Variant.)
+			// (Another math-type constant is already a Variant.)
 			line(vformat("gdnc::LocalVariant %s;", name));
 			const bool move = cleared_next(arg) && !passed_twice(p_args, i);
 			line(vformat("gdnc::assign(%s.get(), %s);", name, move ? vformat("std::move(%s)", read(arg)) : vformat("gdnc::as_variant(%s)", read(arg))));

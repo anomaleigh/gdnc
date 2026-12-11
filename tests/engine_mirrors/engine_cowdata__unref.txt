@@ -1,0 +1,41 @@
+void CowData<T>::_unref() {
+	if (!_ptr) {
+		return;
+	}
+
+	if (_get_refcount()->decrement() > 0) {
+		// Data is still in use elsewhere.
+		_ptr = nullptr;
+		return;
+	}
+	// We had the only reference; destroy the data.
+
+	// First, invalidate our own reference.
+	// NOTE: It is required to do so immediately because it must not be observable outside of this
+	//       function after refcount has already been reduced to 0.
+	// WARNING: It must be done before calling the destructors, because one of them may otherwise
+	//          observe it through a reference to us. In this case, it may try to access the buffer,
+	//          which is illegal after some of the elements in it have already been destructed, and
+	//          may lead to a segmentation fault.
+	USize current_size = size();
+	T *prev_ptr = _ptr;
+	_ptr = nullptr;
+
+#ifdef ASAN_ENABLED
+	// Access during destruction is illegal in C++, and results in undefined behavior.
+	// In address sanitizer builds, we can poison ourselves (_ptr) to catch this.
+	__asan_poison_memory_region(this, sizeof(CowData));
+#endif
+
+	destruct_arr_placement(prev_ptr, current_size);
+
+	// Free Memory.
+	Memory::free_static((uint8_t *)prev_ptr - DATA_OFFSET, false);
+
+#ifdef ASAN_ENABLED
+	__asan_unpoison_memory_region(this, sizeof(CowData));
+#elif defined(DEBUG_ENABLED)
+	// In a non-asan build, the best we can do is catch if elements were added during destruction.
+	ERR_FAIL_COND_MSG(_ptr != nullptr, "Internal bug, please report: CowData was modified during destruction.");
+#endif
+}

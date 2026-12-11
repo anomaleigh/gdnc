@@ -1,0 +1,6 @@
+constexpr int32_t division_no_overflow(int32_t p_num, int32_t p_den) {
+	if (unlikely(p_den == -1)) {
+		return int32_t(-uint32_t(p_num));
+	}
+	return p_num / p_den;
+}

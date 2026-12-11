@@ -317,6 +317,14 @@ func _ready() -> void:
 	report("game_sieve_array", game_sieve_array(N * 5), start)
 	start = Time.get_ticks_usec()
 	report("untyped_len", untyped_len(N), start)
+	start = Time.get_ticks_usec()
+	report("game_untyped_filter", game_untyped_filter(N), start)
+	start = Time.get_ticks_usec()
+	report("game_untyped_counts", game_untyped_counts(N), start)
+	start = Time.get_ticks_usec()
+	report("game_untyped_clamps", game_untyped_clamps(), start)
+	start = Time.get_ticks_usec()
+	report("game_untyped_vectors", game_untyped_vectors(), start)
 	run_grit()
 	get_tree().quit()
 
@@ -1457,6 +1465,97 @@ func game_sieve_untyped(limit):
 		low += segment_size
 	return count
 
+
+
+# An audio filter as untyped code often writes one: untyped values in a
+# typed buffer, untyped locals declared in the loop body (GDScript clears
+# them at the end of each pass).
+func game_untyped_filter(n):
+	var samples := PackedFloat32Array()
+	samples.resize(n / 16)
+	var phase = 0.0
+	for i in samples.size():
+		samples[i] = phase
+		phase += 0.37
+		if phase > 1.0:
+			phase -= 2.0
+	var lp = 0.0
+	var peak = 0.0
+	for _pass in 8:
+		for i in samples.size():
+			var x = samples[i]
+			lp += (x - lp) * 0.06
+			var level = absf(lp)
+			if level > peak:
+				peak = level
+	return peak
+
+
+# Game state kept in range as untyped code often writes it: clamp(),
+# lerp(), max() and min() of untyped locals each frame.
+func game_untyped_clamps():
+	var frames = 250000
+	var health = 100.0
+	var speed = 0.0
+	var score = 0
+	var combo = 0
+	for frame in frames:
+		var damage = (frame % 7) * 1.5
+		health = clamp(health - damage + 4.5, 0.0, 100.0)
+		speed = lerp(speed, 12.0, 0.1)
+		var bonus = max(frame % 5, 1)
+		combo = min(combo + bonus, 40)
+		if frame % 64 == 0:
+			combo = 0
+		var blend = clamp(speed / 12.0, 0.0, 1.0)
+		score += combo + int(blend * 3.0)
+	return score + int(health)
+
+
+# Movement as untyped code often writes it: vector locals stepped,
+# steered and bounded each frame, their members read and written (an int
+# into a float member too), their methods called.
+func game_untyped_vectors():
+	var frames = 200000
+	var position = Vector2(10, 20)
+	var velocity = Vector2.ZERO
+	var target = Vector2(300, 200)
+	var travelled = 0.0
+	var bounces = 0
+	for frame in frames:
+		var to_target = target - position
+		var steer = to_target.normalized() * 0.5
+		velocity = (velocity + steer) * 0.98
+		var step = velocity.length()
+		if step > 8.0:
+			velocity = velocity.limit_length(8.0)
+		position += velocity
+		travelled += step
+		if position.x < 0 or position.x > 640:
+			velocity.x = -velocity.x
+			bounces += 1
+		if position.y > 480:
+			position.y = 480
+			velocity.y = 0
+		if frame % 1000 == 0:
+			target = Vector2(frame % 640, (frame * 7) % 480)
+	return int(travelled) + bounces + int(position.x + position.y)
+
+
+# Loops over untyped counts, indexing a typed buffer with the untyped
+# loop variable.
+func game_untyped_counts(n):
+	var size = 1024
+	var cells := PackedInt32Array()
+	cells.resize(size)
+	var rounds = 1000
+	var total = 0
+	for r in rounds:
+		for i in size:
+			var value = cells[i] + i + r
+			cells[i] = value & 1023
+			total += value
+	return total
 
 
 # len() of untyped Arrays, Strings, Dictionaries and packed arrays, as loops

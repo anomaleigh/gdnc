@@ -1,0 +1,3 @@
+constexpr Vector2i Vector2i::operator%(int32_t p_rvalue) const {
+	return Vector2i(Math::modulo_no_overflow(x, p_rvalue), Math::modulo_no_overflow(y, p_rvalue));
+}

@@ -1,0 +1,3 @@
+constexpr Vector3i Vector3i::operator/(const Vector3i &p_v) const {
+	return Vector3i(Math::division_no_overflow(x, p_v.x), Math::division_no_overflow(y, p_v.y), Math::division_no_overflow(z, p_v.z));
+}

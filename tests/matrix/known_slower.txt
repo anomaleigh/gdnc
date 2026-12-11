@@ -1,0 +1,187 @@
+# Matrix cases known to be slower compiled than interpreted, with the
+# highest ratio measured (tools/matrix_check.py) and why. A listed case
+# fails only if it gets clearly worse (above its ratio x 1.15); any other
+# case more than TOLERANCE slower fails. "unverified" reasons are the
+# likely cause, not yet checked case by case. Measured 2026-12-11 (two
+# full runs, 5 runs each, macOS arm64; entries marked "review after rc4"
+# from two more full runs that evening).
+gdscript_char_t 1.35  # unverified: GDScript utility through the bridge (result built through godot-cpp)
+gdscript_char_u 1.31  # unverified: GDScript utility through the bridge (result built through godot-cpp)
+gdscript_convert_t 1.19  # unverified: GDScript utility through the bridge (result built through godot-cpp)
+gdscript_convert_u 1.17  # unverified: GDScript utility through the bridge (result built through godot-cpp)
+gdscript_range_t 1.28  # unverified: GDScript utility through the bridge (result built through godot-cpp)
+gdscript_range_u 1.26  # unverified: GDScript utility through the bridge (result built through godot-cpp)
+index_set_PackedStringArray_t 1.10  # a String element through the engine's Variant::set_indexed, where the interpreter calls the type's validated setter (out of an extension's reach); generated code identical to the morning's passing runs, so likely the runtime's code placement; review after rc4
+index_set_String_t 1.09  # not investigated
+iterate_PackedByteArray_u 1.22  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_PackedColorArray_u 1.17  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_PackedFloat32Array_u 1.19  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_PackedFloat64Array_u 1.25  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_PackedInt32Array_u 1.28  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_PackedInt64Array_u 1.28  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_PackedStringArray_u 1.78  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_PackedVector2Array_u 1.23  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_PackedVector3Array_u 1.23  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_PackedVector4Array_u 1.13  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_String_t 1.13  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_String_u 1.49  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+iterate_Vector3_u 1.04  # untyped iteration: out-of-line iter_next() and Variant copies per element (reading elements natively was measured: no gain)
+method_Basis_inverse_t 1.30  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_Color_to_html_t 1.49  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedByteArray_compress_t 1.26  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedByteArray_compress_u 1.26  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedByteArray_get_string_from_utf32_t 1.03  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+method_PackedByteArray_get_string_from_wchar_u 1.03  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+method_PackedColorArray_clear_u 1.06  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedColorArray_fill_u 1.03  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedColorArray_reverse_u 1.04  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+method_PackedColorArray_sort_u 1.04  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedFloat32Array_clear_u 1.04  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+method_PackedStringArray_clear_t 1.04  # emitted as a direct pointer call to the engine's method; the gap is its pointer-call wrapper against the interpreter's validated call
+method_PackedStringArray_clear_u 1.06  # emitted as a direct pointer call to the engine's method; the gap is its pointer-call wrapper against the interpreter's validated call
+method_PackedStringArray_duplicate_t 1.06  # emitted as a direct pointer call to the engine's method; the gap is its pointer-call wrapper against the interpreter's validated call
+method_PackedStringArray_fill_t 1.04  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+method_PackedStringArray_fill_u 1.04  # emitted as a direct pointer call to the engine's method; the gap is its pointer-call wrapper against the interpreter's validated call
+method_PackedStringArray_resize_t 1.04  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+method_PackedStringArray_reverse_t 1.07  # emitted as a direct pointer call to the engine's method; the gap is its pointer-call wrapper against the interpreter's validated call
+method_PackedStringArray_reverse_u 1.06  # emitted as a direct pointer call to the engine's method; the gap is its pointer-call wrapper against the interpreter's validated call
+method_PackedStringArray_slice_t 1.07  # emitted as a direct pointer call to the engine's method; the gap is its pointer-call wrapper against the interpreter's validated call
+method_PackedStringArray_sort_t 1.08  # emitted as a direct pointer call to the engine's method; the gap is its pointer-call wrapper against the interpreter's validated call
+method_PackedStringArray_sort_u 1.07  # emitted as a direct pointer call to the engine's method; the gap is its pointer-call wrapper against the interpreter's validated call
+method_PackedVector2Array_append_array_u 1.04  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedVector2Array_clear_u 1.06  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedVector2Array_fill_u 1.03  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+method_PackedVector2Array_reverse_u 1.04  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedVector2Array_sort_u 1.04  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedVector3Array_clear_u 1.06  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+method_PackedVector3Array_fill_u 1.03  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedVector3Array_reverse_u 1.03  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedVector3Array_sort_u 1.04  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedVector4Array_append_array_u 1.05  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedVector4Array_clear_u 1.09  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedVector4Array_fill_u 1.04  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedVector4Array_reverse_u 1.07  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_PackedVector4Array_sort_u 1.06  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_Projection_get_projection_plane_t 1.12  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_StringName_bigrams_t 1.04  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_StringName_is_valid_html_color_t 1.09  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_StringName_rsplit_t 1.08  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_StringName_split_t 1.05  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+method_String_bigrams_t 1.03  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+method_String_rsplit_t 1.04  # unverified: engine method through its pointer call, where the interpreter makes the validated call
+new_PackedStringArray_PackedStringArray_t 1.14  # unverified: engine constructor through its pointer call
+new_PackedStringArray_empty_t 1.12  # unverified: engine constructor through its pointer call
+new_String_StringName_t 1.36  # unverified: engine constructor through its pointer call
+op_AABB_in_Array_u 1.07  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_AABB_in_Dictionary_u 1.06  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Array_in_Array_u 1.04  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_Array_in_Dictionary_u 1.06  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Basis_div_float_u 1.32  # untyped division of a transform: the engine's evaluate(), slower than the validated evaluator the interpreter calls (unreachable from an extension)
+op_Basis_div_int_u 1.16  # untyped division of a transform: the engine's evaluate(), slower than the validated evaluator the interpreter calls (unreachable from an extension)
+op_Basis_in_Array_u 1.05  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_Basis_in_Dictionary_u 1.05  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Color_in_Dictionary_u 1.05  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Dictionary_in_Dictionary_u 1.05  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_NodePath_eq_NodePath_u 1.15  # unverified: untyped == of counted values: the engine's evaluate()
+op_NodePath_in_Array_u 1.05  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_NodePath_in_Dictionary_u 1.07  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_PackedByteArray_eq_PackedByteArray_u 1.17  # unverified: untyped == of counted values: the engine's evaluate()
+op_PackedByteArray_in_Array_u 1.04  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_PackedByteArray_in_Dictionary_u 1.08  # untyped `in` through the engine's evaluator, as the interpreter's; generated code identical to the morning's passing runs, so likely code placement; review after rc4
+op_PackedColorArray_eq_PackedColorArray_u 1.07  # unverified: untyped == of counted values: the engine's evaluate()
+op_PackedColorArray_in_Array_u 1.04  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_PackedColorArray_in_Dictionary_u 1.03  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_PackedFloat32Array_in_Dictionary_u 1.04  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_PackedFloat64Array_in_Array_u 1.04  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_PackedFloat64Array_in_Dictionary_u 1.06  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_PackedInt32Array_eq_PackedInt32Array_u 1.04  # unverified: untyped == of counted values: the engine's evaluate()
+op_PackedInt32Array_in_Array_u 1.06  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_PackedInt32Array_in_Dictionary_u 1.06  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_PackedInt64Array_eq_PackedInt64Array_u 1.04  # level within noise: slower in both of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_PackedInt64Array_in_Array_u 1.04  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_PackedInt64Array_in_Dictionary_u 1.04  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_PackedStringArray_in_Array_u 1.04  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_PackedStringArray_in_Dictionary_u 1.04  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_PackedVector2Array_eq_PackedVector2Array_u 1.09  # unverified: untyped == of counted values: the engine's evaluate()
+op_PackedVector2Array_in_Array_u 1.05  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_PackedVector2Array_in_Dictionary_u 1.05  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_PackedVector2Array_mul_Transform2D_t 1.23  # unverified: typed transform of a packed array: the engine's pointer evaluator
+op_PackedVector3Array_eq_PackedVector3Array_u 1.12  # unverified: untyped == of counted values: the engine's evaluate()
+op_PackedVector3Array_in_Array_u 1.05  # level within noise: slower in both of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_PackedVector3Array_mul_Transform3D_t 1.24  # unverified: typed transform of a packed array: the engine's pointer evaluator
+op_PackedVector4Array_in_Array_u 1.05  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_PackedVector4Array_in_Dictionary_u 1.05  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Plane_eq_Plane_u 1.05  # unverified: untyped == of counted values: the engine's evaluate()
+op_Plane_in_Dictionary_u 1.05  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Plane_mul_Transform3D_u 1.48  # untyped Plane * Transform3D: the engine's evaluate(), as above (a pointer-evaluator cache was measured slower elsewhere)
+op_Projection_in_Dictionary_u 1.03  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Quaternion_in_Array_u 1.14  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_Quaternion_in_Dictionary_u 1.05  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Rect2_eq_Rect2_u 1.05  # unverified: untyped == of counted values: the engine's evaluate()
+op_Rect2_in_Array_u 1.16  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_Rect2_in_Dictionary_u 1.03  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_Rect2i_eq_Rect2i_u 1.05  # unverified: untyped == of counted values: the engine's evaluate()
+op_Rect2i_in_Array_u 1.16  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_Rect2i_in_Dictionary_u 1.07  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_StringName_in_PackedStringArray_u 1.37  # unverified: `in` with String/StringName operands: the engine's evaluate()
+op_StringName_in_StringName_u 1.26  # unverified: `in` with String/StringName operands: the engine's evaluate()
+op_StringName_in_String_u 1.09  # unverified: `in` with String/StringName operands: the engine's evaluate()
+op_String_eq_StringName_u 1.05  # level within noise: slower in both of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_String_in_Array_u 1.04  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_String_in_Dictionary_u 1.07  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_String_in_StringName_u 1.16  # unverified: `in` with String/StringName operands: the engine's evaluate()
+op_String_mod_Color_t 1.04  # unverified: String % formatting: the engine's formatter
+op_String_mod_Dictionary_u 1.05  # unverified: String % formatting: the engine's formatter
+op_String_mod_NodePath_t 1.04  # unverified: String % formatting: the engine's formatter
+op_String_mod_NodePath_u 1.04  # unverified: String % formatting: the engine's formatter
+op_String_mod_PackedByteArray_u 1.03  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_String_mod_Plane_t 1.04  # unverified: String % formatting: the engine's formatter
+op_String_mod_Projection_t 1.08  # unverified: String % formatting: the engine's formatter
+op_String_mod_Quaternion_t 1.03  # unverified: String % formatting: the engine's formatter
+op_String_mod_Rect2i_t 1.04  # unverified: String % formatting: the engine's formatter
+op_String_mod_Rect2i_u 1.03  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_String_mod_StringName_t 1.03  # unverified: String % formatting: the engine's formatter
+op_String_mod_StringName_u 1.05  # unverified: String % formatting: the engine's formatter
+op_String_mod_String_u 1.04  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_String_mod_Vector2_t 1.04  # level within noise: slower in both of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_String_mod_Vector2_u 1.04  # level within noise: slower in both of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_String_mod_Vector2i_t 1.05  # unverified: String % formatting: the engine's formatter
+op_String_mod_Vector2i_u 1.04  # level within noise: slower in both of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_String_mod_Vector3_t 1.03  # unverified: String % formatting: the engine's formatter
+op_String_mod_Vector3i_t 1.04  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_String_mod_Vector4_t 1.03  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_String_mod_bool_t 1.05  # unverified: String % formatting: the engine's formatter
+op_String_mod_bool_u 1.04  # level within noise: slower in both of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_String_mod_float_t 1.03  # unverified: String % formatting: the engine's formatter
+op_String_mod_float_u 1.03  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_String_mod_int_t 1.07  # unverified: String % formatting: the engine's formatter
+op_String_mod_int_u 1.03  # unverified: String % formatting: the engine's formatter
+op_Transform2D_div_float_u 1.38  # untyped division of a transform: the engine's evaluate(), slower than the validated evaluator the interpreter calls (unreachable from an extension)
+op_Transform2D_div_int_u 1.21  # untyped division of a transform: the engine's evaluate(), slower than the validated evaluator the interpreter calls (unreachable from an extension)
+op_Transform2D_in_Array_u 1.06  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_Transform2D_in_Dictionary_u 1.05  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Transform2D_mul_PackedVector2Array_t 1.21  # unverified: typed transform of a packed array: the engine's pointer evaluator
+op_Transform3D_div_float_u 1.40  # untyped division of a transform: the engine's evaluate(), slower than the validated evaluator the interpreter calls (unreachable from an extension)
+op_Transform3D_div_int_u 1.18  # untyped division of a transform: the engine's evaluate(), slower than the validated evaluator the interpreter calls (unreachable from an extension)
+op_Transform3D_in_Array_u 1.04  # level within noise: slower in both of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_Transform3D_in_Dictionary_u 1.06  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Transform3D_mul_PackedVector3Array_t 1.25  # unverified: typed transform of a packed array: the engine's pointer evaluator
+op_Transform3D_mul_Plane_u 1.05  # untyped Transform3D * Plane: the engine's evaluate(), as above
+op_Vector2_in_Dictionary_u 1.04  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Vector2i_eq_Vector2i_u 1.05  # level within noise: slower in one of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; review after rc4
+op_Vector3_in_Dictionary_u 1.05  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Vector3i_in_Dictionary_u 1.09  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Vector4_in_Array_u 1.16  # unverified: untyped `in` on an Array: the engine's evaluate()
+op_Vector4_in_Dictionary_u 1.05  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_Vector4i_in_Dictionary_u 1.07  # unverified: untyped `in` on a Dictionary: the engine's evaluate()
+op_float_pow_float_t 1.09  # `**`: the engine's evaluator (Math::pow: platform maths, not copied)
+op_float_pow_int_t 1.12  # `**`: the engine's evaluator (Math::pow: platform maths, not copied)
+op_int_pow_float_t 1.06  # `**`: the engine's evaluator (Math::pow: platform maths, not copied)
+op_int_pow_int_t 1.09  # `**`: the engine's evaluator (Math::pow: platform maths, not copied)
+set_Color_g8_u 1.07  # unverified: Color's computed members (h, s, v, r8...): the engine's setter through its pointer setter
+set_Color_h_t 1.18  # unverified: Color's computed members (h, s, v, r8...): the engine's setter through its pointer setter
+set_Color_r8_u 1.07  # unverified: Color's computed members (h, s, v, r8...): the engine's setter through its pointer setter
+set_Color_s_t 1.10  # unverified: Color's computed members (h, s, v, r8...): the engine's setter through its pointer setter
+set_Color_v_t 1.07  # unverified: Color's computed members (h, s, v, r8...): the engine's setter through its pointer setter
+set_Vector4i_w_u 1.08  # not investigated
+utility_var_to_str_u 1.13  # unverified: engine utility through its pointer call

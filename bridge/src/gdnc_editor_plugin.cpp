@@ -5,6 +5,7 @@
 #include "gdnc_progress.h"
 #include "gdnc_toolchain.h"
 
+#include <godot_cpp/classes/confirmation_dialog.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/editor_file_system.hpp>
@@ -40,6 +41,7 @@ GDNCEditorPlugin::~GDNCEditorPlugin() {
 
 void GDNCEditorPlugin::_enter_tree() {
 	gdnc::register_toolchain_settings();
+	gdnc::remove_replaced_addon_files();
 	gdnc::start_prefetch();
 
 	button = memnew(Button);
@@ -95,6 +97,9 @@ void GDNCEditorPlugin::update_icon() {
 // button is dimmed and its tooltip says how far it has got (Run Compiled
 // still works; it waits for the download in its progress window).
 void GDNCEditorPlugin::update_progress() {
+	if (!addon_update_offered && gdnc::addon_outdated()) {
+		offer_addon_update();
+	}
 	const String progress = gdnc::progress_window_open() ? String() : gdnc::progress_text();
 	if (progress == shown_progress) {
 		return;
@@ -102,6 +107,40 @@ void GDNCEditorPlugin::update_progress() {
 	shown_progress = progress;
 	button->set_modulate(Color(1, 1, 1, progress.is_empty() ? 1.0 : 0.5));
 	button->set_tooltip_text(progress.is_empty() ? String(RUN_COMPILED_TOOLTIP) : String(RUN_COMPILED_TOOLTIP) + "\n\nGDNC toolchain: " + progress);
+}
+
+// Asked once per editor start: the addon is in the project (often under
+// version control), so it changes only when the developer says so. The
+// editor cannot load a new library into itself: it restarts. With
+// GDNC_ACCEPT_ADDON_UPDATE=1 in the environment, updated without asking and
+// without the restart (tools/phase5_check.py: a headless editor shows no
+// dialog, and a restarted one would outlive the check).
+void GDNCEditorPlugin::offer_addon_update() {
+	addon_update_offered = true;
+	if (OS::get_singleton()->get_environment("GDNC_ACCEPT_ADDON_UPDATE") == "1") {
+		gdnc::update_addon();
+		return;
+	}
+	ConfirmationDialog *dialog = memnew(ConfirmationDialog);
+	dialog->set_title("GDNC");
+	dialog->set_text("This project's GDNC addon is from another GDNC release than its toolchain.\n"
+					 "Update the addon and restart the editor? Its files in the project are replaced\n"
+					 "(commit them if the project is under version control).");
+	dialog->set_ok_button_text("Update and Restart");
+	dialog->set_cancel_button_text("Not Now");
+	dialog->connect("confirmed", callable_mp(this, &GDNCEditorPlugin::update_addon));
+	EditorInterface::get_singleton()->popup_dialog_centered(dialog);
+}
+
+void GDNCEditorPlugin::update_addon() {
+	bool updated = false;
+	if (!gdnc::run_with_progress("Updating GDNC", true, [&]() { updated = gdnc::update_addon(); }, nullptr)) {
+		UtilityFunctions::push_warning("GDNC: the addon can be updated once the export or Run Compiled has finished: restart the editor to be asked again.");
+		return;
+	}
+	if (updated) {
+		EditorInterface::get_singleton()->restart_editor(true);
+	}
 }
 
 // Why the editor's Play would not start the main scene at once, or empty:

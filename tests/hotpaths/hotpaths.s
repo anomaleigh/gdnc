@@ -1366,6 +1366,37 @@ L8:
 	mov	x19, x0
 	b	L6
 
+== hot_native_array_get (13 instructions)
+	ldr	x8, [x0, #0x8]
+	and	x9, x8, x1, asr #63
+	add	x9, x9, x1
+	cmn	x9, #0x1
+	ccmp	x9, x8, #0x0, gt
+	cset	w8, lt
+	cmp	w8, #0x1
+	b.ne	L1
+	ldr	x10, [x0]
+	ldrb	w9, [x10, x9]
+	strb	w9, [x2]
+L1:
+	mov	x0, x8
+	ret
+
+== hot_native_array_set (12 instructions)
+	ldr	x8, [x0, #0x8]
+	and	x9, x8, x1, asr #63
+	add	x9, x9, x1
+	cmn	x9, #0x1
+	ccmp	x9, x8, #0x0, gt
+	cset	w8, lt
+	cmp	w8, #0x1
+	b.ne	L1
+	ldr	x10, [x0]
+	str	x2, [x10, x9, lsl #3]
+L1:
+	mov	x0, x8
+	ret
+
 == hot_dictionary_get (74 instructions)
 	sub	sp, sp, #0x30
 	stp	x20, x19, [sp, #0x10]
@@ -1567,14 +1598,14 @@ L12:
 	ldp	x22, x21, [sp], #0x30
 	ret
 
-== bool gdnc::evaluate_numbers<long long>(godot::Variant::Operator, long long, long long, godot::Variant&) (186 instructions)
+== bool gdnc::evaluate_numbers<long long>(godot::Variant::Operator, long long, long long, godot::Variant&) (192 instructions)
 	stp	x22, x21, [sp, #-0x30]!
 	stp	x20, x19, [sp, #0x10]
 	stp	x29, x30, [sp, #0x20]
 	add	x29, sp, #0x20
 	mov	x8, x0
 	mov	w0, #0x0
-	cmp	w8, #0xf
+	cmp	w8, #0x12
 	b.hi	L17
 	mov	w8, w8
 	adrp	x9, ltmp2@PAGE21
@@ -1606,11 +1637,17 @@ L2:
 	str	w0, [x3]
 	strb	w8, [x3, #0x8]
 	b	L17
+	and	x19, x2, x1
+	b	L15
 	cmn	x2, #0x1
 	b.eq	L10
 	cbz	x2, L9
 	sdiv	x8, x1, x2
 	msub	x19, x8, x2, x1
+	b	L15
+	cmp	x2, #0x3f
+	b.hi	L12
+	asr	x19, x1, x2
 	b	L15
 	ldr	w8, [x3]
 	mov	w19, #0x1
@@ -1629,12 +1666,8 @@ L2:
 	mov	x3, x20
 L3:
 	cmp	x1, x2
-	cset	w8, gt
+	cset	w8, lt
 	b	L8
-	cmp	x2, #0x3f
-	b.hi	L12
-	asr	x19, x1, x2
-	b	L15
 	ldr	w8, [x3]
 	mov	w19, #0x1
 	lsl	x8, x19, x8
@@ -1675,8 +1708,16 @@ L4:
 	mov	x3, x20
 L5:
 	cmp	x1, x2
-	cset	w8, le
+	cset	w8, ne
 	b	L8
+	add	x19, x2, x1
+	b	L15
+	sub	x19, x1, x2
+	b	L15
+	orr	x19, x2, x1
+	b	L15
+	eor	x19, x2, x1
+	b	L15
 	ldr	w8, [x3]
 	mov	w19, #0x1
 	lsl	x8, x19, x8
@@ -1694,7 +1735,7 @@ L5:
 	mov	x3, x20
 L6:
 	cmp	x1, x2
-	cset	w8, lt
+	cset	w8, le
 	b	L8
 	ldr	w8, [x3]
 	mov	w19, #0x1
@@ -1713,16 +1754,12 @@ L6:
 	mov	x3, x20
 L7:
 	cmp	x1, x2
-	cset	w8, ne
+	cset	w8, gt
 L8:
 	str	w19, [x3]
 	strb	w8, [x3, #0x8]
 	mov	x0, x19
 	b	L17
-	add	x19, x2, x1
-	b	L15
-	sub	x19, x1, x2
-	b	L15
 	cbz	x2, L9
 	cmn	x2, #0x1
 	b.ne	L11
@@ -1780,8 +1817,8 @@ L17:
 	stp	x29, x30, [sp, #0x20]
 	add	x29, sp, #0x20
 	mov	w8, w0
-	adrp	x9, ltmp2@PAGE21 +0x10
-	add	x9, x9, #0x0 ; ltmp2@PAGEOFF12 +0x10
+	adrp	x9, ltmp2@PAGE21 +0x13
+	add	x9, x9, #0x0 ; ltmp2@PAGEOFF12 +0x13
 	adr	x10, L1
 	ldrb	w11, [x9, x8]
 	add	x10, x10, x11, lsl #2

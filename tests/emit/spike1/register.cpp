@@ -9,7 +9,7 @@ namespace gdnc_script_1590640876 {
 extern const gdnc::ClassInfo class_info;
 }
 
-void gdnc_register_compiled() {
+__attribute__((aligned(64))) void gdnc_register_compiled() {
 	gdnc::register_class(&gdnc_script_731855530::class_info);
 	gdnc::register_class(&gdnc_script_1590640876::class_info);
 }

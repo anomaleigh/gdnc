@@ -456,8 +456,9 @@ in the scene, run from source and exported (where they must arrive
 converted to binary).
 
 **Engine memory read natively.** Reference counts, Array storage, packed
-array elements, String lengths, the values inside Variants (String, Array,
-Dictionary...), Dictionary entries with int, StringName and String keys, an
+array elements, String lengths, empty Strings and packed arrays (zero
+bytes), the values inside Variants (String, Array,
+Dictionary..., and the transforms, Basis, AABB and Projection they point to), Dictionary entries with int, StringName and String keys, an
 object's ID and an object's script instance are read straight from the engine's memory. Each
 layout is found and checked against the engine's own answers when the
 library loads; if a release changes it, that path turns itself off and the

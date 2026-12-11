@@ -5,7 +5,7 @@ links that into a native library that ships in place of the scripts. The
 game runs on stock Godot export templates, behaves the same as the
 interpreted game, and contains no `.gd` files.
 
-GDNC targets **Godot 4.8 rc3**. Each GDNC release supports one Godot
+GDNC targets **Godot 4.8 stable**. Each GDNC release supports one Godot
 version.
 
 ## Strengths
@@ -15,8 +15,9 @@ version.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports, typed code doing heavy
-  computation runs up to 16× faster than interpreted. Untyped logic runs
-  3.3–4.6× faster, and engine-heavy code 1.2–1.7× faster, since most of its
+  computation runs up to 17× faster than interpreted. Untyped logic runs
+  3.2–4.8× faster (untyped locals that hold one type, as code often has
+  them, 2.5–50×), and engine-heavy code 1.2–1.8× faster, since most of its
   time is spent in the engine. A real game's computer-against-computer
   matches run 5.7× faster ([benchmarks](docs/benchmarks.md)).
 - **Nothing new to learn.** No annotations, no special subset, no changes
@@ -80,7 +81,10 @@ GDScript behaves differently in the editor than in exported games;
 compiled exports behave like interpreted exports, not like the editor
 (requirements.md, editor-only GDScript semantics). On Windows, the sign
 of a NaN can differ where two NaNs meet in a sum, which only binary
-serialisation can see (requirements.md, the sign of a NaN).
+serialisation can see (requirements.md, the sign of a NaN). In release
+builds, code that carries on after an error can find `0` where the
+interpreter leaves null (requirements.md, a failed step's value in release
+builds).
 
 The [conformance suite](tools/conformance.py) runs Godot's own GDScript
 tests compiled and interpreted, and requires the same output and the same
@@ -93,14 +97,15 @@ test suites compiled as they do interpreted.
 ## Install
 
 1. Download
-   [gdnc-addon-4.8.rc3.zip](https://github.com/anomaleigh/gdnc/releases/download/godot-4.8.rc3/gdnc-addon-4.8.rc3.zip)
-   (the newest GDNC for Godot 4.8 rc3, from the
-   [godot-4.8.rc3 release](https://github.com/anomaleigh/gdnc/releases/tag/godot-4.8.rc3);
+   [gdnc-addon-4.8.stable.zip](https://github.com/anomaleigh/gdnc/releases/download/godot-4.8.stable/gdnc-addon-4.8.stable.zip)
+   (the newest GDNC for Godot 4.8 stable, from the
+   [godot-4.8.stable release](https://github.com/anomaleigh/gdnc/releases/tag/godot-4.8.stable);
    what changed in each release: [CHANGELOG.md](CHANGELOG.md)).
    GDNC's minor version follows Godot's: GDNC 1.0.x is for Godot 4.8, and
    each later Godot minor version gets the next one (1.1.x, then 1.2.x).
    Unzip it into the project, which gives `addons/gdnc/`, and restart the
-   editor. It is a GDExtension, so there is nothing to enable. It runs in
+   editor. (Not GitHub's green Code → Download ZIP: that is GDNC's source,
+   which Godot skips, not the addon.) It is a GDExtension, so there is nothing to enable. It runs in
    editors on macOS, Linux (x86-64, arm64) and Windows (x86-64, arm64).
 
    On macOS, a zip downloaded in a browser is quarantined, and its
@@ -161,24 +166,23 @@ Every platform Godot's official export templates support. "Run here" means a
 compiled export was run there and matched the interpreted game; the
 conformance suite (Godot's GDScript tests and GDNC's) passes where a count
 is given, each test compared between a compiled and an interpreted export
-made with Godot's official template. Checked against Godot 4.8 rc3: macOS
-arm64 and Windows on 2026-12-10 (510 tests), the others on 2026-12-09
-(496).
+made with Godot's official template. Checked against Godot 4.8 stable on
+2026-12-11 (533 tests).
 
 | Platform | Architecture | Built | Run here | Conformance | Status |
 | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 510/510 | done |
+| macOS | arm64 | yes | yes | 533/533 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | done |
 | Linux | x86-64 | yes | yes (Docker) | — | done |
 | Linux | arm64 | yes | yes (Docker) | — | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 496/496 | done |
-| Linux | arm32 | yes | yes (Docker, emulated) | 496/496 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 509/510 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 533/533 | done |
+| Linux | arm32 | yes | yes (Docker, emulated) | 533/533 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 532/533 | done |
 | Windows | arm64 | yes | not yet | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 509/510 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 532/533 | done |
 | Android | arm64, arm32, x86-64, x86 | yes | no (no emulator installed) | — | built only |
-| iOS | arm64 | device and simulator | yes (simulator) | 496/496 | done |
+| iOS | arm64 | device and simulator | yes (simulator) | 533/533 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | built only |
 
 "Built only" means the GDNC library is checked for its format,

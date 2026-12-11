@@ -13,8 +13,8 @@ the last step names. The commands are for PowerShell.
 
 ## Setup
 
-1. Download Godot 4.8 rc3 for Windows, 64-bit, not .NET
-   (`Godot_v4.8-rc3_win64.exe.zip`, the version the README names),
+1. Download Godot 4.8 stable for Windows, 64-bit, not .NET
+   (`Godot_v4.8-stable_win64.exe.zip`, the version the README names),
    and unzip it to `C:\gdnc-test\godot\`. It holds two programs; use the
    one ending in `_console.exe`.
 2. Get the tour project, without its development library list (the addon
@@ -28,13 +28,13 @@ the last step names. The commands are for PowerShell.
    ```
 
 3. From the release's page on GitHub, download
-   `gdnc-addon-4.8.rc3.zip` and unzip it into `C:\gdnc-test\tour\`, so
+   `gdnc-addon-4.8.stable.zip` and unzip it into `C:\gdnc-test\tour\`, so
    that `C:\gdnc-test\tour\addons\gdnc\` exists.
 4. Start the editor on the project, with everything it prints saved in
    `editor.txt` (the command returns when the editor closes):
 
    ```
-   cmd /c "godot\Godot_v4.8-rc3_win64_console.exe --editor --path tour > editor.txt 2>&1"
+   cmd /c "godot\Godot_v4.8-stable_win64_console.exe --editor --path tour > editor.txt 2>&1"
    ```
 
 5. In the editor: Editor > Manage Export Templates > Download and Install.

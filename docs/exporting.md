@@ -196,11 +196,15 @@ your Godot version (a bug fix), it downloads the host pack and every
 runtime pack you have into `gdnc/update/` in the background, and the next
 export or Run Compiled switches to them; exports meanwhile use the old
 ones. Command-line exports (`--export-release`) do not check. A local
-toolchain (the setting or `GDNC_TOOLCHAIN`) is never updated. The addon itself cannot be replaced while the editor has it
-loaded: when it is from another release than the toolchain, the Output
-panel says so once per start, with the link to the new
-`gdnc-addon-<version>.zip`; replace `addons/gdnc` with the folder in it and
-restart the editor.
+toolchain (the setting or `GDNC_TOOLCHAIN`) is never updated. When the
+project's addon is from another release than the toolchain, the editor
+asks once per start whether to update it: **Update and Restart** downloads
+the new `gdnc-addon-<version>.zip`, checks it against its `.sha256` and
+that it is from the toolchain's release, replaces the addon's files and
+restarts the editor (commit them if the project is under version control).
+If anything fails, nothing is changed, and the Output panel says why and
+gives the link to update by hand: replace `addons/gdnc` with the folder in
+the zip and restart the editor.
 
 To remove the toolchain, delete its folder. Repeat exports are incremental:
 compiled objects are cached in the project's `.godot/gdnc/`, which is safe
@@ -227,7 +231,7 @@ To install by hand, for a machine that is offline or should not download
 anything, use the same packs from a machine that is online:
 
 1. From the release `godot-<Godot version>`
-   ([godot-4.8.rc3](https://github.com/anomaleigh/gdnc/releases/tag/godot-4.8.rc3)),
+   ([godot-4.8.stable](https://github.com/anomaleigh/gdnc/releases/tag/godot-4.8.stable)),
    download `gdnc-addon-<version>.zip`; the host pack for the machine that
    exports, `gdnc-host-<version>-<host>.zip`, where `<host>` is
    `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`,
@@ -241,7 +245,7 @@ anything, use the same packs from a machine that is online:
 3. Unzip the host pack into a folder of its own, for example
    `gdnc-toolchain`. Unzip each runtime pack into
    `gdnc-toolchain/runtime/<target>/`, where `<target>` is the end of the
-   pack's name (`gdnc-runtime-4.8.rc3-windows-x86_64.zip` goes in
+   pack's name (`gdnc-runtime-4.8.stable-windows-x86_64.zip` goes in
    `runtime/windows-x86_64/`). On macOS, clear the quarantine of files
    downloaded in a browser: `xattr -dr com.apple.quarantine gdnc-toolchain`.
 4. Set the editor setting `gdnc/toolchain/path` (Editor Settings, search

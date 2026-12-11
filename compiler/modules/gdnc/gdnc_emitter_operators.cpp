@@ -79,10 +79,11 @@ String ScriptEmitter::inline_operator(Variant::Operator p_op, Variant::Type p_le
 // known (OPERATOR_VALIDATED): the engine's operator on native storage
 // for value types, and in place inside the Variant for the builtin types
 // stored on the heap (String, Array, Dictionary...), whose results here
-// must be plain values (comparisons, `in`). Integer division and modulo
-// keep the checked path, as in the interpreter, whose validated
-// evaluators do not check for zero. Returns false, emitting nothing,
-// where the interpreter would not take its validated path either.
+// must be plain values (comparisons, `in`). Int division and modulo keep
+// the checked path (emit_binary_operator()), as in the interpreter, whose
+// validated evaluators do not check for zero; integer vectors check here.
+// Returns false, emitting nothing, where the interpreter would not take
+// its validated path either.
 bool ScriptEmitter::emit_value_operator(const IRAddress &p_target, Variant::Operator p_op, const IRAddress &p_left, const IRAddress *p_right) {
 	const Kind left_kind = kind_of(p_left.type);
 	const Kind right_kind = p_right != nullptr ? kind_of(p_right->type) : Kind::VARIANT;
@@ -100,10 +101,11 @@ bool ScriptEmitter::emit_value_operator(const IRAddress &p_target, Variant::Oper
 		if (left_type == Variant::INT && !(right_type != Variant::INT && p_op == Variant::OP_DIVIDE)) {
 			return false;
 		}
-		if ((left_type == Variant::VECTOR2I || left_type == Variant::VECTOR3I || left_type == Variant::VECTOR4I) && (right_type == Variant::INT || right_type == left_type)) {
-			return false;
-		}
 	}
+	// Integer vectors by an int or the same vector type: the checked path
+	// in a debug build (OPERATOR, never cached for these), the validated
+	// evaluator in a release one (gdnc::vector_div(), vector_mod()).
+	const bool int_vector_division = (p_op == Variant::OP_DIVIDE || p_op == Variant::OP_MODULE) && (left_type == Variant::VECTOR2I || left_type == Variant::VECTOR3I || left_type == Variant::VECTOR4I) && (right_type == Variant::INT || right_type == left_type);
 	// `%` formatting a String or StringName: OPERATOR_VALIDATED's evaluator,
 	// whose formatting errors are engine errors, the script going on.
 	if (p_op == Variant::OP_MODULE && p_right != nullptr && (left_type == Variant::STRING || left_type == Variant::STRING_NAME) && Variant::get_ptr_operator_evaluator(p_op, left_type, right_type) != nullptr) {
@@ -150,6 +152,15 @@ bool ScriptEmitter::emit_value_operator(const IRAddress &p_target, Variant::Oper
 		return true;
 	}
 	String inlined = left_heap || right_heap ? String() : inline_operator(p_op, left_type, right_type, a, b);
+	if (int_vector_division) {
+		line(vformat("if (gdnc::has_zero(%s)) {", b));
+		depth++;
+		// Release: the validated evaluator goes on (gdnc::vector_div()).
+		line(fail_runtime_or(String(p_op == Variant::OP_DIVIDE ? "String(\"Division by zero error in operator '/'.\")" : "String(\"Modulo by zero error in operator '%'.\")"), ""));
+		depth--;
+		line("}");
+		inlined = vformat("gdnc::vector_%s(%s, %s)", p_op == Variant::OP_DIVIDE ? "div" : "mod", a, b);
+	}
 	// Two Strings or two StringNames: == and != as their operator==
 	// computes them (gdnc::same_string(), same_name()).
 	if (left_heap && right_heap && left_type == right_type && (left_type == Variant::STRING || left_type == Variant::STRING_NAME) && (p_op == Variant::OP_EQUAL || p_op == Variant::OP_NOT_EQUAL)) {
@@ -194,34 +205,60 @@ String ScriptEmitter::operand_storage(const IRAddress &p_address, bool p_heap, c
 	return vformat("(*gdnc::internal_value<%s>(%s))", Variant::get_type_name(type), read(p_address));
 }
 
-// Whether member `p_name` of `p_type` is a plain field of that name in
-// both the engine's struct and godot-cpp's, which the engine's getter
-// and setter read and write with a plain conversion (SETGET_STRUCT and
-// SETGET_NUMBER_STRUCT in core/variant/variant_setget.h): compiled code
-// then reads and writes the field itself.
-bool ScriptEmitter::is_plain_field(Variant::Type p_type, const StringName &p_name) {
+// Member `p_name` of `p_type` as the C++ expression of a plain field (`x`,
+// `columns[2]`) in both the engine's struct and godot-cpp's, which the
+// engine's getter and setter read and write with a plain conversion
+// (SETGET_STRUCT, SETGET_NUMBER_STRUCT and SETGET_STRUCT_CUSTOM in
+// core/variant/variant_setget.h): compiled code then reads and writes the
+// field itself. Empty for any other member.
+String ScriptEmitter::plain_field(Variant::Type p_type, const StringName &p_name) {
 	const String name = p_name;
+	const auto among = [&](std::initializer_list<const char *> p_names) {
+		for (const char *field : p_names) {
+			if (name == field) {
+				return true;
+			}
+		}
+		return false;
+	};
+	// SETGET_STRUCT_CUSTOM's x, y, z, w (and origin): the columns.
+	const auto column = [&](std::initializer_list<const char *> p_names) {
+		int index = 0;
+		for (const char *field : p_names) {
+			if (name == field) {
+				return vformat("columns[%d]", index);
+			}
+			index++;
+		}
+		return String();
+	};
 	switch (p_type) {
 		case Variant::VECTOR2:
 		case Variant::VECTOR2I:
-			return name == "x" || name == "y";
+			return among({ "x", "y" }) ? name : String();
 		case Variant::VECTOR3:
 		case Variant::VECTOR3I:
-			return name == "x" || name == "y" || name == "z";
+			return among({ "x", "y", "z" }) ? name : String();
 		case Variant::VECTOR4:
 		case Variant::VECTOR4I:
 		case Variant::QUATERNION:
-			return name == "x" || name == "y" || name == "z" || name == "w";
+			return among({ "x", "y", "z", "w" }) ? name : String();
 		case Variant::COLOR:
-			return name == "r" || name == "g" || name == "b" || name == "a";
+			return among({ "r", "g", "b", "a" }) ? name : String();
 		case Variant::RECT2:
 		case Variant::RECT2I:
 		case Variant::AABB:
-			return name == "position" || name == "size";
+			return among({ "position", "size" }) ? name : String();
 		case Variant::PLANE:
-			return name == "normal" || name == "d";
+			return among({ "normal", "d" }) ? name : String();
+		case Variant::TRANSFORM3D:
+			return among({ "basis", "origin" }) ? name : String();
+		case Variant::TRANSFORM2D:
+			return column({ "x", "y", "origin" });
+		case Variant::PROJECTION:
+			return column({ "x", "y", "z", "w" });
 		default:
-			return false;
+			return String();
 	}
 }
 
@@ -240,7 +277,7 @@ bool ScriptEmitter::emit_value_member(const IROp &p_op, bool p_set) {
 	if (!is_native(member_kind)) {
 		return false;
 	}
-	const bool field = is_plain_field(type, name);
+	const String field = plain_field(type, name);
 	if (p_set) {
 		const IRAddress &value = address(p_op, "source");
 		if (!is_variable(base) || kind_of(value.type) != member_kind) {
@@ -248,9 +285,9 @@ bool ScriptEmitter::emit_value_member(const IROp &p_op, bool p_set) {
 		}
 		line("{");
 		depth++;
-		if (field) {
-			const String member = vformat("%s.%s", read(base), String(name));
-			line(vformat("%s = static_cast<decltype(%s)>(%s);", member, member, read(value)));
+		if (!field.is_empty()) {
+			const String member = vformat("%s.%s", read(base), field);
+			line(vformat("%s = static_cast<std::remove_reference_t<decltype(%s)>>(%s);", member, member, read(value)));
 			depth--;
 			line("}");
 			op_keeps_self_cache = true; // A plain value's member: no other code runs.
@@ -262,8 +299,8 @@ bool ScriptEmitter::emit_value_member(const IROp &p_op, bool p_set) {
 		line("{");
 		depth++;
 		const String source = native_lvalue(base, base_kind, "base");
-		if (field) {
-			line(vformat("const %s value = static_cast<%s>(%s.%s);", cpp_type(member_kind), cpp_type(member_kind), source, String(name)));
+		if (!field.is_empty()) {
+			line(vformat("const %s value = static_cast<%s>(%s.%s);", cpp_type(member_kind), cpp_type(member_kind), source, field));
 			const IRAddress &target = address(p_op, "target");
 			line(store(target, through_variant("value", member_kind, kind_of(target.type))));
 			depth--;
@@ -320,8 +357,11 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 	}
 	const bool returns = Variant::has_builtin_method_return_value(type, name);
 	const Kind return_kind = returns ? kind_of_builtin(Variant::get_builtin_method_return_type(type, name)) : Kind::VARIANT;
-	if (returns ? !is_native(return_kind) : target.mode != Address::NIL) {
-		return false; // A Variant result, or the value of a void method (an error, reported by the dynamic call).
+	// A Variant result (AABB.intersects_ray(): null or a Vector3), which the
+	// method assigns to a nil Variant.
+	const bool variant_result = returns && Variant::get_builtin_method_return_type(type, name) == Variant::NIL;
+	if (returns ? !is_native(return_kind) && !variant_result : target.mode != Address::NIL) {
+		return false; // A result with heap storage, or the value of a void method (an error, reported by the dynamic call).
 	}
 	// Argument `p_index`, natively: an untyped one converted (guarded above).
 	const auto native_argument = [&](int p_index) {
@@ -375,7 +415,7 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 			(vector_2d_3d && listed({ "min", "max", "minf", "maxf", "mini", "maxi", "abs", "sign" })) ||
 			((type == Variant::RECT2 || type == Variant::AABB) && listed({ "get_center", "is_equal_approx", "is_finite" })) ||
 			(type == Variant::COLOR && listed({ "lerp", "darkened", "lightened", "blend", "inverted", "get_luminance", "is_equal_approx" }));
-	if (returns && target.mode != Address::NIL && args.size() == count && inline_method) {
+	if (returns && !variant_result && target.mode != Address::NIL && args.size() == count && inline_method) {
 		line("{");
 		depth++;
 		const String self_value = native_lvalue(base, base_kind, "base");
@@ -413,12 +453,14 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 		line(vformat("const GDExtensionConstTypePtr args[] = { %s };", String(", ").join(pointers)));
 		arguments = "args";
 	}
-	if (returns) {
+	if (variant_result) {
+		line("gdnc::LocalVariant ret;");
+	} else if (returns) {
 		line(vformat("%s ret = %s;", cpp_type(return_kind), zero_value(return_kind)));
 	}
-	line(vformat("method(&%s, %s, %s, %d);", self_value, arguments, returns ? "&ret" : "nullptr", count));
+	line(vformat("method(&%s, %s, %s, %d);", self_value, arguments, variant_result ? "&ret.get()" : (returns ? "&ret" : "nullptr"), count));
 	if (returns && target.mode != Address::NIL) {
-		line(store(target, through_variant("ret", return_kind, kind_of(target.type))));
+		line(store(target, variant_result ? read_local_variant("ret", kind_of(target.type), true) : through_variant("ret", return_kind, kind_of(target.type))));
 	}
 	depth--;
 	line("}");
@@ -572,8 +614,8 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 	}
 	const Kind return_kind = return_type == Variant::NIL ? Kind::VARIANT : kind_of_builtin(return_type);
 	const bool variant_result = returns && return_type == Variant::NIL;
-	// A result with heap storage other than a String (an Array, a
-	// Dictionary...) written straight into a local or temporary target
+	// A result with heap storage (a String, an Array, a Dictionary...)
+	// written straight into a local or temporary target
 	// holding that type, as the interpreter's validated call writes into
 	// its typed target: the engine's assignment takes the result's
 	// reference, and the old value goes after the call. A target of another
@@ -583,14 +625,18 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 	// a reference its copies share (PackedArrayRef), so writing into it
 	// would change every variable the target was copied to.
 	const bool packed_result = return_type >= Variant::PACKED_BYTE_ARRAY && return_type <= Variant::PACKED_VECTOR4_ARRAY;
-	bool in_place = returns && !variant_result && return_kind == Kind::VARIANT && return_type != Variant::STRING && !packed_result && target.mode != Address::MEMBER && is_variant_variable(target) && takes_heap_result(target, return_type);
+	bool in_place = returns && !variant_result && return_kind == Kind::VARIANT && !packed_result && target.mode != Address::MEMBER && is_variant_variable(target) && takes_heap_result(target, return_type);
 	const auto same_address = [&](const IRAddress &p_other) { return p_other.mode == target.mode && p_other.slot == target.slot; };
 	in_place = in_place && !same_address(base);
 	for (const IRAddress &arg : args) {
 		in_place = in_place && !same_address(arg);
 	}
 	String result_pointer = variant_result ? "&ret.get()" : (returns ? "&ret" : "nullptr");
-	if (in_place) {
+	if (in_place && return_type == Variant::STRING) {
+		// The target's String, an empty one first if it holds another type
+		// (gdnc::string_in(), no engine call).
+		result_pointer = vformat("gdnc::string_in(%s)", write(target));
+	} else if (in_place) {
 		line(vformat("if (gdnc::type_of(%s) != %s) {", write(target), type_enum(return_type)));
 		line(vformat("\tgdnc::construct_empty(%s, %s);", write(target), type_enum(return_type)));
 		line("}");
@@ -603,6 +649,10 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 		const String storage = return_kind == Kind::VARIANT ? String(Variant::get_type_name(return_type)) : cpp_type(return_kind);
 		if (storage == "String") {
 			declare_storage("String", "ret"); // Empty without an engine call; the method assigns it.
+		} else if (packed_result) {
+			// The same for a packed array (gdnc::EmptyPacked).
+			line(vformat("gdnc::EmptyPacked<%s> ret;", storage));
+			result_pointer = "&ret.get()";
 		} else {
 			line(vformat("%s ret = %s();", storage, storage));
 		}
@@ -614,7 +664,7 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 			emit_function_state_check("ret.get()");
 			line(store(target, read_local_variant("ret", kind_of(target.type), true)));
 		} else {
-			line(store(target, is_native(return_kind) ? through_variant("ret", return_kind, kind_of(target.type)) : String("std::move(ret)")));
+			line(store(target, is_native(return_kind) ? through_variant("ret", return_kind, kind_of(target.type)) : String(packed_result ? "std::move(ret.get())" : "std::move(ret)")));
 		}
 	}
 	depth--;
@@ -772,7 +822,7 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 		}
 	}
 	// and, or and xor of ints, floats and bools (OperatorEvaluatorAnd, Or,
-	// Xor: C++'s truth of each operand), == and != of bools, and the bit
+	// Xor: C++'s truth of each operand), comparisons of bools, and the bit
 	// operators of ints, which the interpreter's validated evaluators
 	// compute with the same C++ (variant_op.h). Shifts go through
 	// gdnc::shift_left()/shift_right(), which leave a count outside 0-63,
@@ -784,8 +834,10 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 		if (op == Variant::OP_AND || op == Variant::OP_OR || op == Variant::OP_XOR) {
 			const char *symbol = op == Variant::OP_AND ? "&&" : (op == Variant::OP_OR ? "||" : "!=");
 			value = vformat("(static_cast<bool>(%s) %s static_cast<bool>(%s))", a, symbol, b);
-		} else if (bools && (op == Variant::OP_EQUAL || op == Variant::OP_NOT_EQUAL)) {
-			value = vformat("(%s %s %s)", a, op == Variant::OP_EQUAL ? "==" : "!=", b);
+		} else if (bools && (op == Variant::OP_EQUAL || op == Variant::OP_NOT_EQUAL || op == Variant::OP_LESS || op == Variant::OP_LESS_EQUAL || op == Variant::OP_GREATER || op == Variant::OP_GREATER_EQUAL)) {
+			// OperatorEvaluatorEqual...GreaterEqual<bool, bool>: C++'s comparison of the bools.
+			const char *symbol = op == Variant::OP_EQUAL ? "==" : op == Variant::OP_NOT_EQUAL ? "!=" : op == Variant::OP_LESS ? "<" : op == Variant::OP_LESS_EQUAL ? "<=" : op == Variant::OP_GREATER ? ">" : ">=";
+			value = vformat("(%s %s %s)", a, symbol, b);
 		} else if (ints && target_kind == Kind::INT && (op == Variant::OP_BIT_AND || op == Variant::OP_BIT_OR || op == Variant::OP_BIT_XOR)) {
 			const char *symbol = op == Variant::OP_BIT_AND ? "&" : op == Variant::OP_BIT_OR ? "|"
 																							: "^";
@@ -1121,8 +1173,13 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 	// argument type at each call.
 	const auto textual = [](Variant::Type p_type) { return p_type == Variant::STRING || p_type == Variant::STRING_NAME || p_type == Variant::NODE_PATH; };
 	if (args.size() == 1 && textual(type) && is_heap_builtin(args[0]) && textual(args[0].type.builtin_type) && has_constructor_from(type, args[0].type.builtin_type)) {
-		line(store(target, vformat("%s(%s)", Variant::get_type_name(type), operand_storage(args[0], true, "a0"))));
-		return true;
+		// The copy constructor: the value's copy, as the Variant's (its
+		// count up natively, assign()). Conversions take the engine's
+		// constructor below.
+		if (args[0].type.builtin_type == type) {
+			line(store(target, vformat("gdnc::as_variant(%s)", read(args[0]))));
+			return true;
+		}
 	}
 	// A value type from its components, each held natively as an int, or
 	// as a float for a float component (Vector2(x, y), Vector2i(i, j),
@@ -1237,6 +1294,24 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 	// leak; any other result is built in raw storage (gdnc::Constructed).
 	const Kind result_kind = kind_of_builtin(type);
 	const bool heap_result = !is_native(result_kind) && type != Variant::NIL && type != Variant::OBJECT && type != Variant::CALLABLE && type != Variant::SIGNAL;
+	// A heap result from `constructor` and `args`: built inside a Variant
+	// and swapped into a variable that takes it as it is, where the
+	// Variant holds it in its own bytes (gdnc::construct_in()); else built
+	// in raw storage (gdnc::Constructed) and stored. Not a String, whose
+	// store swaps it into the target's String already (assign()), the old
+	// one destroyed by one engine call (measured: String(StringName) 2.2x
+	// the interpreter's time through construct_in(), 1.4x so).
+	const bool in_variant = (type == Variant::STRING_NAME || type == Variant::NODE_PATH || type == Variant::ARRAY || type == Variant::DICTIONARY) && is_variant_variable(target) &&
+			!is_typed_container(target.type) && (target.type.kind == GDScriptDataType::VARIANT || (target.type.kind == GDScriptDataType::BUILTIN && target.type.builtin_type == type));
+	const auto emit_heap_construct = [&]() {
+		if (in_variant) {
+			line(vformat("gdnc::construct_in(%s, %s, constructor, args);", write(target), type_enum(type)));
+			return;
+		}
+		line(vformat("gdnc::Constructed<%s> ret;", Variant::get_type_name(type)));
+		line("constructor(ret.storage, args);");
+		line(store(target, "std::move(ret.get())"));
+	};
 	if (is_native(result_kind) || heap_result) {
 		int constructor = -1;
 		for (int c = 0; constructor < 0 && c < Variant::get_constructor_count(type); c++) {
@@ -1260,9 +1335,7 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 			}
 			line(vformat("const GDExtensionConstTypePtr args[] = { %s };", String(", ").join(pointers)));
 			if (heap_result) {
-				line(vformat("gdnc::Constructed<%s> ret;", Variant::get_type_name(type)));
-				line("constructor(ret.storage, args);");
-				line(store(target, "std::move(ret.get())"));
+				emit_heap_construct();
 			} else {
 				line(vformat("%s ret = %s;", cpp_type(result_kind), zero_value(result_kind)));
 				line("constructor(&ret, args);");
@@ -1287,6 +1360,118 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 		untyped_components = arg_kind == Kind::VARIANT || arg_kind == Kind::INT || (arg_kind == Kind::FLOAT && component == Variant::FLOAT);
 	}
 	const bool numbers_first = untyped_components && any_untyped;
+	// Untyped arguments (Transform2D(x), AABB(p, s), Basis(q)...): where
+	// each holds exactly the type of a constructor's parameter, and that
+	// constructor is the one Variant::construct() picks for those types
+	// (the first whose parameters take them, can_convert_strict()), that
+	// constructor through its pointer, as for typed arguments above; else
+	// the engine below. Not int(), float() and bool(), which have their
+	// own path there.
+	// Variant::construct() picks the copy constructor for these sources
+	// (they convert to the type strictly), which reads them through
+	// Variant::operator T() (VariantCaster): there T(source), as the
+	// type's own constructor from the source makes it.
+	static const struct {
+		Variant::Type to;
+		Variant::Type from;
+	} THROUGH_COPY[] = {
+		{ Variant::VECTOR2, Variant::VECTOR2I },
+		{ Variant::VECTOR2I, Variant::VECTOR2 },
+		{ Variant::VECTOR3, Variant::VECTOR3I },
+		{ Variant::VECTOR3I, Variant::VECTOR3 },
+		{ Variant::VECTOR4, Variant::VECTOR4I },
+		{ Variant::VECTOR4I, Variant::VECTOR4 },
+		{ Variant::BASIS, Variant::QUATERNION },
+		{ Variant::QUATERNION, Variant::BASIS },
+		{ Variant::TRANSFORM3D, Variant::PROJECTION },
+		{ Variant::PROJECTION, Variant::TRANSFORM3D },
+	};
+	Vector<int> guarded;
+	if (!numbers_first && (is_native(result_kind) || heap_result) && type != Variant::INT && type != Variant::FLOAT && type != Variant::BOOL) {
+		for (int c = 0; c < Variant::get_constructor_count(type); c++) {
+			if (Variant::get_constructor_argument_count(type, c) != args.size()) {
+				continue;
+			}
+			bool usable = true;
+			bool untyped = false;
+			for (int i = 0; usable && i < args.size(); i++) {
+				const Variant::Type parameter = Variant::get_constructor_argument_type(type, c, i);
+				const Kind arg_kind = kind_of(args[i].type);
+				if (!args[i].type.has_type()) {
+					untyped = true;
+					usable = parameter != Variant::NIL && parameter != Variant::OBJECT;
+				} else {
+					usable = parameter != Variant::NIL && parameter != Variant::OBJECT &&
+							(is_native(arg_kind) ? builtin_type_of(arg_kind) == parameter : (is_heap_builtin(args[i]) && args[i].type.builtin_type == parameter));
+				}
+			}
+			int chosen = -1;
+			for (int other = 0; usable && untyped && chosen < 0 && other < Variant::get_constructor_count(type); other++) {
+				bool takes = Variant::get_constructor_argument_count(type, other) == args.size();
+				for (int i = 0; takes && i < args.size(); i++) {
+					takes = Variant::can_convert_strict(Variant::get_constructor_argument_type(type, c, i), Variant::get_constructor_argument_type(type, other, i));
+				}
+				chosen = takes ? other : -1;
+			}
+			bool through_copy = false;
+			if (chosen >= 0 && chosen != c && args.size() == 1 && Variant::get_constructor_argument_type(type, chosen, 0) == type) {
+				for (const auto &pair : THROUGH_COPY) {
+					through_copy = through_copy || (pair.to == type && pair.from == Variant::get_constructor_argument_type(type, c, 0));
+				}
+			}
+			if (chosen == c || through_copy) {
+				guarded.push_back(c);
+			}
+		}
+		if (guarded.size() > 4) {
+			guarded.clear(); // shortcut: Array(x) and the like (one constructor per packed type) stay with the engine; a switch on the type if they matter.
+		}
+	}
+	for (int g = 0; g < guarded.size(); g++) {
+		const int c = guarded[g];
+		Vector<String> tests;
+		for (int i = 0; i < args.size(); i++) {
+			if (!args[i].type.has_type()) {
+				tests.push_back(vformat("gdnc::type_of(gdnc::as_variant(%s)) == %s", read(args[i]), type_enum(Variant::get_constructor_argument_type(type, c, i))));
+			}
+		}
+		line(vformat("%sif (%s) {", g == 0 ? "" : "} else ", String(" && ").join(tests)));
+		depth++;
+		if (heap_result && args.size() == 1 && !args[0].type.has_type() && Variant::get_constructor_argument_type(type, c, 0) == type && (type < Variant::PACKED_BYTE_ARRAY || type > Variant::PACKED_VECTOR4_ARRAY)) {
+			// The copy constructor: the value's copy, as the Variant's
+			// (construct_call() the same); a packed array's copy gets its
+			// own array, which a Variant copy would share.
+			line(store(target, vformat("gdnc::as_variant(%s)", read(args[0]))));
+			depth--;
+			continue;
+		}
+		line(vformat("static const GDExtensionPtrConstructor constructor = gdnc::ptr_constructor(%s, %d);", type_enum(type), c));
+		Vector<String> pointers;
+		for (int i = 0; i < args.size(); i++) {
+			const Variant::Type parameter = Variant::get_constructor_argument_type(type, c, i);
+			const Kind arg_kind = kind_of(args[i].type);
+			if (!args[i].type.has_type()) {
+				const Kind parameter_kind = kind_of_builtin(parameter);
+				const String parameter_type = is_native(parameter_kind) ? cpp_type(parameter_kind) : String(Variant::get_type_name(parameter));
+				pointers.push_back(vformat("gdnc::internal_pointer<%s>(gdnc::as_variant(%s))", parameter_type, read(args[i])));
+			} else {
+				pointers.push_back(is_native(arg_kind) ? "&" + native_lvalue(args[i], arg_kind, vformat("a%d", i)) : heap_argument(args[i], i));
+			}
+		}
+		line(vformat("const GDExtensionConstTypePtr args[] = { %s };", String(", ").join(pointers)));
+		if (heap_result) {
+			emit_heap_construct();
+		} else {
+			line(vformat("%s ret = %s;", cpp_type(result_kind), zero_value(result_kind)));
+			line("constructor(&ret, args);");
+			line(store(target, through_variant("ret", result_kind, kind)));
+		}
+		depth--;
+	}
+	if (!guarded.is_empty()) {
+		line("} else {");
+		depth++;
+	}
 	if (numbers_first) {
 		const char *cast = component == Variant::INT ? "int32_t" : (type == Variant::COLOR ? "float" : "real_t");
 		Vector<String> tests;
@@ -1347,7 +1532,7 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 	}
 	depth--;
 	line("}");
-	if (numbers_first) {
+	if (numbers_first || !guarded.is_empty()) {
 		depth--;
 		line("}");
 	}

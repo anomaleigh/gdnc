@@ -70,7 +70,15 @@ source.
     release builds (`gdnc_debug_checks.gen.h`, from `mirror_check.py`).
   - `gdnc_emitter.*`: IR to C++. One translation unit per script, plus a
     header for what other scripts may call directly. Typed values become
-    plain C++ values; untyped ones stay `Variant`. Calls between compiled
+    plain C++ values; untyped ones stay `Variant`. A typed local array of
+    bools, ints or floats that never leaves its function is a native buffer
+    (`gdnc::NativeArray`), made into an `Array` only for errors and the
+    debugger. An untyped local whose every value is an int, a float, a bool
+    or one plain value type (a vector, a Rect2, a Color, a Plane, a
+    Quaternion), never beside a Variant in an operator, is typed as if
+    declared (`infer_local_types()`); `max()`, `min()` and `clamp()` of one
+    number type give that type, `lerp()` of two a float, and a value's
+    member its member's type. Calls between compiled
     scripts are direct C++ calls where the types allow. The work is split
     by job across `gdnc_emitter_*.cpp` (values, operators, calls, members,
     flow), around the `ScriptEmitter` class in `gdnc_emitter_internal.h`.

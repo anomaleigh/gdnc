@@ -235,19 +235,26 @@ def check_layout(toolchain):
     zig's Mach-O linker places objects in the order of their file names;
     named by a hash of their content and the toolchain alone, they put the
     game's code in a new order at every toolchain change, which moves
-    timings of unchanged code a few per cent.
+    timings of unchanged code a few per cent. The generated code starts
+    on a 64-byte boundary (gdnc_register_compiled(), first by name), so a
+    runtime of another size moves no game function within its cache line.
     """
     store = WORK / "symbols" / "layout"
     shutil.rmtree(store, ignore_errors=True)
     gdnc_build(toolchain, "macos-arm64", "template_release", WORK / "layout" / zig_build.library_name("macos-arm64", "template_release"), "--symbols", str(store))
     info = json.loads((store / "functions.json").read_text())
     order = []
+    first = None
     for line in run(["nm", "-n", "-C", str(store / info["debug_file"])]).stdout.splitlines():
+        if re.match(r"[0-9a-f]+ [tT] gdnc_register_compiled\(\)$", line) and not order:
+            first = int(line.split()[0], 16)
         match = re.match(r"[0-9a-f]+ [tT] gdnc_script_(\d+)::", line)
         if match and f"script_{match.group(1)}" not in order:
             order.append(f"script_{match.group(1)}")
     if len(order) < 2 or order != sorted(order):
         raise CheckFailed(f"layout: the scripts' code is in the order {order}, not by file name")
+    if first is None or first % 64:
+        raise CheckFailed(f"layout: the generated code does not start on a 64-byte boundary with gdnc_register_compiled() (at {first})")
     print(f"PASS layout ({len(order)} scripts)", flush=True)
 
 

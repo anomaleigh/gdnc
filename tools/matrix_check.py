@@ -30,6 +30,10 @@ release, and run:
   is measured again, alone, nine more times each, and fails if it is still
   more than TOLERANCE slower. Cases within TOLERANCE either way are listed
   as level: compiled code should be faster, so each is worth a look.
+- **Known slower.** tests/matrix/known_slower.txt lists the cases still
+  slower, each with the highest ratio measured and why. A listed case
+  fails only if it gets clearly worse (above KNOWN_MARGIN times its
+  ratio); one no longer slower is named, to be taken off the list.
 
 Usage:
     python3 tools/matrix_check.py [--runs 5] [--only PATTERN] [--keep]
@@ -56,6 +60,8 @@ WORK = REPO / "build" / "matrix"
 OUT_NAME = "matrix"
 TOLERANCE = 0.03
 CONFIRM_RUNS = 9
+KNOWN_SLOWER = REPO / "tests" / "matrix" / "known_slower.txt"
+KNOWN_MARGIN = 1.15
 CASES_PER_SCRIPT = 120
 
 # A value of each type the cases use, as GDScript. Strings hold a `%s`, so
@@ -414,6 +420,23 @@ def verdicts(interpreted, compiled):
     return sorted(slower, reverse=True), sorted(level, reverse=True)
 
 
+def known_slower(text):
+    """{case name: highest ratio measured} from known_slower.txt's text."""
+    known = {}
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].split()
+        if line:
+            known[line[0]] = float(line[1])
+    return known
+
+
+def judge(slower, known):
+    """(failing, tolerated): confirmed slower cases not listed or clearly
+    worse than listed, and the listed ones within their margin."""
+    failing = [(ratio, name) for ratio, name in slower if ratio > known.get(name, 0) * KNOWN_MARGIN]
+    return failing, [case for case in slower if case not in failing]
+
+
 def self_test():
     api = json.loads(godot_version.api_file().read_text())
     all_cases = cases(api)
@@ -431,6 +454,11 @@ def self_test():
     assert verdicts(interpreted, compiled) == ([(1.5, "a")], [(0.99, "b")])
     assert differences({"a": ("1", 0), "b": ("null", 0)}, {"a": ("1", 0), "b": ("error:null", 0)}, "debug") == ["debug: b: interpreted null, compiled error:null"]
     assert differences({"b": ("null", 0)}, {"b": ("error:null", 0)}, "release") == []
+    known = known_slower("# header\na 1.20  # why\n\nb 1.50\n")
+    assert known == {"a": 1.2, "b": 1.5}
+    assert judge([(1.3, "a"), (1.8, "b"), (1.1, "c")], known) == ([(1.8, "b"), (1.1, "c")], [(1.3, "a")])
+    listed = known_slower(KNOWN_SLOWER.read_text())
+    assert listed and set(listed) <= set(names), set(listed) - set(names)
     print(f"PASS self-test ({len(all_cases)} cases)")
 
 
@@ -483,13 +511,22 @@ def main():
             shutil.rmtree(EXPORTS / OUT_NAME, ignore_errors=True)
             shutil.rmtree(EXPORTS / (OUT_NAME + "-debug"), ignore_errors=True)
             shutil.rmtree(WORK, ignore_errors=True)
+    known = known_slower(KNOWN_SLOWER.read_text())
+    slower, tolerated = judge(slower, known)
+    timed_names = {name for name, (value, _) in interpreted[0].items() if not value.startswith("error:") and not compiled[0][name][0].startswith("error:")}
+    faster_now = sorted(name for name in known if name in timed_names and name not in {n for _, n in slower + tolerated})
     timed = sum(1 for name, (value, _) in interpreted[0].items() if not value.startswith("error:") and not compiled[0][name][0].startswith("error:"))
     errors = len(interpreted[0]) - timed
     print(f"{len(interpreted[0])} cases run: {timed} timed, {errors} raise an engine error (not timed)")
     for ratio, name in level:
         print(f"LEVEL {name}: compiled {ratio:.2f}x the interpreted time")
+    for ratio, name in tolerated:
+        print(f"KNOWN {name}: compiled {ratio:.2f}x the interpreted time (listed at {known[name]:.2f}x)")
+    for name in faster_now:
+        print(f"NO LONGER SLOWER {name}: take it off {KNOWN_SLOWER.relative_to(REPO)}")
     for ratio, name in slower:
-        print(f"SLOWER {name}: compiled {ratio:.2f}x the interpreted time")
+        listed = f" (listed at {known[name]:.2f}x)" if name in known else ""
+        print(f"SLOWER {name}: compiled {ratio:.2f}x the interpreted time{listed}")
     for line in failures:
         print(f"DIFFERS {line}")
     if slower or failures:

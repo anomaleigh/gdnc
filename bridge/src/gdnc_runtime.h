@@ -21,6 +21,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <type_traits>
@@ -566,6 +567,10 @@ bool set_indexed_engine(godot::Variant &r_base, int64_t p_index, const godot::Va
 // load more, which zig's linker leaves in (tests/hotpaths/hotpaths.s).
 [[gnu::visibility("hidden")]] extern bool internal_inline_native;
 [[gnu::visibility("hidden")]] extern int32_t packed_array_offset;
+// A Transform2D, AABB, Basis, Transform3D or Projection is held through a
+// pointer at the same place (check_internal_layout() compares it with the
+// engine's getters too; false leaves them to the getters).
+[[gnu::visibility("hidden")]] extern bool internal_heap_native;
 
 constexpr bool is_packed_array(godot::Variant::Type p_type) {
 	return p_type >= godot::Variant::PACKED_BYTE_ARRAY && p_type <= godot::Variant::PACKED_VECTOR4_ARRAY;
@@ -587,6 +592,19 @@ constexpr bool is_held_inline(godot::Variant::Type p_type) {
 	}
 }
 
+constexpr bool is_held_on_heap(godot::Variant::Type p_type) {
+	switch (p_type) {
+		case godot::Variant::TRANSFORM2D:
+		case godot::Variant::AABB:
+		case godot::Variant::BASIS:
+		case godot::Variant::TRANSFORM3D:
+		case godot::Variant::PROJECTION:
+			return true;
+		default:
+			return false;
+	}
+}
+
 // The value of type T inside `p_variant`, which holds a T.
 template <typename T>
 inline T *internal_pointer(const godot::Variant &p_variant) {
@@ -601,6 +619,12 @@ inline T *internal_pointer(const godot::Variant &p_variant) {
 	} else if constexpr (is_held_inline(type)) {
 		if (internal_inline_native) [[likely]] {
 			return reinterpret_cast<T *>(data);
+		}
+	} else if constexpr (is_held_on_heap(type)) {
+		if (internal_heap_native) [[likely]] {
+			T *held;
+			std::memcpy(&held, data, sizeof(held));
+			return held;
 		}
 	}
 	return godot::VariantInternal::get_internal_value<T>(const_cast<godot::Variant *>(&p_variant));
@@ -2239,6 +2263,18 @@ constexpr godot::Variant::Type trivial_type() {
 	}
 }
 
+// `p_value` made a Variant by godot-cpp's constructor (one engine call) in
+// a local and swapped in, the old value released by the local, natively
+// where it can be: godot-cpp's `r_target = p_value`, or assign() of a
+// godot::Variant temporary, also destroyed that temporary through the
+// engine, nil or not (and godot-cpp's move swaps byte by byte).
+template <typename T>
+inline void assign_converted(godot::Variant &r_target, const T &p_value) {
+	LocalVariant value;
+	new (&value.get()) godot::Variant(p_value);
+	assign(r_target, std::move(value.get()));
+}
+
 // A value of a type a Variant holds in place (a Vector2, a Color...)
 // written into the Variant, as assign() writes an int (and a Transform2D,
 // AABB, Basis, Transform3D or Projection into one already holding one, in
@@ -2263,7 +2299,7 @@ inline void assign(godot::Variant &r_target, const T &p_value) {
 			r_target = p_value;
 		}
 	} else {
-		r_target = p_value;
+		assign_converted(r_target, p_value);
 	}
 }
 // From a String about to be discarded (a method's or str()'s result): into
@@ -2275,7 +2311,23 @@ inline void assign(godot::Variant &r_target, godot::String &&p_value) {
 		*internal_pointer<godot::String>(r_target) = std::move(p_value);
 		return;
 	}
-	assign(r_target, godot::Variant(p_value));
+	assign_converted(r_target, p_value);
+}
+// The same for a packed array about to be discarded (a constructor's or a
+// method's result): swapped into a target already holding that type (as a
+// loop's temporary does after its first run), where godot-cpp's
+// conversion would make, copy and free a Variant through the engine. Only
+// where the target is the sole holder of its Variant::PackedArrayRef:
+// Variant copies share it (another variable, an array's element), and
+// must keep the old array.
+template <typename T>
+inline std::enable_if_t<!std::is_lvalue_reference_v<T> && is_packed_array(godot::internal::VariantInternalType<std::decay_t<T>>::type)> assign(godot::Variant &r_target, T &&p_value) {
+	if (type_of(r_target) == godot::internal::VariantInternalType<std::decay_t<T>>::type && packed_refcount_offset >= 0 &&
+			reinterpret_cast<std::atomic<uint32_t> *>(held_pointer(r_target) + packed_refcount_offset)->load(std::memory_order_acquire) == 1) {
+		*internal_pointer<std::decay_t<T>>(r_target) = std::move(p_value);
+		return;
+	}
+	assign_converted(r_target, p_value);
 }
 template <typename T>
 inline void assign(godot::Variant &r_target, const Constant<T> &p_value) {
@@ -2543,6 +2595,11 @@ inline void assign_trivial(godot::Variant &r_target, godot::Variant::Type, const
 	}
 	return nullptr;
 }
+// VariantIndexedSetGet_PackedStringArray::get(): the String at `p_index`
+// (negative from the end) of the PackedStringArray `p_array` holds, copied
+// into `r_ret`, read in the engine's memory (packed_data_offset); false
+// out of bounds. The engine's otherwise (get_indexed_engine()).
+bool packed_string_get(const godot::Variant &p_array, int64_t p_index, godot::Variant &r_ret);
 [[gnu::always_inline]] inline bool get_indexed(const godot::Variant &p_base, int64_t p_index, godot::Variant &r_ret, bool p_counted = false) {
 	if (array_data_offset >= 0 && type_of(p_base) == godot::Variant::ARRAY) {
 		const int64_t size = array_size(p_base);
@@ -2602,6 +2659,97 @@ inline void assign_trivial(godot::Variant &r_target, godot::Variant::Type, const
 	}
 	return set_indexed_engine(r_base, p_index, p_value);
 }
+
+// A typed local Array[bool], Array[int] or Array[float] the compiler proved
+// never leaves its function (ScriptEmitter::find_native_arrays()): its
+// elements as plain values, where an Array holds a 24-byte Variant each
+// and checks every write (read-only, typed, shared). Nothing else can
+// reach it, so it is never read-only or shared, and the compiler lets in
+// only values of the element type. It does what the Array's own code does
+// (array.cpp): [index] negative from the end, size(), resize() (an int,
+// new elements false, 0 or 0.0), fill(), clear(), append(). An error
+// message, or the debugger, sees an Array copy (variant()).
+godot::Variant native_array_variant(godot::Variant::Type p_type, const void *p_elements, int64_t p_count);
+int64_t native_array_resize_failed(godot::Variant::Type p_type, int p_size);
+void native_array_append_failed();
+template <typename T>
+class NativeArray {
+	static_assert(std::is_same_v<T, bool> || std::is_same_v<T, int64_t> || std::is_same_v<T, double>);
+	T *elements = nullptr;
+	int64_t count = 0;
+	int64_t capacity = 0;
+
+	bool reserve(int64_t p_count) {
+		if (p_count <= capacity) {
+			return true;
+		}
+		const int64_t grown = p_count > capacity * 2 ? p_count : capacity * 2;
+		if (uint64_t(grown) > SIZE_MAX / sizeof(T)) {
+			return false;
+		}
+		T *moved = static_cast<T *>(std::realloc(elements, size_t(grown) * sizeof(T)));
+		if (moved == nullptr) {
+			return false;
+		}
+		elements = moved;
+		capacity = grown;
+		return true;
+	}
+
+public:
+	static constexpr godot::Variant::Type TYPE = std::is_same_v<T, bool> ? godot::Variant::BOOL : std::is_same_v<T, int64_t> ? godot::Variant::INT : godot::Variant::FLOAT;
+
+	NativeArray() = default;
+	NativeArray(const NativeArray &) = delete;
+	NativeArray &operator=(const NativeArray &) = delete;
+	~NativeArray() { std::free(elements); }
+
+	int64_t size() const { return count; }
+	void clear() { count = 0; }
+	[[gnu::always_inline]] bool get(int64_t p_index, T &r_value) const {
+		const int64_t index = p_index < 0 ? p_index + count : p_index;
+		if (index < 0 || index >= count) {
+			return false;
+		}
+		r_value = elements[index];
+		return true;
+	}
+	[[gnu::always_inline]] bool set(int64_t p_index, T p_value) {
+		const int64_t index = p_index < 0 ? p_index + count : p_index;
+		if (index < 0 || index >= count) {
+			return false;
+		}
+		elements[index] = p_value;
+		return true;
+	}
+	void fill(T p_value) {
+		for (int64_t i = 0; i < count; i++) {
+			elements[i] = p_value;
+		}
+	}
+	// Array::resize(int): the engine's own call reports a negative size,
+	// or one it cannot allocate (an Array's elements take more room).
+	int64_t resize(int64_t p_size) {
+		const int size = int(p_size);
+		if (size < 0 || !reserve(size)) {
+			return native_array_resize_failed(TYPE, size);
+		}
+		for (int64_t i = count; i < size; i++) {
+			elements[i] = T();
+		}
+		count = size;
+		return 0;
+	}
+	void append(T p_value) {
+		if (count == capacity && !reserve(count + 1)) {
+			native_array_append_failed();
+			return;
+		}
+		elements[count++] = p_value;
+	}
+	[[gnu::cold]] godot::Variant variant() const { return native_array_variant(TYPE, elements, count); }
+	static godot::Variant debug_variant(const void *p_array) { return static_cast<const NativeArray *>(p_array)->variant(); }
+};
 
 // `p_value in p_array` (OperatorEvaluatorInArrayFind: Array::find()) for a
 // value whose type compares by its integers alone (int, bool, Vector2i,
@@ -2682,6 +2830,60 @@ inline V wrap_components(V p_a, const V &p_b, F p_op) {
 	}
 	return p_a;
 }
+// Integer vector / and % (Vector2i::operator/ and operator%: per int32_t
+// component, Math::division_no_overflow() and modulo_no_overflow(); by an
+// int, its int32_t truncation). OPERATOR_VALIDATED's evaluator, which a
+// release build takes, divides by a zero component in C++, undefined; ARM
+// gives 0, and the dividend for %, as int_div()'s callers give for ints.
+inline int32_t component_div(int32_t p_a, int32_t p_b) {
+	return p_b == 0 ? 0 : p_b == -1 ? int32_t(0 - uint32_t(p_a)) : p_a / p_b;
+}
+inline int32_t component_mod(int32_t p_a, int32_t p_b) {
+	return p_b == 0 ? p_a : p_b == -1 ? 0 : p_a % p_b;
+}
+template <typename V>
+inline V vector_div(V p_a, const V &p_b) {
+	for (int i = 0; i < V::AXIS_COUNT; i++) {
+		p_a[i] = component_div(p_a[i], p_b[i]);
+	}
+	return p_a;
+}
+template <typename V>
+inline V vector_div(V p_a, int64_t p_b) {
+	for (int i = 0; i < V::AXIS_COUNT; i++) {
+		p_a[i] = component_div(p_a[i], int32_t(p_b));
+	}
+	return p_a;
+}
+template <typename V>
+inline V vector_mod(V p_a, const V &p_b) {
+	for (int i = 0; i < V::AXIS_COUNT; i++) {
+		p_a[i] = component_mod(p_a[i], p_b[i]);
+	}
+	return p_a;
+}
+template <typename V>
+inline V vector_mod(V p_a, int64_t p_b) {
+	for (int i = 0; i < V::AXIS_COUNT; i++) {
+		p_a[i] = component_mod(p_a[i], int32_t(p_b));
+	}
+	return p_a;
+}
+// OperatorEvaluatorDivNZ/ModNZ's test (variant_op.h), which a debug build
+// takes: any zero component, or an int divisor of 0 (before truncation).
+template <typename V>
+inline bool has_zero(const V &p_b) {
+	for (int i = 0; i < V::AXIS_COUNT; i++) {
+		if (p_b[i] == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+inline bool has_zero(int64_t p_b) {
+	return p_b == 0;
+}
+
 template <typename V>
 inline V wrap_vector_add(const V &p_a, const V &p_b) {
 	return wrap_components(p_a, p_b, [](uint32_t a, uint32_t b) { return a + b; });
@@ -2707,7 +2909,7 @@ inline V wrap_vector_abs(const V &p_a) {
 // double (variant_op.cpp: OperatorEvaluatorAdd<int64_t, int64_t, int64_t>,
 // <double, int64_t, double> and the rest compute the same), for the
 // operators untyped code uses most: arithmetic and comparisons, and int
-// shifts. False, with `r_target` untouched, for any other operator and for
+// shifts and bitwise operators. False, with `r_target` untouched, for any other operator and for
 // an int division or modulo by zero, which the engine evaluates and reports.
 // Shifts are the validated evaluator's: OPCODE_OPERATOR evaluates untyped
 // operands with the validated evaluator it caches on the first run (debug
@@ -2762,6 +2964,15 @@ inline bool evaluate_numbers(godot::Variant::Operator p_op, T p_a, T p_b, godot:
 		case godot::Variant::OP_SHIFT_RIGHT:
 			if constexpr (ints) {
 				assign(r_target, p_op == godot::Variant::OP_SHIFT_LEFT ? shift_left(p_a, p_b) : shift_right(p_a, p_b));
+				return true;
+			} else {
+				return false; // Not defined for floats.
+			}
+		case godot::Variant::OP_BIT_AND:
+		case godot::Variant::OP_BIT_OR:
+		case godot::Variant::OP_BIT_XOR:
+			if constexpr (ints) {
+				assign(r_target, p_op == godot::Variant::OP_BIT_AND ? p_a & p_b : p_op == godot::Variant::OP_BIT_OR ? p_a | p_b : p_a ^ p_b);
 				return true;
 			} else {
 				return false; // Not defined for floats.
@@ -2850,6 +3061,14 @@ inline bool evaluate(godot::Variant::Operator p_op, const godot::Variant &p_a, c
 // run, and in a debug build any failure of Variant::evaluate(); a release
 // build otherwise goes on with Variant::evaluate()'s value.
 bool evaluate_at_place(godot::Variant::Operator p_op, const godot::Variant &p_a, const godot::Variant &p_b, godot::Variant &r_target, std::atomic<uint32_t> &r_place);
+// An integer vector / or % by the same type or an int (/ by a float too),
+// on a divisor with no zero, where both builds' results are the validated
+// evaluator's (gdnc::vector_div()), or a float vector, Color or Quaternion
+// / by a float, an int or (a vector or a Color) the same type; false, computing nothing, otherwise.
+// For evaluate_at_place(), which these reach: evaluate_at() inlines
+// numbers only, and stays as small as that at every untyped operator.
+bool evaluate_vector(godot::Variant::Operator p_op, const godot::Variant &p_a, const godot::Variant &p_b, godot::Variant &r_target);
+
 // evaluate_at_place(), inline where its result is evaluate()'s: on the
 // place's recorded types for every operator but `in`, `%` and `/` (those
 // inline for numbers only: evaluate_numbers(), a zero divisor out of line),
@@ -3159,11 +3378,55 @@ inline GDExtensionPtrOperatorEvaluator ptr_operator(godot::Variant::Operator p_o
 // Raw storage for a value one of the engine's pointer constructors builds
 // in place (memnew_placement): a godot-cpp Array or Dictionary built first
 // would hold an allocation the constructor writes over.
+// A packed array's elements are released natively where another holder
+// keeps them (stored, it was copied into a Variant): one reference dropped,
+// as CowData::_unref() drops it, where godot-cpp's destructor is an
+// engine call; the last reference (or no native layout) goes to it.
 template <typename T>
 struct Constructed {
 	alignas(T) uint8_t storage[sizeof(T)];
 	T &get() { return *std::launder(reinterpret_cast<T *>(storage)); }
-	~Constructed() { get().~T(); }
+	~Constructed() {
+		if constexpr (is_packed_array(godot::internal::VariantInternalType<T>::type)) {
+			if (packed_data_offset >= 0) {
+				uint8_t *data;
+				std::memcpy(&data, storage + packed_data_offset, sizeof(data));
+				if (data == nullptr || add_if_at_least(*reinterpret_cast<std::atomic<uint64_t> *>(data + string_refcount_offset), uint64_t(2), -1)) {
+					return;
+				}
+			}
+		}
+		get().~T();
+	}
+};
+// `r_target = T(args...)` for a T a Variant holds in its own bytes (a
+// String, StringName, NodePath, Array or Dictionary: after the type, as
+// string_in() lays it out), built by the engine's pointer constructor
+// `p_constructor` inside a nil Variant, as CONSTRUCT_VALIDATED builds it in
+// its target, then swapped in, the target's old value released: no Variant
+// made from a godot-cpp value, and no destructor of one.
+inline void construct_in(godot::Variant &r_target, godot::Variant::Type p_type, GDExtensionPtrConstructor p_constructor, const GDExtensionConstTypePtr *p_args) {
+	LocalVariant built;
+	uint8_t *raw = reinterpret_cast<uint8_t *>(built.get()._native_ptr());
+	const int32_t type = p_type;
+	std::memcpy(raw, &type, sizeof(type));
+	p_constructor(raw + 8, p_args);
+	assign(r_target, std::move(built.get()));
+}
+// An empty packed array for a method to assign its result to: zero bytes,
+// as the engine's default constructor leaves every packed type
+// (check_variant_layout() verifies it), where godot-cpp's constructor is an engine
+// call; released as Constructed releases it.
+[[gnu::visibility("hidden")]] extern bool empty_packed_is_zero;
+template <typename T>
+struct EmptyPacked : Constructed<T> {
+	EmptyPacked() {
+		if (empty_packed_is_zero) {
+			std::memset(this->storage, 0, sizeof(T));
+		} else {
+			new (this->storage) T();
+		}
+	}
 };
 inline GDExtensionPtrConstructor ptr_constructor(godot::Variant::Type p_type, int32_t p_index) {
 	return godot::gdextension_interface::variant_get_ptr_constructor(GDExtensionVariantType(p_type), p_index);

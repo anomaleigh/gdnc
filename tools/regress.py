@@ -168,6 +168,7 @@ STEPS = [
     ("docs", "quick", check("godot_version", "--docs")),
     ("mirrors", "quick", check("mirror_check")),
     ("hotpaths", "quick", check("hotpath_check")),
+    ("matrix_self_test", "quick", check("matrix_check", "--self-test")),
     ("spike2", "quick", check("spike2_check")),
     ("spike3", "quick", check("spike3_check", "--skip-build")),
     ("conformance", "quick", check("conformance")),
@@ -196,6 +197,8 @@ STEPS = [
     # The iOS simulator: an Apple engine build, and a log that prints each engine error's code with its message.
     ("conformance_ios", "full", check("conformance", "--target", "ios-simulator")),
     ("corpus", "full", check("corpus_check")),
+    # Timed too, so alone: every built-in operation, never slower compiled (tests/matrix/known_slower.txt aside).
+    ("matrix", "full", check("matrix_check")),
     # Last and alone: it times games, so nothing else may load the machine.
     ("real_projects", "full", check("real_projects_check")),
 ]

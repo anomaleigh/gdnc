@@ -36,6 +36,26 @@ class ObjectID(int):
     """An object, which the debugger sends as its instance ID."""
 
 
+class TypedArray(list):
+    """An Array typed with a builtin type (Array[int]): its elements, and
+    the type (a Variant.Type), which equality compares too."""
+
+    def __init__(self, element_type, items):
+        super().__init__(items)
+        self.element_type = element_type
+
+    def __eq__(self, other):
+        return isinstance(other, TypedArray) and self.element_type == other.element_type and list.__eq__(self, other)
+
+    def __ne__(self, other):
+        return not self == other
+
+    __hash__ = None
+
+    def __repr__(self):
+        return f"TypedArray({self.element_type}, {list.__repr__(self)})"
+
+
 def _pad(length):
     return b"\0" * ((4 - length % 4) % 4)
 
@@ -110,15 +130,21 @@ def decode(data, offset=0):
             return ObjectID(struct.unpack_from("<Q", data, offset)[0]), offset + 8
         raise ValueError("full objects are not supported; the debugger sends objects as IDs")
     if kind == ARRAY:
+        # A builtin element type (Array[int]) comes first (_decode_container_type()).
+        typed = (header >> 16) & 0b11
+        if typed > 1:
+            raise ValueError("arrays typed with a class or script are not supported")
+        element_type = None
+        if typed:
+            (element_type,) = struct.unpack_from("<i", data, offset)
+            offset += 4
         (count,) = struct.unpack_from("<I", data, offset)
         offset += 4
-        if header & (0b11 << 16):
-            raise ValueError("typed arrays are not supported")
         items = []
         for _ in range(count & 0x7FFFFFFF):
             item, offset = decode(data, offset)
             items.append(item)
-        return items, offset
+        return (items if element_type is None else TypedArray(element_type, items)), offset
     if kind == DICTIONARY:
         (count,) = struct.unpack_from("<I", data, offset)
         offset += 4
@@ -208,6 +234,9 @@ def self_test():
     engine = encode(["stack_dump", 1, [3, "res://a.gd", 4, "f"]])
     assert engine[:8] == struct.pack("<II", ARRAY, 3)
     assert decode(struct.pack("<IQ", OBJECT | FLAG_64, 99))[0] == 99
+    # Array[int] [5, 6]: builtin element type (1 << 16), the type, then the count.
+    typed = decode(struct.pack("<IiIIiIi", ARRAY | (1 << 16), INT, 2, INT, 5, INT, 6))[0]
+    assert typed == TypedArray(INT, [5, 6]) and typed != [5, 6] and typed != TypedArray(BOOL, [5, 6]), typed
     print("PASS self-test")
 
 

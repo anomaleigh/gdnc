@@ -622,9 +622,19 @@ func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: S
 			job.append_array(compile_flags)
 			# Unpacking the toolchain again gives the runtime headers new
 			# times; compare their content instead, which VERSION fixes.
-			job.append_array(["-include-pch", pch, "-fpch-validate-input-files-content", "-c", emit_dir.path_join(file), "-o", object])
+			job.append_array(["-include-pch", pch, "-fpch-validate-input-files-content", "-c", emit_dir.path_join(file), "-o", object + ".tmp"])
 			jobs.append(job)
 	var failure := _run_parallel(cc, jobs)
+	# Each object written aside and renamed once all compiled, as the
+	# precompiled header is: zig leaves an empty object for a source it
+	# failed to compile (for macOS), which the next build would link.
+	var compiled := failure.is_empty() and not _stopped()
+	for job in jobs:
+		var written: String = job[job.size() - 1]
+		if not compiled:
+			DirAccess.remove_absolute(written)
+		elif DirAccess.rename_absolute(written, written.trim_suffix(".tmp")) != OK:
+			failure = "could not move " + written
 	if _stopped():
 		return []
 	if not failure.is_empty():

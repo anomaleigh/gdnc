@@ -61,7 +61,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import godot_version  # noqa: E402
 import zig_build  # noqa: E402
 from linux_check import ARCHITECTURES, RUN_TIMEOUT_SECONDS, godot_binary  # noqa: E402
-from package_toolchain import host_pack_name, package, runtime_pack_name, write_packs  # noqa: E402
+from package_toolchain import host_pack_name, package, runtime_pack_name, write_packs, write_zip  # noqa: E402
 from phase3_check import PROJECT as PHASE3, expect_clean  # noqa: E402
 from spike1_check import EXPORTS, GODOT, CheckFailed, app_binary, expect_no_sources, expect_output, remove_exports, run, import_project  # noqa: E402
 
@@ -265,6 +265,7 @@ def check_download(toolchain):
         # during it would leave its checksum file for the next check to remove.
         opened = open_editor_until(env, "GDNC: no newer GDNC release", verbose=True)
         expect_fetched("opening the editor", opened, [host_pack_name(), runtime_pack_name("macos-arm64")])
+        expect_no_errors("download: opening the editor", opened.stdout)
         for step in ("downloading", "unpacking", "installed"):
             if f"GDNC: {step} " + runtime_pack_name("macos-arm64") not in opened.stdout.replace(f"downloading {env['GDNC_DOWNLOAD_URL']}/", "downloading "):
                 raise CheckFailed(f"download: the editor did not report {step} the runtime pack\n{opened.stdout[-3000:]}")
@@ -302,7 +303,8 @@ def check_update(env, fetched, data, toolchain, served, expect_fetched):
     folder of its own, moved to gdnc/update/ when complete (an old staging
     folder of another editor is removed), and the next export switches the
     cache to them. An addon from another
-    release than the toolchain is reported."""
+    release than the toolchain is reported, and updated when accepted
+    (check_addon_update())."""
     installed = data / "gdnc" / host_pack_name()
     update = data / "gdnc" / "update" / host_pack_name()
     extension = PROJECT / "bin" / "gdnc.gdextension"
@@ -311,6 +313,7 @@ def check_update(env, fetched, data, toolchain, served, expect_fetched):
         # This machine's runtime (the Windows export left only Windows's), then nothing newer.
         opened = open_editor_until(env, "GDNC: no newer GDNC release", verbose=True)
         expect_fetched("opening the editor with release 2 cached", opened, [runtime_pack_name("macos-arm64")])
+        expect_no_errors("update: opening the editor", opened.stdout)
         if update.exists():
             raise CheckFailed(f"update: the editor found an update where there is none\n{opened.stdout[-3000:]}")
         fetched.clear()
@@ -342,6 +345,8 @@ def check_update(env, fetched, data, toolchain, served, expect_fetched):
             raise CheckFailed("update: the update was not kept apart from the cache until the next export")
         if "GDNC: the newer GDNC release is downloaded" not in opened.stdout:
             raise CheckFailed(f"update: the editor did not report the update\n{opened.stdout[-3000:]}")
+        check_addon_update(env, served, extension, (update / "BRIDGE").read_text().strip())
+        fetched.clear()
         extension.write_text(original)
         result = export("macOS", OUT / "Update.app", env)
         expect_fetched("the export after an update", result, [])
@@ -354,6 +359,44 @@ def check_update(env, fetched, data, toolchain, served, expect_fetched):
     finally:
         extension.write_text(original)
     print("PASS update")
+
+
+def check_addon_update(env, served, extension, bridge):
+    """An accepted addon update (GDNC_ACCEPT_ADDON_UPDATE=1 stands for the
+    dialog's button) replaces the project's addon (here bin/) with the
+    published one, checked to be from the toolchain's release, and leaves no
+    file set aside; a published addon from another release changes
+    nothing."""
+    outdated = extension.read_text()
+    accept = dict(env, GDNC_ACCEPT_ADDON_UPDATE="1")
+    folder = WORK / "addon"
+    archive = served / f"gdnc-addon-{godot_version.full_version()}.zip"
+    try:
+        for published, expected in ((outdated, "GDNC: could not update the addon"), (outdated.replace("from another release", bridge), "GDNC: updated the addon")):
+            shutil.rmtree(folder, ignore_errors=True)
+            (folder / "addons" / "gdnc").mkdir(parents=True)
+            (folder / "addons" / "gdnc" / "gdnc.gdextension").write_text(published)
+            write_zip(folder, archive)
+            opened = open_editor_until(accept, expected)
+            if opened.returncode != 0:
+                raise CheckFailed(f"addon update: the editor did not say '{expected}'\n{opened.stdout[-3000:]}")
+            if extension.read_text() != (outdated if published == outdated else published):
+                raise CheckFailed(f"addon update: after '{expected}', {extension} is not as it should be")
+            left = [path.name for path in extension.parent.iterdir() if path.name.endswith(".gdnc-replaced")]
+            if left:
+                raise CheckFailed(f"addon update: files set aside were left: {left}")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        for path in (archive, archive.with_name(archive.name + ".sha256")):
+            path.unlink(missing_ok=True)
+    print("PASS addon update")
+
+
+def expect_no_errors(label, output):
+    """An editor or export that went as it should prints no engine errors."""
+    errors = [line for line in output.splitlines() if line.startswith("ERROR:")]
+    if errors:
+        raise CheckFailed(f"{label}: printed errors\n" + "\n".join(errors[:10]))
 
 
 def open_editor_until(env, text, verbose=False):

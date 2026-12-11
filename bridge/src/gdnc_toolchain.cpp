@@ -307,6 +307,10 @@ static bool discard_tree(const String &p_path) {
 // with the ToolchainLock held: nothing else uses them then.
 static void remove_discarded(const String &p_path) {
 	const String folder = p_path.get_base_dir();
+	// Listing a missing folder prints an engine error.
+	if (!DirAccess::dir_exists_absolute(folder)) {
+		return;
+	}
 	for (const String &name : DirAccess::get_directories_at(folder)) {
 		if (name.begins_with(p_path.get_file() + ".old.")) {
 			remove_tree(folder.path_join(name));
@@ -840,19 +844,23 @@ static void check_for_update(const String &p_cache) {
 		const auto stale = [&](const String &p_path, bool p_own) {
 			return p_own || Time::get_singleton()->get_unix_time_from_system() - FileAccess::get_modified_time(p_path) > STALE_STAGING_SECONDS;
 		};
-		for (const String &name : DirAccess::get_directories_at(folder)) {
+		// Listing a missing folder prints an engine error (the first start
+		// has no update folder yet).
+		const bool staged = DirAccess::dir_exists_absolute(folder);
+		for (const String &name : staged ? DirAccess::get_directories_at(folder) : PackedStringArray()) {
 			const String path = folder.path_join(name);
 			if (name.begins_with(update.get_file() + ".") && stale(path, path == staging)) {
 				remove_tree(path);
 			}
 		}
-		for (const String &name : DirAccess::get_files_at(folder)) {
+		for (const String &name : staged ? DirAccess::get_files_at(folder) : PackedStringArray()) {
 			const String path = folder.path_join(name);
 			if (name.ends_with(".zip.sha256") && stale(path, name.ends_with(vformat(".%d.zip.sha256", OS::get_singleton()->get_process_id())))) {
 				DirAccess::remove_absolute(path);
 			}
 		}
-		for (const String &target : DirAccess::get_directories_at(p_cache.path_join("runtime"))) {
+		const String runtimes = p_cache.path_join("runtime");
+		for (const String &target : DirAccess::dir_exists_absolute(runtimes) ? DirAccess::get_directories_at(runtimes) : PackedStringArray()) {
 			// Not one install_pack() or discard_tree() left (`<target>.partial`, `.old.<pid>`).
 			if (!target.contains(".") && runtime_state(p_cache, target) == RUNTIME_MATCHING) {
 				targets.push_back(target);
@@ -913,11 +921,131 @@ static void check_for_update(const String &p_cache) {
 // other bridge sources than p_toolchain (BRIDGE, tools/package_toolchain.py;
 // the addon's .gdextension records its own): a library the editor has loaded
 // cannot replace itself, so the addon is updated by hand.
+// Where check_addon() found the addon outdated: the toolchain it compared
+// with (its BRIDGE), set before addon_outdated_flag.
+static std::string outdated_against;
+static std::atomic<bool> addon_outdated_flag{ false };
+
+static String manual_addon_update() {
+	return "Download " + download_base() + "/gdnc-addon-" + godot_version() + ".zip, replace the addon's folder with the one in it, and restart the editor.";
+}
+
 static void check_addon(const String &p_toolchain) {
 	if (!addon_matches(p_toolchain)) {
-		UtilityFunctions::print("GDNC: this project's GDNC addon (", String::utf8(addon_folder.c_str()), ") is from another GDNC release than the toolchain. Download ",
-				download_base(), "/gdnc-addon-", godot_version(), ".zip, replace the addon's folder with the one in it, and restart the editor.");
+		UtilityFunctions::print("GDNC: this project's GDNC addon (", String::utf8(addon_folder.c_str()), ") is from another GDNC release than the toolchain. ", manual_addon_update());
+		outdated_against = p_toolchain.utf8().get_data();
+		addon_outdated_flag.store(true, std::memory_order_release);
 	}
+}
+
+bool addon_outdated() {
+	return addon_outdated_flag.load(std::memory_order_acquire);
+}
+
+// What a file of the addon becomes when update_addon() replaces it: a
+// loaded library can be renamed (on Windows too), not overwritten or
+// deleted. Removed once it can be (remove_replaced_addon_files()).
+static const char *const REPLACED_SUFFIX = ".gdnc-replaced";
+
+// p_folder's files, recursively, as paths relative to it.
+static void list_files(const String &p_folder, const String &p_prefix, PackedStringArray &r_files) {
+	for (const String &file : DirAccess::get_files_at(p_folder.path_join(p_prefix))) {
+		r_files.push_back(p_prefix.path_join(file));
+	}
+	for (const String &sub : DirAccess::get_directories_at(p_folder.path_join(p_prefix))) {
+		list_files(p_folder, p_prefix.path_join(sub), r_files);
+	}
+}
+
+void remove_replaced_addon_files() {
+	const String addon = ProjectSettings::get_singleton()->globalize_path(String::utf8(addon_folder.c_str()));
+	if (addon_folder.empty() || !DirAccess::dir_exists_absolute(addon)) {
+		return;
+	}
+	PackedStringArray files;
+	list_files(addon, "", files);
+	for (const String &file : files) {
+		if (file.ends_with(REPLACED_SUFFIX)) {
+			DirAccess::remove_absolute(addon.path_join(file));
+		}
+	}
+}
+
+static bool replace_addon(String &r_error) {
+	const String addon = ProjectSettings::get_singleton()->globalize_path(String::utf8(addon_folder.c_str()));
+	if (addon_folder.empty() || !DirAccess::dir_exists_absolute(addon) || !addon_outdated()) {
+		r_error = "the addon's folder is not known.";
+		return false;
+	}
+	// Downloaded, checked against its published SHA-256 and unpacked where
+	// nothing reads it: the project changes only once all of it is there.
+	const String staging = EditorInterface::get_singleton()->get_editor_paths()->get_data_dir().path_join("gdnc").path_join(vformat("addon.%d", OS::get_singleton()->get_process_id()));
+	remove_tree(staging);
+	if (!install_pack("gdnc-addon-" + godot_version(), staging, r_error)) {
+		return false;
+	}
+	const String source = staging.path_join("addons").path_join("gdnc");
+	const String bridge = FileAccess::get_file_as_string(String::utf8(outdated_against.c_str()).path_join("BRIDGE")).strip_edges();
+	Ref<ConfigFile> config;
+	config.instantiate();
+	if (config->load(source.path_join("gdnc.gdextension")) != OK || String(config->get_value("gdnc", "bridge", "")) != bridge) {
+		remove_tree(staging);
+		r_error = "the published addon is not from the toolchain's release (one may be being published now).";
+		return false;
+	}
+	PackedStringArray files;
+	list_files(source, "", files);
+	// Each file the new addon has: the old one set aside, then the new one
+	// copied in (the editor data folder may be on another disk). On any
+	// failure, everything goes back as it was.
+	PackedStringArray set_aside;
+	PackedStringArray placed;
+	bool done = true;
+	for (const String &file : files) {
+		const String path = addon.path_join(file);
+		if (FileAccess::file_exists(path)) {
+			DirAccess::remove_absolute(path + String(REPLACED_SUFFIX));
+			if (DirAccess::rename_absolute(path, path + String(REPLACED_SUFFIX)) != OK) {
+				r_error = "could not set " + path + " aside.";
+				done = false;
+				break;
+			}
+			set_aside.push_back(path);
+		}
+	}
+	for (int i = 0; done && i < files.size(); i++) {
+		const String path = addon.path_join(files[i]);
+		DirAccess::make_dir_recursive_absolute(path.get_base_dir());
+		if (DirAccess::copy_absolute(source.path_join(files[i]), path) != OK) {
+			r_error = "could not write " + path + ".";
+			done = false;
+			break;
+		}
+		placed.push_back(path);
+	}
+	if (!done) {
+		for (const String &path : placed) {
+			DirAccess::remove_absolute(path);
+		}
+		for (const String &path : set_aside) {
+			DirAccess::rename_absolute(path + String(REPLACED_SUFFIX), path);
+		}
+	}
+	remove_tree(staging);
+	if (done) {
+		remove_replaced_addon_files(); // Not a loaded library on Windows: the next start removes those.
+		UtilityFunctions::print("GDNC: updated the addon (", String::utf8(addon_folder.c_str()), "); restarting the editor");
+	}
+	return done;
+}
+
+bool update_addon() {
+	String error;
+	if (replace_addon(error)) {
+		return true;
+	}
+	UtilityFunctions::push_warning("GDNC: could not update the addon: ", error, " Nothing was changed. ", manual_addon_update());
+	return false;
 }
 
 // Background downloads report through set_progress() as the background

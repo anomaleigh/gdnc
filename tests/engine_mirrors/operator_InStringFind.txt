@@ -1,0 +1,12 @@
+class OperatorEvaluatorInStringFind<Left, String> : public CommonEvaluate<OperatorEvaluatorInStringFind<Left, String>> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		const Left &str_a = VariantInternalAccessor<Left>::get(p_left);
+		const String &str_b = VariantInternalAccessor<String>::get(p_right);
+		VariantInternalAccessor<bool>::get(r_ret) = str_b.find(str_a) != -1;
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(PtrToArg<String>::convert(p_right).find(PtrToArg<Left>::convert(p_left)) != -1, r_ret);
+	}
+	using ReturnType = bool;
+};

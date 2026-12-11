@@ -510,10 +510,11 @@ String ScriptEmitter::through_variant(const String &p_value, Kind p_from, Kind p
 		// others), rather than by godot-cpp's conversion, an engine call.
 		return read_local_variant_expr(p_value, p_to);
 	}
-	if (is_scalar(p_from) && p_to == Kind::VARIANT) {
-		// Only stored (store()): gdnc::assign()'s int, float and bool
-		// overloads write it in place, without a godot-cpp Variant.
-		return vformat("%s(%s)", cpp_type(p_from), p_value);
+	if (is_native(p_from) && p_to == Kind::VARIANT) {
+		// Only stored (store()): gdnc::assign() writes an int, float, bool
+		// or value held in place without a godot-cpp Variant (whose move is
+		// out of line, and whose destruction an engine call, nil or not).
+		return is_scalar(p_from) ? vformat("%s(%s)", cpp_type(p_from), p_value) : p_value;
 	}
 	const bool direct = p_from == p_to || p_from == Kind::VARIANT;
 	return direct ? p_value : vformat("gdnc::as_variant(%s)", p_value);
@@ -777,6 +778,21 @@ bool ScriptEmitter::emit_assign(const IROp &p_op) {
 	// written, and releasing such a value runs no code, so when is unseen.
 	const bool plain_target = target.type.kind == GDScriptDataType::BUILTIN && (target.type.builtin_type == Variant::STRING || target.type.builtin_type == Variant::STRING_NAME || target.type.builtin_type == Variant::NODE_PATH || packed_class(target.type.builtin_type) != nullptr);
 	const bool move = (cleared_next(source) || (plain_target && source.type.kind == GDScriptDataType::BUILTIN && source.type.builtin_type == target.type.builtin_type && dead_after(source))) && kind_of(target.type) == Kind::VARIANT;
+	// Into an untyped variable, from a temporary not read again whose type
+	// holds no object, directly or inside (`r = PackedInt32Array()`,
+	// `r = a + "!"`; not an Array, Dictionary or Callable): its value
+	// swapped in, and the variable's old value, which the swap left in the
+	// temporary, released at once, where the copy would release it
+	// (OPCODE_ASSIGN's operator=); the temporary's own reference, which the
+	// copy would leave until it is next written, is never seen for such a
+	// type.
+	const Variant::Type source_type = source.type.kind == GDScriptDataType::BUILTIN ? source.type.builtin_type : Variant::NIL;
+	const bool holds_no_object = source_type != Variant::NIL && source_type != Variant::OBJECT && source_type != Variant::ARRAY && source_type != Variant::DICTIONARY && source_type != Variant::CALLABLE;
+	if (!move && holds_no_object && target.type.kind == GDScriptDataType::VARIANT && is_variant_variable(target) && dead_after(source)) {
+		line(vformat("gdnc::assign(%s, std::move(%s));", write(target), read(source)));
+		line(vformat("gdnc::release(%s);", write(source)));
+		return true;
+	}
 	const String value = read(source);
 	const String moved = move ? vformat("std::move(%s)", value) : value;
 	if (is_typed_container(target.type)) {
@@ -905,6 +921,9 @@ bool ScriptEmitter::emit_op(const IROp &p_op) {
 		return true; // Scopes come from if/else/endif; locals are function-wide.
 	}
 	line(vformat("// %s", op));
+	if (const IRAddress *array = native_array_of(p_op)) {
+		return emit_native_array_op(p_op, *array);
+	}
 	if (op == "assign") {
 		return emit_assign(p_op);
 	}
@@ -1104,10 +1123,12 @@ void ScriptEmitter::declare_variables() {
 					return;
 				}
 				const Kind kind = kind_of(a.type);
-				const String name = vformat("%s%d_%s", a.mode == Address::TEMPORARY ? "t" : "l", a.slot, kind_suffix(kind));
+				const String name = vformat("%s%d_%s", a.mode == Address::TEMPORARY ? "t" : "l", a.slot, variable_suffix(a.mode, a.slot, kind));
 				if (!declared.has(name)) {
 					declared.push_back(name);
-					if (coroutine) {
+					if (a.mode == Address::LOCAL_VARIABLE && native_arrays.has(a.slot)) {
+						line(vformat("gdnc::NativeArray<%s> %s;", cpp_type(native_arrays[a.slot]), name));
+					} else if (coroutine) {
 						frame_fields.push_back(cpp_type(kind) + " " + name);
 					} else if (kind == Kind::VARIANT) {
 						// Destroyed without an engine call unless it holds
@@ -1117,6 +1138,9 @@ void ScriptEmitter::declare_variables() {
 						line(vformat("Variant &%s = %s_storage.get();", name, name));
 					} else {
 						line(vformat("%s %s = %s;", cpp_type(kind), name, zero_value(kind)));
+					}
+					if (a.mode == Address::LOCAL_VARIABLE && inferred_locals.has(a.slot)) {
+						line(vformat("[[maybe_unused]] bool l%d_w = false;", a.slot));
 					}
 				}
 			});
@@ -1393,7 +1417,7 @@ Vector<Pair<String, String>> ScriptEmitter::debug_locals() const {
 		locals.push_back({ function->params[i].name, vformat("p%d", i) });
 	}
 	for (const IRVariable &local : function->locals) {
-		const String variable = vformat("l%d_%s", local.slot, kind_suffix(kind_of(local.type)));
+		const String variable = vformat("l%d_%s", local.slot, variable_suffix(Address::LOCAL_VARIABLE, local.slot, kind_of(local.type)));
 		// A local no op uses was never declared.
 		if (declared_variables.has(variable)) {
 			locals.push_back({ local.name, variable });
@@ -1440,10 +1464,13 @@ String ScriptEmitter::debug_frame(int p_index) const {
 
 // The statement GDNC_LINE runs to refresh the frame's locals snapshot.
 String ScriptEmitter::debug_snapshot() const {
-	String arguments = debug_snapshot_arguments();
-	if (!arguments.is_empty()) {
-		// ", a, b" -> ", gdnc::debug_value(a), gdnc::debug_value(b)"
-		arguments = ", gdnc::debug_value(" + arguments.substr(2).replace(", ", "), gdnc::debug_value(") + ")";
+	// ", a, b" -> ", gdnc::debug_value(a), gdnc::debug_value(b)"; an
+	// inferred local (l4_i) as gdnc::debug_written(l4_w, l4_i).
+	String arguments;
+	const String variables = debug_snapshot_arguments();
+	for (const String &variable : variables.substr(2).split(", ", false)) {
+		const int slot = variable.begins_with("l") ? variable.substr(1).get_slicec('_', 0).to_int() : -1;
+		arguments += slot >= 0 && inferred_locals.has(slot) ? vformat(", gdnc::debug_written(l%d_w, %s)", slot, variable) : vformat(", gdnc::debug_value(%s)", variable);
 	}
 	return "gdnc_locals(gdnc_frame.refresh_locals()" + arguments + ")";
 }
@@ -1595,9 +1622,14 @@ bool ScriptEmitter::emit_function(int p_index) {
 	}
 	frame_fields.clear();
 	resume_points = 0;
+	native_arrays.clear();
+	inferred_locals.clear();
+	keyed_index_ops.clear();
 	if (coroutine) {
 		return emit_coroutine(p_index);
 	}
+	infer_local_types();
+	find_native_arrays();
 
 	out += signature_comment(*function) + "\n";
 	out += debug_function(p_index);
@@ -2055,6 +2087,13 @@ bool ScriptEmitter::emit_ops_body() {
 		op_keeps_self_cache = false;
 		if (!emit_op(op)) {
 			return false;
+		}
+		// An inferred local's flag for the debugger: written (a `for` writes
+		// its variable at the top of each pass), or null again.
+		const bool clears = op.op == StringName("clear_address");
+		const char *written = clears ? "address" : op.op == StringName("for") ? "variable" : op_flags(op.op) & OP_WRITES ? "target" : nullptr;
+		if (const IRField *target = written != nullptr ? find_field(op, written) : nullptr; target != nullptr && target->address.mode == Address::LOCAL_VARIABLE && inferred_locals.has(target->address.slot)) {
+			line(vformat("l%d_w = %s;", target->address.slot, clears ? "false" : "true"));
 		}
 		for (const KeyValue<uint32_t, LazyDefault> &lazy : lazy_defaults) {
 			if (lazy.value.get_op <= op_index) {
@@ -2721,7 +2760,12 @@ String Emitter::emit_register(const Project &p_project) {
 	for (const int64_t id : p_project.ids) {
 		cpp += vformat("namespace gdnc_script_%d {\nextern const gdnc::ClassInfo class_info;\n}\n", id);
 	}
-	cpp += "\nvoid gdnc_register_compiled() {\n";
+	// The first function of the generated code (objects are linked in name
+	// order, after the runtime's): on a 64-byte boundary, so the generated
+	// code keeps its alignment whatever the runtime's size. Otherwise any
+	// runtime change moved every game function and loop within its cache
+	// line (identical code a few per cent slower or faster: docs/benchmarks.md).
+	cpp += "\n__attribute__((aligned(64))) void gdnc_register_compiled() {\n";
 	for (const int64_t id : p_project.ids) {
 		cpp += vformat("\tgdnc::register_class(&gdnc_script_%d::class_info);\n", id);
 	}

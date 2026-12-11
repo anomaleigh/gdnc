@@ -25,7 +25,8 @@
 // <editor data dir>/gdnc/update/, and the next export or Run Compiled moves
 // them into the cache, so a build never sees half of each. It also says in
 // the Output panel when the project's addon is from another release than
-// the toolchain (the addon cannot replace its own loaded library).
+// the toolchain; the editor plugin then offers to replace it with the
+// published one and restart (a loaded library cannot replace itself).
 // Nothing is written anywhere else, so removing GDNC's toolchain means
 // deleting that one folder.
 //
@@ -95,6 +96,19 @@ godot::String find_toolchain(const godot::PackedStringArray &p_targets, godot::S
 // if they are not cached and no local toolchain is set; an export meanwhile
 // waits for it. stop_prefetch() cancels the download and waits for the
 // thread: call it before the editor plugin goes away.
+// Whether the background thread found the project's addon from another
+// GDNC release than the toolchain (the Output panel says how to update it
+// by hand).
+bool addon_outdated();
+// Replaces the project's addon with the published one of the toolchain's
+// release (checked against its SHA-256), for an editor restart to load:
+// each file it has is set aside and the new one copied in. On failure,
+// returns false and warns, saying how to update it by hand; the addon is
+// as it was.
+bool update_addon();
+// Removes the files of the addon update_addon() set aside that it could
+// not remove (a library still loaded on Windows): at the editor's start.
+void remove_replaced_addon_files();
 void start_prefetch();
 void stop_prefetch();
 

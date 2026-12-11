@@ -1,5 +1,5 @@
-# Builtin methods whose result has heap storage (Array, Dictionary, packed
-# arrays, StringName, NodePath...), which compiled code writes straight into
+# Builtin methods whose result has heap storage (String, Array, Dictionary,
+# packed arrays, StringName, NodePath...), which compiled code writes straight into
 # a local or temporary target: fresh targets and reused ones, a target
 # holding another type, the base or an argument as the target, typed
 # results, a member as the target while a map() callback reads it, and an
@@ -7,6 +7,14 @@
 # A packed array result after another packed array went through the same
 # temporary: a Variant copy of a packed array shares it, so writing into
 # the temporary in place would change the variable it was copied to.
+class Talker:
+	extends RefCounted
+
+	func _to_string() -> String:
+		print("_to_string runs")
+		return "talker"
+
+
 class Noisy:
 	extends RefCounted
 	var label := ""
@@ -74,3 +82,24 @@ func test():
 	var first := PackedInt32Array()
 	var parts := "1,2".split(",")
 	print(first, " ", parts)
+	# String results: into a String, into a variable holding another type
+	# (an object whose release prints, around a method that runs
+	# _to_string()), the base or an argument as the target, a StringName
+	# base, and the result kept while the target changes again.
+	var text := "Hello"
+	var shout := text.to_upper()
+	var kept := shout
+	shout = text.to_lower()
+	var name_base: StringName = &"node_name"
+	var trimmed := name_base.trim_suffix("_name")
+	text = text.substr(1)
+	var suffix := "lo"
+	suffix = text.trim_suffix(suffix)
+	print(shout, " ", kept, " ", trimmed, " ", text, " ", suffix)
+	var holder = Noisy.new("string target")
+	print("before format")
+	holder = "{0}!".format([Talker.new()])
+	print("after format ", holder)
+	var number = 5
+	number = text.repeat(2)
+	print(number, " ", typeof(number))

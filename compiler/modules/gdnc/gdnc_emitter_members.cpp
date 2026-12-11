@@ -195,7 +195,8 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 	depth++;
 	const String field = member_field(vformat("static_cast<gdnc_script_%d::Instance *>(%s)", project.ids[declared], object_self), *member);
 	if (p_set) {
-		line(member_kind == Kind::VARIANT ? vformat("gdnc::assign(%s, gdnc::as_variant(%s));", field, read(value)) : vformat("%s = %s;", field, read(value)));
+		// gdnc::assign() takes a plain value as it is (no godot-cpp Variant to make and destroy).
+		line(member_kind == Kind::VARIANT ? vformat("gdnc::assign(%s, %s);", field, read(value)) : vformat("%s = %s;", field, read(value)));
 	} else if (lending) {
 		if (nil_temporaries.has(value.slot)) {
 			line(vformat("%s = &%s;", lent, field));
@@ -420,7 +421,13 @@ bool ScriptEmitter::emit_untyped_field(const IROp &p_op) {
 	const Kind target_kind = kind_of(target.type);
 	Vector<Variant::Type> types;
 	for (int type = Variant::NIL + 1; type < Variant::VARIANT_MAX; type++) {
-		if (!is_value(value_kind(Variant::Type(type))) || !Variant::has_member(Variant::Type(type), name) || !is_plain_field(Variant::Type(type), name)) {
+		// Not a transform's or Projection's: to_value() would copy the whole
+		// value through godot-cpp, where the getter by name reads its member
+		// (measured: untyped Transform3D.basis 1.14x the interpreter's time).
+		if (type == Variant::TRANSFORM2D || type == Variant::TRANSFORM3D || type == Variant::PROJECTION) {
+			continue;
+		}
+		if (!is_value(value_kind(Variant::Type(type))) || !Variant::has_member(Variant::Type(type), name) || plain_field(Variant::Type(type), name).is_empty()) {
 			continue;
 		}
 		const Kind member_kind = kind_of_builtin(Variant::get_member_type(Variant::Type(type), name));
@@ -439,7 +446,7 @@ bool ScriptEmitter::emit_untyped_field(const IROp &p_op) {
 		const Kind member_kind = kind_of_builtin(Variant::get_member_type(type, name));
 		line(vformat("\tcase %s: {", type_enum(type)));
 		depth += 2;
-		line(vformat("const %s value = static_cast<%s>(gdnc::to_value<%s>(field_base).%s);", cpp_type(member_kind), cpp_type(member_kind), Variant::get_type_name(type), String(name)));
+		line(vformat("const %s value = static_cast<%s>(gdnc::to_value<%s>(field_base).%s);", cpp_type(member_kind), cpp_type(member_kind), Variant::get_type_name(type), plain_field(type, name)));
 		line(store(target, through_variant("value", member_kind, target_kind)));
 		line("break;");
 		depth -= 2;

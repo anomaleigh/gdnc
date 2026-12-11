@@ -439,8 +439,11 @@ def compile_objects(target, config, files, obj_dir, debug_roots=()):
             jobs.append([*compiler(target), *(debug_flags if own else flags), *bridge, "-c", str(source), "-o", str(obj)])
     with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
         env = environment(target)
-        for ok, output in pool.map(lambda job: run(job, env), jobs):
+        for job, (ok, output) in zip(jobs, pool.map(lambda job: run(job, env), jobs)):
             if not ok:
+                # The compiler may leave an empty object, newer than its
+                # source: the next build would take it as up to date.
+                Path(job[-1]).unlink(missing_ok=True)
                 raise RuntimeError(f"compile failed:\n{output[-4000:]}")
     obj_dir.mkdir(parents=True, exist_ok=True)
     flags_file.write_text(" ".join(flags + bridge_flags))
@@ -605,6 +608,20 @@ def self_test():
     assert "-mfpmath=sse" in compile_flags("windows-x86_32", "template_debug") and "-msse4.2" in compile_flags("macos-x86_64", "template_debug")
     assert "-Wl,-x" in link_flags("macos-arm64", "template_release"), "macOS release libraries must drop local symbols"
     assert "-Wl,-x" not in link_flags("macos-arm64", "template_debug")
+    # A failed compile leaves no object (an empty one, newer than its
+    # source, would be linked by the next build as up to date).
+    objects = ZIG_DIR / "self-test-objects"
+    shutil.rmtree(objects, ignore_errors=True)
+    objects.mkdir(parents=True)
+    broken = objects / "broken.cpp"
+    broken.write_text("int broken(\n")
+    try:
+        compile_objects("macos-arm64", "template_debug", [broken], objects)  # zig leaves an empty object there
+        raise AssertionError("a source that does not compile compiled")
+    except RuntimeError:
+        pass
+    assert not object_path(broken, objects).exists(), "a failed compile left its object"
+    shutil.rmtree(objects)
     print("PASS self-test")
 
 

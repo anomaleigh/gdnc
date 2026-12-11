@@ -1,0 +1,18 @@
+int String::find(const String &p_str, int p_from) const {
+	const int str_len = p_str.length();
+	const int len = length();
+
+	if (p_from < 0) {
+		p_from = len - str_len + p_from + 1;
+	}
+	if (p_from < 0 || p_from > len - str_len || p_str.is_empty()) {
+		return -1; // Still out of bounds
+	}
+
+	if (p_str.length() == 1) {
+		// Optimize with single-char implementation.
+		return span().find(p_str[0], p_from);
+	}
+
+	return span().find_sequence(p_str.span(), p_from);
+}

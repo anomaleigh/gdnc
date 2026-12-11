@@ -32,3 +32,9 @@ func types_exist() -> void:
 	var names: Array[StringName] = [&"Node", &"NoSuchClass"]
 	var resource: Variant = &"Resource"
 	print(type_exists(names[0]), " ", type_exists(names[1]), " ", type_exists(resource))
+	var as_string: Variant = "Node2D"
+	var any: Variant = "held"
+	any = type_exists(as_string)
+	print(any, " ", typeof(any))
+	any = type_exists(names[1])
+	print(any)

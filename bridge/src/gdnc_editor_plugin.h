@@ -13,6 +13,8 @@
 //   panel and the Stop button.
 // - Registers the toolchain editor settings, and starts fetching the
 //   toolchain in the background if it is not cached (gdnc_toolchain.h).
+// - When that finds the project's addon from another GDNC release than the
+//   toolchain, offers once to update it and restart the editor.
 //
 // Registered only at the editor initialisation level, so exports never see
 // it. Written in C++ inside the bridge rather than as a GDScript addon:
@@ -37,6 +39,9 @@ class GDNCEditorPlugin : public godot::EditorPlugin {
 	void start_compiled(bool p_built, const godot::String &p_error, const godot::String &p_target, const godot::String &p_library);
 	void update_icon();
 	void update_progress();
+	bool addon_update_offered = false;
+	void offer_addon_update();
+	void update_addon();
 
 protected:
 	static void _bind_methods() {}

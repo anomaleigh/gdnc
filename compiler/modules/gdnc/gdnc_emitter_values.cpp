@@ -1044,7 +1044,7 @@ String ScriptEmitter::read(const IRAddress &p_address) {
 			return expr;
 		}
 		case Address::LOCAL_VARIABLE:
-			return vformat("l%d_%s", p_address.slot, kind_suffix(kind));
+			return vformat("l%d_%s", p_address.slot, variable_suffix(Address::LOCAL_VARIABLE, p_address.slot, kind));
 		case Address::FUNCTION_PARAMETER: {
 			const int position = param_position(p_address.slot);
 			if (position < 0) {
@@ -1173,7 +1173,8 @@ String ScriptEmitter::variant_argument(const IRAddress &p_arg, int p_index) {
 		line(vformat("const gdnc::LocalVariant a%d{ %s(%s) };", p_index, cpp_type(kind), read(p_arg)));
 		return vformat("&a%d.get()", p_index);
 	}
-	if (is_value(kind) && is_trivial_type(builtin_type_of(kind)) && is_variable(p_arg)) {
+	// A value literal too (other constants may be Variants already).
+	if (is_value(kind) && is_trivial_type(builtin_type_of(kind)) && (is_variable(p_arg) || (p_arg.mode == Address::CONSTANT && is_value_literal(p_arg)))) {
 		line(vformat("const gdnc::LocalVariant a%d{ %s, %s };", p_index, variant_type_enum(kind), read(p_arg)));
 		return vformat("&a%d.get()", p_index);
 	}
@@ -1200,7 +1201,7 @@ String ScriptEmitter::value_variant(const String &p_name, const IRAddress &p_add
 	}
 	// A vector, colour... written into the Variant in place, as
 	// variant_argument() does, not made by godot-cpp (an engine call).
-	if (is_value(kind) && is_trivial_type(builtin_type_of(kind)) && is_variable(p_address)) {
+	if (is_value(kind) && is_trivial_type(builtin_type_of(kind)) && (is_variable(p_address) || (p_address.mode == Address::CONSTANT && is_value_literal(p_address)))) {
 		return vformat("const gdnc::LocalVariant %s{ %s, %s };", p_name, variant_type_enum(kind), read(p_address));
 	}
 	return vformat("const Variant &%s = gdnc::as_variant(%s);", p_name, read(p_address));
@@ -1215,7 +1216,7 @@ String ScriptEmitter::variant_operand(const IRAddress &p_address) {
 	if (!is_variant_variable(p_address) && is_scalar(kind)) {
 		return vformat("gdnc::LocalVariant(%s(%s)).get()", cpp_type(kind), read(p_address));
 	}
-	if (is_value(kind) && is_trivial_type(builtin_type_of(kind)) && is_variable(p_address)) {
+	if (is_value(kind) && is_trivial_type(builtin_type_of(kind)) && (is_variable(p_address) || (p_address.mode == Address::CONSTANT && is_value_literal(p_address)))) {
 		return vformat("gdnc::LocalVariant(%s, %s).get()", variant_type_enum(kind), read(p_address));
 	}
 	return vformat("gdnc::as_variant(%s)", read(p_address));

@@ -92,7 +92,9 @@ private:
 // only when listed.
 struct DebugLocals {
 	std::vector<const char *> names;
-	std::vector<const godot::Variant *> places; // A Variant local's, or nullptr: `values` holds a copy.
+	std::vector<const void *> places; // A Variant local's, or nullptr: `values` holds a copy.
+	// Builds the value of the local at `places` (a gdnc::NativeArray), or nullptr: `places` is a Variant.
+	std::vector<godot::Variant (*)(const void *)> makers;
 	std::vector<godot::Variant> values; // Plain values only: no reference to keep anything alive.
 	size_t count = 0;
 	size_t noted = 0; // Slots whose name and place this frame has set.
@@ -104,7 +106,7 @@ struct DebugLocals {
 	template <typename T>
 	[[gnu::always_inline]] void add(const char *p_name, const T &p_value) {
 		if (unlikely(count == noted)) {
-			note(p_name, nullptr);
+			note(p_name, nullptr, nullptr);
 		}
 		assign(values[count++], p_value);
 	}
@@ -112,20 +114,29 @@ struct DebugLocals {
 	[[gnu::always_inline]] void add(const char *p_name, std::reference_wrapper<const T> p_value) {
 		static_assert(std::is_same_v<T, LocalVariant> || std::is_same_v<T, godot::Variant>, "debug_value() passes only Variants by reference");
 		if (unlikely(count == noted)) {
-			note(p_name, &as_variant(p_value.get()));
+			note(p_name, &as_variant(p_value.get()), nullptr);
+		}
+		count++;
+	}
+	template <typename T>
+	[[gnu::always_inline]] void add(const char *p_name, std::reference_wrapper<const NativeArray<T>> p_value) {
+		if (unlikely(count == noted)) {
+			note(p_name, &p_value.get(), &NativeArray<T>::debug_variant);
 		}
 		count++;
 	}
 
 private:
-	void note(const char *p_name, const godot::Variant *p_place) {
+	void note(const char *p_name, const void *p_place, godot::Variant (*p_maker)(const void *)) {
 		if (noted == values.size()) {
 			names.push_back(p_name);
 			places.push_back(p_place);
+			makers.push_back(p_maker);
 			values.emplace_back();
 		} else {
 			names[noted] = p_name;
 			places[noted] = p_place;
+			makers[noted] = p_maker;
 		}
 		noted++;
 	}
@@ -141,6 +152,13 @@ template <typename T>
 	} else {
 		return std::cref(p_value);
 	}
+}
+
+// An untyped local the compiler typed (int, float or bool): null until
+// first written, as GDScript's untyped slot is.
+template <typename T>
+[[gnu::always_inline]] inline godot::Variant debug_written(bool p_written, T p_value) {
+	return p_written ? godot::Variant(p_value) : godot::Variant();
 }
 
 // A running compiled function on its thread's call stack: what get_stack(),

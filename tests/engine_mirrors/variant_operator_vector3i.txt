@@ -1,0 +1,17 @@
+Variant::operator Vector3i() const {
+	if (type == VECTOR3I) {
+		return *reinterpret_cast<const Vector3i *>(_data._mem);
+	} else if (type == VECTOR3) {
+		return *reinterpret_cast<const Vector3 *>(_data._mem);
+	} else if (type == VECTOR2) {
+		return Vector3i(reinterpret_cast<const Vector2 *>(_data._mem)->x, reinterpret_cast<const Vector2 *>(_data._mem)->y, 0.0);
+	} else if (type == VECTOR2I) {
+		return Vector3i(reinterpret_cast<const Vector2i *>(_data._mem)->x, reinterpret_cast<const Vector2i *>(_data._mem)->y, 0.0);
+	} else if (type == VECTOR4) {
+		return Vector3i(reinterpret_cast<const Vector4 *>(_data._mem)->x, reinterpret_cast<const Vector4 *>(_data._mem)->y, reinterpret_cast<const Vector4 *>(_data._mem)->z);
+	} else if (type == VECTOR4I) {
+		return Vector3i(reinterpret_cast<const Vector4i *>(_data._mem)->x, reinterpret_cast<const Vector4i *>(_data._mem)->y, reinterpret_cast<const Vector4i *>(_data._mem)->z);
+	} else {
+		return Vector3i();
+	}
+}

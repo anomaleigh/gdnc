@@ -44,10 +44,44 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 		loop.packed_container = builtin && kind_of(list.type) == Kind::VARIANT ? packed_class(list.type.builtin_type) : nullptr;
 		if (loop.packed_container != nullptr) {
 			loop.packed_element = kind_of_builtin(Variant::get_indexed_element_type(list.type.builtin_type));
+		} else if (builtin && list.type.builtin_type == Variant::PACKED_STRING_ARRAY) {
+			// Its Strings copied from the array (gdnc::packed_string_get()).
+			loop.packed_container = "PackedStringArray";
+			loop.packed_element = Kind::VARIANT;
+		}
+		switch (builtin && !loop.int_container ? list.type.builtin_type : Variant::NIL) {
+			case Variant::FLOAT:
+			case Variant::VECTOR2:
+			case Variant::VECTOR2I:
+			case Variant::VECTOR3:
+			case Variant::VECTOR3I:
+			case Variant::STRING:
+				loop.bounded = list.type.builtin_type;
+				break;
+			default:
+				break;
 		}
 		if (loop.int_container) {
 			declare_local("int64_t", v + "size", read(list));
-		} else if (loop.array_container || loop.packed_container) {
+		} else if (loop.bounded != Variant::NIL && loop.bounded != Variant::STRING) {
+			// The bounds, as the opcodes read them from the loop's copy of
+			// the container: a float counts from 0 to it; a Vector2 or
+			// Vector2i from x to y; a Vector3 or Vector3i from x to y by z
+			// (in double for the float vectors).
+			const String list_value = read(list);
+			const bool ints = loop.bounded == Variant::VECTOR2I || loop.bounded == Variant::VECTOR3I;
+			const char *type = ints ? "int64_t" : "double";
+			if (loop.bounded == Variant::FLOAT) {
+				declare_local(type, v + "from", "0.0");
+				declare_local(type, v + "to", list_value);
+			} else {
+				declare_local(type, v + "from", vformat("%s(%s.x)", type, list_value));
+				declare_local(type, v + "to", vformat("%s(%s.y)", type, list_value));
+				if (loop.bounded == Variant::VECTOR3 || loop.bounded == Variant::VECTOR3I) {
+					declare_local(type, v + "step", vformat("%s(%s.z)", type, list_value));
+				}
+			}
+		} else if (loop.array_container || loop.packed_container || loop.bounded == Variant::STRING) {
 			// A reference to the array, as the interpreter iterates it even if
 			// the variable changes; read natively (gdnc::array_at(),
 			// gdnc::packed_get()).
@@ -95,14 +129,79 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			depth++;
 			value = v + "count";
 			value_kind = Kind::INT;
+		} else if (loop.bounded == Variant::STRING) {
+			// ITERATE_STRING: each character as a String (substr(i, 1)) of
+			// the loop's copy, whose length does not change.
+			declare_local("int64_t", v + "size", vformat("gdnc::string_length(%sarray)", v));
+			declare_local("int64_t", v + "count", "0");
+			declare_local("bool", v + "more", v + "size > 0");
+			// Into the loop's variable itself where it takes the String as
+			// it is, as ITERATE_STRING writes its iterator.
+			const bool in_place = !conversion && is_variant_variable(variable);
+			String character = write(variable);
+			if (!in_place) {
+				character = v + "character";
+				if (coroutine) {
+					declare_local("Variant", character, "Variant()");
+				} else {
+					line(vformat("gdnc::LocalVariant %scharacter_storage;", v));
+					line(vformat("Variant &%scharacter = %scharacter_storage.get();", v, v));
+				}
+			}
+			line(vformat("while (%smore) {", v));
+			depth++;
+			// The engine's substr() writes into the character's String
+			// (gdnc::string_in()), as ITERATE_STRING into its iterator's.
+			line("{");
+			depth++;
+			line(vformat("static const GDExtensionPtrBuiltInMethod substr = gdnc::ptr_builtin_method(Variant::STRING, %s, INT64_C(%d));", cached_name("substr"), (int64_t)Variant::get_builtin_method_hash(Variant::STRING, "substr")));
+			line("const int64_t one = 1;");
+			line(vformat("const GDExtensionConstTypePtr args[] = { &%scount, &one };", v));
+			line(vformat("substr(gdnc::internal_value<String>(%sarray), args, gdnc::string_in(%s), 2);", v, character));
+			depth--;
+			line("}");
+			if (in_place) {
+				return true;
+			}
+			value = character;
+			value_kind = Kind::VARIANT;
+		} else if (loop.bounded != Variant::NIL) {
+			const bool ints = loop.bounded == Variant::VECTOR2I || loop.bounded == Variant::VECTOR3I;
+			declare_local(ints ? "int64_t" : "double", v + "count", v + "from");
+			const bool stepped = loop.bounded == Variant::VECTOR3 || loop.bounded == Variant::VECTOR3I;
+			declare_local("bool", v + "more", stepped ? vformat("%sfrom == %sto ? false : (%sfrom < %sto ? %sstep > 0 : %sstep < 0)", v, v, v, v, v, v) : vformat("%sfrom < %sto", v, v));
+			line(vformat("while (%smore) {", v));
+			depth++;
+			value = v + "count";
+			value_kind = ints ? Kind::INT : Kind::FLOAT;
 		} else if (loop.int_container || loop.array_container || loop.packed_container) {
 			declare_local("int64_t", v + "count", "0");
 			declare_local("bool", v + "more", vformat("%s > 0", loop_size(loop.int_container, loop.packed_container, v)));
+			const bool string_storage = loop.packed_container && loop.packed_element == Kind::VARIANT && (conversion || !is_variant_variable(variable));
+			if (string_storage) {
+				if (coroutine) {
+					declare_local("Variant", v + "element", "Variant()");
+				} else {
+					line(vformat("gdnc::LocalVariant %selement_storage;", v));
+					line(vformat("Variant &%selement = %selement_storage.get();", v, v));
+				}
+			}
 			line(vformat("while (%smore) {", v));
 			depth++;
 			if (loop.int_container) {
 				value = v + "count";
 				value_kind = Kind::INT;
+			} else if (loop.packed_container && loop.packed_element == Kind::VARIANT) {
+				// ITERATE_PACKED_STRING_ARRAY: the String copied into the loop's
+				// variable where it takes it as it is, as into its iterator.
+				// Always in range: the copy is this loop's alone.
+				if (!conversion && is_variant_variable(variable)) {
+					line(vformat("gdnc::packed_string_get(%sarray, %scount, %s);", v, v, write(variable)));
+					return true;
+				}
+				line(vformat("gdnc::packed_string_get(%sarray, %scount, %selement);", v, v, v));
+				value = v + "element";
+				value_kind = Kind::VARIANT;
 			} else if (loop.packed_container) {
 				// Always in range: the copy is this loop's alone.
 				value_kind = loop.packed_element;
@@ -176,6 +275,17 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 		if (loop.range) {
 			line(vformat("%scount = gdnc::wrap_add(%scount, %sstep);", v, v, v));
 			line(vformat("%smore = !((%sstep < 0 && %scount <= %sto) || (%sstep > 0 && %scount >= %sto));", v, v, v, v, v, v, v));
+		} else if (loop.bounded == Variant::STRING) {
+			line(vformat("%scount++;", v));
+			line(vformat("%smore = %scount < %ssize;", v, v, v));
+		} else if (loop.bounded == Variant::VECTOR3 || loop.bounded == Variant::VECTOR3I) {
+			line(vformat("%scount += %sstep;", v, v));
+			line(vformat("%smore = !((%sstep < 0 && %scount <= %sto) || (%sstep > 0 && %scount >= %sto));", v, v, v, v, v, v, v));
+		} else if (loop.bounded != Variant::NIL) {
+			// ITERATE_FLOAT, ITERATE_VECTOR2, ITERATE_VECTOR2I: up by one
+			// until the count reaches the bound (never, for a NaN).
+			line(vformat("%scount++;", v));
+			line(vformat("%smore = !(%scount >= %sto);", v, v, v));
 		} else if (loop.int_container || loop.array_container || loop.packed_container) {
 			line(vformat("%scount++;", v));
 			line(vformat("%smore = %scount < %s;", v, v, loop_size(loop.int_container, loop.packed_container, v)));
@@ -706,6 +816,103 @@ const char *packed_class(Variant::Type p_type, bool *r_numbers) {
 	return packed;
 }
 
+// emit_indexed() on a typed value held natively (`v[i]`, `basis[i] = c`):
+// the engine's indexed getter and setter for it (variant_setget.cpp's
+// INDEXED_SETGET_STRUCT_BUILTIN_NUMERIC/_ACCESSOR/_FUNC), a bounds test
+// and the element in place, without a Variant. Setting needs the variable
+// itself and a value of exactly the element type (SET_INDEXED_VALIDATED).
+bool ScriptEmitter::emit_value_index(const IRAddress &p_base, const IRAddress &p_index, const IRAddress &p_value, bool p_set) {
+	const Kind base_kind = kind_of(p_base.type);
+	if (!is_value(base_kind) || p_index.type.kind != GDScriptDataType::BUILTIN || p_index.type.builtin_type != Variant::INT) {
+		return false;
+	}
+	const Variant::Type type = builtin_type_of(base_kind);
+	int size = 0;
+	const char *access = "%s[i]"; // INDEXED_SETGET_STRUCT_BUILTIN_NUMERIC
+	switch (type) {
+		case Variant::VECTOR2:
+		case Variant::VECTOR2I:
+			size = 2;
+			break;
+		case Variant::VECTOR3:
+		case Variant::VECTOR3I:
+			size = 3;
+			break;
+		case Variant::VECTOR4:
+		case Variant::VECTOR4I:
+		case Variant::COLOR:
+			size = 4;
+			break;
+		case Variant::TRANSFORM2D: // INDEXED_SETGET_STRUCT_BUILTIN_ACCESSOR
+			size = 3;
+			access = "%s.columns[i]";
+			break;
+		case Variant::PROJECTION:
+			size = 4;
+			access = "%s.columns[i]";
+			break;
+		case Variant::BASIS: // INDEXED_SETGET_STRUCT_BUILTIN_FUNC
+			size = 3;
+			access = nullptr;
+			break;
+		default:
+			return false;
+	}
+	const Variant::Type element_type = Variant::get_indexed_element_type(type);
+	const Kind element_kind = kind_of_builtin(element_type);
+	if (p_set && (!is_variable(p_base) || p_value.type.kind != GDScriptDataType::BUILTIN || p_value.type.builtin_type != element_type)) {
+		return false;
+	}
+	line("{");
+	depth++;
+	const String base = p_set ? read(p_base) : native_lvalue(p_base, base_kind, "base");
+	line(vformat("const int64_t i = %s;", read(p_index)));
+	line(vformat("if (i < 0 || i >= %d) {", size));
+	depth++;
+	// Release: GET_INDEXED_VALIDATED leaves its target as it was;
+	// SET_INDEXED_VALIDATED changes nothing.
+	line(index_failure(vformat("gdnc::as_variant(%s)", base), "i", p_value, p_set));
+	depth--;
+	line("} else {");
+	depth++;
+	if (p_set) {
+		const String element = native_lvalue(p_value, element_kind, "value");
+		if (access == nullptr) {
+			line(vformat("%s.set_column(i, %s);", base, element));
+		} else {
+			const String target = vformat(access, base);
+			line(vformat("%s = static_cast<std::remove_reference_t<decltype(%s)>>(%s);", target, target, element));
+		}
+	} else {
+		const String element = access == nullptr ? vformat("%s.get_column(i)", base) : vformat(access, base);
+		line(vformat("const %s value = static_cast<%s>(%s);", cpp_type(element_kind), cpp_type(element_kind), element));
+		line(store(p_value, through_variant("value", element_kind, kind_of(p_value.type))));
+	}
+	depth--;
+	line("}");
+	depth--;
+	line("}");
+	// A plain value's element: no other code runs, unless a Variant
+	// store frees an object.
+	op_keeps_self_cache = p_set || is_native(kind_of(p_value.type));
+	return true;
+}
+
+// The failure of `[index]` read into or written from `p_value`, with an
+// int index: GET/SET_INDEXED_VALIDATED's (the read's target as it was, in
+// release); or, where the index is an untyped local the compiler typed
+// (keyed_index_ops), GET_KEYED's and SET_KEYED's, as the interpreter keys
+// by the Variant then (the read's target nil, in release).
+String ScriptEmitter::index_failure(const String &p_base, const String &p_index, const IRAddress &p_value, bool p_set) {
+	if (!keyed_index_ops.has(current_op)) {
+		return fail_runtime_or(vformat("gdnc::indexed_error(%s, %s, %s)", p_base, p_index, p_set ? "true" : "false"), "");
+	}
+	if (p_set) {
+		return fail_runtime_or(vformat("gdnc::keyed_set_error(%s, gdnc::as_variant(%s), gdnc::as_variant(%s))", p_base, p_index, read(p_value)), "");
+	}
+	return fail_runtime_or(vformat("gdnc::keyed_error(%s, gdnc::as_variant(%s), nullptr)", p_base, p_index), store(p_value, read_local_variant_expr("Variant()", kind_of(p_value.type))));
+}
+
 // `source[index]` and `target[index] = source` (write_get()/write_set()).
 // write_get()/write_set() with an int index on a typed base held as a
 // Variant (Array, packed arrays...), where the interpreter takes
@@ -715,6 +922,9 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 	const IRAddress &base = address(p_op, p_set ? "target" : "source");
 	const IRAddress &index = address(p_op, "index");
 	const IRAddress &value = address(p_op, p_set ? "source" : "target");
+	if (emit_value_index(base, index, value, p_set)) {
+		return true;
+	}
 	if (base.type.kind != GDScriptDataType::BUILTIN || kind_of(base.type) != Kind::VARIANT || index.type.kind != GDScriptDataType::BUILTIN || index.type.builtin_type != Variant::INT) {
 		return false;
 	}
@@ -726,7 +936,7 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 	const Variant::Type element_type = Variant::get_indexed_element_type(type);
 	const bool validated_set = element_type != Variant::NIL && value.type.kind == GDScriptDataType::BUILTIN && value.type.builtin_type == element_type;
 	const auto set_error = [&](const String &p_base) {
-		return validated_set ? vformat("gdnc::indexed_error(%s, %s, true)", p_base, read(index)) : vformat("gdnc::keyed_set_error(%s, gdnc::as_variant(%s), gdnc::as_variant(%s))", p_base, read(index), read(value));
+		return validated_set ? index_failure(p_base, read(index), value, true) : fail_runtime_or(vformat("gdnc::keyed_set_error(%s, gdnc::as_variant(%s), gdnc::as_variant(%s))", p_base, read(index), read(value)), "");
 	};
 	if (p_set) {
 		// An Array takes any value: its indexed setter checks read-only
@@ -766,7 +976,7 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 		depth++;
 		// Release: SET_INDEXED_VALIDATED goes on; GET_INDEXED_VALIDATED
 		// too, leaving its target as it was.
-		line(fail_runtime_or(p_set ? set_error(base_variant) : vformat("gdnc::indexed_error(%s, %s, false)", base_variant, read(index)), ""));
+		line(p_set ? set_error(base_variant) : index_failure(base_variant, read(index), value, false));
 		depth--;
 		if (p_set) {
 			line("}");
@@ -778,6 +988,18 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 			depth--;
 			line("}");
 		}
+		depth--;
+		line("}");
+		return true;
+	}
+	// A PackedStringArray's String copied straight into the target, as
+	// GET_INDEXED_VALIDATED's getter writes it (gdnc::packed_string_get());
+	// out of bounds, the target as it was.
+	if (!p_set && type == Variant::PACKED_STRING_ARRAY && kind_of(value.type) == Kind::VARIANT) {
+		const String base_variant = vformat("gdnc::as_variant(%s)", read(base));
+		line(vformat("if (!gdnc::packed_string_get(%s, %s, %s)) {", base_variant, read(index), write(value)));
+		depth++;
+		line(index_failure(base_variant, read(index), value, false));
 		depth--;
 		line("}");
 		return true;
@@ -804,7 +1026,7 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 		line(vformat("%s = &gdnc::as_variant(%s);", lent, write(value)));
 		line(vformat("if (!gdnc::get_indexed(%s, %s, %s)) {", base_variant, read(index), write(value)));
 		depth++;
-		line(fail_runtime_or(vformat("gdnc::indexed_error(%s, %s, false)", base_variant, read(index)), ""));
+		line(index_failure(base_variant, read(index), value, false));
 		depth--;
 		line("}");
 		depth--;
@@ -835,7 +1057,7 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 	}
 	depth++;
 	// Release: as above.
-	line(fail_runtime_or(p_set ? set_error(base_variant) : vformat("gdnc::indexed_error(%s, %s, false)", base_variant, read(index)), ""));
+	line(p_set ? set_error(base_variant) : index_failure(base_variant, read(index), value, false));
 	depth--;
 	if (p_set) {
 		line("}");
@@ -894,6 +1116,583 @@ bool ScriptEmitter::emit_keyed(const IROp &p_op, bool p_set) {
 	depth--;
 	line("}");
 	return true;
+}
+
+// A typed local Array of bools, ints or floats that nothing outside its
+// function can reach is held as a gdnc::NativeArray: its elements as plain
+// values instead of a Variant each, read and written without an Array's
+// checks. Kept only if every op that names the variable is one of those
+// native_array_use() allows (an allow-list: anything else, from passing it
+// anywhere to iterating it, keeps the Array), in a function without
+// lambdas or awaits (emit_function() takes coroutines elsewhere).
+void ScriptEmitter::find_native_arrays() {
+	native_arrays.clear();
+	for (const IROp &op : function->ops) {
+		if (op.op == StringName("lambda")) {
+			return;
+		}
+	}
+	HashMap<uint32_t, Kind> candidates;
+	HashMap<uint32_t, GDScriptDataType> types;
+	HashSet<uint32_t> refused;
+	for (const IRVariable &local : function->locals) {
+		const GDScriptDataType &type = local.type;
+		bool native = false;
+		if (type.kind == GDScriptDataType::BUILTIN && type.builtin_type == Variant::ARRAY && type.has_container_element_type(0)) {
+			const GDScriptDataType element = type.get_container_element_type(0);
+			native = element.kind == GDScriptDataType::BUILTIN && (element.builtin_type == Variant::BOOL || element.builtin_type == Variant::INT || element.builtin_type == Variant::FLOAT);
+		}
+		// A slot two variables share must hold the same type for both. A
+		// rest parameter holds the call's arguments.
+		if (!native || int(local.slot) == function->rest_slot || refused.has(local.slot) || (types.has(local.slot) && types[local.slot] != type)) {
+			refused.insert(local.slot);
+			candidates.erase(local.slot);
+			continue;
+		}
+		types[local.slot] = type;
+		candidates[local.slot] = kind_of_builtin(type.get_container_element_type(0).builtin_type);
+	}
+	for (int i = 0; i < function->ops.size() && !candidates.is_empty(); i++) {
+		for (const IRField &field : function->ops[i].fields) {
+			field.for_each_address([&](const IRAddress &p_address) {
+				if (p_address.mode == Address::LOCAL_VARIABLE && candidates.has(p_address.slot) &&
+						(field.kind != IRField::ADDRESS || p_address.type != types[p_address.slot] || !native_array_use(i, field.key, p_address.type))) {
+					candidates.erase(p_address.slot);
+				}
+			});
+		}
+	}
+	native_arrays = candidates;
+}
+
+// Whether op `p_op` names a native array candidate typed `p_type` (as its
+// field `p_key`) only in a way NativeArray does as the Array would.
+bool ScriptEmitter::native_array_use(int p_op, const char *p_key, const GDScriptDataType &p_type) const {
+	const IROp &op = function->ops[p_op];
+	const String key = p_key;
+	const GDScriptDataType element = p_type.get_container_element_type(0);
+	const auto is_builtin = [](const IRAddress &p_address, Variant::Type p_builtin) {
+		return p_address.type.kind == GDScriptDataType::BUILTIN && p_address.type.builtin_type == p_builtin;
+	};
+	// A result stored as the value it is, or into a Variant.
+	const auto plain_target = [&](const IRAddress &p_target, Variant::Type p_builtin) {
+		const Kind kind = kind_of(p_target.type);
+		return p_target.mode == Address::NIL || kind == Kind::VARIANT || kind == kind_of_builtin(p_builtin);
+	};
+	// The variable emptied: `var a: Array[int]` (clear_address), or
+	// `var a: Array[int] = []` (an empty typed Array, then assigned).
+	if (op.op == StringName("clear_address")) {
+		return key == "address";
+	}
+	if (op.op == StringName("assign")) {
+		if (key != "target" || p_op == 0) {
+			return false;
+		}
+		const IRAddress &source = address(op, "source");
+		const IROp &previous = function->ops[p_op - 1];
+		const IRField *elements = find_field(previous, "args");
+		const IRAddress &made = address(previous, "target");
+		return source.mode == Address::TEMPORARY && previous.op == StringName("construct_typed_array") && made.mode == Address::TEMPORARY && made.slot == source.slot &&
+				made.type == p_type && elements != nullptr && elements->list.is_empty();
+	}
+	if (op.op == StringName("get")) {
+		return key == "source" && is_builtin(address(op, "index"), Variant::INT) && plain_target(address(op, "target"), element.builtin_type);
+	}
+	if (op.op == StringName("set")) {
+		return key == "target" && is_builtin(address(op, "index"), Variant::INT) && is_builtin(address(op, "source"), element.builtin_type);
+	}
+	if (op.op == StringName("call_builtin_type") && key == "base") {
+		const String method = text(op, "method");
+		const IRField *args = find_field(op, "args");
+		const IRAddress &target = address(op, "target");
+		if (args == nullptr) {
+			return false;
+		}
+		if (method == "size") {
+			return args->list.is_empty() && plain_target(target, Variant::INT);
+		}
+		if (method == "resize") {
+			return args->list.size() == 1 && is_builtin(args->list[0], Variant::INT) && plain_target(target, Variant::INT);
+		}
+		if (method == "clear") {
+			return args->list.is_empty() && target.mode == Address::NIL;
+		}
+		if (method == "fill" || method == "append") {
+			return args->list.size() == 1 && is_builtin(args->list[0], element.builtin_type) && target.mode == Address::NIL;
+		}
+	}
+	return false;
+}
+
+// The native array op `p_op` works on, or nullptr.
+const IRAddress *ScriptEmitter::native_array_of(const IROp &p_op) const {
+	if (native_arrays.is_empty()) {
+		return nullptr;
+	}
+	for (const IRField &field : p_op.fields) {
+		if (field.kind == IRField::ADDRESS && field.address.mode == Address::LOCAL_VARIABLE && native_arrays.has(field.address.slot)) {
+			return &field.address;
+		}
+	}
+	return nullptr;
+}
+
+// An op on a native array (find_native_arrays() allowed it). Failures read
+// as the Array's: the message is made from an Array copy (variant()).
+bool ScriptEmitter::emit_native_array_op(const IROp &p_op, const IRAddress &p_array) {
+	const String array = read(p_array);
+	const Kind element = native_arrays[p_array.slot];
+	// Runs no code but its own: no object is freed, no script runs.
+	op_keeps_self_cache = true;
+	if (p_op.op == StringName("clear_address") || p_op.op == StringName("assign")) {
+		line(vformat("%s.clear();", array));
+		return true;
+	}
+	if (p_op.op == StringName("get")) {
+		const IRAddress &index = address(p_op, "index");
+		line("{");
+		depth++;
+		line(vformat("%s element;", cpp_type(element)));
+		line(vformat("if (!%s.get(%s, element)) {", array, read(index)));
+		depth++;
+		// Release: GET_INDEXED_VALIDATED goes on, its target as it was.
+		line(index_failure(array + ".variant()", read(index), address(p_op, "target"), false));
+		depth--;
+		line("} else {");
+		depth++;
+		line(store(address(p_op, "target"), "element"));
+		depth--;
+		line("}");
+		depth--;
+		line("}");
+		return true;
+	}
+	if (p_op.op == StringName("set")) {
+		const IRAddress &index = address(p_op, "index");
+		const IRAddress &value = address(p_op, "source");
+		line(vformat("if (!%s.set(%s, %s)) {", array, read(index), read_native(value)));
+		depth++;
+		// As emit_indexed(): an Array's write is SET_KEYED's, and goes on in release.
+		line(fail_runtime_or(vformat("gdnc::keyed_set_error(%s.variant(), gdnc::as_variant(%s), gdnc::as_variant(%s))", array, read(index), read_native(value)), ""));
+		depth--;
+		line("}");
+		return true;
+	}
+	const String method = text(p_op, "method");
+	const Vector<IRAddress> &args = find_field(p_op, "args")->list;
+	if (method == "size") {
+		line(store(address(p_op, "target"), vformat("%s.size()", array)));
+	} else if (method == "resize") {
+		line(store(address(p_op, "target"), vformat("%s.resize(%s)", array, read(args[0]))));
+	} else if (method == "clear") {
+		line(vformat("%s.clear();", array));
+	} else {
+		line(vformat("%s.%s(%s);", array, method, read_native(args[0])));
+	}
+	return true;
+}
+
+// A variable's C++ name ends in its kind ("l4_i", "t2_v"); a native array's in "a".
+// Whether field `p_key` of op `p_op` only reads its value, and reads a
+// typed value as it reads a Variant holding one (an allow-list). An
+// operator on Variants runs the validated evaluator typed operands use
+// once it has seen their types (OPCODE_OPERATOR), except / and %, whose
+// division by zero both report.
+static bool reads_value(const IROp &p_op, const String &p_key) {
+	// An index into a typed base read by index (an Array, a packed array, a
+	// vector...): the emitter's indexed access, with the untyped index's
+	// errors (keyed_index_ops). Other bases key by a Variant still.
+	if (p_key == "index" && (p_op.op == StringName("get") || p_op.op == StringName("set"))) {
+		const bool get = p_op.op == StringName("get");
+		const IRField *base = find_field(p_op, get ? "source" : "target");
+		if (base == nullptr || base->address.type.kind != GDScriptDataType::BUILTIN) {
+			return false;
+		}
+		const Variant::Type type = base->address.type.builtin_type;
+		return get ? Variant::get_member_validated_indexed_getter(type) != nullptr : Variant::get_member_validated_indexed_setter(type) != nullptr;
+	}
+	static const HashMap<StringName, Vector<String>> reads = [] {
+		HashMap<StringName, Vector<String>> map;
+		const char *calls[] = { "call", "call_self", "call_utility", "call_gdscript_utility", "call_builtin_type", "call_builtin_type_static", "call_method_bind",
+			"call_method_bind_validated", "call_native_static", "call_native_static_validated", "super_call", "construct", "construct_array",
+			"construct_dictionary", "construct_typed_array", "construct_typed_dictionary" };
+		for (const char *call : calls) {
+			map[StringName(call)] = { "args" };
+		}
+		map[StringName("assign")] = { "source" };
+		map[StringName("assign_with_conversion")] = { "source" };
+		map[StringName("binary_operator")] = { "left", "right" };
+		map[StringName("unary_operator")] = { "operand" };
+		for (const char *test : { "if", "while", "ternary_condition" }) {
+			map[StringName(test)] = { "condition" };
+		}
+		for (const char *operand : { "and_left_operand", "and_right_operand", "or_left_operand", "or_right_operand" }) {
+			map[StringName(operand)] = { "operand" };
+		}
+		for (const char *value : { "ternary_true_expr", "ternary_false_expr", "return", "set_member", "set_static_variable" }) {
+			map[StringName(value)] = { "value" };
+		}
+		map[StringName("assert")] = { "test" };
+		map[StringName("set")] = { "source" };
+		map[StringName("set_named")] = { "source" };
+		// A loop over a count, or a range: the emitter takes an int's own
+		// loop, counting as ITERATE over an int Variant does.
+		map[StringName("for_list_assignment")] = { "list" };
+		map[StringName("for_range_assignment")] = { "from", "to", "step" };
+		return map;
+	}();
+	const Vector<String> *keys = reads.getptr(p_op.op);
+	return keys != nullptr && keys->has(p_key);
+}
+
+// Types the untyped locals whose every value is an int, a float, a bool or
+// a plain value (a vector, a Rect2, a Color...: inferable()), and the
+// Variant temporaries computed from them, as the script would have with
+// `var i := 0`: GDScript's own compiler emits the same ops for that, with
+// these types. A local qualifies only if every op writing it is an
+// assignment, operator or member read giving it that type, every op
+// reading it is one that reads the typed value as it reads the Variant
+// (reads_value(); a value's method call, member read and member write by
+// name where its type has that method or member, as for a typed value),
+// and no read can come before a write (`var y` with no value holds null,
+// as does a loop's local once cleared at the end of a pass).
+// Not in a coroutine. `function` points to inferred_function if any is.
+void ScriptEmitter::infer_local_types() {
+	constexpr int UNKNOWN = -1; // No write seen yet.
+	constexpr int VARIANT = Variant::VARIANT_MAX; // Stays a Variant.
+	constexpr uint32_t TEMPORARY = 1u << 31; // A key's bit for a temporary.
+	const Vector<IROp> &ops = function->ops;
+
+	// Keys: a local's slot; or, for a Variant temporary, one use of it,
+	// from its first write to the clear_temporaries GDScript emits after
+	// the statement that read it.
+	HashSet<uint32_t> untyped;
+	HashSet<uint32_t> refused;
+	for (const IRVariable &local : function->locals) {
+		// A slot two variables share must be untyped for both.
+		if (local.type.has_type() || int(local.slot) == function->rest_slot) {
+			refused.insert(local.slot);
+		} else {
+			untyped.insert(local.slot);
+		}
+	}
+	Vector<HashMap<uint32_t, uint32_t>> uses; // Per op: temporary slot -> key.
+	uses.resize(ops.size());
+	HashMap<uint32_t, uint32_t> use_of;
+	uint32_t next_use = 0;
+	for (int i = 0; i < ops.size(); i++) {
+		for (const IRField &field : ops[i].fields) {
+			field.for_each_address([&](const IRAddress &p_address) {
+				if (p_address.mode == Address::TEMPORARY && !p_address.type.has_type()) {
+					if (!use_of.has(p_address.slot)) {
+						use_of[p_address.slot] = TEMPORARY | next_use++;
+					}
+					uses.write[i][p_address.slot] = use_of[p_address.slot];
+				}
+			});
+		}
+		if (ops[i].op == StringName("clear_temporaries")) {
+			for (const IRAddress &cleared : list(ops[i], "addresses")) {
+				use_of.erase(cleared.slot);
+			}
+		}
+	}
+	const auto key_of = [&](int p_op, const IRAddress &p_address) -> int64_t {
+		if (p_address.type.has_type()) {
+			return -1;
+		}
+		if (p_address.mode == Address::LOCAL_VARIABLE && untyped.has(p_address.slot) && !refused.has(p_address.slot)) {
+			return p_address.slot;
+		}
+		const uint32_t *use = p_address.mode == Address::TEMPORARY ? uses[p_op].getptr(p_address.slot) : nullptr;
+		return use != nullptr ? int64_t(*use) : -1;
+	};
+	const auto writes = [](const IROp &p_op, const String &p_key) {
+		return (p_key == "target" && (p_op.op == StringName("assign") || p_op.op == StringName("binary_operator") || p_op.op == StringName("unary_operator") || p_op.op == StringName("call_utility") || p_op.op == StringName("get_named"))) ||
+				(p_key == "variable" && p_op.op == StringName("for"));
+	};
+	// Per `for` op: the op assigning its loop's list or range just before.
+	HashMap<int, int> loop_sources;
+
+	// Refuse any key used other than by an allowed read or write, and a
+	// local read where no write in its block came first: a write is known
+	// done from there to the end of the block holding it.
+	HashMap<uint32_t, int> written_at_depth;
+	int depth = 0;
+	Vector<int> written_by; // Ops writing a key.
+	Vector<int> mixed_operators; // Binary operators reading one.
+	// A key a method call, member read or member write by name works on:
+	// a value's; or an index or a loop's list: a number's (each checked once
+	// its type is known, member_use_allowed()).
+	Vector<Pair<int, uint32_t>> member_uses;
+	HashSet<uint32_t> keys;
+	for (int i = 0; i < ops.size(); i++) {
+		const IROp &op = ops[i];
+		if (op.op == StringName("start_block")) {
+			depth++;
+		} else if (op.op == StringName("end_block")) {
+			depth--;
+			Vector<uint32_t> ended;
+			for (const KeyValue<uint32_t, int> &written : written_at_depth) {
+				if (written.value > depth) {
+					ended.push_back(written.key);
+				}
+			}
+			for (uint32_t slot : ended) {
+				written_at_depth.erase(slot);
+			}
+		}
+		if (op.op == StringName("for")) {
+			for (int j = i - 1; j >= 0; j--) {
+				if (ops[j].op == StringName("for_list_assignment") || ops[j].op == StringName("for_range_assignment")) {
+					loop_sources[i] = j;
+					break;
+				}
+			}
+		}
+		int64_t written = -1;
+		for (const IRField &field : op.fields) {
+			const String key = field.key;
+			field.for_each_address([&](const IRAddress &p_address) {
+				const int64_t use = key_of(i, p_address);
+				if (use < 0) {
+					return;
+				}
+				keys.insert(uint32_t(use));
+				if (op.op == StringName("binary_operator") && key != "target" && (mixed_operators.is_empty() || mixed_operators[mixed_operators.size() - 1] != i)) {
+					mixed_operators.push_back(i);
+				}
+				const bool member_use = (op.op == StringName("call") && key == "base") || (op.op == StringName("get_named") && key == "source") || (op.op == StringName("set_named") && key == "target");
+				if (field.kind == IRField::ADDRESS && writes(op, key)) {
+					written = use;
+				} else if (member_use) {
+					member_uses.push_back(Pair<int, uint32_t>(i, uint32_t(use)));
+					if (!(use & TEMPORARY) && !written_at_depth.has(uint32_t(use))) {
+						refused.insert(uint32_t(use));
+					}
+				} else if (op.op == StringName("clear_temporaries")) {
+					// The end of a temporary's use, not a read.
+				} else if (op.op == StringName("clear_address") && !(use & TEMPORARY)) {
+					// Null again (a loop's locals, at the end of each pass): a
+					// read needs a write first.
+					written_at_depth.erase(uint32_t(use));
+				} else if (!reads_value(op, key) || (!(use & TEMPORARY) && !written_at_depth.has(uint32_t(use)))) {
+					refused.insert(uint32_t(use));
+				} else if (key == "index" || key == "list") {
+					member_uses.push_back(Pair<int, uint32_t>(i, uint32_t(use)));
+				}
+			});
+		}
+		if (written >= 0) {
+			written_by.push_back(i);
+			if (!(written & TEMPORARY) && !written_at_depth.has(uint32_t(written))) {
+				written_at_depth[uint32_t(written)] = depth;
+			}
+		}
+	}
+
+	// Each key's type: the one type every write gives it, found by
+	// narrowing from "unknown" (loops write locals from themselves) until
+	// nothing changes; then what is still unknown stays a Variant, and
+	// narrowing runs again.
+	HashMap<uint32_t, int> types;
+	for (uint32_t key : keys) {
+		types[key] = refused.has(key) ? VARIANT : UNKNOWN;
+	}
+	const auto type_of = [&](int p_op, const IRAddress &p_address) -> int {
+		const int64_t use = key_of(p_op, p_address);
+		if (use >= 0) {
+			return types[uint32_t(use)];
+		}
+		return p_address.type.kind == GDScriptDataType::BUILTIN ? int(p_address.type.builtin_type) : VARIANT;
+	};
+	// An operator's result type: NIL where the engine has no evaluator for
+	// its operands' types (an error at run time, as the generated code
+	// evaluates such operands as GDScript does).
+	const auto operator_type = [&](int p_op) -> int {
+		const IROp &op = ops[p_op];
+		const bool binary = op.op == StringName("binary_operator");
+		const int left = type_of(p_op, address(op, binary ? "left" : "operand"));
+		const int right = binary ? type_of(p_op, address(op, "right")) : int(Variant::NIL);
+		if (left == VARIANT || right == VARIANT) {
+			return VARIANT;
+		}
+		if (left == UNKNOWN || right == UNKNOWN) {
+			return UNKNOWN;
+		}
+		const Variant::Operator operation = operator_from_name(text(op, "operator"));
+		return operation == Variant::OP_MAX ? int(Variant::NIL) : int(Variant::get_operator_return_type(operation, Variant::Type(left), Variant::Type(right)));
+	};
+	// A loop's variable: an int for a range or a count, else as it is.
+	const auto loop_type = [&](int p_op) -> int {
+		const int *source = loop_sources.getptr(p_op);
+		if (source == nullptr) {
+			return VARIANT;
+		}
+		if (ops[*source].op == StringName("for_range_assignment")) {
+			return Variant::INT;
+		}
+		const int list = type_of(*source, address(ops[*source], "list"));
+		return list == Variant::INT || list == UNKNOWN ? list : VARIANT;
+	};
+	// A utility function's result: max(), min() and clamp() return one of
+	// their arguments, so all ints give an int and all floats a float;
+	// lerp() of two ints or two floats gives a float (emit_number_utility()).
+	const auto utility_type = [&](int p_op) -> int {
+		const String function = text(ops[p_op], "function");
+		const Vector<IRAddress> &args = list(ops[p_op], "args");
+		const bool lerp = function == "lerp" && args.size() == 3;
+		if (!(lerp || ((function == "max" || function == "min") && args.size() >= 2) || (function == "clamp" && args.size() == 3))) {
+			return VARIANT;
+		}
+		int common = UNKNOWN;
+		bool unknown = false;
+		for (int i = 0; i < args.size(); i++) {
+			const int type = type_of(p_op, args[i]);
+			if (type == UNKNOWN) {
+				unknown = true;
+			} else if ((type != Variant::INT && type != Variant::FLOAT) || (common != UNKNOWN && type != common && !(lerp && i == 2))) {
+				return VARIANT;
+			} else if (!(lerp && i == 2)) {
+				common = type;
+			}
+		}
+		return unknown ? UNKNOWN : lerp ? int(Variant::FLOAT) : common;
+	};
+	// A member of a value (`v.x`, `r.size`): its type, read by the engine's
+	// getter, as for a typed value (emit_value_member()).
+	const auto member_type = [&](int p_op) -> int {
+		const int base = type_of(p_op, address(ops[p_op], "source"));
+		if (base == UNKNOWN || base == VARIANT) {
+			return base;
+		}
+		const StringName name = text(ops[p_op], "name");
+		return is_value(kind_of_builtin(Variant::Type(base))) && Variant::has_member(Variant::Type(base), name) ? int(Variant::get_member_type(Variant::Type(base), name)) : VARIANT;
+	};
+	// The types a key can take: native storage holding the whole value.
+	const auto inferable = [](int p_type) {
+		return p_type == Variant::BOOL || p_type == Variant::INT || p_type == Variant::FLOAT ||
+				(p_type >= 0 && p_type < VARIANT && is_trivial_type(Variant::Type(p_type)) && is_value(kind_of_builtin(Variant::Type(p_type))));
+	};
+	const auto result_type = [&](int p_op) -> int {
+		const StringName &name = ops[p_op].op;
+		const int result = name == StringName("assign") ? type_of(p_op, address(ops[p_op], "source")) : name == StringName("for") ? loop_type(p_op) : name == StringName("call_utility") ? utility_type(p_op) : name == StringName("get_named") ? member_type(p_op) : operator_type(p_op);
+		return result == UNKNOWN || inferable(result) ? result : VARIANT;
+	};
+	// Whether a method call, member read or member write by name on a
+	// value of type `p_type` is one typed code makes on it; for an index
+	// or a loop's list, whether it is a number.
+	const auto member_use_allowed = [&](int p_op, int p_type) {
+		const IROp &op = ops[p_op];
+		if (op.op != StringName("call") && op.op != StringName("get_named") && op.op != StringName("set_named")) {
+			return !is_value(kind_of_builtin(Variant::Type(p_type))); // An index or a loop's list.
+		}
+		if (!is_value(kind_of_builtin(Variant::Type(p_type)))) {
+			return false; // An int's, a float's or a bool's: left to the Variant.
+		}
+		if (op.op == StringName("call")) {
+			const StringName method = text(op, "function");
+			return Variant::has_builtin_method(Variant::Type(p_type), method) && !Variant::is_builtin_method_vararg(Variant::Type(p_type), method) && !Variant::is_builtin_method_static(Variant::Type(p_type), method);
+		}
+		return Variant::has_member(Variant::Type(p_type), text(op, "name"));
+	};
+	for (int pass = 0; pass < 2; pass++) {
+		for (bool changed = true; changed;) {
+			changed = false;
+			// Beside a Variant, an operator is still the engine's, and a typed
+			// operand would cost a Variant built for it each time: keep it one.
+			for (int i : mixed_operators) {
+				const IRAddress &left = address(ops[i], "left");
+				const IRAddress &right = address(ops[i], "right");
+				for (const IRAddress *side : { &left, &right }) {
+					const int64_t use = key_of(i, *side);
+					const IRAddress &other = side == &left ? right : left;
+					if (use >= 0 && types[uint32_t(use)] != VARIANT && types[uint32_t(use)] != UNKNOWN && type_of(i, other) == VARIANT) {
+						types[uint32_t(use)] = VARIANT;
+						changed = true;
+					}
+				}
+			}
+			for (const Pair<int, uint32_t> &use : member_uses) {
+				const int type = types[use.second];
+				if (type != UNKNOWN && type != VARIANT && !member_use_allowed(use.first, type)) {
+					types[use.second] = VARIANT;
+					changed = true;
+				}
+			}
+			for (int i : written_by) {
+				const int64_t target = key_of(i, address(ops[i], ops[i].op == StringName("for") ? "variable" : "target"));
+				if (target < 0) {
+					continue; // A local refused after this write.
+				}
+				const uint32_t key = uint32_t(target);
+				const int result = result_type(i);
+				const int joined = types[key] == UNKNOWN ? result : (result == UNKNOWN || result == types[key] ? types[key] : VARIANT);
+				if (joined != types[key]) {
+					types[key] = joined;
+					changed = true;
+				}
+			}
+		}
+		for (KeyValue<uint32_t, int> &type : types) {
+			type.value = type.value == UNKNOWN ? VARIANT : type.value;
+		}
+	}
+
+	bool any = false;
+	for (const KeyValue<uint32_t, int> &type : types) {
+		any = any || type.value != VARIANT;
+	}
+	if (!any) {
+		return;
+	}
+	inferred_function = *function;
+	const auto typed = [&](int p_op, IRAddress &p_address) {
+		const int64_t use = key_of(p_op, p_address);
+		if (use >= 0 && types[uint32_t(use)] != VARIANT) {
+			p_address.type.kind = GDScriptDataType::BUILTIN;
+			p_address.type.builtin_type = Variant::Type(types[uint32_t(use)]);
+			return true;
+		}
+		return false;
+	};
+	for (int i = 0; i < inferred_function.ops.size(); i++) {
+		IROp &op = inferred_function.ops.write[i];
+		for (IRField &field : op.fields) {
+			Vector<IRAddress> listed;
+			for (IRAddress address : field.list) {
+				// A typed temporary is not cleared, as GDScript clears none.
+				if (!typed(i, address) || op.op != StringName("clear_temporaries")) {
+					listed.push_back(address);
+				}
+			}
+			field.list = listed;
+			if (field.kind == IRField::ADDRESS) {
+				typed(i, field.address);
+			}
+		}
+	}
+	for (int i = 0; i < ops.size(); i++) {
+		if (ops[i].op == StringName("get") || ops[i].op == StringName("set")) {
+			const int64_t use = key_of(i, address(ops[i], "index"));
+			if (use >= 0 && types[uint32_t(use)] != VARIANT) {
+				keyed_index_ops.insert(i);
+			}
+		}
+	}
+	for (IRVariable &local : inferred_function.locals) {
+		const int *type = types.getptr(local.slot);
+		if (type != nullptr && *type != VARIANT) {
+			inferred_locals.insert(local.slot);
+			local.type.kind = GDScriptDataType::BUILTIN;
+			local.type.builtin_type = Variant::Type(*type);
+		}
+	}
+	function = &inferred_function;
+}
+
+String ScriptEmitter::variable_suffix(Address::AddressMode p_mode, uint32_t p_slot, Kind p_kind) const {
+	return p_mode == Address::LOCAL_VARIABLE && native_arrays.has(p_slot) ? String("a") : kind_suffix(p_kind);
 }
 
 } // namespace gdnc::emitter_internal

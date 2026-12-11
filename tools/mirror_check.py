@@ -59,8 +59,11 @@ MIRRORS = [
                              ("is_finite", "double"), ("is_finite", "float"), ("is_zero_approx", "double"), ("is_zero_approx", "float"),
                              ("deg_to_rad", "double"), ("rad_to_deg", "double"), ("smoothstep", "double"), ("wrapf", "double"))],
     ("math_snapped", "core/math/math_funcs.cpp", "block", r"^double Math::snapped\(", f"{RUNTIME_H}: utility::snappedf()"),
-    # max(), min(), clamp(), abs() and sign() with Variant parameters, for ints and floats.
-    *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(", f"{RUNTIME_H}: utility::{copy}()")
+    # max(), min(), clamp(), abs() and sign() with Variant parameters, for ints and floats
+    # (max(), min() and clamp() of typed ints or floats also emitted natively, their result
+    # types inferred).
+    *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(",
+       f"{RUNTIME_H}: utility::{copy}()" + ("; compiler/modules/gdnc/gdnc_emitter_calls.cpp: emit_number_utility(); compiler/modules/gdnc/gdnc_emitter_flow.cpp: infer_local_types()" if name in ("max", "min", "clamp") else ""))
       for name, copy in (("max", "max_numbers"), ("min", "max_numbers"), ("clamp", "clamp_numbers"), ("abs", "abs_number"), ("sign", "sign_number"))],
     # Math::is_equal_approx() without a tolerance, as the inline vector, Rect2 and AABB methods call it (and utility::is_equal_approx()).
     *[(f"math_is_equal_approx_{argument}", "core/math/math_funcs.h", "block", rf"\bis_equal_approx\({argument} p_left, {argument} p_right\)",
@@ -69,7 +72,7 @@ MIRRORS = [
       for name in ("SIGN", "MIN", "MAX", "CLAMP")],
     # Operators of ints, floats and bools computed inline (evaluate_numbers(),
     # evaluate() and the emitter's native operators).
-    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"{RUNTIME_H}: evaluate(); {EMITTER}: emit_binary_operator()")
+    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"{RUNTIME_H}: evaluate(); {EMITTER}: emit_binary_operator(); bridge/src/gdnc_runtime.cpp: float_math_result() (Div)")
       for name in ("Add", "Sub", "Mul", "Div", "Mod", "Neg", "Pos", "ShiftLeft", "ShiftRight", "BitOr", "BitAnd", "BitXor", "BitNeg",
                    "Equal", "NotEqual", "Less", "LessEqual", "Greater", "GreaterEqual", "And", "Or", "Xor", "Not")],
     # `in` of a String or StringName in a freed object, as the validated evaluator the interpreter caches gives it.
@@ -97,15 +100,26 @@ MIRRORS = [
         ("not_equal_object", 2, r"register_op<OperatorEvaluatorNotEqualObjectNil>\(Variant::OP_NOT_EQUAL, Variant::OBJECT, Variant::NIL\);"),
         ("not_equal_others", 75, r"register_op<OperatorEvaluatorAlwaysTrue>\(Variant::OP_NOT_EQUAL, Variant::BOOL, Variant::NIL\);"))],
     # An int vector divided by a float: the validated evaluator divides as float vectors, unchecked (validated_result()).
-    *[(f"operator_DivNZ_{name}", "core/variant/variant_op.cpp", "block", rf"^class OperatorEvaluatorDivNZ<{name}, {name}i, double>", "bridge/src/gdnc_runtime.cpp: validated_result()")
+    *[(f"operator_DivNZ_{name}", "core/variant/variant_op.cpp", "block", rf"^class OperatorEvaluatorDivNZ<{name}, {name}i, double>", "bridge/src/gdnc_runtime.cpp: validated_result(), int_vector_result()")
       for name in ("Vector2", "Vector3", "Vector4")],
+    # Untyped float maths / by a float, an int or the same type: `a / b` (evaluate_vector(); OperatorEvaluatorDiv is operator_Div), registered for these types.
+    ("operator_Div_float_maths", "core/variant/variant_op.cpp", "lines:39", r"register_op<OperatorEvaluatorDiv<Vector2, Vector2, Vector2>>\(Variant::OP_DIVIDE", "bridge/src/gdnc_runtime.cpp: evaluate_vector()"),
     ("operator_XForm", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorXForm\b(?!<)", f"{EMITTER}: inline_operator()"),
     ("operator_DivNZ_int", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorDivNZ<int64_t, int64_t, int64_t>", f"{RUNTIME_H}: int_div(); {EMITTER}: emit_binary_operator()"),
     ("operator_ModNZ_int", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorModNZ<int64_t, int64_t, int64_t>", f"{RUNTIME_H}: int_mod(); {EMITTER}: emit_binary_operator()"),
+    *[(f"operator_{kind}_{part}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{kind}{pattern}", f"{RUNTIME_H}: has_zero(), vector_div(), vector_mod(); {EMITTER}: emit_value_operator()")
+      for kind in ("DivNZ", "ModNZ") for part, pattern in (("template", r" \{"), ("Vector2i", "<Vector2i, Vector2i, Vector2i>"), ("Vector3i", "<Vector3i, Vector3i, Vector3i>"), ("Vector4i", "<Vector4i, Vector4i, Vector4i>"))],
+    *[(f"{vector.lower()}_{name}_{argument}", f"core/math/{vector.lower()}.h", "block", rf"^constexpr {vector} {vector}::operator{symbol}\({argument}", f"{RUNTIME_H}: vector_div(), vector_mod()")
+      for vector in ("Vector2i", "Vector3i", "Vector4i") for name, symbol in (("div", "/"), ("mod", "%")) for argument in ("const", "int32_t")],
+    *[(f"math_{name}_int32_t", "core/math/math_funcs.h", "block", rf"\b{name}\(int32_t p_", f"{RUNTIME_H}: component_div(), component_mod()")
+      for name in ("division_no_overflow", "modulo_no_overflow")],
     # Indexed access of packed arrays (packed_get(), packed_set()) and
     # Variant::is_type_shared() (is_shared()).
     ("setget_typed_numeric", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(", f"{RUNTIME_H}: packed_get(), packed_set(); bridge/src/gdnc_runtime.cpp: get_indexed_engine(), set_indexed_engine()"),
-    ("setget_typed", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED\(", f"{RUNTIME_H}: packed_get(), packed_set()"),
+    ("setget_typed", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED\(", f"{RUNTIME_H}: packed_get(), packed_set(); bridge/src/gdnc_runtime.cpp: packed_string_get()"),
+    *[(f"setget_builtin_{kind.lower()}", "core/variant/variant_setget.cpp", "define", rf"^#define INDEXED_SETGET_STRUCT_BUILTIN_{kind}\(", f"{EMITTER}: emit_value_index(); bridge/src/gdnc_runtime.cpp: write_component(), write_column()")
+      for kind in ("NUMERIC", "ACCESSOR", "FUNC")],
+    ("setget_builtin_types", "core/variant/variant_setget.cpp", "lines:12", r"^INDEXED_SETGET_STRUCT_BUILTIN_NUMERIC\(Vector2,", f"{EMITTER}: emit_value_index(); bridge/src/gdnc_runtime.cpp: set_indexed_engine()"),
     ("setget_packed_types", "core/variant/variant_setget.cpp", "lines:10", r"^INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(PackedByteArray,", f"{EMITTER}: emit_indexed()"),
     ("variant_iter_get", "core/variant/variant_setget.cpp", "block", r"^Variant Variant::iter_get\(", f"{RUNTIME_H}: iter_get()"),
     ("variant_is_type_shared", "core/variant/variant.cpp", "block", r"^bool Variant::is_type_shared\(", f"{RUNTIME_CPP}: is_shared()"),
@@ -114,6 +128,8 @@ MIRRORS = [
     ("cowdata_offsets", "core/templates/cowdata.h", "lines:4", r"static constexpr size_t REF_COUNT_OFFSET", f"{RUNTIME_H}: cow_size(), packed_set()"),
     ("cowdata_copy_on_write", "core/templates/cowdata.h", "block", r"^\S.* CowData<T>::_copy_on_write\(\)", f"{RUNTIME_H}: packed_set()"),
     ("cowdata_ptrw", "core/templates/cowdata.h", "block", r"_FORCE_INLINE_ T \*ptrw\(\)", f"{RUNTIME_H}: packed_set()"),
+    ("engine_cowdata__unref", "core/templates/cowdata.h", "block", r"^void CowData<T>::_unref\(\)", f"{RUNTIME_H}: Constructed; {RUNTIME_CPP}: add_shared_reference()"),
+    ("engine_cowdata__ref", "core/templates/cowdata.h", "block", r"^void CowData<T>::_ref\(const CowData &p_from\)", f"{RUNTIME_CPP}: packed_string_get()"),
     ("packed_array_ref", "core/variant/variant.h", "block", r"struct PackedArrayRef : public PackedArrayRefBase", f"{RUNTIME_H}: internal_pointer()"),
     # String and StringName == (same_string(), same_name()).
     ("string_equal", "core/string/ustring.cpp", "block", r"^bool String::operator==\(const String &p_str\) const", f"{RUNTIME_H}: same_string()"),
@@ -165,7 +181,15 @@ MIRRORS = [
     ("array_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_Array \{", f"{RUNTIME_H}: set_indexed()"),
     # `x in array` scanned natively (array_has(); hash_compare and the comparator are the dictionary_ entries above).
     ("array_find", "core/variant/array.cpp", "block", r"^int Array::find\(const Variant &p_value", f"{RUNTIME_H}: array_has()"),
-    ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"{RUNTIME_H}: array_has(); {EMITTER}: emit_value_operator()"),
+    ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"{RUNTIME_H}: array_has(); {EMITTER}: emit_value_operator(); bridge/src/gdnc_runtime.cpp: packed_find()"),
+    # `in` a packed array, untyped (evaluate_native_in()): the operand types registered, and Vector::find() comparing
+    # each element with the operand converted to the element type.
+    # `in` of two Strings, untyped (string_has()): String::find() finding no empty String, else any run of the characters.
+    ("operator_InStringFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInStringFind<Left, String>", "bridge/src/gdnc_runtime.cpp: string_has()"),
+    ("engine_string_find", "core/string/ustring.cpp", "block", r"^int String::find\(const String &p_str, int p_from\) const", "bridge/src/gdnc_runtime.cpp: string_has()"),
+    ("operator_in_packed", "core/variant/variant_op.cpp", "lines:22", r"register_op<OperatorEvaluatorInArrayFind<int64_t, PackedByteArray>>", "bridge/src/gdnc_runtime.cpp: evaluate_native_in()"),
+    ("engine_vector_find", "core/templates/vector.h", "block", r"^\s+Size find\(const T &p_val, Size p_from = 0\) const \{", "bridge/src/gdnc_runtime.cpp: packed_find()"),
+    ("engine_span_find", "core/templates/span.h", "block", r"^constexpr int64_t Span<T>::find\(const T &p_val", "bridge/src/gdnc_runtime.cpp: packed_find()"),
     ("dictionary_hashmap_fields", "core/templates/hash_map.h", "lines:7", r"HashMapElement<TKey, TValue> \*\*_elements = nullptr;", f"{RUNTIME_H}: dictionary_element(), dictionary_size()"),
     # Overwrites of a key a Dictionary holds, in the engine's memory (dictionary_overwrite(), check_dictionary_writes();
     # keyed_get above covers VariantKeyedSetGetDictionary::set(), key_validate the value check, dictionary_private the struct).
@@ -261,7 +285,8 @@ MIRRORS = [
     # The members a builtin type's getter and setter read and write as plain fields.
     ("setget_struct_members", "core/variant/variant_setget.h", "lines:67", r"^SETGET_NUMBER_STRUCT\(Vector2, double, x\)$", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: is_plain_field()"),
     # The argument checks and messages of the utility functions taking Variants.
-    *[(f"utility_check_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(", "bridge/src/gdnc_runtime.cpp: variant_utility_checks(); compiler/modules/gdnc/gdnc_emitter_calls.cpp: numbers_pass_check()")
+    *[(f"utility_check_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(", "bridge/src/gdnc_runtime.cpp: variant_utility_checks(); compiler/modules/gdnc/gdnc_emitter_calls.cpp: numbers_pass_check()"
+       + ("; lerp() of two ints or two floats, a float: gdnc_emitter_calls.cpp: emit_number_utility(), gdnc_emitter_flow.cpp: infer_local_types()" if name == "lerp" else ""))
       for name in ("floor", "ceil", "round", "snapped", "lerp", "wrap", "weakref")],
     # Which library of a .gdextension a game loads, and which an export ships.
     ("gdextension_find_extension_library", "core/extension/gdextension_library_loader.cpp", "block", r"^String GDExtensionLibraryLoader::find_extension_library\(", "bridge/src/gdnc_toolchain.cpp: library_path()"),
@@ -328,7 +353,7 @@ MIRRORS = [
     ("engine_variant_get_validated_object", "core/variant/variant.cpp", "block", r"^\S[^;]*\bVariant::get_validated_object\(", "bridge/src/gdnc_runtime.h"),
     ("engine_variant_hash", "core/variant/variant.cpp", "block", r"^\S[^;]*\bVariant::hash\(", "bridge/src/gdnc_runtime.h"),
     ("engine_variant_is_shared", "core/variant/variant.cpp", "block", r"^\S[^;]*\bVariant::is_shared\(", "bridge/src/gdnc_runtime.h"),
-    ("engine_variant_set", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::set\(", "bridge/src/gdnc_runtime.cpp"),
+    ("engine_variant_set", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::set\(", "bridge/src/gdnc_runtime.cpp: set_keyed()"),
     ("engine_variant_set_named", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::set_named\(", "bridge/src/gdnc_runtime.h"),
     # An engine method's object result by pointer call (gdnc::object_result()): who holds the reference, and how the Variant is written.
     ("engine_ptrtoarg_ref", "core/variant/method_ptrcall.h", "block", r"^struct PtrToArg<Ref<T>> \{", f"{RUNTIME_H}: object_result(); compiler/modules/gdnc/gdnc_emitter_internal.h: emit_method_ptrcall()"),
@@ -396,6 +421,18 @@ MIRRORS = [
     ("vm_get_named", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_NAMED\)", "bridge/src/gdnc_runtime.h"),
     ("vm_iterate_begin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ITERATE_BEGIN\) \{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op()"),
     ("vm_iterate", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ITERATE\) \{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op()"),
+    *[(f"vm_iterate_{stage}{kind.lower()}", "modules/gdscript/gdscript_vm.cpp", "block", rf"OPCODE\(OPCODE_ITERATE_{stage.upper()}{kind}\) \{{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op() (Loop::bounded)")
+      for stage in ("begin_", "") for kind in ("FLOAT", "VECTOR2", "VECTOR2I", "VECTOR3", "VECTOR3I", "STRING")],
+    # Untyped constructor arguments (emit_construct()): the constructor
+    # Variant::construct() picks, the copy constructor reading through
+    # Variant::operator T(), and that operator's T(source) for the
+    # sources in THROUGH_COPY.
+    ("variant_construct", "core/variant/variant_construct.cpp", "block", r"^void Variant::construct\(Variant::Type p_type", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_construct()"),
+    ("variant_constructor_class", "core/variant/variant_construct.h", "block", r"^class VariantConstructor \{", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_construct()"),
+    *[(f"variant_operator_{name.lower()}", "core/variant/variant.cpp", "block", rf"^Variant::operator {name}\(\) const \{{", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_construct() THROUGH_COPY")
+      for name in ("Vector2", "Vector2i", "Vector3", "Vector3i", "Vector4", "Vector4i", "Basis", "Quaternion", "Transform3D", "Projection")],
+    ("vm_iterate_begin_packed", "modules/gdscript/gdscript_vm.cpp", "define", r"^#define OPCODE_ITERATE_BEGIN_PACKED_ARRAY\(", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op() (Loop::packed_container); bridge/src/gdnc_runtime.cpp: packed_string_get()"),
+    ("vm_iterate_packed", "modules/gdscript/gdscript_vm.cpp", "define", r"^#define OPCODE_ITERATE_PACKED_ARRAY\(", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op() (Loop::packed_container); bridge/src/gdnc_runtime.cpp: packed_string_get()"),
     ("vm_jump_to_def_argument", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_JUMP_TO_DEF_ARGUMENT\)", "compiler/modules/gdnc/gdnc_emitter.cpp"),
     ("vm_line", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_LINE\)", "bridge/src/gdnc_debugger.cpp; bridge/src/gdnc_debugger.h"),
     # How often a poll reads the editor's messages (DEBUG_LINE_INTERVAL's
@@ -419,11 +456,12 @@ MIRRORS = [
     # Whole files: vector, transform, AABB and colour maths computed with godot-cpp's copy (which must
     # still be the engine's code), and GDScript's own utility functions,
     # ported because extensions cannot call into the GDScript module.
-    *[(f"file_{Path(path).name.replace('.', '_')}", path, "file", None, "thirdparty/godot-cpp's copy; tests/conformance/gdnc/inline_math.gd")
+    *[(f"file_{Path(path).name.replace('.', '_')}", path, "file", None, "thirdparty/godot-cpp's copy; tests/conformance/gdnc/inline_math.gd, float_maths_division.gd")
       for path in ("core/math/vector2.h", "core/math/vector2.cpp", "core/math/vector3.h", "core/math/vector3.cpp", "core/math/vector4.h",
                    "core/math/vector4.cpp", "core/math/vector2i.h", "core/math/vector3i.h", "core/math/vector4i.h", "core/math/transform_3d.h",
                    "core/math/transform_3d.cpp", "core/math/basis.h", "core/math/basis.cpp", "core/math/aabb.h", "core/math/aabb.cpp",
-                   "core/math/color.h", "core/math/color.cpp", "core/math/rect2.h", "core/math/rect2.cpp")],
+                   "core/math/color.h", "core/math/color.cpp", "core/math/rect2.h", "core/math/rect2.cpp",
+                   "core/math/quaternion.h", "core/math/quaternion.cpp")],
     ("engine_gdscriptutilityfunctions_len", "modules/gdscript/gdscript_utility_functions.cpp", "block", r"static inline void len\(", f"{RUNTIME_H}: length_of()"),
     ("file_gdscript_utility_functions", "modules/gdscript/gdscript_utility_functions.cpp", "file", None, "bridge/src/gdnc_utility.cpp"),
     # Constants the analyser folds whose value depends on the machine: the reductions whose steps a fold's recipe
@@ -790,6 +828,11 @@ def main():
     parser.add_argument("--update", nargs="*", metavar="NAME")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
+    # Two entries of one name share a snapshot file, so one would go unwatched.
+    duplicates = sorted({entry[0] for entry in MIRRORS if sum(other[0] == entry[0] for other in MIRRORS) > 1})
+    if duplicates:
+        print("duplicate mirror names:", ", ".join(duplicates))
+        return 1
     if args.self_test:
         self_test()
         return 0

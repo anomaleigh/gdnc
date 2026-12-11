@@ -9,6 +9,7 @@
 #include "gdnc_language.h"
 #include "gdnc_script.h"
 
+
 #include <godot_cpp/classes/class_db_singleton.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
@@ -23,6 +24,7 @@
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <algorithm>
 #include <climits>
 #include <cstring>
 #include <mutex>
@@ -427,6 +429,206 @@ static void validated_result(Variant::Operator p_op, const Variant &p_a, const V
 	}
 }
 
+// evaluate_vector(), for an integer vector type.
+template <typename V>
+static bool int_vector_result(godot::Variant::Operator p_op, const godot::Variant &p_a, const godot::Variant &p_b, godot::Variant &r_target) {
+	const V a = to_value<V>(p_a);
+	switch (type_of(p_b)) {
+		case godot::internal::VariantInternalType<V>::type: {
+			const V b = to_value<V>(p_b);
+			if (has_zero(b)) {
+				return false;
+			}
+			assign(r_target, p_op == godot::Variant::OP_DIVIDE ? vector_div(a, b) : vector_mod(a, b));
+			return true;
+		}
+		case godot::Variant::INT: {
+			const int64_t b = to_int(p_b);
+			if (b == 0) {
+				return false;
+			}
+			assign(r_target, p_op == godot::Variant::OP_DIVIDE ? vector_div(a, b) : vector_mod(a, b));
+			return true;
+		}
+		case godot::Variant::FLOAT: {
+			// OperatorEvaluatorDivNZ<Vector2, Vector2i, double>: the vector
+			// as floats (validated_result()).
+			const double b = to_float(p_b);
+			if (p_op != godot::Variant::OP_DIVIDE || b == 0) {
+				return false;
+			}
+			if constexpr (std::is_same_v<V, godot::Vector2i>) {
+				assign(r_target, godot::Vector2(a.x, a.y) / b);
+			} else if constexpr (std::is_same_v<V, godot::Vector3i>) {
+				assign(r_target, godot::Vector3(a.x, a.y, a.z) / b);
+			} else {
+				assign(r_target, godot::Vector4(a.x, a.y, a.z, a.w) / b);
+			}
+			return true;
+		}
+		default:
+			return false;
+	}
+}
+
+// evaluate_vector(), for a float maths type: / by a float or an int (and
+// by the same type, `by_same`) is OperatorEvaluatorDiv (variant_op.cpp),
+// `a / b` on the engine's types, as inline_operator() emits it for typed
+// operands, with godot-cpp's copies of the engine's operators. It checks
+// nothing, so its result is Variant::evaluate()'s in both builds.
+template <typename V, bool by_same>
+static bool float_math_result(Variant::Operator p_op, const Variant &p_a, const Variant &p_b, Variant &r_target) {
+	if (p_op != Variant::OP_DIVIDE) {
+		return false;
+	}
+	const V a = to_value<V>(p_a);
+	switch (type_of(p_b)) {
+		case Variant::FLOAT:
+			assign(r_target, a / to_float(p_b));
+			return true;
+		case Variant::INT:
+			assign(r_target, a / to_int(p_b));
+			return true;
+		default:
+			if constexpr (by_same) {
+				if (type_of(p_b) == godot::internal::VariantInternalType<V>::type) {
+					assign(r_target, a / to_value<V>(p_b));
+					return true;
+				}
+			}
+			return false;
+	}
+}
+
+bool evaluate_vector(Variant::Operator p_op, const Variant &p_a, const Variant &p_b, Variant &r_target) {
+	switch (type_of(p_a)) {
+		case Variant::VECTOR2:
+			return float_math_result<Vector2, true>(p_op, p_a, p_b, r_target);
+		case Variant::VECTOR3:
+			return float_math_result<Vector3, true>(p_op, p_a, p_b, r_target);
+		case Variant::VECTOR4:
+			return float_math_result<Vector4, true>(p_op, p_a, p_b, r_target);
+		case Variant::COLOR:
+			return float_math_result<Color, true>(p_op, p_a, p_b, r_target);
+		case Variant::QUATERNION:
+			return float_math_result<Quaternion, false>(p_op, p_a, p_b, r_target);
+		// Not Transform2D, Basis or Transform3D: a Variant holds them on the
+		// heap, and a new one each time measured slower than the engine's.
+		case Variant::VECTOR2I:
+			return int_vector_result<Vector2i>(p_op, p_a, p_b, r_target);
+		case Variant::VECTOR3I:
+			return int_vector_result<Vector3i>(p_op, p_a, p_b, r_target);
+		case Variant::VECTOR4I:
+			return int_vector_result<Vector4i>(p_op, p_a, p_b, r_target);
+		default:
+			return false;
+	}
+}
+
+// evaluate_native_in(), for one packed array type: OperatorEvaluatorInArrayFind
+// (variant_op.h), `b.find(a) != -1`, Vector::find() comparing each element
+// with `a` converted to the element type (Span::find()).
+template <typename A, typename V>
+static bool packed_find(const Variant &p_array, const V &p_value, Variant &r_target) {
+	if (packed_data_offset < 0) {
+		return false;
+	}
+	using E = PackedElement<A>;
+	const E value = E(p_value);
+	const uint8_t *data = packed_elements<A>(p_array);
+	const int64_t size = cow_size(data);
+	bool found = false;
+	for (int64_t i = 0; i < size && !found; i++) {
+		E element;
+		std::memcpy(&element, data + i * int64_t(sizeof(E)), sizeof(E));
+		found = element == value;
+	}
+	assign(r_target, found);
+	return true;
+}
+
+// A float searched for in an integer packed array: converted as the engine
+// converts it, which C++ defines only where the truncated value fits the
+// element type (`p_low` < value < `p_high`); NaN and others go to the engine.
+template <typename A>
+static bool packed_find_float(const Variant &p_array, double p_value, double p_low, double p_high, Variant &r_target) {
+	return p_value > p_low && p_value < p_high && packed_find<A>(p_array, p_value, r_target);
+}
+
+// `a in b` for two Strings: OperatorEvaluatorInStringFind, `b.find(a) != -1`,
+// String::find() finding no empty String and otherwise any run of `a`'s
+// characters in `b`'s.
+static bool string_has(const uint8_t *p_string, const uint8_t *p_part) {
+	const int64_t size = cow_size(p_string);
+	const int64_t part_size = cow_size(p_part);
+	const int64_t length = size > 0 ? size - 1 : 0;
+	const int64_t part_length = part_size > 0 ? part_size - 1 : 0;
+	if (part_length == 0 || part_length > length) {
+		return false;
+	}
+	const char32_t *string = reinterpret_cast<const char32_t *>(p_string);
+	const char32_t *part = reinterpret_cast<const char32_t *>(p_part);
+	return std::search(string, string + length, part, part + part_length) != string + length;
+}
+
+// `a in b` for a packed array `b` and an element value `a` of a type its
+// evaluator takes, or two Strings, both builds' result, read in the
+// engine's memory (packed_data_offset, string_size_native); false,
+// computing nothing, for other operands (a StringName too).
+static bool evaluate_native_in(const Variant &p_a, const Variant &p_b, Variant &r_target) {
+	const Variant::Type a_type = type_of(p_a);
+	switch (type_of(p_b)) {
+		case Variant::STRING:
+			if (a_type != Variant::STRING || !string_size_native) {
+				return false;
+			}
+			assign(r_target, string_has(held_pointer(p_b), held_pointer(p_a)));
+			return true;
+		case Variant::PACKED_BYTE_ARRAY:
+			return a_type == Variant::INT ? packed_find<PackedByteArray>(p_b, to_int(p_a), r_target)
+					: a_type == Variant::FLOAT && packed_find_float<PackedByteArray>(p_b, to_float(p_a), -1.0, 256.0, r_target);
+		case Variant::PACKED_INT32_ARRAY:
+			return a_type == Variant::INT ? packed_find<PackedInt32Array>(p_b, to_int(p_a), r_target)
+					: a_type == Variant::FLOAT && packed_find_float<PackedInt32Array>(p_b, to_float(p_a), -2147483649.0, 2147483648.0, r_target);
+		case Variant::PACKED_INT64_ARRAY:
+			// The low bound is the double just below -2^63, which itself converts.
+			return a_type == Variant::INT ? packed_find<PackedInt64Array>(p_b, to_int(p_a), r_target)
+					: a_type == Variant::FLOAT && packed_find_float<PackedInt64Array>(p_b, to_float(p_a), -9223372036854777856.0, 9223372036854775808.0, r_target);
+		case Variant::PACKED_FLOAT32_ARRAY:
+			return a_type == Variant::INT ? packed_find<PackedFloat32Array>(p_b, to_int(p_a), r_target)
+					: a_type == Variant::FLOAT && packed_find<PackedFloat32Array>(p_b, to_float(p_a), r_target);
+		case Variant::PACKED_FLOAT64_ARRAY:
+			return a_type == Variant::INT ? packed_find<PackedFloat64Array>(p_b, to_int(p_a), r_target)
+					: a_type == Variant::FLOAT && packed_find<PackedFloat64Array>(p_b, to_float(p_a), r_target);
+		case Variant::PACKED_VECTOR2_ARRAY:
+			return a_type == Variant::VECTOR2 && packed_find<PackedVector2Array>(p_b, to_value<Vector2>(p_a), r_target);
+		case Variant::PACKED_VECTOR3_ARRAY:
+			return a_type == Variant::VECTOR3 && packed_find<PackedVector3Array>(p_b, to_value<Vector3>(p_a), r_target);
+		case Variant::PACKED_COLOR_ARRAY:
+			return a_type == Variant::COLOR && packed_find<PackedColorArray>(p_b, to_value<Color>(p_a), r_target);
+		case Variant::PACKED_VECTOR4_ARRAY:
+			return a_type == Variant::VECTOR4 && packed_find<PackedVector4Array>(p_b, to_value<Vector4>(p_a), r_target);
+		case Variant::PACKED_STRING_ARRAY: {
+			if (a_type != Variant::STRING || !string_size_native || packed_data_offset < 0) {
+				return false;
+			}
+			const uint8_t *value = held_pointer(p_a);
+			const uint8_t *data = packed_elements<PackedStringArray>(p_b);
+			const int64_t size = cow_size(data);
+			bool found = false;
+			for (int64_t i = 0; i < size && !found; i++) {
+				const uint8_t *element;
+				std::memcpy(&element, data + i * int64_t(sizeof(element)), sizeof(element));
+				found = same_string_data(element, value);
+			}
+			assign(r_target, found);
+			return true;
+		}
+		default:
+			return false;
+	}
+}
+
 bool evaluate_at_place(Variant::Operator p_op, const Variant &p_a, const Variant &p_b, Variant &r_target, std::atomic<uint32_t> &r_place) {
 	const Variant::Type a_type = type_of(p_a);
 	const Variant::Type b_type = type_of(p_b);
@@ -447,6 +649,14 @@ bool evaluate_at_place(Variant::Operator p_op, const Variant &p_a, const Variant
 		// modulo), for evaluate_at()'s inline path, whose results are the same.
 		r_place.compare_exchange_strong(cached, types, std::memory_order_relaxed);
 		cached = r_place.load(std::memory_order_relaxed); // Another thread's first run may have set it.
+	}
+	// Vectors / (and integer vectors % by no zero): both builds' result,
+	// computed here (the engine's evaluators cost a call through the interface).
+	if (cached == types && (p_op == Variant::OP_DIVIDE || p_op == Variant::OP_MODULE) && evaluate_vector(p_op, p_a, p_b, r_target)) {
+		return true;
+	}
+	if (cached == types && p_op == Variant::OP_IN && evaluate_native_in(p_a, p_b, r_target)) {
+		return true;
 	}
 	if (cached_here && cached == types) {
 		validated_result(p_op, p_a, p_b, r_target);
@@ -1286,8 +1496,53 @@ static bool packed_get_value(const Variant &p_base, int64_t p_index, Variant &r_
 	return true;
 }
 
+bool packed_string_get(const Variant &p_array, int64_t p_index, Variant &r_ret) {
+	if (packed_data_offset < 0) {
+		return get_indexed_engine(p_array, p_index, r_ret);
+	}
+	const uint8_t *data = packed_elements<PackedStringArray>(p_array);
+	const int64_t size = cow_size(data);
+	if (p_index < 0) {
+		p_index += size;
+	}
+	if (p_index < 0 || p_index >= size) {
+		return false;
+	}
+	// The element viewed as the Variant that would hold it (its characters'
+	// pointer after the type, as string_in() lays it out).
+	alignas(Variant) uint8_t view[sizeof(Variant)] = {};
+	const int32_t type = Variant::STRING;
+	std::memcpy(view, &type, sizeof(type));
+	std::memcpy(view + 8, data + p_index * int64_t(sizeof(String)), sizeof(String));
+	const Variant &element = *std::launder(reinterpret_cast<const Variant *>(view));
+	// Into that String already (the same characters, or both empty):
+	// nothing, as CowData::_ref() does for a self-assignment.
+	if (type_of(r_ret) == Variant::STRING && std::memcmp(reinterpret_cast<const uint8_t *>(r_ret._native_ptr()) + 8, view + 8, sizeof(String)) == 0) {
+		return true;
+	}
+	// Into a String, as a loop's variable holds after its first element:
+	// assign_other() for Strings alone, the element's count up, then the
+	// old String's down (through the engine where it is the last).
+	if (type_of(r_ret) == Variant::STRING && add_shared_reference(element, Variant::STRING, 1, 1)) {
+		alignas(Variant) uint8_t old[sizeof(Variant)];
+		std::memcpy(old, r_ret._native_ptr(), sizeof(old));
+		std::memcpy(reinterpret_cast<uint8_t *>(r_ret._native_ptr()) + 8, view + 8, sizeof(String));
+		if (!add_shared_reference(*reinterpret_cast<const Variant *>(old), Variant::STRING, 2, -1)) {
+			destroy_variant[Variant::STRING](old);
+		}
+		return true;
+	}
+	assign(r_ret, element);
+	return true;
+}
+
 bool get_indexed_engine(const Variant &p_base, int64_t p_index, Variant &r_ret) {
 	switch (type_of(p_base)) {
+		case Variant::PACKED_STRING_ARRAY:
+			if (packed_data_offset >= 0) {
+				return packed_string_get(p_base, p_index, r_ret);
+			}
+			break;
 		case Variant::PACKED_BYTE_ARRAY:
 			return packed_get_value<PackedByteArray, int64_t>(p_base, p_index, r_ret);
 		case Variant::PACKED_INT32_ARRAY:
@@ -1315,12 +1570,69 @@ bool get_indexed_engine(const Variant &p_base, int64_t p_index, Variant &r_ret) 
 		std::memcpy(r_ret._native_ptr(), old, sizeof(old));
 		return false;
 	}
-	Variant ret; // Nil, so constructing over it in place leaks nothing.
-	gdextension_interface::variant_get_indexed(p_base._native_ptr(), p_index, ret._native_ptr(), &valid, &oob);
+	// Nil, so constructing over it in place leaks nothing; built, swapped in
+	// and the old value released here, where godot-cpp's Variant made and
+	// destroyed it through the engine and moved it out of line.
+	LocalVariant ret;
+	gdextension_interface::variant_get_indexed(p_base._native_ptr(), p_index, ret.get()._native_ptr(), &valid, &oob);
 	if (!valid || oob) {
 		return false;
 	}
-	r_ret = std::move(ret);
+	assign(r_ret, std::move(ret.get()));
+	return true;
+}
+
+// VariantIndexedSetGet_<type>::set() (INDEXED_SETGET_STRUCT_BUILTIN_NUMERIC,
+// variant_setget.cpp) where it succeeds: component `p_index` of a vector,
+// Quaternion or Color (of `p_count`), from an int or a float cast to the
+// component type C. A float into an integer vector is cast only where C++
+// defines it. False, having written nothing, for anything else, which the
+// engine then reports.
+template <typename V, typename C>
+static bool write_component(Variant &r_base, int64_t p_index, const Variant &p_value, int64_t p_count) {
+	if (p_index < 0 || p_index >= p_count) {
+		return false;
+	}
+	C number;
+	if (type_of(p_value) == Variant::INT) {
+		number = C(to_int(p_value));
+	} else if (type_of(p_value) == Variant::FLOAT) {
+		const double value = to_float(p_value);
+		if constexpr (std::is_integral_v<C>) {
+			if (!(value > -2147483649.0 && value < 2147483648.0)) {
+				return false;
+			}
+		}
+		number = C(value);
+	} else {
+		return false;
+	}
+	// The Variant holds a V (the caller's case) in its own bytes.
+	uint8_t *data = reinterpret_cast<uint8_t *>(r_base._native_ptr()) + 8;
+	V base;
+	std::memcpy(&base, data, sizeof(V));
+	base[p_index] = number;
+	std::memcpy(data, &base, sizeof(V));
+	return true;
+}
+
+// INDEXED_SETGET_STRUCT_BUILTIN_ACCESSOR and _FUNC's set() where it
+// succeeds: column `p_index` of a Transform2D, Basis or Projection (of
+// `p_count`) from a value of the column type E, written in the Variant's
+// own copy (a Variant never shares one). The engine's set() of a value of
+// another type goes on to write it anyway: left to the engine, as is
+// anything else.
+template <typename T, typename E>
+static bool write_column(Variant &r_base, int64_t p_index, const Variant &p_value, int64_t p_count) {
+	if (type_of(p_value) != godot::internal::VariantInternalType<E>::type || p_index < 0 || p_index >= p_count) {
+		return false;
+	}
+	T &base = *internal_pointer<T>(r_base);
+	if constexpr (std::is_same_v<T, Basis>) {
+		base.set_column(int(p_index), to_value<E>(p_value));
+	} else {
+		base.columns[p_index] = to_value<E>(p_value);
+	}
 	return true;
 }
 
@@ -1362,6 +1674,61 @@ bool set_indexed_engine(Variant &r_base, int64_t p_index, const Variant &p_value
 				return packed_set<PackedFloat64Array>(r_base, p_index, to_float(p_value));
 			}
 			break;
+		case Variant::VECTOR2:
+			if (write_component<Vector2, real_t>(r_base, p_index, p_value, 2)) {
+				return true;
+			}
+			break;
+		case Variant::VECTOR2I:
+			if (write_component<Vector2i, int32_t>(r_base, p_index, p_value, 2)) {
+				return true;
+			}
+			break;
+		case Variant::VECTOR3:
+			if (write_component<Vector3, real_t>(r_base, p_index, p_value, 3)) {
+				return true;
+			}
+			break;
+		case Variant::VECTOR3I:
+			if (write_component<Vector3i, int32_t>(r_base, p_index, p_value, 3)) {
+				return true;
+			}
+			break;
+		case Variant::VECTOR4:
+			if (write_component<Vector4, real_t>(r_base, p_index, p_value, 4)) {
+				return true;
+			}
+			break;
+		case Variant::VECTOR4I:
+			if (write_component<Vector4i, int32_t>(r_base, p_index, p_value, 4)) {
+				return true;
+			}
+			break;
+		case Variant::QUATERNION:
+			if (write_component<Quaternion, real_t>(r_base, p_index, p_value, 4)) {
+				return true;
+			}
+			break;
+		case Variant::COLOR:
+			if (write_component<Color, float>(r_base, p_index, p_value, 4)) {
+				return true;
+			}
+			break;
+		case Variant::TRANSFORM2D:
+			if (write_column<Transform2D, Vector2>(r_base, p_index, p_value, 3)) {
+				return true;
+			}
+			break;
+		case Variant::BASIS:
+			if (write_column<Basis, Vector3>(r_base, p_index, p_value, 3)) {
+				return true;
+			}
+			break;
+		case Variant::PROJECTION:
+			if (write_column<Projection, Vector4>(r_base, p_index, p_value, 4)) {
+				return true;
+			}
+			break;
 		default:
 			break;
 	}
@@ -1369,6 +1736,39 @@ bool set_indexed_engine(Variant &r_base, int64_t p_index, const Variant &p_value
 	GDExtensionBool oob = false;
 	gdextension_interface::variant_set_indexed(r_base._native_ptr(), p_index, p_value._native_ptr(), &valid, &oob);
 	return valid && !oob;
+}
+
+Variant native_array_variant(Variant::Type p_type, const void *p_elements, int64_t p_count) {
+	const StringName no_class;
+	LocalVariant value;
+	construct_typed_array(value.get(), ElementType{ p_type, &no_class }, nullptr, 0);
+	Array &array = *internal_value<Array>(value.get());
+	array.resize(p_count);
+	for (int64_t i = 0; i < p_count; i++) {
+		switch (p_type) {
+			case Variant::BOOL:
+				array.set(i, static_cast<const bool *>(p_elements)[i]);
+				break;
+			case Variant::INT:
+				array.set(i, static_cast<const int64_t *>(p_elements)[i]);
+				break;
+			default:
+				array.set(i, static_cast<const double *>(p_elements)[i]);
+				break;
+		}
+	}
+	return value.get();
+}
+
+int64_t native_array_resize_failed(Variant::Type p_type, int p_size) {
+	Variant empty = native_array_variant(p_type, nullptr, 0);
+	return internal_value<Array>(empty)->resize(p_size);
+}
+
+// Out of memory growing by one element: unreachable in practice, as an
+// Array of as many Variants (the interpreter's) runs out of memory first.
+void native_array_append_failed() {
+	ERR_PRINT("Out of memory: append() left the Array unchanged.");
 }
 
 String indexed_error(const Variant &p_base, int64_t p_index, bool p_set) {
@@ -1408,9 +1808,10 @@ static bool dictionary_overwrite(const Variant &p_dictionary, const Variant &p_k
 }
 
 bool set_keyed(Variant &r_base, const Variant &p_index, const Variant &p_value) {
-	// Variant::set() writes an Array at an int index with its indexed
-	// setter, which set_indexed() writes natively where it can.
-	if ((type_of(r_base) == Variant::ARRAY || is_packed_numeric(type_of(r_base))) && type_of(p_index) == Variant::INT) {
+	// Variant::set() writes anything but a Dictionary or an Object at an int
+	// index with its indexed setter (variant_setget.cpp), which
+	// set_indexed() writes natively where it can.
+	if (type_of(r_base) != Variant::DICTIONARY && type_of(r_base) != Variant::OBJECT && type_of(p_index) == Variant::INT) {
 		return set_indexed(r_base, to_int(p_index), p_value);
 	}
 	if (type_of(r_base) == Variant::DICTIONARY && dictionary_overwrite(r_base, p_index, p_value)) {
@@ -1809,6 +2210,15 @@ bool name_refcount_native = false;
 int32_t packed_refcount_offset = -1;
 
 bool empty_string_is_zero = false;
+bool empty_packed_is_zero = false;
+
+// Whether a default-constructed `A` is zero bytes.
+template <typename A>
+static bool empty_is_zero() {
+	const A empty;
+	const uint8_t zero[sizeof(A)] = {};
+	return std::memcmp(&empty, zero, sizeof(A)) == 0;
+}
 
 // Whether the word at `p_offset` in the data `p_value` points to (by default
 // the start of its container, container_refcount()) is its reference count:
@@ -1924,6 +2334,7 @@ static void check_container_refcounts() {
 
 bool internal_inline_native = false;
 int32_t packed_array_offset = -1;
+bool internal_heap_native = false;
 
 // Turns on internal_pointer()'s native paths (gdnc_runtime.h) if the
 // engine's getters find each type's value where it expects: inside the
@@ -1939,6 +2350,13 @@ static void check_internal_layout() {
 		inline_native = inline_native && is_held_inline(value.get_type()) && engine_pointer(value) == reinterpret_cast<uint8_t *>(value._native_ptr()) + 8;
 	}
 	internal_inline_native = inline_native;
+	const Variant held_on_heap[] = { Transform2D(1, 2, 3, 4, 5, 6), AABB(Vector3(1, 2, 3), Vector3(4, 5, 6)), Basis(1, 2, 3, 4, 5, 6, 7, 8, 9),
+		Transform3D(Basis(), Vector3(1, 2, 3)), Projection(Vector4(1, 2, 3, 4), Vector4(5, 6, 7, 8), Vector4(9, 10, 11, 12), Vector4(13, 14, 15, 16)) };
+	bool heap_native = true;
+	for (const Variant &value : held_on_heap) {
+		heap_native = heap_native && is_held_on_heap(value.get_type()) && held_pointer(value) != nullptr && engine_pointer(value) == held_pointer(value);
+	}
+	internal_heap_native = heap_native;
 	packed_array_offset = -1;
 	const Variant packed[] = {
 		PackedByteArray({ 1 }),
@@ -2375,6 +2793,10 @@ bool check_variant_layout() {
 	const String empty;
 	const uint8_t zero[sizeof(String)] = {};
 	empty_string_is_zero = std::memcmp(empty._native_ptr(), zero, sizeof(String)) == 0;
+	empty_packed_is_zero = empty_is_zero<PackedByteArray>() && empty_is_zero<PackedInt32Array>() && empty_is_zero<PackedInt64Array>() &&
+			empty_is_zero<PackedFloat32Array>() && empty_is_zero<PackedFloat64Array>() && empty_is_zero<PackedStringArray>() &&
+			empty_is_zero<PackedVector2Array>() && empty_is_zero<PackedVector3Array>() && empty_is_zero<PackedColorArray>() &&
+			empty_is_zero<PackedVector4Array>();
 	return true;
 }
 

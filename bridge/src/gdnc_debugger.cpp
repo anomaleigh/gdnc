@@ -137,7 +137,7 @@ void DebugFrame::list_locals(PackedStringArray &r_names, Array &r_values) const 
 	if (locals != nullptr) {
 		for (size_t i = 0; i < locals->count; i++) {
 			r_names.push_back(String::utf8(locals->names[i]));
-			r_values.push_back(locals->places[i] != nullptr ? *locals->places[i] : locals->values[i]);
+			r_values.push_back(locals->makers[i] != nullptr ? locals->makers[i](locals->places[i]) : locals->places[i] != nullptr ? *static_cast<const Variant *>(locals->places[i]) : locals->values[i]);
 		}
 	}
 }

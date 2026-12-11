@@ -1,0 +1,3 @@
+constexpr Vector4i Vector4i::operator%(int32_t p_scalar) const {
+	return Vector4i(Math::modulo_no_overflow(x, p_scalar), Math::modulo_no_overflow(y, p_scalar), Math::modulo_no_overflow(z, p_scalar), Math::modulo_no_overflow(w, p_scalar));
+}

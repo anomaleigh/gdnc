@@ -154,6 +154,11 @@ class ScriptEmitter {
 		// element read as a plain value (gdnc::packed_get()).
 		const char *packed_container = nullptr;
 		Kind packed_element = Kind::VARIANT; // Its elements' kind.
+		// The container is typed float, Vector2, Vector2i, Vector3, Vector3i
+		// or String (this type), which the interpreter iterates with
+		// ITERATE_BEGIN_FLOAT/VECTOR2.../STRING and ITERATE_FLOAT...: a count
+		// over bounds read at the start, or an index into the String.
+		Variant::Type bounded = Variant::NIL;
 	};
 	Vector<Loop> loops;
 	int next_loop_id = 0;
@@ -377,7 +382,7 @@ class ScriptEmitter {
 	bool emit_value_operator(const IRAddress &p_target, Variant::Operator p_op, const IRAddress &p_left, const IRAddress *p_right);
 	bool is_heap_builtin(const IRAddress &p_address);
 	String operand_storage(const IRAddress &p_address, bool p_heap, const String &p_name);
-	static bool is_plain_field(Variant::Type p_type, const StringName &p_name);
+	static String plain_field(Variant::Type p_type, const StringName &p_name);
 	bool emit_value_member(const IROp &p_op, bool p_set);
 	bool emit_value_method(const IROp &p_op, const String &p_name);
 	bool emit_variant_builtin_method(const IROp &p_op, const String &p_name);
@@ -413,6 +418,7 @@ class ScriptEmitter {
 	bool emit_call_builtin_type_static(const IROp &p_op);
 	void emit_utility_argument_check(const IROp &p_op, const String &p_name);
 	bool emit_inline_utility(const IROp &p_op, const String &p_name);
+	bool emit_number_utility(const IROp &p_op, const String &p_name);
 	bool emit_call_utility(const IROp &p_op);
 	bool emit_variant_utility(const IROp &p_op, const StringName &p_name);
 	String variable_receiver(const IRAddress &p_base);
@@ -492,6 +498,27 @@ class ScriptEmitter {
 	int lazy_default_use(const IRAddress &p_target) const;
 	bool emit_construct_container(const IROp &p_op, const String &p_op_name);
 	bool emit_indexed(const IROp &p_op, bool p_set);
+	// Typed local Arrays of bools, ints or floats that never leave their
+	// function, held as a gdnc::NativeArray (find_native_arrays()): local
+	// slot -> the elements' kind.
+	HashMap<uint32_t, Kind> native_arrays;
+	void find_native_arrays();
+	bool native_array_use(int p_op, const char *p_key, const GDScriptDataType &p_type) const;
+	const IRAddress *native_array_of(const IROp &p_op) const;
+	bool emit_native_array_op(const IROp &p_op, const IRAddress &p_array);
+	String variable_suffix(Address::AddressMode p_mode, uint32_t p_slot, Kind p_kind) const;
+	// The function with its untyped locals typed where every value they
+	// hold has one type (infer_local_types()); `function` points here then.
+	IRFunction inferred_function;
+	// Their slots: each has a flag, `l<slot>_w`, set once written, as the
+	// debugger shows null until then (GDScript's untyped slot).
+	HashSet<uint32_t> inferred_locals;
+	// Ops indexing with one, which fail as an untyped index does
+	// (index_failure()).
+	HashSet<int> keyed_index_ops;
+	void infer_local_types();
+	String index_failure(const String &p_base, const String &p_index, const IRAddress &p_value, bool p_set);
+	bool emit_value_index(const IRAddress &p_base, const IRAddress &p_index, const IRAddress &p_value, bool p_set);
 	bool emit_keyed(const IROp &p_op, bool p_set);
 
 	// Member templates, defined here for the files that call them.

@@ -1,5 +1,6 @@
 # Members of value types that are plain fields (`v.x`, `c.r`,
-# `r.position`) are read and written directly, converted as the engine's
+# `r.position`, `t.origin`, a Transform2D's or Projection's columns) are
+# read and written directly, converted as the engine's
 # getters and setters convert them; elements of typed arrays and untyped
 # values read into typed variables in place.
 func test() -> void:
@@ -41,6 +42,23 @@ func test() -> void:
 	plane.d = -3
 	plane.normal = Vector3(1, 0, 0)
 	print(plane, " ", plane.d, " ", plane.x)
+	var t3 := Transform3D(Basis.from_euler(Vector3(0.1, 0.2, 0.3)), Vector3(1, 2, 3))
+	t3.origin = Vector3(4, 5, 6)
+	t3.origin.y += 1
+	t3.basis = t3.basis.scaled(Vector3(2, 2, 2))
+	print(t3, " ", t3.origin, " ", t3.basis)
+	var t2 := Transform2D(0.5, Vector2(1, 2))
+	t2.origin = Vector2(7, 8)
+	t2.x = Vector2(1, 0)
+	t2.y.y = 3
+	print(t2, " ", t2.x, " ", t2.y, " ", t2.origin)
+	var projection := Projection.IDENTITY
+	projection.w = Vector4(1, 2, 3, 1)
+	projection.x.x = 5
+	projection.z = projection.y * 2
+	print(projection, " ", projection.x, " ", projection.y, " ", projection.z, " ", projection.w)
+	var loose_transforms = [t3, t2, projection]
+	print(loose_transforms[0].origin, " ", loose_transforms[0].basis, " ", loose_transforms[1].origin, " ", loose_transforms[1].y, " ", loose_transforms[2].w)
 
 	var squares: Array[Vector2i] = [Vector2i(1, 2), Vector2i(-3, 4)]
 	var total := 0
