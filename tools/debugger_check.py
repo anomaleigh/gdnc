@@ -24,7 +24,15 @@ debugger (tools/remote_debugger.py), and runs the same session:
 7. set a breakpoint in the script of an object release_sum() frees on that
    frame, by writing over the member holding it, and read the stack and
    the variables of release_sum(), set on the plain line before;
-8. start the script profiler and continue to the end, collecting the
+8. set breakpoints in the _to_string() and the _get() of an object
+   shown_sum() formats with `%` and asks with `in`, in turn, reached on
+   its loop's odd passes: the first, where a typed local declared later
+   in the loop is still null, and the others, each after a pass with no
+   stop (so the lines have run since a stop, which refreshes every
+   frame's snapshot; the poll that does so every 64 lines falls elsewhere
+   on some passes); read the stack and shown_sum()'s variables each
+   time, set on the plain lines before;
+9. start the script profiler and continue to the end, collecting the
    functions the profiler reports.
 
 Compiled must match interpreted:
@@ -65,6 +73,8 @@ SOURCE = "res://adder.gd"
 BREAKPOINT = 18  # sum += square(i)
 PLAIN_LINE = 36  # sum += last, in plain_sum()
 RELEASED = ("res://held.gd", 13)  # In the freed object's _notification()
+FORMATTED = ("res://shown.gd", 13)  # In _to_string(), run by `"%s" % shown`, on odd passes
+ASKED = ("res://shown.gd", 20)  # In _get(), run by `"size" in shown`, on odd passes
 TIMEOUT = 60
 PROPERTY_USAGE_CATEGORY = 128
 
@@ -176,6 +186,13 @@ def session(label, compiled):
         seen["released"] = stack(server)
         seen["released caller variables"] = variables(server, 1)
         server.send("breakpoint", [*RELEASED, False])
+        for key, location in (("formatted", FORMATTED), ("asked", ASKED)):
+            server.send("breakpoint", [*location, True])
+            for n in (1, 3, 5, 7):
+                resume(server, "continue")
+                seen[f"{key} {n}"] = stack(server)
+                seen[f"{key} {n} caller variables"] = variables(server, 1)
+            server.send("breakpoint", [*location, False])
         server.send("profiler:servers", [True])
         server.send("continue")
         signatures = set()
@@ -197,10 +214,11 @@ def compare(interpreted, compiled):
     for key in ("refused", "statement", "error"):
         if interpreted[key] != compiled[key]:
             raise CheckFailed(f"{key}: stops differ\n  interpreted {interpreted[key]}\n  compiled    {compiled[key]}")
-    for key in ("breakpoint", "step", "next", "plain line", "released"):
+    passes = [f"{key} {n}" for key in ("formatted", "asked") for n in (1, 3, 5, 7)]
+    for key in ("breakpoint", "step", "next", "plain line", "released", *passes):
         if interpreted[key] != compiled[key]:
             raise CheckFailed(f"{key}: stacks differ\n  interpreted {interpreted[key]}\n  compiled    {compiled[key]}")
-    for key in ("variables", "caller variables", "plain line variables", "error variables", "released caller variables"):
+    for key in ("variables", "caller variables", "plain line variables", "error variables", "released caller variables", *[f"{key} caller variables" for key in passes]):
         compiled_locals = {name: value for kind, name, value in compiled[key] if kind == 0}
         for kind, name, value in interpreted[key]:
             if kind != 0 or name.startswith("@"):
@@ -227,7 +245,7 @@ def main():
         interpreted = session("interpreted", compiled=False)
         compiled = session("compiled", compiled=True)
         compare(interpreted, compiled)
-        for key in ("plain line variables", "error variables", "released caller variables"):
+        for key in ("plain line variables", "error variables", "released caller variables", "formatted 7 caller variables", "asked 7 caller variables"):
             print(f"{key}: {[(name, value) for kind, name, value in compiled[key] if kind == 0]}")
         print(f"PASS debugger (stopped at {compiled['breakpoint'][0]}, stepped to {compiled['step'][0]} and {compiled['next'][0]}; "
               f"{len(compiled['variables'])} variables; profiled {len(compiled['profiled'])} functions)")

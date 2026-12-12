@@ -645,8 +645,17 @@ bool ScriptEmitter::emit_call_utility(const IROp &p_op) {
 		return true;
 	}
 	Vector<String> args;
+	const bool vararg = Variant::is_utility_function_vararg(name);
 	for (const IRAddress &arg : list(p_op, "args")) {
-		args.push_back(read(arg));
+		// A value held natively that is not the parameter's type (an
+		// inferred local's: the analyser checks only typed code) converts
+		// as the engine's VariantCaster does, through a Variant, after
+		// the debug build's check (emit_utility_argument_check()).
+		const int i = args.size();
+		const Variant::Type type = vararg || i >= Variant::get_utility_function_argument_count(name) ? Variant::NIL : Variant::get_utility_function_argument_type(name, i);
+		const Kind kind = kind_of(arg.type);
+		const bool foreign = type != Variant::NIL && is_native(kind) && kind != kind_of_builtin(type) && !(is_scalar(kind) && is_scalar(kind_of_builtin(type)));
+		args.push_back(foreign ? vformat("gdnc::as_variant(%s)", read(arg)) : read(arg));
 	}
 	// str() joins its arguments' operator String() in the runtime (gdnc::utility::str()).
 	const String call = name == "str" ? vformat("gdnc::utility::str(%s)", String(", ").join(args)) : vformat("UtilityFunctions::%s(%s)", godot_cpp_identifier(name), String(", ").join(args));
@@ -724,7 +733,8 @@ bool ScriptEmitter::emit_call_gdscript_utility(const IROp &p_op) {
 	const String arguments = argument_array(args);
 	declare_storage("Variant", "ret");
 	declare_storage("String", "error");
-	line(vformat("if (!gdnc::gdscript_utility(%s, %s, %d, ret, error)) {", c_string(name), arguments, args.size()));
+	// By its value (gdnc::GDScriptUtility: each name upper-cased), not its name.
+	line(vformat("if (!gdnc::gdscript_utility(gdnc::GDScriptUtility::%s, %s, %d, ret, error)) {", name.to_upper(), arguments, args.size()));
 	depth++;
 	line(fail_runtime("error"));
 	depth--;

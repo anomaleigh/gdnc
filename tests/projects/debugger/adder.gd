@@ -51,3 +51,21 @@ func release_sum(count: int) -> int:
 		held = null
 		sum += 1
 	return sum
+
+
+# `"%s" % shown` runs shown.gd's _to_string(), and `"size" in shown` its
+# _get(): tools/debugger_check.py stops in each on the odd passes, each
+# after a pass the debugger did not stop in (so the lines have run since
+# the last stop, and the poll every 64 lines falls elsewhere on some), and
+# reads this function's locals, which must show `sum`, set on the plain
+# line before, and `has` null on the first pass, before its declaration.
+func shown_sum(count: int) -> int:
+	var sum := 0
+	var shown: RefCounted = load("res://shown.gd").new()
+	for i in 8:
+		sum += count
+		var text := "%s" % shown
+		sum += i
+		var has := "size" in shown
+		sum += text.length() + int(has)
+	return sum

@@ -468,7 +468,12 @@ silently, so check after an upgrade: build a project's library with
 it with `--verbose` (`godot --headless --verbose --path tests/projects/phase3
 -- --gdnc`). Every `GDNC: native ...` and `GDNC: Arrays read natively` line
 must be there, and none may say `off` or `through the engine`. If one does,
-find the new layout in the engine file its code comment names.
+find the new layout in the engine file its code comment names. One line is
+not a layout: `String methods through the engine` names the String
+methods (`substr()`, `chr()`) that no longer have the hash
+`register_types.cpp` asks for; take each new one from the String entry of
+the new `extension_api.json` (godot-cpp's generated `string.cpp` uses the
+same).
 
 Some native paths also copy the engine's rules for the data they read,
 which a layout check cannot see. Diff these on every upgrade and port any
@@ -585,6 +590,87 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   engine object (`Object::_extension` and the instance pointer after it,
   the layout `find_callback_layout()` checks) and falls back to godot-cpp's
   lookup before that layout is known.
+
+- **String characters written** (`string_set_char()` in
+  `gdnc_runtime.cpp`; `string_index_writes.gd`): `text[i] = c` writes the
+  character in place while the String alone holds its data, with
+  `VariantIndexedSetGet_String::set()`'s checks (a one-character String,
+  the index negative from the end). `mirror_check.py`: `string_indexed_set`.
+- **Packed array `==`** (`same_packed()`; `generic_packed_equality.gd`):
+  sizes, then the elements as `Vector::operator==` compares them
+  (`are_spans_equal()`, `Span ==`). `mirror_check.py`: `vector_equal`,
+  `are_spans_equal`, `span_equal`.
+- **Untyped `in`** (`packed_find()`, `string_has()`,
+  `evaluate_native_in()`, `evaluate_at_place()`; `packed_in.gd`,
+  `string_in.gd`): the operand types each `in` evaluator is registered for,
+  `Vector::find()` with the operand converted to the element type, and
+  `String::find()` (no empty String found). `mirror_check.py`:
+  `operator_in_*`, `operator_In*`, `engine_string_find`,
+  `engine_vector_find`, `engine_span_find`.
+- **Untyped loops over numbers, vectors, packed arrays and Strings**
+  (`iter_init_other()`, `iter_next_other()`, `iter_get_other()`;
+  `emit_loop_op()`'s bounded loops; `generic_bounded_loops.gd`,
+  `bounded_for_loops.gd`): `Variant::iter_*()` and the interpreter's
+  `OPCODE_ITERATE_*` for each type. `mirror_check.py`: `vm_iterate_*`,
+  `variant_iter_get`.
+- **Vector `/` and `%`** (`vector_div()`, `vector_mod()`, `has_zero()`,
+  `evaluate_vector()`; `int_vector_division.gd`,
+  `float_maths_division.gd`): integer vectors check every component for
+  zero, as `OperatorEvaluatorDivNZ`/`ModNZ` do, and divide with
+  `Math::division_no_overflow()`/`modulo_no_overflow()`; float vectors,
+  Colors and Quaternions divide as their operators do. `mirror_check.py`:
+  `operator_DivNZ_*`, `operator_ModNZ_*`, `vector*i_div_*`,
+  `vector*i_mod_*`, `math_*_no_overflow_int32_t`, `operator_Div_float_maths`.
+- **Number utilities** (`utility::max_numbers()` and the others,
+  `emit_number_utility()`, and `infer_local_types()`'s result types;
+  `inferred_utilities.gd`, `utility_typed_numbers.gd`): `max()`, `min()`,
+  `clamp()`, `abs()`, `sign()` and `lerp()` of ints and floats compute
+  what `VariantUtilityFunctions` does and give its result type.
+  `mirror_check.py`: `utility_*`, `utility_check_*`.
+- **Native local arrays** (`NativeArray` in `gdnc_runtime.h`,
+  `find_native_arrays()`; `native_arrays.gd`, `native_array_reads.gd`,
+  `native_array_writes.gd`, `native_array_edges.gd`): `[i]` negative from
+  the end, `resize()` taking an int with new elements zero, `fill()`,
+  `clear()` and `append()` as `Array`'s own code. `mirror_check.py`:
+  `array_indexed_set`, `array_resize`, `array_fill`, `array_push_back`,
+  `array_clear`.
+- **PackedStringArray reads and moves** (`packed_string_get()`, the packed
+  `assign()` of a temporary; `packed_string_reads.gd`,
+  `packed_string_array_moves.gd`, `packed_array_results.gd`): an element
+  read into a variable holding that String already does nothing, as
+  `CowData::_ref()` does; a temporary moves in where its Variant alone
+  holds the array (the count read as for packed arrays above).
+  `mirror_check.py`: `engine_cowdata__ref`, `setget_typed`,
+  `vm_iterate_*packed`.
+- **Value fields and indexes** (`write_component()`, `write_column()`,
+  `emit_value_index()`; `value_index.gd`, `value_fields.gd`): `v[i]`,
+  `basis[i] = c`, a Transform3D's `basis` and `origin` and a
+  Transform2D's or Projection's columns, as the `INDEXED_SETGET_STRUCT_*`
+  and `SETGET_STRUCT` macros define them. `mirror_check.py`:
+  `setget_builtin_*`, `setget_struct_members`.
+- **Variants stored and objects returned** (`assign()` of heap value
+  types, `object_result()`; `variant_assign_values.gd`,
+  `object_results_ptrcall.gd`): a Transform, Basis, AABB or Projection
+  stored as `Variant::operator=` does, and an engine method's object result
+  written as `PtrToArg<Ref<T>>` and `VariantInternal::object_assign()` do,
+  with `ObjectID::is_ref_counted()`. `mirror_check.py`:
+  `engine_variant_assign`, `engine_variant_reference`, `engine_ptrtoarg_ref`,
+  `engine_variantinternal_object_assign`, `engine_objdata_ref_pointer`,
+  `engine_objectid_is_ref_counted`.
+- **String formats** (`format_validated()`; `string_format_errors.gd`):
+  `OperatorEvaluatorStringFormat`, whose errors are engine errors; used
+  only where the interpreter caches that evaluator (typed operands, and a
+  release build). `mirror_check.py`: `operator_StringFormat`.
+- **`len()` and GDScript's utilities** (`length_of()`, `gdscript_utility()`;
+  `len_values.gd`, `gdscript_utility_values.gd`). `mirror_check.py`:
+  `engine_gdscriptutilityfunctions_len`, and
+  `file_gdscript_utility_functions` for the whole file
+  (`gdnc_utility.cpp` copies each function).
+- **The debugger's polls** (`DEBUG_LINE_INTERVAL`, `DebugFrame::enter()`
+  in `gdnc_debugger.cpp`; `tools/debugger_check.py`): compiled code asks
+  the debugger every 64 lines, and again when the engine starts a new
+  frame (its idle poll runs just before). `mirror_check.py`:
+  `engine_enginedebugger_line_poll`, `main_iteration_debugger`.
 
 Two layouts have no slower path:
 

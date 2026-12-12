@@ -180,7 +180,8 @@ download's size), the time taken and a moving bar, and the editor stays
 responsive; Godot gives plugins no steps in its own export progress
 window. Its **Cancel** button (or Escape) stops the work: a download at
 once, a compile once the files already compiling finish (a second or
-two). The export then fails as cancelled, or Run Compiled runs nothing,
+two; a compiler that has not stopped ten seconds later is ended). The
+export then fails as cancelled, or Run Compiled runs nothing,
 and no library is left behind. Closing the editor stops the
 download, and the next start begins it again. Each other target (a
 universal macOS export needs the x86-64 one too) adds its runtime pack on

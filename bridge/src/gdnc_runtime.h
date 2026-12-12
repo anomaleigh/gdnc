@@ -446,12 +446,17 @@ bool is_native_argument(const godot::Variant &p_value, const godot::StringName &
 // an object that has not been freed. Defined after validated_object().
 inline bool is_instance_valid(const godot::Variant &p_value);
 
+// GDScript's utility functions GDNC ports (gdnc_utility.cpp), named by the
+// emitter (emit_call_gdscript_utility()): a switch on them, where comparing
+// names made the cheap ones (char(), convert()) slower than interpreted.
+enum class GDScriptUtility { LEN, CONVERT, TYPE_EXISTS, CHAR, ORD, RANGE, LOAD, INST_TO_DICT, DICT_TO_INST, COLOR8, PRINT_DEBUG, PRINT_STACK, GET_STACK, IS_INSTANCE_OF, MAX };
+// The one named `p_name`, or MAX.
+GDScriptUtility gdscript_utility_of(const char *p_name);
 // A GDScript utility function (range, len, char, ...; see gdnc_utility.cpp).
-bool gdscript_utility(const char *p_name, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, godot::String &r_error);
+bool gdscript_utility(GDScriptUtility p_function, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, godot::String &r_error);
 // The same call, reporting failure as the original function does (a call
-// error, with the message as the return value where it gives one), for a
-// call through a Callable.
-void call_gdscript_utility(const char *p_name, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error);
+// error, with the message as the return value where it gives one).
+void call_gdscript_utility(GDScriptUtility p_function, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error);
 
 // `Class.new()` for an engine class (GDScriptNativeClass::_new) into
 // `r_target`: a new instance, or null with an engine error if the class
@@ -1411,6 +1416,20 @@ public:
 	operator godot::Variant &() { return get(); }
 	operator const godot::Variant &() const { return get(); }
 };
+
+// A typed assignment of a value of another type, as
+// OPCODE_ASSIGN_TYPED_BUILTIN converts it: Variant::construct(), and where
+// no constructor takes it (only after a release build's failed check) the
+// variable keeps `p_old`. Out of line and cold: loops that convert keep
+// only the type test inline.
+template <typename T>
+[[gnu::cold, gnu::noinline]] T converted_or(godot::Variant::Type p_type, const godot::Variant &p_value, T p_old) {
+	LocalVariant converted;
+	if (!construct(p_type, p_value, converted.get())) {
+		return p_old;
+	}
+	return static_cast<T>(converted.get());
+}
 inline const godot::Variant &as_variant(const LocalVariant &p_value) {
 	return p_value.get();
 }
@@ -1821,7 +1840,7 @@ inline int64_t string_length(const godot::Variant &p_string) {
 
 // len(p_value) for a String, Array, Dictionary or packed array, read
 // natively (GDScriptUtilityFunctions::len()); false for any other value
-// (a StringName too), which takes gdscript_utility("len").
+// (a StringName too), which takes gdscript_utility(GDScriptUtility::LEN).
 inline bool length_of(const godot::Variant &p_value, int64_t &r_length) {
 	switch (type_of(p_value)) {
 		case godot::Variant::STRING:
@@ -2044,8 +2063,21 @@ inline LocalVariant &LocalVariant::operator=(godot::Variant &&p_value) {
 	assign(get(), std::move(p_value));
 	return *this;
 }
+// String.substr(), found when the library starts (register_types.cpp):
+// a String loop's characters (iter_get_other()); null if this engine has none.
+extern GDExtensionPtrBuiltInMethod string_substr;
+// String.chr() (the same), for char()'s String written in place
+// (gdnc_utility.cpp).
+extern GDExtensionPtrBuiltInMethod string_chr;
+// iter_init(), iter_get() and iter_next() for anything but a Dictionary
+// or an Array, out of line: a packed array or a String natively, the rest
+// from the engine.
+bool iter_init_other(const godot::Variant &p_container, godot::Variant &r_iter, bool &r_valid);
+const godot::Variant &iter_get_other(const godot::Variant &p_container, const godot::Variant &p_iter, LocalVariant &r_storage, bool &r_valid);
+bool iter_next_other(const godot::Variant &p_container, godot::Variant &r_iter, bool &r_valid);
 // Variant::iter_init() (core/variant/variant_setget.cpp): for an Array,
-// index 0 unless it is empty, in place; anything else from the engine.
+// index 0 unless it is empty, in place; anything else out of line
+// (iter_init_other()).
 inline bool iter_init(const godot::Variant &p_container, godot::Variant &r_iter, bool &r_valid) {
 	if (type_of(p_container) == godot::Variant::ARRAY) {
 		r_valid = true;
@@ -2055,13 +2087,13 @@ inline bool iter_init(const godot::Variant &p_container, godot::Variant &r_iter,
 		assign(r_iter, int64_t(0));
 		return true;
 	}
-	return p_container.iter_init(r_iter, r_valid);
+	return iter_init_other(p_container, r_iter, r_valid);
 }
 // Variant::iter_get(): for a Dictionary its key, which is the iterator
 // itself, and for an Array its element at the index (an int: `int idx`),
-// read in place; anything else from the engine, kept in `r_storage`, as an
-// index out of range, which the engine reports. Inline: a call per element
-// cost dict_iterate its gain.
+// read in place; anything else out of line (iter_get_other()), kept in
+// `r_storage`, as an index out of range, which the engine reports. Inline:
+// a call per element cost dict_iterate its gain.
 [[gnu::always_inline]] inline const godot::Variant &iter_get(const godot::Variant &p_container, const godot::Variant &p_iter, LocalVariant &r_storage, bool &r_valid) {
 	if (type_of(p_container) == godot::Variant::DICTIONARY) {
 		r_valid = true;
@@ -2074,13 +2106,12 @@ inline bool iter_init(const godot::Variant &p_container, godot::Variant &r_iter,
 			return array_at(p_container, index);
 		}
 	}
-	r_storage = p_container.iter_get(p_iter, r_valid);
-	return r_storage.get();
+	return iter_get_other(p_container, p_iter, r_storage, r_valid);
 }
 // Variant::iter_next(): for a Dictionary, Dictionary::next() of the
 // iterator's key (the next element's key, or the end; none if the key has
 // gone) where dictionary_element() finds it; for an Array, in place;
-// anything else from the engine.
+// anything else out of line (iter_next_other()).
 inline bool iter_next(const godot::Variant &p_container, godot::Variant &r_iter, bool &r_valid) {
 	if (type_of(p_container) == godot::Variant::DICTIONARY) {
 		const uint8_t *element;
@@ -2111,7 +2142,7 @@ inline bool iter_next(const godot::Variant &p_container, godot::Variant &r_iter,
 		assign(r_iter, int64_t(index));
 		return true;
 	}
-	return p_container.iter_next(r_iter, r_valid);
+	return iter_next_other(p_container, r_iter, r_valid);
 }
 // Dictionary.get(key, default) and Dictionary.has(key) where
 // dictionary_element() can tell: true, with the value (or the default) in
@@ -2311,6 +2342,22 @@ inline void assign(godot::Variant &r_target, godot::String &&p_value) {
 		*internal_pointer<godot::String>(r_target) = std::move(p_value);
 		return;
 	}
+	if (internal_inline_native && empty_string_is_zero) {
+		// Into any other target, the String itself moved into a Variant (its
+		// data pointer after the type, as string_in() lays it out), leaving
+		// `p_value` empty, zero bytes, which LocalString and Constructed
+		// release with no engine call: godot-cpp's conversion copied it into
+		// a Variant through the engine and the copy left was destroyed by
+		// another engine call.
+		LocalVariant moved;
+		uint8_t *raw = reinterpret_cast<uint8_t *>(moved.get()._native_ptr());
+		const int32_t type = godot::Variant::STRING;
+		std::memcpy(raw, &type, sizeof(type));
+		std::memcpy(raw + 8, static_cast<void *>(&p_value), sizeof(godot::String));
+		std::memset(static_cast<void *>(&p_value), 0, sizeof(godot::String));
+		assign(r_target, std::move(moved.get()));
+		return;
+	}
 	assign_converted(r_target, p_value);
 }
 // The same for a packed array about to be discarded (a constructor's or a
@@ -2368,9 +2415,12 @@ inline void assign(godot::Variant &r_target, const Conversion &p_conversion) {
 		}
 		return;
 	}
+	// A release build's unchecked ASSIGN_TYPED_BUILTIN: Variant::construct()
+	// with no constructor taking the value leaves the variable as it was.
 	LocalVariant converted;
-	construct(p_conversion.type, p_conversion.value, converted.get());
-	assign(r_target, std::move(converted.get()));
+	if (construct(p_conversion.type, p_conversion.value, converted.get())) {
+		assign(r_target, std::move(converted.get()));
+	}
 }
 // assign() into a variable whose type always holds reference counts (an
 // object, a String, an Array...): a Variant value goes straight to
@@ -3006,6 +3056,10 @@ inline bool evaluate_numbers(godot::Variant::Operator p_op, T p_a, T p_b, godot:
 // anything else goes to the engine (evaluate_engine(), out of line, as it
 // is longer and every operator site would carry it).
 bool evaluate_engine(godot::Variant::Operator p_op, const godot::Variant &p_a, const godot::Variant &p_b, godot::Variant &r_target);
+// `p_a == p_b` into `r_equal` for two packed arrays of one type, as the
+// engine compares them, read natively; false, computing nothing, for any
+// other operands or without the packed layout (gdnc_runtime.cpp).
+bool packed_equal(const godot::Variant &p_a, const godot::Variant &p_b, bool &r_equal);
 // `p_format % p_values` on a String or StringName as the interpreter's
 // validated evaluator computes it (OperatorEvaluatorStringFormat::
 // validated_evaluate()): a formatting error is an engine error, the result
@@ -3387,6 +3441,13 @@ struct Constructed {
 	alignas(T) uint8_t storage[sizeof(T)];
 	T &get() { return *std::launder(reinterpret_cast<T *>(storage)); }
 	~Constructed() {
+		if constexpr (std::is_same_v<T, godot::String>) {
+			// Moved out (assign(), String&&): empty, zero bytes, as LocalString.
+			uint8_t zero[sizeof(T)] = {};
+			if (empty_string_is_zero && std::memcmp(storage, zero, sizeof(T)) == 0) {
+				return;
+			}
+		}
 		if constexpr (is_packed_array(godot::internal::VariantInternalType<T>::type)) {
 			if (packed_data_offset >= 0) {
 				uint8_t *data;

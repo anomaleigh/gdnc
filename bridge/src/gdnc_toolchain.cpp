@@ -34,9 +34,11 @@
 #include <sys/locking.h>
 #include <sys/stat.h>
 #else
+#include <csignal>
 #include <sys/file.h>
 #include <unistd.h>
 #endif
+#include <thread>
 
 using namespace godot;
 
@@ -53,6 +55,12 @@ static const int MAX_REDIRECTS = 5;
 // A download gives up after this long without progress: an export waits
 // for it, and a stalled connection never ends.
 static const uint64_t STALL_MSEC = 30000;
+// A compiler still running this long after Cancel is ended: `gdnc build`
+// stops between compiler runs (--stop-file), and one stuck anywhere else
+// would keep the export waiting for good. Ending it is safe: objects and
+// the library are written to temporary files and renamed when complete,
+// and the next build takes over the build lock it held.
+static const uint64_t BUILD_KILL_MSEC = 10000;
 
 // find_toolchain() runs for exports and Run Compiled (gdnc_progress.h) and on
 // the prefetch thread: one at a time, so the cache is never written twice.
@@ -203,6 +211,10 @@ static Ref<EditorSettings> settings() {
 // library initializes, nor destroyed after.
 static std::string environment_toolchain;
 static std::string environment_download_url;
+// GDNC_CANCEL_BUILD_AFTER_MSEC, for tests (tools/phase5_check.py): a build
+// cancels itself this long after the compiler starts, as Cancel would, in
+// a headless export with no progress window. 0: never.
+static uint64_t environment_cancel_after = 0;
 // The loaded GDNC addon's bridge digest ([gdnc] bridge in its .gdextension)
 // and folder, read with them.
 static std::string addon_bridge;
@@ -219,6 +231,8 @@ static bool addon_matches(const String &p_toolchain) {
 void register_toolchain_settings() {
 	environment_toolchain = OS::get_singleton()->get_environment("GDNC_TOOLCHAIN").utf8().get_data();
 	environment_download_url = OS::get_singleton()->get_environment("GDNC_DOWNLOAD_URL").utf8().get_data();
+	const int64_t cancel_after = OS::get_singleton()->get_environment("GDNC_CANCEL_BUILD_AFTER_MSEC").to_int();
+	environment_cancel_after = cancel_after > 0 ? uint64_t(cancel_after) : 0;
 	for (const String &extension : GDExtensionManager::get_singleton()->get_loaded_extensions()) {
 		Ref<ConfigFile> config;
 		config.instantiate();
@@ -957,6 +971,8 @@ static void list_files(const String &p_folder, const String &p_prefix, PackedStr
 	}
 }
 
+// A file set aside is removed once its replacement is there; one without
+// (an update whose rollback could not put it back) is put back instead.
 void remove_replaced_addon_files() {
 	const String addon = ProjectSettings::get_singleton()->globalize_path(String::utf8(addon_folder.c_str()));
 	if (addon_folder.empty() || !DirAccess::dir_exists_absolute(addon)) {
@@ -966,12 +982,18 @@ void remove_replaced_addon_files() {
 	list_files(addon, "", files);
 	for (const String &file : files) {
 		if (file.ends_with(REPLACED_SUFFIX)) {
-			DirAccess::remove_absolute(addon.path_join(file));
+			const String replaced = addon.path_join(file);
+			const String original = replaced.substr(0, replaced.length() - String(REPLACED_SUFFIX).length());
+			if (FileAccess::file_exists(original)) {
+				DirAccess::remove_absolute(replaced);
+			} else {
+				DirAccess::rename_absolute(replaced, original);
+			}
 		}
 	}
 }
 
-static bool replace_addon(String &r_error) {
+static bool replace_addon(String &r_error, bool &r_changed) {
 	const String addon = ProjectSettings::get_singleton()->globalize_path(String::utf8(addon_folder.c_str()));
 	if (addon_folder.empty() || !DirAccess::dir_exists_absolute(addon) || !addon_outdated()) {
 		r_error = "the addon's folder is not known.";
@@ -1000,6 +1022,7 @@ static bool replace_addon(String &r_error) {
 	// failure, everything goes back as it was.
 	PackedStringArray set_aside;
 	PackedStringArray placed;
+	PackedStringArray made_folders; // Deepest last.
 	bool done = true;
 	for (const String &file : files) {
 		const String path = addon.path_join(file);
@@ -1015,20 +1038,42 @@ static bool replace_addon(String &r_error) {
 	}
 	for (int i = 0; done && i < files.size(); i++) {
 		const String path = addon.path_join(files[i]);
+		PackedStringArray missing;
+		for (String folder = path.get_base_dir(); !DirAccess::dir_exists_absolute(folder); folder = folder.get_base_dir()) {
+			missing.insert(0, folder);
+		}
+		made_folders.append_array(missing);
 		DirAccess::make_dir_recursive_absolute(path.get_base_dir());
+		// Listed first: a copy that fails may leave part of the file.
+		placed.push_back(path);
 		if (DirAccess::copy_absolute(source.path_join(files[i]), path) != OK) {
 			r_error = "could not write " + path + ".";
 			done = false;
 			break;
 		}
-		placed.push_back(path);
 	}
 	if (!done) {
+		PackedStringArray kept;
 		for (const String &path : placed) {
-			DirAccess::remove_absolute(path);
+			if (FileAccess::file_exists(path) && DirAccess::remove_absolute(path) != OK) {
+				kept.push_back(path);
+			}
 		}
+		for (int i = made_folders.size() - 1; i >= 0; i--) {
+			DirAccess::remove_absolute(made_folders[i]); // Only if empty.
+		}
+		// A new file that could not be removed is reported; its old copy
+		// stays set aside.
+		PackedStringArray not_restored = kept;
 		for (const String &path : set_aside) {
-			DirAccess::rename_absolute(path + String(REPLACED_SUFFIX), path);
+			if (!FileAccess::file_exists(path) && DirAccess::rename_absolute(path + String(REPLACED_SUFFIX), path) != OK) {
+				not_restored.push_back(path);
+			}
+		}
+		r_changed = !not_restored.is_empty();
+		if (r_changed) {
+			// The editor's next start puts back what it can (remove_replaced_addon_files()).
+			r_error += " These files could not be put back as they were: " + String(", ").join(not_restored) + " (the old ones are beside them, ending in " + String(REPLACED_SUFFIX) + "; the editor puts back the missing ones when it next starts).";
 		}
 	}
 	remove_tree(staging);
@@ -1041,10 +1086,11 @@ static bool replace_addon(String &r_error) {
 
 bool update_addon() {
 	String error;
-	if (replace_addon(error)) {
+	bool changed = false;
+	if (replace_addon(error, changed)) {
 		return true;
 	}
-	UtilityFunctions::push_warning("GDNC: could not update the addon: ", error, " Nothing was changed. ", manual_addon_update());
+	UtilityFunctions::push_warning("GDNC: could not update the addon: ", error, changed ? " " : " Nothing was changed. ", manual_addon_update());
 	return false;
 }
 
@@ -1126,6 +1172,61 @@ void stop_build() {
 	FileAccess::open(build_stop_file(), FileAccess::WRITE);
 }
 
+// Runs the compiler p_path and waits for it: its exit code, -1 if it
+// cannot start (r_output says so). r_output gets its output (stdout, then stderr),
+// r_cancelled whether Cancel asked it to stop (ended BUILD_KILL_MSEC
+// later if it had not). Each pipe is read to
+// its end on a thread of its own, so the compiler never blocks on a full
+// pipe and this thread can watch for Cancel.
+static int run_compiler(const String &p_path, const PackedStringArray &p_args, String &r_output, bool &r_cancelled) {
+	const Dictionary process = OS::get_singleton()->execute_with_pipe(p_path, p_args, true);
+	if (process.is_empty()) {
+		r_output = "cannot start the GDNC compiler: " + p_path;
+		r_cancelled = false;
+		return -1;
+	}
+	const int64_t pid = process["pid"];
+	const Ref<FileAccess> pipes[2] = { process["stdio"], process["stderr"] };
+	PackedByteArray bytes[2];
+	std::thread readers[2];
+	for (int i = 0; i < 2; i++) {
+		readers[i] = std::thread([&pipe = pipes[i], &read = bytes[i]] {
+			// get_buffer() waits for data and is empty once every writer is gone.
+			for (PackedByteArray chunk = pipe->get_buffer(4096); !chunk.is_empty(); chunk = pipe->get_buffer(4096)) {
+				read.append_array(chunk);
+			}
+		});
+	}
+	const uint64_t start = Time::get_singleton()->get_ticks_msec();
+	uint64_t cancelled_at = 0;
+	bool ended = false;
+	r_cancelled = false;
+	while (OS::get_singleton()->is_process_running(pid)) {
+		const uint64_t now = Time::get_singleton()->get_ticks_msec();
+		if (!r_cancelled && (work_cancelled() || (environment_cancel_after > 0 && now - start >= environment_cancel_after))) {
+			r_cancelled = true;
+			cancelled_at = now;
+			stop_build(); // Cancel's own request, for the test's cancel.
+		}
+		if (r_cancelled && !ended && now - cancelled_at >= BUILD_KILL_MSEC) {
+			ended = true;
+#ifdef _WIN32
+			OS::get_singleton()->kill(pid);
+#else
+			// Its process group (execute_with_pipe() calls setsid()): the
+			// compiles it started hold the pipes too.
+			::kill(-pid_t(pid), SIGKILL);
+#endif
+		}
+		OS::get_singleton()->delay_msec(20);
+	}
+	for (std::thread &reader : readers) {
+		reader.join();
+	}
+	r_output = bytes[0].get_string_from_utf8() + bytes[1].get_string_from_utf8();
+	return OS::get_singleton()->get_process_exit_code(pid);
+}
+
 bool build_library(const String &p_toolchain, const String &p_target, const String &p_config, const PackedByteArray &p_key, const String &p_symbols, const PackedStringArray &p_options, const String &p_library, String &r_error) {
 	DirAccess::remove_absolute(build_stop_file()); // One a crashed editor left.
 	if (work_cancelled()) {
@@ -1149,20 +1250,19 @@ bool build_library(const String &p_toolchain, const String &p_target, const Stri
 	}
 	args.append_array(p_options);
 	// Cancel (the progress window) makes the file: the build stops between
-	// compiler runs, rather than being killed while they write the cache.
+	// compiler runs, rather than being killed while they write the cache
+	// (run_compiler() ends it only if it does not stop).
 	args.append_array({ "--stop-file", build_stop_file() });
 	args.push_back(temporary);
-	Array output;
-	const int code = OS::get_singleton()->execute(p_toolchain.path_join(on_windows() ? "gdnc.exe" : "gdnc"), args, output, true);
+	const String compiler = p_toolchain.path_join(on_windows() ? "gdnc.exe" : "gdnc");
+	String text;
+	bool cancelled = false;
+	const int code = run_compiler(compiler, args, text, cancelled);
 	DirAccess::remove_absolute(build_stop_file());
-	if (work_cancelled()) {
+	if (cancelled || work_cancelled()) {
 		remove_library(temporary);
 		r_error = "cancelled";
 		return false;
-	}
-	String text;
-	for (const Variant &chunk : output) {
-		text += String(chunk);
 	}
 	// Godot exits with 0 when a --script fails to load, so also require the
 	// success line `gdnc build` prints.

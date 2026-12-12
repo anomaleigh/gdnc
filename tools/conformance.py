@@ -107,6 +107,8 @@ RELEASE_DIFFERS = {
     "res://gdnc/script_member_access.gd": TYPED_SLOT,
     "res://gdnc/is_instance_of_scripts.gd": TYPED_SLOT,
     "res://gdnc/lent_array_elements.gd": TYPED_SLOT,
+    "res://gdnc/inferred_call_arguments.gd": TYPED_SLOT,
+    "res://gdnc/native_array_edges.gd": TYPED_SLOT,
 }
 # Tests set aside on Windows (--target windows-*), never run there.
 WINDOWS_SET_ASIDE = {
@@ -620,6 +622,15 @@ def self_test():
     assert BYTES_HASH.sub("", "a\n9066100 bytes, sha256 811f69c7\nNaN-blind sha256 99\n") == "a\nNaN-blind sha256 99\n"
     missing = utility_coverage()
     assert not missing, f"new GDScript utility functions to port to bridge/src/gdnc_utility.cpp: {missing}"
+    # The runtime's GDScriptUtility values and their names in the same order,
+    # and the same functions as the emitter's SUPPORTED.
+    header = (REPO / "bridge/src/gdnc_runtime.h").read_text()
+    values = re.search(r"enum class GDScriptUtility \{([^}]*)\}", header).group(1).replace(" ", "").split(",")
+    names = re.findall(r'"(\w+)"', re.search(r"GDSCRIPT_UTILITY_NAMES\[\] = \{([^}]*)\}", (REPO / "bridge/src/gdnc_utility.cpp").read_text()).group(1))
+    emitter = "".join(path.read_text() for path in sorted((REPO / "compiler/modules/gdnc").glob("gdnc_emitter*.cpp")))
+    supported = re.findall(r'"(\w+)"', re.search(r"SUPPORTED\[\] = \{([^}]*)\}", emitter).group(1))
+    assert values == [name.upper() for name in names] + ["MAX"], f"GDScriptUtility and GDSCRIPT_UTILITY_NAMES differ: {values} {names}"
+    assert sorted(names) == sorted(supported), f"GDSCRIPT_UTILITY_NAMES and the emitter's SUPPORTED differ: {names} {supported}"
 
     interpreted_err = (
         "SCRIPT ERROR: Out of bounds get index '4' (on base: 'Array')\n   at: test (res://errors/a.gd:5)\n"

@@ -325,6 +325,8 @@ func _ready() -> void:
 	report("game_untyped_clamps", game_untyped_clamps(), start)
 	start = Time.get_ticks_usec()
 	report("game_untyped_vectors", game_untyped_vectors(), start)
+	start = Time.get_ticks_usec()
+	report("game_untyped_packed_loops", game_untyped_packed_loops(N), start)
 	run_grit()
 	get_tree().quit()
 
@@ -1569,3 +1571,31 @@ func untyped_len(n):
 	for i in n / 4:
 		total += len(items) + len(text) + len(table) + len(bytes)
 	return total
+
+
+# Untyped loops over packed arrays and a String, as untyped code walks its
+# samples, ids, names and text: each element read into the loop variable.
+func game_untyped_packed_loops(n):
+	var samples = PackedFloat32Array()
+	var ids = PackedInt32Array()
+	var names = PackedStringArray()
+	for i in 256:
+		samples.append(sin(i * 0.1))
+		ids.append(i * 7 % 100)
+		names.append("unit_%d" % (i % 10))
+	var text = "the quick brown fox jumps over the lazy dog "
+	var total = 0.0
+	var count = 0
+	for round in n / 1024:
+		for sample in samples:
+			total += sample
+		for id in ids:
+			if id > 50:
+				count += 1
+		for name in names:
+			if name == "unit_3":
+				count += 1
+		for character in text:
+			if character == " ":
+				count += 1
+	return int(total) + count

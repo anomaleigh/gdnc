@@ -26,6 +26,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <cstring>
+#include <iterator>
 
 using namespace godot;
 
@@ -105,41 +106,47 @@ void range(const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallEr
 			return;
 		}
 	}
-	Array array;
+	// The Array built in r_ret's own bytes and resized there (construct_in()):
+	// a godot-cpp Array, the Variant built from it and its release were an
+	// engine call each.
+	static const GDExtensionPtrConstructor new_array = gdextension_interface::variant_get_ptr_constructor(GDEXTENSION_VARIANT_TYPE_ARRAY, 0);
 	int64_t from = 0;
 	int64_t to = 0;
 	int64_t step = 1;
 	int64_t count = 0;
 	if (p_argc == 1) {
-		count = *p_args[0];
+		count = to_int(*p_args[0]);
 		to = count;
 		if (count <= 0) {
-			r_ret = array;
+			construct_in(r_ret, Variant::ARRAY, new_array, nullptr);
 			return;
 		}
 	} else {
-		from = *p_args[0];
-		to = *p_args[1];
+		from = to_int(*p_args[0]);
+		to = to_int(*p_args[1]);
 		if (p_argc == 3) {
-			step = *p_args[2];
+			step = to_int(*p_args[2]);
 			if (bad_argument(step == 0, 2, Variant::INT, "Step argument is 0!", r_ret, r_error)) {
 				return;
 			}
 		}
 		if ((step > 0 && from >= to) || (step < 0 && from <= to)) {
-			r_ret = array;
+			construct_in(r_ret, Variant::ARRAY, new_array, nullptr);
 			return;
 		}
 		// Wrapping as the engine's: a span that overflows gives a negative
 		// count, which fails in resize().
 		count = step > 0 ? division_round_up(wrap_sub(to, from), step) : division_round_up(wrap_sub(from, to), wrap_sub(0, step));
 	}
-	if (fails(count > INT32_MAX, "Range too big.", r_ret, r_error) || fails(array.resize(count) != OK, "Cannot resize array.", r_ret, r_error)) {
+	if (fails(count > INT32_MAX, "Range too big.", r_ret, r_error)) {
+		return;
+	}
+	construct_in(r_ret, Variant::ARRAY, new_array, nullptr);
+	if (fails(internal_pointer<Array>(r_ret)->resize(count) != OK, "Cannot resize array.", r_ret, r_error)) {
 		return;
 	}
 	// Each element written natively (set_indexed()): Array::operator[]
 	// crossed into the engine for every one.
-	r_ret = array;
 	LocalVariant element;
 	int64_t index = 0;
 	// index < count: where a wrapped count is too small the engine writes past the array.
@@ -271,8 +278,8 @@ void is_instance_of(const Variant **p_args, int p_argc, Variant &r_ret, GDExtens
 		return;
 	}
 	static const char *const INVALID_TYPE = "Invalid type argument for is_instance_of(), should be a TYPE_* constant, a class, or a script.";
-	if (p_args[1]->get_type() == Variant::INT) {
-		const int64_t type = *p_args[1];
+	if (type_of(*p_args[1]) == Variant::INT) {
+		const int64_t type = to_int(*p_args[1]);
 		if (bad_argument(type < 0 || type >= Variant::VARIANT_MAX, 1, Variant::NIL, "Invalid type argument for is_instance_of(), use TYPE_* constants for built-in types.", r_ret, r_error, true)) {
 			return;
 		}
@@ -314,118 +321,158 @@ void is_instance_of(const Variant **p_args, int p_argc, Variant &r_ret, GDExtens
 
 } // namespace
 
-void call_gdscript_utility(const char *p_name, const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallError &r_error) {
+GDExtensionPtrBuiltInMethod string_chr = nullptr;
+
+// In GDScriptUtility's order.
+static const char *const GDSCRIPT_UTILITY_NAMES[] = { "len", "convert", "type_exists", "char", "ord", "range", "load", "inst_to_dict", "dict_to_inst", "Color8", "print_debug", "print_stack", "get_stack", "is_instance_of" };
+static_assert(std::size(GDSCRIPT_UTILITY_NAMES) == size_t(GDScriptUtility::MAX));
+
+void call_gdscript_utility(GDScriptUtility p_function, const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallError &r_error) {
 	r_error = {};
-	// The first character compared inline: a strcmp() per name made the
-	// cheap ones (Color8(), char()) slower than interpreted.
-	const auto is = [p_name](const char *p_function) { return p_name[0] == p_function[0] && std::strcmp(p_name, p_function) == 0; };
-	if (is("len")) { // First: the one called in loops.
-		len(p_args, p_argc, r_ret, r_error);
-	} else if (is("convert")) {
-		if (bad_count(p_argc, 2, 2, r_ret, r_error) || bad_type(p_args, 1, Variant::INT, r_ret, r_error)) {
-			return;
-		}
-		const int64_t type = *p_args[1];
-		if (bad_argument(type < 0 || type >= Variant::VARIANT_MAX, 1, Variant::INT, "Invalid type argument for convert(), use TYPE_* constants.", r_ret, r_error, true)) {
-			return;
-		}
-		LocalVariant result; // Not godot::Variant: its constructor, copy and destructor are engine calls.
-		gdextension_interface::variant_construct(GDExtensionVariantType(type), &result.get(), reinterpret_cast<const GDExtensionConstVariantPtr *>(p_args), 1, &r_error);
-		assign(r_ret, result.get());
-	} else if (is("type_exists")) {
-		if (!bad_count(p_argc, 1, 1, r_ret, r_error) && !bad_type(p_args, 0, Variant::STRING_NAME, r_ret, r_error)) {
-			// A StringName read in place, not converted, and the result written
-			// in place: godot-cpp's conversions were engine calls.
-			const bool exists = type_of(*p_args[0]) == Variant::STRING_NAME ? ClassDBSingleton::get_singleton()->class_exists(*internal_pointer<StringName>(*p_args[0]))
-																			  : ClassDBSingleton::get_singleton()->class_exists(*p_args[0]);
-			assign(r_ret, exists);
-		}
-	} else if (is("char")) {
-		if (bad_count(p_argc, 1, 1, r_ret, r_error) || bad_type(p_args, 0, Variant::INT, r_ret, r_error)) {
-			return;
-		}
-		const int64_t code = to_int(*p_args[0]);
-		// The message is formatted only for a code that fails: formatting it
-		// on every call made char() far slower than interpreted.
-		if (code <= 0 || (code & 0xFFFFF800) == 0xD800 || code > 0x10FFFF) {
-			bad_argument(true, 0, Variant::INT, vformat("%d is not a valid character code.", code), r_ret, r_error);
-		} else {
-			assign(r_ret, String::chr(char32_t(code)));
-		}
-	} else if (is("ord")) {
-		if (bad_count(p_argc, 1, 1, r_ret, r_error) || bad_type(p_args, 0, Variant::STRING, r_ret, r_error)) {
-			return;
-		}
-		// A String's one character read in place; a StringName converted.
-		const bool native = string_size_native && type_of(*p_args[0]) == Variant::STRING;
-		const String string = native ? String() : String(*p_args[0]);
-		const int64_t length = native ? string_length(*p_args[0]) : string.length();
-		if (!bad_argument(length != 1, 0, Variant::STRING, "Expected a string of length 1 (a character).", r_ret, r_error)) {
-			assign(r_ret, int64_t(native ? reinterpret_cast<const char32_t *>(held_pointer(*p_args[0]))[0] : string[0]));
-		}
-	} else if (is("range")) {
-		range(p_args, p_argc, r_ret, r_error);
-	} else if (is("load")) {
-		if (!bad_count(p_argc, 1, 1, r_ret, r_error) && !bad_type(p_args, 0, Variant::STRING, r_ret, r_error)) {
-			r_ret = ResourceLoader::get_singleton()->load(String(*p_args[0]));
-		}
-	} else if (is("inst_to_dict")) {
-		inst_to_dict(p_args, p_argc, r_ret, r_error);
-	} else if (is("dict_to_inst")) {
-		dict_to_inst(p_args, p_argc, r_ret, r_error);
-	} else if (is("Color8")) {
-		if (bad_count(p_argc, 3, 4, r_ret, r_error)) {
-			return;
-		}
-		for (int i = 0; i < p_argc; i++) {
-			if (bad_type(p_args, i, Variant::INT, r_ret, r_error)) {
+	switch (p_function) {
+		case GDScriptUtility::LEN: {
+			len(p_args, p_argc, r_ret, r_error);
+		} break;
+		case GDScriptUtility::CONVERT: {
+			if (bad_count(p_argc, 2, 2, r_ret, r_error) || bad_type(p_args, 1, Variant::INT, r_ret, r_error)) {
 				return;
 			}
-		}
-		const int64_t alpha = p_argc == 4 ? to_int(*p_args[3]) : 255;
-		assign(r_ret, Color::from_rgba8(to_int(*p_args[0]), to_int(*p_args[1]), to_int(*p_args[2]), alpha));
-	} else if (is("print_debug")) {
-		String text;
-		for (int i = 0; i < p_argc; i++) {
-			text += p_args[i]->stringify();
-		}
-		if (const StackFrame *frame = stack_level(0)) {
-			text += "\n   At: " + String::utf8(frame->function.source) + ":" + String::num_int64(frame->line) + ":" + String::utf8(frame->function.name) + "()";
-		}
-		UtilityFunctions::print(text);
-		r_ret = Variant();
-	} else if (is("print_stack")) {
-		// The call stack where it is kept (gdnc_debugger.h): debug builds,
-		// and release builds with always_track_call_stacks, as the
-		// interpreter keeps it.
-		if (bad_count(p_argc, 0, 0, r_ret, r_error)) {
-			return;
-		}
-		for (int i = 0; i < stack_size(); i++) {
-			const StackFrame *frame = stack_level(i);
-			UtilityFunctions::print("Frame ", i, " - ", String::utf8(frame->function.source), ":", frame->line, " in function '", String::utf8(frame->function.name), "'");
-		}
-		r_ret = Variant();
-	} else if (is("get_stack")) {
-		if (bad_count(p_argc, 0, 0, r_ret, r_error)) {
-			return;
-		}
-		r_ret = stack_info("source", "function"); // As get_stack() reports.
-	} else if (is("is_instance_of")) {
-		is_instance_of(p_args, p_argc, r_ret, r_error);
-	} else {
-		r_error.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
+			const int64_t type = to_int(*p_args[1]);
+			if (bad_argument(type < 0 || type >= Variant::VARIANT_MAX, 1, Variant::INT, "Invalid type argument for convert(), use TYPE_* constants.", r_ret, r_error, true)) {
+				return;
+			}
+			// Built into r_ret, emptied first: the engine's variant_construct()
+			// builds over its target without releasing it. (r_ret is no argument:
+			// both callers pass a Variant of their own.)
+			clear(r_ret);
+			gdextension_interface::variant_construct(GDExtensionVariantType(type), &r_ret, reinterpret_cast<const GDExtensionConstVariantPtr *>(p_args), 1, &r_error);
+		} break;
+		case GDScriptUtility::TYPE_EXISTS: {
+			if (!bad_count(p_argc, 1, 1, r_ret, r_error) && !bad_type(p_args, 0, Variant::STRING_NAME, r_ret, r_error)) {
+				// A StringName read in place, not converted, and the result written
+				// in place: godot-cpp's conversions were engine calls.
+				const bool exists = type_of(*p_args[0]) == Variant::STRING_NAME ? ClassDBSingleton::get_singleton()->class_exists(*internal_pointer<StringName>(*p_args[0]))
+																				  : ClassDBSingleton::get_singleton()->class_exists(*p_args[0]);
+				assign(r_ret, exists);
+			}
+		} break;
+		case GDScriptUtility::CHAR: {
+			if (bad_count(p_argc, 1, 1, r_ret, r_error) || bad_type(p_args, 0, Variant::INT, r_ret, r_error)) {
+				return;
+			}
+			const int64_t code = to_int(*p_args[0]);
+			// The message is formatted only for a code that fails: formatting it
+			// on every call made char() far slower than interpreted.
+			if (code <= 0 || (code & 0xFFFFF800) == 0xD800 || code > 0x10FFFF) {
+				bad_argument(true, 0, Variant::INT, vformat("%d is not a valid character code.", code), r_ret, r_error);
+			} else if (string_chr != nullptr) {
+				// Written into r_ret's String by the engine's String.chr(): godot-cpp's
+				// String::chr() returned a String the Variant was then built from.
+				const GDExtensionConstTypePtr args[] = { &code };
+				string_chr(nullptr, args, string_in(r_ret), 1);
+			} else {
+				assign(r_ret, String::chr(char32_t(code)));
+			}
+		} break;
+		case GDScriptUtility::ORD: {
+			if (bad_count(p_argc, 1, 1, r_ret, r_error) || bad_type(p_args, 0, Variant::STRING, r_ret, r_error)) {
+				return;
+			}
+			// A String's one character read in place (no godot-cpp String: its
+			// constructor and destructor are engine calls); a StringName converted.
+			static const char *const NOT_ONE = "Expected a string of length 1 (a character).";
+			if (string_size_native && type_of(*p_args[0]) == Variant::STRING) {
+				if (!bad_argument(string_length(*p_args[0]) != 1, 0, Variant::STRING, NOT_ONE, r_ret, r_error)) {
+					assign(r_ret, int64_t(reinterpret_cast<const char32_t *>(held_pointer(*p_args[0]))[0]));
+				}
+			} else {
+				const String string = *p_args[0];
+				if (!bad_argument(string.length() != 1, 0, Variant::STRING, NOT_ONE, r_ret, r_error)) {
+					assign(r_ret, int64_t(string[0]));
+				}
+			}
+		} break;
+		case GDScriptUtility::RANGE: {
+			range(p_args, p_argc, r_ret, r_error);
+		} break;
+		case GDScriptUtility::LOAD: {
+			if (!bad_count(p_argc, 1, 1, r_ret, r_error) && !bad_type(p_args, 0, Variant::STRING, r_ret, r_error)) {
+				r_ret = ResourceLoader::get_singleton()->load(String(*p_args[0]));
+			}
+		} break;
+		case GDScriptUtility::INST_TO_DICT: {
+			inst_to_dict(p_args, p_argc, r_ret, r_error);
+		} break;
+		case GDScriptUtility::DICT_TO_INST: {
+			dict_to_inst(p_args, p_argc, r_ret, r_error);
+		} break;
+		case GDScriptUtility::COLOR8: {
+			if (bad_count(p_argc, 3, 4, r_ret, r_error)) {
+				return;
+			}
+			for (int i = 0; i < p_argc; i++) {
+				if (bad_type(p_args, i, Variant::INT, r_ret, r_error)) {
+					return;
+				}
+			}
+			const int64_t alpha = p_argc == 4 ? to_int(*p_args[3]) : 255;
+			assign(r_ret, Color::from_rgba8(to_int(*p_args[0]), to_int(*p_args[1]), to_int(*p_args[2]), alpha));
+		} break;
+		case GDScriptUtility::PRINT_DEBUG: {
+			String text;
+			for (int i = 0; i < p_argc; i++) {
+				text += p_args[i]->stringify();
+			}
+			if (const StackFrame *frame = stack_level(0)) {
+				text += "\n   At: " + String::utf8(frame->function.source) + ":" + String::num_int64(frame->line) + ":" + String::utf8(frame->function.name) + "()";
+			}
+			UtilityFunctions::print(text);
+			r_ret = Variant();
+		} break;
+		case GDScriptUtility::PRINT_STACK: {
+			// The call stack where it is kept (gdnc_debugger.h): debug builds,
+			// and release builds with always_track_call_stacks, as the
+			// interpreter keeps it.
+			if (bad_count(p_argc, 0, 0, r_ret, r_error)) {
+				return;
+			}
+			for (int i = 0; i < stack_size(); i++) {
+				const StackFrame *frame = stack_level(i);
+				UtilityFunctions::print("Frame ", i, " - ", String::utf8(frame->function.source), ":", frame->line, " in function '", String::utf8(frame->function.name), "'");
+			}
+			r_ret = Variant();
+		} break;
+		case GDScriptUtility::GET_STACK: {
+			if (bad_count(p_argc, 0, 0, r_ret, r_error)) {
+				return;
+			}
+			r_ret = stack_info("source", "function"); // As get_stack() reports.
+		} break;
+		case GDScriptUtility::IS_INSTANCE_OF: {
+			is_instance_of(p_args, p_argc, r_ret, r_error);
+		} break;
+		default:
+			r_error.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
 	}
 }
 
-bool gdscript_utility(const char *p_name, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
+GDScriptUtility gdscript_utility_of(const char *p_name) {
+	for (size_t i = 0; i < std::size(GDSCRIPT_UTILITY_NAMES); i++) {
+		if (std::strcmp(p_name, GDSCRIPT_UTILITY_NAMES[i]) == 0) {
+			return GDScriptUtility(i);
+		}
+	}
+	return GDScriptUtility::MAX;
+}
+
+bool gdscript_utility(GDScriptUtility p_function, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
 	GDExtensionCallError error;
-	call_gdscript_utility(p_name, p_args, p_argc, r_ret, error);
+	call_gdscript_utility(p_function, p_args, p_argc, r_ret, error);
 #ifdef DEBUG_ENABLED
 	// As OPCODE_CALL_GDSCRIPT_UTILITY reports a failure (gdscript_vm.cpp);
 	// release builds report none, and the call's value stands.
 	if (error.error != GDEXTENSION_CALL_OK) {
-		const String function = String::utf8(p_name);
+		const String function = String::utf8(GDSCRIPT_UTILITY_NAMES[size_t(p_function)]);
 		if (r_ret.get_type() == Variant::STRING && !String(r_ret).is_empty()) {
 			r_error = vformat(R"*(Error calling GDScript utility function "%s()": %s)*", function, String(r_ret));
 		} else {

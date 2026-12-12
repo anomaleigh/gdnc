@@ -28,6 +28,8 @@ export presets, and the development toolchain bundle
   (It cannot be run here.)
 - stop-file: a build stopped mid-compile (the editor's Cancel) leaves no
   library, lock or broken object behind.
+- cancel: a compiler that does not stop after Cancel is ended, and the
+  export fails as cancelled.
 
 Linux and Windows export templates are not installed; the Linux exports use
 the official Linux Godot binary (tools/linux_check.py downloads it) as
@@ -366,12 +368,45 @@ def check_addon_update(env, served, extension, bridge):
     dialog's button) replaces the project's addon (here bin/) with the
     published one, checked to be from the toolchain's release, and leaves no
     file set aside; a published addon from another release changes
-    nothing."""
+    nothing, and so does one that fails part way (a file it cannot write,
+    in a read-only folder), with the folders it made removed. The editor's
+    start removes a file set aside beside its replacement, and puts back
+    one with none (an update whose rollback failed)."""
     outdated = extension.read_text()
     accept = dict(env, GDNC_ACCEPT_ADDON_UPDATE="1")
     folder = WORK / "addon"
     archive = served / f"gdnc-addon-{godot_version.full_version()}.zip"
+    addon = extension.parent
+    locked = addon / "locked"
+    left_aside = {addon / "orphan.txt": "set aside, never put back\n", addon / "kept.txt": "the replacement\n"}
     try:
+        shutil.rmtree(folder, ignore_errors=True)
+        (folder / "addons" / "gdnc" / "fresh" / "deeper").mkdir(parents=True)
+        (folder / "addons" / "gdnc" / "locked").mkdir(parents=True)
+        (folder / "addons" / "gdnc" / "gdnc.gdextension").write_text(outdated.replace("from another release", bridge))
+        (folder / "addons" / "gdnc" / "fresh" / "deeper" / "new.txt").write_text("new\n")
+        (folder / "addons" / "gdnc" / "locked" / "new.txt").write_text("new\n")
+        write_zip(folder, archive)
+        locked.mkdir(exist_ok=True)
+        locked.chmod(0o555)
+        (addon / "orphan.txt.gdnc-replaced").write_text(left_aside[addon / "orphan.txt"])
+        (addon / "kept.txt").write_text(left_aside[addon / "kept.txt"])
+        (addon / "kept.txt.gdnc-replaced").write_text("the old copy\n")
+        opened = open_editor_until(accept, "GDNC: could not update the addon")
+        if opened.returncode != 0 or "Nothing was changed." not in opened.stdout:
+            raise CheckFailed(f"addon update: a failed update was not reported as changing nothing\n{opened.stdout[-3000:]}")
+        if extension.read_text() != outdated or (addon / "fresh").exists() or (locked / "new.txt").exists():
+            raise CheckFailed(f"addon update: a failed update left {sorted(path.name for path in addon.rglob('*'))}")
+        for path, text in left_aside.items():
+            if not path.exists() or path.read_text() != text:
+                raise CheckFailed(f"addon update: the editor's start did not leave {path.name} as '{text.strip()}'")
+        left = [path.name for path in addon.iterdir() if path.name.endswith(".gdnc-replaced")]
+        if left:
+            raise CheckFailed(f"addon update: files set aside were left: {left}")
+        locked.chmod(0o755)
+        shutil.rmtree(locked)
+        for path in left_aside:
+            path.unlink()
         for published, expected in ((outdated, "GDNC: could not update the addon"), (outdated.replace("from another release", bridge), "GDNC: updated the addon")):
             shutil.rmtree(folder, ignore_errors=True)
             (folder / "addons" / "gdnc").mkdir(parents=True)
@@ -386,6 +421,12 @@ def check_addon_update(env, served, extension, bridge):
             if left:
                 raise CheckFailed(f"addon update: files set aside were left: {left}")
     finally:
+        if locked.exists():
+            locked.chmod(0o755)
+            shutil.rmtree(locked)
+        for path in (*left_aside, addon / "orphan.txt.gdnc-replaced", addon / "kept.txt.gdnc-replaced"):
+            path.unlink(missing_ok=True)
+        shutil.rmtree(addon / "fresh", ignore_errors=True)
         shutil.rmtree(folder, ignore_errors=True)
         for path in (archive, archive.with_name(archive.name + ".sha256")):
             path.unlink(missing_ok=True)
@@ -780,6 +821,41 @@ def check_stop_file(toolchain):
     print("PASS stop-file")
 
 
+def check_cancel(toolchain):
+    """Cancel ends a compiler that does not stop (issue #7: one stuck at exit
+    kept the export waiting, with Cancel doing nothing): the stop file
+    first, then, after BUILD_KILL_MSEC (bridge/src/gdnc_toolchain.cpp), the
+    process. Here `gdnc` is a stand-in that never ends, and
+    GDNC_CANCEL_BUILD_AFTER_MSEC stands for the progress window's Cancel,
+    which a headless export does not show."""
+    hung = WORK / "hung"
+    hung.mkdir()
+    for entry in toolchain.iterdir():
+        if entry.name != "gdnc":
+            (hung / entry.name).symlink_to(entry)
+    pid_file = hung / "pid"
+    gdnc = hung / "gdnc"
+    gdnc.write_text(f"#!/bin/sh\necho $$ > '{pid_file}'\nexec sleep 600\n")
+    gdnc.chmod(0o755)
+    env = dict(os.environ, GDNC_TOOLCHAIN=str(hung), GDNC_CANCEL_BUILD_AFTER_MSEC="500")
+    start = time.monotonic()
+    result = export("macOS", OUT / "Cancelled.app", env, release=True)
+    took = time.monotonic() - start
+    output = result.stdout + result.stderr
+    pid = int(pid_file.read_text()) if pid_file.exists() else None
+    running = False
+    if pid is not None:
+        try:
+            os.kill(pid, 0)
+            running = True
+            os.kill(pid, 9)
+        except ProcessLookupError:
+            pass
+    if pid is None or running or result.returncode == 0 or "export failed: cancelled" not in output or took > 120:
+        raise CheckFailed(f"cancel: the stuck compiler was not ended (started: {pid is not None}, still running: {running}, exit code {result.returncode}, {took:.0f} s)\n{output[-3000:]}")
+    print(f"PASS cancel ({took:.0f} s)")
+
+
 def check_library_key(toolchain):
     """The export builds the library Godot's GDExtension export ships, picked
     from the .gdextension as Godot picks it: here a key GDNC's own .gdextension
@@ -873,6 +949,7 @@ def main():
         check_run_compiled_button(toolchain)
         check_run_compiled_button(toolchain, main_scene=False)
         check_stop_file(toolchain)
+        check_cancel(toolchain)
         if not args.skip_linux:
             check_linux(toolchain)
     except CheckFailed as failure:

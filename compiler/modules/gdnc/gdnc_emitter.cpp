@@ -436,11 +436,13 @@ String ScriptEmitter::set_empty_result() {
 // that and returns null, which compiled code returns too for any type it
 // holds in a Variant. A type held natively (int, Vector2...) keeps its
 // empty value: a compiled caller may read it natively (docs/debugging.md,
-// "Release builds after a runtime error").
-String ScriptEmitter::fail_runtime(const String &p_message_expr) {
+// "Release builds after a runtime error"). `p_empty_in_release`: the
+// release build returns the empty value too (RETURN_TYPED_BUILTIN sets it
+// before it stops).
+String ScriptEmitter::fail_runtime(const String &p_message_expr, bool p_empty_in_release) {
 	const String report = vformat("GDNC_SNAPSHOT(%s); gdnc::runtime_error(SCRIPT_PATH, %d, %s);", debug_snapshot(), op_line, p_message_expr);
 	const String empty = set_empty_result();
-	if (empty == "gdnc::clear(*r_ret);" || is_native(kind_of(function->return_type))) {
+	if (p_empty_in_release || empty == "gdnc::clear(*r_ret);" || is_native(kind_of(function->return_type))) {
 		return vformat("%s %s return;", report, empty);
 	}
 	const String indent = "\n" + String("\t").repeat(depth);
@@ -480,14 +482,51 @@ String ScriptEmitter::checked_conversion(const String &p_value, Variant::Type p_
 // `p_format` names the value's type: as Variant::get_type_name() for an
 // assignment, as _get_var_type() for a return (its message names an
 // object's class).
-String ScriptEmitter::conversion_error(const char *p_format, const String &p_value, const GDScriptDataType &p_type) {
+String ScriptEmitter::conversion_error(const char *p_format, const String &p_value, const GDScriptDataType &p_type, const String &p_release) {
 	const bool is_return = String(p_format).begins_with("Trying to return");
 	const String value_type = is_return ? vformat("gdnc::debug_type_name(gdnc::as_variant(%s))", p_value) : vformat("Variant::get_type_name(gdnc::as_variant(%s).get_type())", p_value);
 	const String message = vformat("vformat(\"%s\", %s, %s)", p_format, value_type, string_expr(type_to_text(p_type)));
-	// Release: ASSIGN_TYPED_BUILTIN converts unchecked, and the
-	// conversion that follows the check does so; a return stops
+	// Release: ASSIGN_TYPED_BUILTIN converts unchecked (`p_release`, or
+	// the conversion that follows the check); a return stops
 	// (RETURN_TYPED_BUILTIN leaves the function with the empty value).
-	return is_return ? fail_runtime(message) : fail_runtime_or(message, "");
+	return is_return ? fail_runtime(message, true) : fail_runtime_or(message, p_release);
+}
+
+// write_assign_with_conversion() into `p_target`: `p_value` (held as
+// `p_value_kind`) checked, converted and stored. Into a variable held
+// natively, a value of another type converts as ASSIGN_TYPED_BUILTIN
+// does: the variable keeps its old value where no constructor of its type
+// takes it (a release build; a debug build has stopped).
+bool ScriptEmitter::store_converted(const IRAddress &p_target, const String &p_value, Kind p_value_kind, bool p_discarded) {
+	const Kind kind = kind_of(p_target.type);
+	if (!is_native(kind) || !needs_conversion_check(p_value_kind, kind)) {
+		const String value = converted(p_value, p_value_kind, p_target.type, p_discarded);
+		if (value.is_empty()) {
+			return false;
+		}
+		line(store(p_target, value));
+		return true;
+	}
+	// A value of the type is read in place; any other is converted as
+	// ASSIGN_TYPED_BUILTIN does: checked (a debug build stops; a release
+	// build reports it and goes on), then Variant::construct(), which keeps
+	// the old value where no constructor takes it (gdnc::converted_or()).
+	const String variant = vformat("gdnc::as_variant(%s)", p_value);
+	line(vformat("if (likely(gdnc::type_of(%s) == %s)) {", variant, variant_type_enum(kind)));
+	depth++;
+	line(store(p_target, through_variant(p_value, p_value_kind, kind)));
+	depth--;
+	line("} else {");
+	depth++;
+	line(vformat("if (!gdnc::can_convert_strict(%s, %s)) {", variant, variant_type_enum(kind)));
+	depth++;
+	line(conversion_error("Trying to assign value of type '%s' to a variable of type '%s'.", p_value, p_target.type));
+	depth--;
+	line("}");
+	line(store(p_target, vformat("gdnc::converted_or<%s>(%s, %s, %s)", cpp_type(kind), variant_type_enum(kind), variant, read(p_target))));
+	depth--;
+	line("}");
+	return true;
 }
 
 // Whether storing a `p_from` value as `p_to` needs a runtime type check:
@@ -776,7 +815,7 @@ bool ScriptEmitter::emit_assign(const IROp &p_op) {
 	// type that cannot hold an object (a String, a packed array...): the
 	// move leaves the target's old value in the temporary until it is next
 	// written, and releasing such a value runs no code, so when is unseen.
-	const bool plain_target = target.type.kind == GDScriptDataType::BUILTIN && (target.type.builtin_type == Variant::STRING || target.type.builtin_type == Variant::STRING_NAME || target.type.builtin_type == Variant::NODE_PATH || packed_class(target.type.builtin_type) != nullptr);
+	const bool plain_target = target.type.kind == GDScriptDataType::BUILTIN && (target.type.builtin_type == Variant::STRING || target.type.builtin_type == Variant::STRING_NAME || target.type.builtin_type == Variant::NODE_PATH || target.type.builtin_type == Variant::PACKED_STRING_ARRAY || packed_class(target.type.builtin_type) != nullptr);
 	const bool move = (cleared_next(source) || (plain_target && source.type.kind == GDScriptDataType::BUILTIN && source.type.builtin_type == target.type.builtin_type && dead_after(source))) && kind_of(target.type) == Kind::VARIANT;
 	// Into an untyped variable, from a temporary not read again whose type
 	// holds no object, directly or inside (`r = PackedInt32Array()`,
@@ -813,16 +852,10 @@ bool ScriptEmitter::emit_assign(const IROp &p_op) {
 		line(store(target, from_variant ? read_local_variant_expr(value, kind_of(target.type)) : scalar_conversion(native, kind_of(source.type), kind_of(target.type))));
 		return true;
 	}
-	const char *message = "Trying to assign value of type '%s' to a variable of type '%s'.";
 	if (is_native(kind_of(target.type))) {
-		line(vformat("if (!gdnc::can_convert_strict(gdnc::as_variant(%s), %s)) {", value, variant_type_enum(kind_of(target.type))));
-		depth++;
-		line(conversion_error(message, value, target.type));
-		depth--;
-		line("}");
-		line(store(target, through_variant(value, kind_of(source.type), kind_of(target.type))));
-		return true;
+		return store_converted(target, value, kind_of(source.type));
 	}
+	const char *message = "Trying to assign value of type '%s' to a variable of type '%s'.";
 	line(store(target, checked_conversion(value, target.type.builtin_type, conversion_error(message, value, target.type), move)));
 	return true;
 }
@@ -886,6 +919,18 @@ bool ScriptEmitter::emit_return(const IROp &p_op) {
 // A coroutine frame's field `p_name` of C++ type `p_type`, declared, and
 // the expression for it: a Variant or String over gdnc::LocalVariant or
 // LocalString (the field `<name>_storage`).
+// `p_format` for each of `p_names` (each %s is the name), in a debug build only.
+static String debug_only(const Vector<String> &p_names, const char *p_format) {
+	if (p_names.is_empty()) {
+		return String();
+	}
+	String out = "#ifdef DEBUG_ENABLED\n";
+	for (const String &name : p_names) {
+		out += String(p_format).replace("%s", name);
+	}
+	return out + "#endif\n";
+}
+
 String ScriptEmitter::frame_field(const String &p_type, const String &p_name) {
 	if (p_type == "Variant" || p_type == "String") {
 		return vformat("\tgdnc::Local%s %s_storage;\n", p_type, p_name);
@@ -1139,8 +1184,14 @@ void ScriptEmitter::declare_variables() {
 					} else {
 						line(vformat("%s %s = %s;", cpp_type(kind), name, zero_value(kind)));
 					}
-					if (a.mode == Address::LOCAL_VARIABLE && inferred_locals.has(a.slot)) {
-						line(vformat("[[maybe_unused]] bool l%d_w = false;", a.slot));
+					const String flag = vformat("l%d_w", a.slot);
+					if (a.mode == Address::LOCAL_VARIABLE && written_flag(a.slot) && !declared.has(flag)) {
+						declared.push_back(flag);
+						if (coroutine) {
+							frame_flags.push_back(flag);
+						} else {
+							line(vformat("[[maybe_unused]] bool %s = false;", flag));
+						}
 					}
 				}
 			});
@@ -1269,14 +1320,10 @@ bool ScriptEmitter::emit_parameter(int p_position, bool p_optional) {
 bool ScriptEmitter::emit_assign_default_parameter(const IROp &p_op) {
 	const IRAddress &target = address(p_op, "target");
 	const IRAddress &source = address(p_op, "source");
-	String value = read(source);
 	if (text(p_op, "conversion") == "true") {
-		value = converted(value, kind_of(source.type), target.type);
-		if (value.is_empty()) {
-			return false;
-		}
+		return store_converted(target, read(source), kind_of(source.type));
 	}
-	line(store(target, value));
+	line(store(target, read(source)));
 	return true;
 }
 
@@ -1462,6 +1509,22 @@ String ScriptEmitter::debug_frame(int p_index) const {
 	return text + "#endif\n";
 }
 
+// The typed locals held natively (int, Vector2, a NativeArray...), which
+// GDScript's debugger shows as null until their declaration runs: it lists
+// a block's locals from the block's start.
+void ScriptEmitter::find_typed_native_locals() {
+	for (const IRVariable &local : function->locals) {
+		if (!inferred_locals.has(local.slot) && local.type.has_type() && (is_native(kind_of(local.type)) || native_arrays.has(local.slot))) {
+			typed_native_locals.insert(local.slot);
+		}
+	}
+}
+
+// Whether local `p_slot` has a flag saying it was written (l<slot>_w).
+bool ScriptEmitter::written_flag(uint32_t p_slot) const {
+	return inferred_locals.has(p_slot) || typed_native_locals.has(p_slot);
+}
+
 // The statement GDNC_LINE runs to refresh the frame's locals snapshot.
 String ScriptEmitter::debug_snapshot() const {
 	// ", a, b" -> ", gdnc::debug_value(a), gdnc::debug_value(b)"; an
@@ -1470,7 +1533,7 @@ String ScriptEmitter::debug_snapshot() const {
 	const String variables = debug_snapshot_arguments();
 	for (const String &variable : variables.substr(2).split(", ", false)) {
 		const int slot = variable.begins_with("l") ? variable.substr(1).get_slicec('_', 0).to_int() : -1;
-		arguments += slot >= 0 && inferred_locals.has(slot) ? vformat(", gdnc::debug_written(l%d_w, %s)", slot, variable) : vformat(", gdnc::debug_value(%s)", variable);
+		arguments += slot >= 0 && written_flag(slot) ? vformat(", gdnc::debug_written(l%d_w, %s)", slot, variable) : vformat(", gdnc::debug_value(%s)", variable);
 	}
 	return "gdnc_locals(gdnc_frame.refresh_locals()" + arguments + ")";
 }
@@ -1621,15 +1684,20 @@ bool ScriptEmitter::emit_function(int p_index) {
 		coroutine = coroutine || op.op == StringName("await");
 	}
 	frame_fields.clear();
+	frame_flags.clear();
 	resume_points = 0;
 	native_arrays.clear();
 	inferred_locals.clear();
 	keyed_index_ops.clear();
+	untyped_format_ops.clear();
+	typed_native_locals.clear();
 	if (coroutine) {
+		find_typed_native_locals();
 		return emit_coroutine(p_index);
 	}
 	infer_local_types();
 	find_native_arrays();
+	find_typed_native_locals();
 
 	out += signature_comment(*function) + "\n";
 	out += debug_function(p_index);
@@ -1863,6 +1931,9 @@ bool ScriptEmitter::line_leaves_function(int p_start) const {
 		if (!(op_flags(op.op) & OP_INSIDE) && !runs_no_script(op)) {
 			return true;
 		}
+		if (op.op == StringName("binary_operator") && operator_runs_script(op)) {
+			return true;
+		}
 		// A variable written over releases its old value: one that may be an
 		// object's last reference, freed with its script's code. (A
 		// temporary a statement used is cleared above, by its line.)
@@ -1872,6 +1943,36 @@ bool ScriptEmitter::line_leaves_function(int p_start) const {
 		}
 	}
 	return false;
+}
+
+// The operators that may run a script's code: `name in object` reads the
+// property (Object::get(), a script's _get()), and a String format of a
+// value that may hold an object stringifies it (_to_string()). The rest
+// compare objects by identity or refuse them.
+bool ScriptEmitter::operator_runs_script(const IROp &p_op) const {
+	const IRAddress &left = address(p_op, "left");
+	const IRAddress &right = address(p_op, "right");
+	const auto may_be = [](const IRAddress &p_address, std::initializer_list<Variant::Type> p_types) {
+		const bool constant = p_address.mode == Address::CONSTANT && p_address.type.kind != GDScriptDataType::BUILTIN;
+		const Variant::Type type = constant ? p_address.constant.get_type() : p_address.type.builtin_type;
+		if (!constant && (p_address.type.kind != GDScriptDataType::BUILTIN || type == Variant::NIL)) {
+			return true; // A Variant, an object of a class or script.
+		}
+		for (Variant::Type candidate : p_types) {
+			if (type == candidate) {
+				return true;
+			}
+		}
+		return false;
+	};
+	switch (operator_from_name(text(p_op, "operator"))) {
+		case Variant::OP_IN:
+			return may_be(right, { Variant::OBJECT });
+		case Variant::OP_MODULE:
+			return may_be(left, { Variant::STRING, Variant::STRING_NAME }) && may_hold_object(right);
+		default:
+			return false;
+	}
 }
 
 // Whether a value of the address's type may hold a reference to an object:
@@ -2055,9 +2156,27 @@ bool ScriptEmitter::emit_ops_body() {
 		}
 	}
 	int last_line = -1;
+	// A typed local's flag is set by the first write of each block that
+	// declares it; later writes, deeper in that block, run after it.
+	int block_depth = 0;
+	HashMap<uint32_t, int> flag_set_at;
 	for (int op_index = 0; op_index < function->ops.size(); op_index++) {
 		const IROp &op = function->ops[op_index];
 		current_op = op_index;
+		if (op.op == StringName("start_block")) {
+			block_depth++;
+		} else if (op.op == StringName("end_block")) {
+			block_depth--;
+			Vector<uint32_t> ended;
+			for (const KeyValue<uint32_t, int> &set : flag_set_at) {
+				if (set.value > block_depth) {
+					ended.push_back(set.key);
+				}
+			}
+			for (uint32_t slot : ended) {
+				flag_set_at.erase(slot);
+			}
+		}
 		if (const int *position = default_starts.getptr(op_index)) {
 			known_temporaries.clear(); // Code here can be skipped.
 			line(vformat("if (p_argc <= %d) { // Default argument.", *position));
@@ -2088,12 +2207,20 @@ bool ScriptEmitter::emit_ops_body() {
 		if (!emit_op(op)) {
 			return false;
 		}
-		// An inferred local's flag for the debugger: written (a `for` writes
-		// its variable at the top of each pass), or null again.
+		// A local's flag for the debugger: written (a `for` writes its
+		// variable at the top of each pass), or, for an inferred local,
+		// null again; clear_address() gives a typed one its type's empty
+		// value.
 		const bool clears = op.op == StringName("clear_address");
 		const char *written = clears ? "address" : op.op == StringName("for") ? "variable" : op_flags(op.op) & OP_WRITES ? "target" : nullptr;
-		if (const IRField *target = written != nullptr ? find_field(op, written) : nullptr; target != nullptr && target->address.mode == Address::LOCAL_VARIABLE && inferred_locals.has(target->address.slot)) {
-			line(vformat("l%d_w = %s;", target->address.slot, clears ? "false" : "true"));
+		if (const IRField *target = written != nullptr ? find_field(op, written) : nullptr; target != nullptr && target->address.mode == Address::LOCAL_VARIABLE) {
+			const uint32_t slot = target->address.slot;
+			if (inferred_locals.has(slot)) {
+				line(vformat("GDNC_WRITTEN(l%d_w, %s);", slot, clears ? "false" : "true"));
+			} else if (typed_native_locals.has(slot) && !flag_set_at.has(slot)) {
+				line(vformat("GDNC_WRITTEN(l%d_w, true);", slot));
+				flag_set_at[slot] = block_depth;
+			}
 		}
 		for (const KeyValue<uint32_t, LazyDefault> &lazy : lazy_defaults) {
 			if (lazy.value.get_op <= op_index) {
@@ -2193,6 +2320,7 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 		const String name = field.get_slicec(' ', field.get_slice_count(" ") - 1);
 		out += frame_field(field.substr(0, field.length() - name.length() - 1), name);
 	}
+	out += debug_only(frame_flags, "\tbool %s{};\n");
 	// Every field copied, a Variant by gdnc::assign() (no engine call for a
 	// value without reference counts), and the class that declares the
 	// function, for its script's reload (gdnc::cancel_suspended()).
@@ -2213,6 +2341,7 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 			out += vformat("\t\tcopy->%s = %s;\n", name, name);
 		}
 	}
+	out += debug_only(frame_flags, "\t\tcopy->%s = %s;\n");
 	out += "\t\treturn copy;\n\t}\n};\n\n";
 	out += vformat("void %s_body(gdnc::CoroutineFrame *p_frame) {\n", symbol);
 	out += vformat("\t%s *frame = static_cast<%s *>(p_frame);\n", frame_type, frame_type);
@@ -2232,6 +2361,7 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 		const String type = field.substr(0, field.length() - name.length() - 1);
 		out += vformat("\t%s &%s = %s;\n\t(void)%s;\n", type, name, frame_field_access(type, name), name);
 	}
+	out += debug_only(frame_flags, "\tbool &%s = frame->%s;\n");
 	// The frame is re-created on every resume, before the jump table, so
 	// no jump crosses its construction.
 	depth = 1;

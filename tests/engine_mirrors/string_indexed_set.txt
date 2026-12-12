@@ -1,0 +1,83 @@
+struct VariantIndexedSetGet_String {
+	static void get(const Variant *p_base, int64_t p_index, Variant *r_value, bool *r_oob) {
+		int64_t length = VariantInternalAccessor<String>::get(p_base).length();
+		if (p_index < 0) {
+			p_index += length;
+		}
+		if (p_index < 0 || p_index >= length) {
+			*r_oob = true;
+			return;
+		}
+		*r_value = String::chr((VariantInternalAccessor<String>::get(p_base))[p_index]);
+		*r_oob = false;
+	}
+	static void ptr_get(const void *p_base, int64_t p_index, void *p_member) {
+		/* avoid ptrconvert for performance*/
+		const String &v = *reinterpret_cast<const String *>(p_base);
+		if (p_index < 0) {
+			p_index += v.length();
+		}
+		OOB_TEST(p_index, v.length());
+		PtrToArg<String>::encode(String::chr(v[p_index]), p_member);
+	}
+	static void set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_valid, bool *r_oob) {
+		if (p_value->get_type() != Variant::STRING) {
+			*r_oob = false;
+			*r_valid = false;
+			return;
+		}
+		int64_t length = VariantInternalAccessor<String>::get(r_base).length();
+		if (p_index < 0) {
+			p_index += length;
+		}
+		if (p_index < 0 || p_index >= length) {
+			*r_oob = true;
+			*r_valid = false;
+			return;
+		}
+		String *b = &VariantInternalAccessor<String>::get(r_base);
+		const String *v = VariantInternal::get_string(p_value);
+		if (v->length() == 0) {
+			b->remove_at(p_index);
+		} else {
+			b->set(p_index, v->get(0));
+		}
+		*r_oob = false;
+		*r_valid = true;
+	}
+	static void validated_set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_oob) {
+		int64_t length = VariantInternalAccessor<String>::get(r_base).length();
+		if (p_index < 0) {
+			p_index += length;
+		}
+		if (p_index < 0 || p_index >= length) {
+			*r_oob = true;
+			return;
+		}
+		String *b = &VariantInternalAccessor<String>::get(r_base);
+		const String *v = VariantInternal::get_string(p_value);
+		if (v->length() == 0) {
+			b->remove_at(p_index);
+		} else {
+			b->set(p_index, v->get(0));
+		}
+		*r_oob = false;
+	}
+	static void ptr_set(void *r_base, int64_t p_index, const void *p_member) {
+		/* avoid ptrconvert for performance*/
+		String &v = *reinterpret_cast<String *>(r_base);
+		if (p_index < 0) {
+			p_index += v.length();
+		}
+		OOB_TEST(p_index, v.length());
+		const String &m = *reinterpret_cast<const String *>(p_member);
+		if (unlikely(m.length() == 0)) {
+			v.remove_at(p_index);
+		} else {
+			v.set(p_index, m.unicode_at(0));
+		}
+	}
+	static Variant::Type get_index_type() { return Variant::STRING; }
+	static uint32_t get_index_usage() { return PROPERTY_USAGE_DEFAULT; }
+	static uint64_t get_indexed_size(const Variant *p_base) { return VariantInternal::get_string(p_base)->length(); }
+};

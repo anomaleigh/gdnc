@@ -1,0 +1,4 @@
+void Array::clear() {
+	ERR_FAIL_COND_MSG(_p->read_only, "Array is in read-only state.");
+	_p->array.clear();
+}

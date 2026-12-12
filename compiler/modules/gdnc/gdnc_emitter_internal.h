@@ -122,6 +122,8 @@ class ScriptEmitter {
 	// frame_fields lists them as "type name".
 	bool coroutine = false;
 	Vector<String> frame_fields;
+	// The frame's written flags of locals (l<slot>_w), for the debugger only.
+	Vector<String> frame_flags;
 	static String frame_field(const String &p_type, const String &p_name);
 	static String frame_field_access(const String &p_type, const String &p_name);
 	int resume_points = 0;
@@ -238,10 +240,10 @@ class ScriptEmitter {
 	void line(const String &p_text);
 	static String set_result(const String &p_value, Kind p_kind);
 	String set_empty_result();
-	String fail_runtime(const String &p_message_expr);
+	String fail_runtime(const String &p_message_expr, bool p_empty_in_release = false);
 	String fail_runtime_or(const String &p_message_expr, const String &p_release);
 	String checked_conversion(const String &p_value, Variant::Type p_type, const String &p_on_fail, bool p_discarded = false);
-	String conversion_error(const char *p_format, const String &p_value, const GDScriptDataType &p_type);
+	String conversion_error(const char *p_format, const String &p_value, const GDScriptDataType &p_type, const String &p_release = String());
 	static bool needs_conversion_check(Kind p_from, Kind p_to);
 	static String through_variant(const String &p_value, Kind p_from, Kind p_to);
 	static String scalar_conversion(const String &p_value, Kind p_from, Kind p_to);
@@ -389,6 +391,7 @@ class ScriptEmitter {
 	bool emit_binary_operator(const IROp &p_op);
 	bool emit_binary_operator_known(const IROp &p_op, const IRAddress &p_left, const IRAddress &p_right);
 	String converted(const String &p_value, Kind p_value_kind, const GDScriptDataType &p_type, bool p_discarded = false);
+	bool store_converted(const IRAddress &p_target, const String &p_value, Kind p_value_kind, bool p_discarded = false);
 	bool emit_object_check(const String &p_value, const GDScriptDataType &p_type, bool p_return = false);
 	static String container_type_text(const GDScriptDataType &p_type);
 	bool typed_container_check(const String &p_value, const GDScriptDataType &p_type, bool p_return = false);
@@ -516,6 +519,14 @@ class ScriptEmitter {
 	// Ops indexing with one, which fail as an untyped index does
 	// (index_failure()).
 	HashSet<int> keyed_index_ops;
+	// `%` ops with an operand typed by infer_local_types(): OPCODE_OPERATOR's in
+	// the source, so a String format's errors stop the function in debug.
+	HashSet<int> untyped_format_ops;
+	// Typed locals held natively, shown null until written (l<slot>_w).
+	HashSet<uint32_t> typed_native_locals;
+	void find_typed_native_locals();
+	bool written_flag(uint32_t p_slot) const;
+	bool operator_runs_script(const IROp &p_op) const;
 	void infer_local_types();
 	String index_failure(const String &p_base, const String &p_index, const IRAddress &p_value, bool p_set);
 	bool emit_value_index(const IRAddress &p_base, const IRAddress &p_index, const IRAddress &p_value, bool p_set);

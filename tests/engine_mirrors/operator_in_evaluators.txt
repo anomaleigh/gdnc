@@ -1,0 +1,107 @@
+class OperatorEvaluatorInStringFind;
+
+template <typename Left>
+class OperatorEvaluatorInStringFind<Left, String> : public CommonEvaluate<OperatorEvaluatorInStringFind<Left, String>> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		const Left &str_a = VariantInternalAccessor<Left>::get(p_left);
+		const String &str_b = VariantInternalAccessor<String>::get(p_right);
+		VariantInternalAccessor<bool>::get(r_ret) = str_b.find(str_a) != -1;
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(PtrToArg<String>::convert(p_right).find(PtrToArg<Left>::convert(p_left)) != -1, r_ret);
+	}
+	using ReturnType = bool;
+};
+
+template <typename Left>
+class OperatorEvaluatorInStringFind<Left, StringName> : public CommonEvaluate<OperatorEvaluatorInStringFind<Left, StringName>> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		const Left &str_a = VariantInternalAccessor<Left>::get(p_left);
+		const String str_b = VariantInternalAccessor<StringName>::get(p_right).string();
+		VariantInternalAccessor<bool>::get(r_ret) = str_b.find(str_a) != -1;
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(PtrToArg<StringName>::convert(p_right).string().find(PtrToArg<Left>::convert(p_left)) != -1, r_ret);
+	}
+	using ReturnType = bool;
+};
+
+template <typename A, typename B>
+class OperatorEvaluatorInArrayFind : public CommonEvaluate<OperatorEvaluatorInArrayFind<A, B>> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		const A &a = VariantInternalAccessor<A>::get(p_left);
+		const B &b = VariantInternalAccessor<B>::get(p_right);
+		VariantInternalAccessor<bool>::get(r_ret) = b.find(a) != -1;
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(PtrToArg<B>::convert(p_right).find(PtrToArg<A>::convert(p_left)) != -1, r_ret);
+	}
+	using ReturnType = bool;
+};
+
+class OperatorEvaluatorInArrayFindNil : public CommonEvaluate<OperatorEvaluatorInArrayFindNil> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		const Array &b = VariantInternalAccessor<Array>::get(p_right);
+		VariantInternalAccessor<bool>::get(r_ret) = b.find(Variant()) != -1;
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(PtrToArg<Array>::convert(p_right).find(Variant()) != -1, r_ret);
+	}
+	using ReturnType = bool;
+};
+
+class OperatorEvaluatorInArrayFindObject : public CommonEvaluate<OperatorEvaluatorInArrayFindObject> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		const Array &b = VariantInternalAccessor<Array>::get(p_right);
+		VariantInternalAccessor<bool>::get(r_ret) = b.find(*p_left) != -1;
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(PtrToArg<Array>::convert(p_right).find(PtrToArg<Object *>::convert(p_left)) != -1, r_ret);
+	}
+	using ReturnType = bool;
+};
+
+template <typename A>
+class OperatorEvaluatorInDictionaryHas : public CommonEvaluate<OperatorEvaluatorInDictionaryHas<A>> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		const Dictionary &b = VariantInternalAccessor<Dictionary>::get(p_right);
+		const A &a = VariantInternalAccessor<A>::get(p_left);
+		VariantInternalAccessor<bool>::get(r_ret) = b.has(a);
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(PtrToArg<Dictionary>::convert(p_right).has(PtrToArg<A>::convert(p_left)), r_ret);
+	}
+	using ReturnType = bool;
+};
+
+class OperatorEvaluatorInDictionaryHasNil : public CommonEvaluate<OperatorEvaluatorInDictionaryHasNil> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		const Dictionary &b = VariantInternalAccessor<Dictionary>::get(p_right);
+		VariantInternalAccessor<bool>::get(r_ret) = b.has(Variant());
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(PtrToArg<Dictionary>::convert(p_right).has(Variant()), r_ret);
+	}
+	using ReturnType = bool;
+};
+
+class OperatorEvaluatorInDictionaryHasObject : public CommonEvaluate<OperatorEvaluatorInDictionaryHasObject> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		const Dictionary &b = VariantInternalAccessor<Dictionary>::get(p_right);
+		VariantInternalAccessor<bool>::get(r_ret) = b.has(*p_left);
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(PtrToArg<Dictionary>::convert(p_right).has(PtrToArg<Object *>::convert(p_left)), r_ret);
+	}
+	using ReturnType = bool;
+};
+
+class OperatorEvaluatorObjectHasPropertyString {

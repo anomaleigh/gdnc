@@ -90,6 +90,13 @@ private:
 // one makes no engine call and allocates nothing after the frame's first;
 // the names are the generated code's string literals, made into Strings
 // only when listed.
+// A local the snapshot shows as null until written (debug_written()).
+template <typename T>
+struct Written {
+	bool written;
+	T value;
+};
+
 struct DebugLocals {
 	std::vector<const char *> names;
 	std::vector<const void *> places; // A Variant local's, or nullptr: `values` holds a copy.
@@ -125,6 +132,32 @@ struct DebugLocals {
 		}
 		count++;
 	}
+	// A local null until written (debug_written()): its value, or null.
+	template <typename T>
+	[[gnu::always_inline]] void add(const char *p_name, const Written<T> &p_value) {
+		if (unlikely(count == noted)) {
+			note(p_name, nullptr, nullptr);
+		}
+		if (p_value.written) {
+			assign(values[count], p_value.value);
+		} else {
+			clear(values[count]);
+		}
+		count++;
+	}
+	template <typename T>
+	[[gnu::always_inline]] void add(const char *p_name, const Written<const NativeArray<T> *> &p_value) {
+		if (unlikely(count == noted)) {
+			note(p_name, nullptr, nullptr);
+		}
+		// Noted again each time: the array once written, else null.
+		places[count] = p_value.written ? p_value.value : nullptr;
+		makers[count] = p_value.written ? &NativeArray<T>::debug_variant : nullptr;
+		if (!p_value.written) {
+			clear(values[count]);
+		}
+		count++;
+	}
 
 private:
 	void note(const char *p_name, const void *p_place, godot::Variant (*p_maker)(const void *)) {
@@ -154,11 +187,17 @@ template <typename T>
 	}
 }
 
-// An untyped local the compiler typed (int, float or bool): null until
-// first written, as GDScript's untyped slot is.
+// A local held natively that GDScript's slot holds null until written: an
+// untyped local the compiler typed (null again where GDScript clears it),
+// or a typed one before its declaration runs (GDScript lists a block's
+// locals from the block's start).
 template <typename T>
-[[gnu::always_inline]] inline godot::Variant debug_written(bool p_written, T p_value) {
-	return p_written ? godot::Variant(p_value) : godot::Variant();
+[[gnu::always_inline]] inline Written<T> debug_written(bool p_written, T p_value) {
+	return { p_written, p_value };
+}
+template <typename T>
+[[gnu::always_inline]] inline Written<const NativeArray<T> *> debug_written(bool p_written, const NativeArray<T> &p_value) {
+	return { p_written, &p_value };
 }
 
 // A running compiled function on its thread's call stack: what get_stack(),
@@ -368,10 +407,14 @@ DebugFunction *first_debug_function();
 			m_snapshot; \
 		} \
 	} while (false)
+// A local's flag for the debugger's view (gdnc::debug_written()): whether
+// it has been written. Nothing in a release build, which shows no locals.
+#define GDNC_WRITTEN(m_flag, m_value) ((m_flag) = (m_value))
 #else
 #define GDNC_LINE(m_line, m_snapshot) ((void)0)
 #define GDNC_CALL_LINE(m_line, m_snapshot) ((void)0)
 #define GDNC_SNAPSHOT(m_snapshot) ((void)0)
+#define GDNC_WRITTEN(m_flag, m_value) ((void)0)
 #endif
 
 // The `breakpoint` statement, as OPCODE_BREAKPOINT: a stop in an attached

@@ -1,0 +1,2 @@
+	bool operator==(const Vector<T> &p_arr) const { return span() == p_arr.span(); }
+	bool operator!=(const Vector<T> &p_arr) const { return span() != p_arr.span(); }

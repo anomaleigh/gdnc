@@ -121,7 +121,7 @@ MIRRORS = [
       for kind in ("NUMERIC", "ACCESSOR", "FUNC")],
     ("setget_builtin_types", "core/variant/variant_setget.cpp", "lines:12", r"^INDEXED_SETGET_STRUCT_BUILTIN_NUMERIC\(Vector2,", f"{EMITTER}: emit_value_index(); bridge/src/gdnc_runtime.cpp: set_indexed_engine()"),
     ("setget_packed_types", "core/variant/variant_setget.cpp", "lines:10", r"^INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(PackedByteArray,", f"{EMITTER}: emit_indexed()"),
-    ("variant_iter_get", "core/variant/variant_setget.cpp", "block", r"^Variant Variant::iter_get\(", f"{RUNTIME_H}: iter_get()"),
+    ("variant_iter_get", "core/variant/variant_setget.cpp", "block", r"^Variant Variant::iter_get\(", f"{RUNTIME_H}: iter_get(); {RUNTIME_CPP}: iter_get_other()"),
     ("variant_is_type_shared", "core/variant/variant.cpp", "block", r"^bool Variant::is_type_shared\(", f"{RUNTIME_CPP}: is_shared()"),
     # When a packed array's elements may be written in place, and how they
     # are counted (packed_set(), packed_size(), string_length()).
@@ -133,7 +133,7 @@ MIRRORS = [
     ("packed_array_ref", "core/variant/variant.h", "block", r"struct PackedArrayRef : public PackedArrayRefBase", f"{RUNTIME_H}: internal_pointer()"),
     # String and StringName == (same_string(), same_name()).
     ("string_equal", "core/string/ustring.cpp", "block", r"^bool String::operator==\(const String &p_str\) const", f"{RUNTIME_H}: same_string()"),
-    ("span_equal", "core/templates/span.h", "block", r"^bool operator==\(const Span<LHS> &p_lhs, const Span<RHS> &p_rhs\)", f"{RUNTIME_H}: same_string()"),
+    ("span_equal", "core/templates/span.h", "block", r"^bool operator==\(const Span<LHS> &p_lhs, const Span<RHS> &p_rhs\)", f"{RUNTIME_H}: same_string(); bridge/src/gdnc_runtime.cpp: same_packed()"),
     ("string_length", "core/string/ustring.h", "block", r"_FORCE_INLINE_ int length\(\) const", f"{RUNTIME_H}: string_length()"),
     ("string_name_equal", "core/string/string_name.h", "block", r"_FORCE_INLINE_ bool operator==\(const StringName &p_name\) const", f"{RUNTIME_H}: same_name()"),
     # A signal of the script emitted through Object.emit_signal
@@ -143,7 +143,7 @@ MIRRORS = [
     # Dictionary reads with int, StringName and String keys in the engine's memory
     # (dictionary_element(), get_keyed(), get_indexed(), get_named(),
     # iter_next(), dictionary_get(), dictionary_has(); check_dictionary_layout()).
-    # iter_init and iter_next are also iter_init()'s and iter_next()'s Array cases.
+    # iter_init and iter_next are also iter_init()'s and iter_next()'s Array cases, and iter_init_other()'s and iter_next_other()'s number, vector, packed array and String cases.
     # Dictionary sizes read from the HashMap's count (dictionary_size(); check_dictionary_layout()).
     *[(f"dictionary_{name}", path, selector, pattern, f"{RUNTIME_H}: dictionary_size()") for name, path, selector, pattern in (
         ("size", "core/variant/dictionary.cpp", "block", r"^int Dictionary::size\(\) const"),
@@ -178,14 +178,25 @@ MIRRORS = [
     # Array writes in the engine's memory (set_indexed(); check_array_writes()).
     ("array_private", "core/variant/array.cpp", "block", r"^struct ArrayPrivate \{", f"{RUNTIME_H}: set_indexed()"),
     ("array_set", "core/variant/array.cpp", "block", r"^void Array::set\(int p_idx", f"{RUNTIME_H}: set_indexed()"),
-    ("array_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_Array \{", f"{RUNTIME_H}: set_indexed()"),
+    ("array_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_Array \{", f"{RUNTIME_H}: set_indexed(), NativeArray::get(), NativeArray::set()"),
+    # A typed local Array[bool/int/float] held natively (gdnc::NativeArray): Array's own rules.
+    ("array_resize", "core/variant/array.cpp", "block", r"^Error Array::resize\(int p_new_size\)", f"{RUNTIME_H}: NativeArray::resize()"),
+    ("array_fill", "core/variant/array.cpp", "block", r"^void Array::fill\(const Variant &p_value\)", f"{RUNTIME_H}: NativeArray::fill()"),
+    ("array_push_back", "core/variant/array.cpp", "block", r"^void Array::push_back\(const Variant &p_value\)", f"{RUNTIME_H}: NativeArray::append()"),
+    ("array_clear", "core/variant/array.cpp", "block", r"^void Array::clear\(\)", f"{RUNTIME_H}: NativeArray::clear()"),
+    ("string_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_String \{", "bridge/src/gdnc_runtime.cpp: string_set_char()"),
     # `x in array` scanned natively (array_has(); hash_compare and the comparator are the dictionary_ entries above).
     ("array_find", "core/variant/array.cpp", "block", r"^int Array::find\(const Variant &p_value", f"{RUNTIME_H}: array_has()"),
-    ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"{RUNTIME_H}: array_has(); {EMITTER}: emit_value_operator(); bridge/src/gdnc_runtime.cpp: packed_find()"),
+    ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"{RUNTIME_H}: array_has(); {EMITTER}: emit_value_operator(); bridge/src/gdnc_runtime.cpp: packed_find(), evaluate_at_place()"),
+    ("operator_InDictionaryHas", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInDictionaryHas\b(?!Nil)", "bridge/src/gdnc_runtime.cpp: evaluate_at_place()"),
     # `in` a packed array, untyped (evaluate_native_in()): the operand types registered, and Vector::find() comparing
     # each element with the operand converted to the element type.
     # `in` of two Strings, untyped (string_has()): String::find() finding no empty String, else any run of the characters.
-    ("operator_InStringFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInStringFind<Left, String>", "bridge/src/gdnc_runtime.cpp: string_has()"),
+    ("operator_InStringFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInStringFind<Left, String>", "bridge/src/gdnc_runtime.cpp: string_has(), evaluate_at_place()"),
+    ("are_spans_equal", "core/templates/span.h", "block", r"^bool are_spans_equal\(", "bridge/src/gdnc_runtime.cpp: same_packed()"),
+    ("vector_equal", "core/templates/vector.h", "lines:2", r"^\tbool operator==\(const Vector<T> &p_arr\) const", "bridge/src/gdnc_runtime.cpp: same_packed()"),
+    # Every `in` evaluator but an object's, all CommonEvaluate (evaluate() gives the validated result).
+    ("operator_in_evaluators", "core/variant/variant_op.h", "lines:107", r"^class OperatorEvaluatorInStringFind;", "bridge/src/gdnc_runtime.cpp: evaluate_at_place()"),
     ("engine_string_find", "core/string/ustring.cpp", "block", r"^int String::find\(const String &p_str, int p_from\) const", "bridge/src/gdnc_runtime.cpp: string_has()"),
     ("operator_in_packed", "core/variant/variant_op.cpp", "lines:22", r"register_op<OperatorEvaluatorInArrayFind<int64_t, PackedByteArray>>", "bridge/src/gdnc_runtime.cpp: evaluate_native_in()"),
     ("engine_vector_find", "core/templates/vector.h", "block", r"^\s+Size find\(const T &p_val, Size p_from = 0\) const \{", "bridge/src/gdnc_runtime.cpp: packed_find()"),
@@ -394,6 +405,7 @@ MIRRORS = [
     ("engine_gdscriptlambdacallable_is_valid", "modules/gdscript/gdscript_lambda_callable.cpp", "block", r"^bool GDScriptLambdaCallable::is_valid\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::is_valid()"),
     ("engine_callable_callp", "core/variant/callable.cpp", "block", r"^void Callable::callp\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::owner, CompiledCallable::call()"),
     ("vm_assert", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSERT\)", "compiler/modules/gdnc/gdnc_emitter_flow.cpp"),
+    ("vm_assign_typed_builtin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSIGN_TYPED_BUILTIN\)", "bridge/src/gdnc_runtime.h: converted_or(), assign(Conversion); compiler/modules/gdnc/gdnc_emitter.cpp: store_converted(), conversion_error()"),
     ("vm_assign_typed_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSIGN_TYPED_SCRIPT\)", "bridge/src/gdnc_runtime.cpp"),
     ("vm_await", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_AWAIT\)", "bridge/src/gdnc_coroutine.cpp; bridge/src/gdnc_runtime.h"),
     ("vm_breakpoint", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_BREAKPOINT\)", "bridge/src/gdnc_debugger.cpp: breakpoint_statement(); bridge/src/gdnc_debugger.h: GDNC_BREAKPOINT"),
@@ -528,6 +540,7 @@ WATCHED_AS = {
     "HashMap::_probe_length_cmp": "dictionary_hashmap_probe_length",
     "ContainerTypeValidate::validate": "dictionary_key_validate",
     "VariantIndexedSetGet_Array::set": "array_indexed_set",
+    "VariantIndexedSetGet_String::set": "string_indexed_set",
     "VariantIndexedSetGet_Dictionary::get": "dictionary_indexed_get",
     "VariantKeyedSetGetDictionary::set": "dictionary_keyed_get",
 }

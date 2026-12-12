@@ -16,7 +16,8 @@ scripts in main.tscn and the binary binary_part.scn):
   project prints its global class list, which the export must keep.
 
 It also checks the fallback report (`gdnc report`, requirements.md §6.6),
-which must list the project's untyped variables, and strict mode, in which
+which must list the project's untyped variables and not run the autoload's
+code (the compiler never readies autoloads), and strict mode, in which
 they fail the compile, and `gdnc build` into a folder named with an
 apostrophe and a space, with zig's and clang's own variables set, and
 while another process holds the project's build lock.
@@ -91,6 +92,10 @@ def check_report():
     expected = ("res://main.gd:30: _ready(): untyped variable 'maybe'", "res://actor.gd: 0 places with untyped code", "total: ")
     if report.returncode != 0 or any(text not in report.stdout for text in expected):
         raise CheckFailed(f"report: unexpected output (exit code {report.returncode})\n{report.stdout}\n{report.stderr}")
+    # Godot instances autoloads for a --script SceneTree too; the compiler
+    # must not ready them: an autoload's thread hung exports (issue #7).
+    if "GameState ready" in report.stdout + report.stderr:
+        raise CheckFailed(f"report: the compiler ran the GameState autoload's _ready\n{report.stdout}\n{report.stderr}")
     strict = gdnc_command(PROJECT, "emit-all", "--strict", str(EMIT_DIR.parent / "phase3-strict"))
     if strict.returncode != 1 or "untyped variable 'maybe'" not in strict.stderr + strict.stdout or "[strict]" not in strict.stderr + strict.stdout:
         raise CheckFailed(f"report: strict mode did not refuse untyped code (exit code {strict.returncode})\n{strict.stdout}\n{strict.stderr}")

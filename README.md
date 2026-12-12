@@ -16,10 +16,10 @@ version.
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports, typed code doing heavy
   computation runs up to 17× faster than interpreted. Untyped logic runs
-  3.2–4.8× faster (untyped locals that hold one type, as code often has
-  them, 2.5–50×), and engine-heavy code 1.2–1.8× faster, since most of its
+  3.2–4.9× faster (untyped locals that hold one type, as code often has
+  them, 3.3–50×), and engine-heavy code 1.2–1.8× faster, since most of its
   time is spent in the engine. A real game's computer-against-computer
-  matches run 5.7× faster ([benchmarks](docs/benchmarks.md)).
+  matches run 5.6× faster ([benchmarks](docs/benchmarks.md)).
 - **Nothing new to learn.** No annotations, no special subset, no changes
   to your scripts. You write, run and debug GDScript as usual: F5 still
   runs interpreted, with hot reload.

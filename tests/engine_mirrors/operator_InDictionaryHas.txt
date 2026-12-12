@@ -1,0 +1,12 @@
+class OperatorEvaluatorInDictionaryHas : public CommonEvaluate<OperatorEvaluatorInDictionaryHas<A>> {
+public:
+	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
+		const Dictionary &b = VariantInternalAccessor<Dictionary>::get(p_right);
+		const A &a = VariantInternalAccessor<A>::get(p_left);
+		VariantInternalAccessor<bool>::get(r_ret) = b.has(a);
+	}
+	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
+		PtrToArg<bool>::encode(PtrToArg<Dictionary>::convert(p_right).has(PtrToArg<A>::convert(p_left)), r_ret);
+	}
+	using ReturnType = bool;
+};

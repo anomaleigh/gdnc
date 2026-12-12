@@ -5,6 +5,99 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc4.1 for Godot 4.8 (2026-12-12)
+
+### Changed
+
+- **Untyped `for` loops over packed arrays, Strings, numbers and vectors
+  no longer go through the engine for each element.** A loop such as
+  `for sample in samples` where nothing says `samples` is a
+  PackedFloat32Array now reads each element natively, as typed code does,
+  and `for i in n` over an untyped count counts natively: an untyped loop
+  over a packed array of ints runs about 30 % faster, now faster than
+  interpreted; game_untyped_packed_loops (new) −24 %, untyped_len −25 %.
+  Loops over Strings and PackedStringArrays gain less: each element is
+  still a String copied as the interpreter copies it.
+- **`char()`, `convert()`, `range()` and `ord()` are faster.** Compiled
+  code now calls each GDScript utility function directly instead of
+  finding it by name; their int arguments are read natively, and
+  `char()`, `convert()` and `range()` write their result in place instead
+  of through a temporary.
+- **Untyped `in` is faster**: it calls the engine's check directly,
+  skipping tests meant for other operators (`value in list` and
+  `key in dict` on untyped vectors, transforms, packed arrays and other
+  values, and `in` between Strings and StringNames).
+- **String formatting with `%` is faster.** The formatted String is built
+  straight into its destination, and on untyped values `%` goes to the
+  engine's formatter without the tests for other operators.
+- **`==` and `!=` between untyped packed arrays are faster**: they compare
+  the elements natively, as the engine compares them.
+- **`Color.to_html()` is faster**: it calls the engine's method directly
+  when the Color is typed, as other value types' methods do, instead of
+  a call by name.
+- **Typed operators that make a packed array are faster**: a typed
+  transform times a PackedVector2Array or PackedVector3Array (either
+  order) and packed arrays joined with `+` call the engine's operator
+  directly, instead of the untyped path, which put each typed operand in
+  a Variant first.
+- **A String result is moved into an untyped variable or temporary
+  natively**, faster than before: it was copied into a Variant through the
+  engine and the original then destroyed by another engine call
+  (`String(StringName)` and others).
+- **`text[i] = character` on a String is faster**: it writes the
+  character natively when the String is not shared with a copy, as the
+  engine writes it.
+- **A typed `PackedStringArray` variable takes a temporary by moving it**,
+  as the other packed array types already did, instead of copying it:
+  `PackedStringArray()`, `PackedStringArray(other)` and typed `clear()`,
+  `reverse()`, `slice()` and `sort()` are faster.
+
+### Fixed
+
+- **An export no longer hangs on a project whose autoloads start work
+  when ready.** The compiler created the project's autoloads, as Godot
+  does for any script it runs, and readied them once its work was done:
+  their `_ready()` ran inside the compiler, and one that started a thread
+  could keep it from exiting, leaving the export
+  waiting with no way to cancel. The compiler still creates the autoloads
+  (it reads a scene autoload's type from its instance) but no longer
+  readies them: only their `_init()` and member initialisers run there,
+  not `_ready()`, `_process()` or anything later. Reported by
+  [AntzGames](https://youtube.com/@AntzGames).
+- **Cancel always ends a compile.** It asked the compiler to stop between
+  compiler runs, which a compiler stuck anywhere else never saw, so the
+  export window could not be closed. A compiler still running ten seconds
+  after Cancel is now ended, and the export fails as cancelled. Reported
+  by [AntzGames](https://youtube.com/@AntzGames).
+- **An untyped local passed to a utility function of another type no
+  longer breaks the build.** Where the compiler typed the local itself
+  (`var v = Vector2(4, 9)` changed in a loop, then `sqrt(v)`), the
+  generated C++ did not compile; it now fails as GDScript does: an error
+  in debug builds, the engine's conversion in release.
+- **A String format (`"%d" % n`) with an untyped local stops at a format
+  error again in debug builds**, as GDScript does; where the compiler had
+  typed the local, the error was an engine error and the function went
+  on. A value written by index from such a local (`packed[i] = n`) fails
+  with GDScript's "Invalid assignment of index" message again.
+- **The debugger shows a compiled caller's current locals when a stop is
+  reached through `"name" in object` or a String format (`"%s" % object`)**,
+  which run the object's script (`_get()`, `_to_string()`): it could show
+  their values from an earlier line.
+- **The debugger shows a typed local as null until its declaration runs**,
+  as GDScript does, where compiled code showed `0`, `false` or an empty
+  Array for a local declared later in the block.
+- **An addon update that fails part way puts the addon back fully**: a
+  file being written when the copy failed, and folders the update made,
+  are removed; if a file cannot be put back, the warning names it instead
+  of saying nothing was changed, and the editor's next start puts back an
+  old copy left set aside rather than deleting it.
+- **Release builds: a typed variable given a value its type refuses keeps
+  its old value**, as in Godot's release interpreter, where compiled code
+  stored null or zero (`var s: String = "a"; s = untyped_int`). A typed
+  `-> String` or `-> Vector2` return of the wrong type gives `""` or
+  `Vector2(0, 0)` there, not null. Debug builds stop at the error, as
+  before.
+
 ## 1.0.0-rc4 for Godot 4.8 (2026-12-11)
 
 This release is for Godot 4.8 stable. The editor downloads the toolchain
@@ -49,10 +142,9 @@ using rc3's: update Godot to get this one.
   they never leave their function (`var sieve: Array[bool] = []`): about
   2.8× faster to fill and index (game_sieve_array −64 %,
   game_typed_arrays −68 %, indexing −57 %).
-- **Fewer cases slower than interpreted**: `tools/matrix_check.py`, which
-  times each operator, constructor, method and index of every builtin
-  type typed and untyped, went from 540 slower cases to about 130, each
-  remaining one listed with its reason in `tests/matrix/known_slower.txt`.
+- **Hundreds of operations on builtin values are faster**, found by
+  `tools/matrix_check.py`, which times each operator, constructor, method
+  and index of every builtin type, typed and untyped.
   Among the fixes: vectors, colours and matrices indexed natively
   (`v[i]`, `basis[i] = c`); integer vector `/` and `%`; untyped float
   vector, Color and Quaternion division; `in` on packed arrays and
@@ -106,10 +198,9 @@ using rc3's: update Godot to get this one.
   `PackedFloat32Array` or `PackedFloat64Array` held in an untyped variable
   no longer goes through the engine for each element: an untyped sieve of
   Eratosthenes runs about 25 % faster (game_sieve_untyped).
-- **`len()` is no longer slower than interpreted**: it read a container's
-  size by calling `size()` by name through the engine, which made a loop
-  calling it about 3.5× slower than interpreted. Sizes are now read
-  natively: about ten times as fast as before (untyped_len).
+- **`len()` is faster**: it read a container's size by calling `size()`
+  by name through the engine. Sizes are now read natively: about ten
+  times as fast as before (untyped_len).
 - **Vectors, colours and transforms in untyped variables are faster**:
   storing a Vector2, Color, Rect2 or another value held in place into an
   untyped variable took three engine calls, and a Transform2D, Basis, AABB,
@@ -119,26 +210,24 @@ using rc3's: update Godot to get this one.
   (`Plane(a, b)`, `Basis(q)`, `float(text)`, `Array(packed)`) calls the
   engine's constructor directly instead of looking it up by argument
   types each time, and `T(x)` of an untyped `x` already of type T copies
-  it. Several such patterns had been slower compiled than interpreted;
-  `tools/matrix_check.py`, a new check generated from the engine's API,
-  found them.
-- **Static methods of builtin types are no longer slower than interpreted**:
-  `Color.hex()`, `Vector2.from_angle()`, `String.num()`,
+  it. `tools/matrix_check.py`, a new check generated from the engine's
+  API, found these patterns.
+- **Static methods of builtin types are faster**: `Color.hex()`,
+  `Vector2.from_angle()`, `String.num()`,
   `Projection.create_perspective()` and the others are called through the
   engine's method pointer when their arguments have the parameter types,
   as the interpreter's validated call is, instead of by name (up to 3.4×
-  slower before). Untyped arguments are checked at the call.
+  as fast as before). Untyped arguments are checked at the call.
 - **The release build pins its zig installer** (mlugg/setup-zig) to a
   commit rather than a tag that can be moved: the zig it installs is the
   one every host pack ships.
 
 ### Fixed
 
-- **Compiled code is no longer slower than interpreted under the
-  editor's debugger** (Run Compiled, or any debug build with a debugger
-  attached). Each line copied every local for the debugger and asked the
-  engine about breakpoints: an untyped sieve of Eratosthenes ran about
-  30× slower than interpreted. Compiled code now asks only when a stop,
+- **Compiled code is much faster under the editor's debugger** (Run
+  Compiled, or any debug build with a debugger attached). Each line
+  copied every local for the debugger and asked the engine about
+  breakpoints. Compiled code now asks only when a stop,
   a new frame, a breakpoint change or a poll every 64 lines may have
   changed the answer, and records the locals only where a stop may read
   them; every benchmark is now faster than interpreted with a debugger

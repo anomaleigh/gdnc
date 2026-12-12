@@ -122,7 +122,20 @@ const BUNDLES := {
 
 
 func _initialize() -> void:
-	quit(_run(OS.get_cmdline_user_args()))
+	# Godot instances the project's autoloads (the root's only children
+	# here) before this runs, and readies them after it returns. Taken off
+	# the root they never enter the tree: only their _init() and member
+	# initialisers run in the compiler, not _ready(), _process() or a
+	# thread _ready() starts, which could keep it from exiting (issue #7).
+	# They live until the commands are done: the analyzer types a scene
+	# autoload by its instance's script.
+	var autoloads := root.get_children()
+	for node in autoloads:
+		root.remove_child(node)
+	var code := _run(OS.get_cmdline_user_args())
+	for node in autoloads:
+		node.free()
+	quit(code)
 
 
 func _run(args: PackedStringArray) -> int:

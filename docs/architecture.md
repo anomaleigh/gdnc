@@ -134,7 +134,9 @@ The same library, loaded in the editor, adds:
 - `gdnc_progress.*`: runs an export's or Run Compiled's download and
   compile on a thread, with a small progress window, so the editor never
   stops responding. Its Cancel button stops a download at once, and a
-  compile through `gdnc build --stop-file` between compiler runs.
+  compile through `gdnc build --stop-file` between compiler runs; a
+  compiler still running ten seconds later is ended
+  (`gdnc_toolchain.cpp`, `BUILD_KILL_MSEC`).
 
 ### The toolchain (`tools/package_toolchain.py`, `tools/zig_build.py`)
 

@@ -77,7 +77,9 @@ release builds list no local variables.
 Differences from GDScript:
 
 - The locals view lists every local of the function, including ones whose
-  block has not started or has ended. Compiled locals are function-wide.
+  block has not started or has ended. Compiled locals are function-wide;
+  one is null until its declaration first runs, as GDScript shows a
+  block's locals before theirs.
 - Evaluating expressions in the debugger is not supported.
 - The remote scene tree's inspector names a compiled script's class
   `GDNCScript`.
@@ -247,7 +249,10 @@ with its location:
 - a failed call, property read, constructor or `GDScript.new()` gives the
   value the engine left: null, the callee's empty return value, or a
   message ("Instance base is null.");
-- an assignment to a typed variable stores the value unchecked;
+- an assignment to a typed variable converts the value unchecked, as the
+  variable type's constructor does (`"12"` into an `int` is 12), and
+  leaves the variable as it was where no constructor takes the value (an
+  `int` into a `String`);
 - a failed set, and a read out of bounds, change nothing.
 
 Where Godot's release interpreter leaves the function (a typed return of
@@ -255,9 +260,11 @@ the wrong type, a typed array or dictionary of the wrong element type, an
 operator with no meaning for its operands, a call through `super`) or
 crashes (an engine method called on `null` or a freed object, an invalid
 cast, a failed iterator), a compiled release build reports the error and leaves the
-function. Like Godot's release interpreter, it returns null; a debug build,
-compiled or interpreted, returns the return type's empty value (`{}`, `[]`,
-`""`) instead.
+function. Like Godot's release interpreter, it returns null, except from a
+typed return of a builtin type (`-> String`, `-> Vector2`), which gives the
+type's empty value (`""`, `Vector2(0, 0)`); a debug build, compiled or
+interpreted, returns the return type's empty value (`{}`, `[]`, `""`) in
+every case.
 
 One difference remains: a compiled variable or function result typed `int`
 (or `float`, `bool`, `Vector2`...) only ever holds that type, where the

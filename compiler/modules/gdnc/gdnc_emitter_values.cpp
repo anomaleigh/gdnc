@@ -989,7 +989,7 @@ String ScriptEmitter::utility_callable(const StringName &p_name) {
 		int argc = 0;
 		if (gdscript) {
 			argc = GDScriptUtilityFunctions::get_function_argument_count(p_name);
-			body = vformat("gdnc::call_gdscript_utility(%s, p_args, p_argc, r_ret, r_error);", c_string(p_name));
+			body = vformat("gdnc::call_gdscript_utility(gdnc::GDScriptUtility::%s, p_args, p_argc, r_ret, r_error);", String(p_name).to_upper());
 		} else if (Variant::is_utility_function_vararg(p_name)) {
 			body = vformat("if (!gdnc::check_utility_call(%s, p_args, p_argc, nullptr, 0, r_ret, r_error)) { return; } static gdnc::UtilityCache cache = { %s, INT64_C(%d), nullptr }; gdnc::call_utility(cache, reinterpret_cast<const void *const *>(p_args), p_argc, &r_ret);",
 					c_string(p_name), c_string(p_name), (int64_t)Variant::get_utility_function_hash(p_name));

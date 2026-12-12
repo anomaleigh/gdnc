@@ -252,11 +252,9 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			value_kind = Kind::VARIANT;
 		}
 		if (conversion) {
-			value = converted(value, value_kind, variable.type);
-			if (value.is_empty()) {
-				return false;
-			}
-		} else if (value_kind == Kind::VARIANT) {
+			return store_converted(variable, value, value_kind);
+		}
+		if (value_kind == Kind::VARIANT) {
 			// An element of a typed array into a variable of its type: read
 			// in place (gdnc::to_value() and the others), not by
 			// godot-cpp's conversion, an engine call per element.
@@ -1672,12 +1670,18 @@ void ScriptEmitter::infer_local_types() {
 			}
 		}
 	}
+	const auto inferred = [&](int p_op, const char *p_key) {
+		const int64_t use = key_of(p_op, address(ops[p_op], p_key));
+		return use >= 0 && types[uint32_t(use)] != VARIANT;
+	};
 	for (int i = 0; i < ops.size(); i++) {
-		if (ops[i].op == StringName("get") || ops[i].op == StringName("set")) {
-			const int64_t use = key_of(i, address(ops[i], "index"));
-			if (use >= 0 && types[uint32_t(use)] != VARIANT) {
-				keyed_index_ops.insert(i);
-			}
+		// write_set() keys by the Variant (SET_KEYED_VALIDATED) for a value
+		// not typed in the source, whatever the index.
+		if (((ops[i].op == StringName("get") || ops[i].op == StringName("set")) && inferred(i, "index")) || (ops[i].op == StringName("set") && inferred(i, "source"))) {
+			keyed_index_ops.insert(i);
+		}
+		if (ops[i].op == StringName("binary_operator") && operator_from_name(text(ops[i], "operator")) == Variant::OP_MODULE && (inferred(i, "left") || inferred(i, "right"))) {
+			untyped_format_ops.insert(i);
 		}
 	}
 	for (IRVariable &local : inferred_function.locals) {

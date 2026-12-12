@@ -116,6 +116,19 @@ void initialize_gdnc_module(ModuleInitializationLevel p_level) {
 	UtilityFunctions::print_verbose(gdnc::internal_heap_native ? "GDNC: native transforms inside Variants (Transform2D, AABB, Basis, Transform3D, Projection)" : "GDNC: native transforms inside Variants off (layout not as expected)");
 	UtilityFunctions::print_verbose(gdnc::packed_array_offset >= 0 && gdnc::packed_data_offset >= 0 ? vformat("GDNC: packed arrays read natively (Vector at %d, elements at %d)", gdnc::packed_array_offset, gdnc::packed_data_offset) : String("GDNC: packed arrays read through the engine (layout not as expected)"));
 	UtilityFunctions::print_verbose(gdnc::string_size_native ? "GDNC: native String lengths and comparisons" : "GDNC: String lengths and comparisons through the engine (layout not as expected)");
+	// String methods by their hashes (godot-cpp's own, from the API it was
+	// generated with): an engine that changed a signature answers none, and
+	// loops over a String take the engine's iter_get(), char() godot-cpp's
+	// String::chr().
+	gdnc::string_substr = godot::internal::get_builtin_method(GDEXTENSION_VARIANT_TYPE_STRING, "substr", 787537301);
+	gdnc::string_chr = godot::internal::get_builtin_method(GDEXTENSION_VARIANT_TYPE_STRING, "chr", 897497541);
+	String missing_string_methods;
+	for (const auto &[method, name] : { std::pair{ gdnc::string_substr, "substr()" }, std::pair{ gdnc::string_chr, "chr()" } }) {
+		if (method == nullptr) {
+			missing_string_methods += String(missing_string_methods.is_empty() ? "" : ", ") + "String." + name;
+		}
+	}
+	UtilityFunctions::print_verbose(missing_string_methods.is_empty() ? String("GDNC: String methods by pointer (substr(), chr())") : "GDNC: String methods through the engine (not found by their hashes: " + missing_string_methods + ")");
 	UtilityFunctions::print_verbose(gdnc::empty_string_is_zero && gdnc::empty_packed_is_zero ? "GDNC: native empty Strings and packed arrays" : "GDNC: native empty Strings and packed arrays off (not zero bytes)");
 	UtilityFunctions::print_verbose(gdnc::array_read_only_offset >= 0 ? vformat("GDNC: native Array writes (read-only at %d, typed at %d)", gdnc::array_read_only_offset, gdnc::array_typed_offset) : String("GDNC: native Array writes off (layout not as expected)"));
 	UtilityFunctions::print_verbose(gdnc::dictionary_layout.native ? vformat("GDNC: native Dictionary reads (map at %d, typed key at %d, name hash at %d)", gdnc::dictionary_layout.map, gdnc::dictionary_layout.typed_key, gdnc::dictionary_layout.name_hash) : String("GDNC: native Dictionary reads off (layout not as expected)"));

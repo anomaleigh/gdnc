@@ -79,7 +79,8 @@ String ScriptEmitter::inline_operator(Variant::Operator p_op, Variant::Type p_le
 // known (OPERATOR_VALIDATED): the engine's operator on native storage
 // for value types, and in place inside the Variant for the builtin types
 // stored on the heap (String, Array, Dictionary...), whose results here
-// must be plain values (comparisons, `in`). Int division and modulo keep
+// must be plain values (comparisons, `in`), a String from `+` or a packed
+// array. Int division and modulo keep
 // the checked path (emit_binary_operator()), as in the interpreter, whose
 // validated evaluators do not check for zero; integer vectors check here.
 // Returns false, emitting nothing, where the interpreter would not take
@@ -130,7 +131,11 @@ bool ScriptEmitter::emit_value_operator(const IRAddress &p_target, Variant::Oper
 	// into the target's String. (`%` is left to evaluate(), which reports
 	// format errors.)
 	const bool string_result = result_type == Variant::STRING && p_op == Variant::OP_ADD;
-	if (result_type == Variant::NIL || (!is_native(result_kind) && !string_result) || Variant::get_ptr_operator_evaluator(p_op, left_type, right_type) == nullptr) {
+	// A packed array (a transform of one, two joined): the engine's operator
+	// writes it into an empty one (gdnc::EmptyPacked), moved into the target,
+	// where the untyped path made a Variant of each native operand.
+	const bool packed_result = result_type >= Variant::PACKED_BYTE_ARRAY && result_type <= Variant::PACKED_VECTOR4_ARRAY;
+	if (result_type == Variant::NIL || (!is_native(result_kind) && !string_result && !packed_result) || Variant::get_ptr_operator_evaluator(p_op, left_type, right_type) == nullptr) {
 		return false;
 	}
 	line("{");
@@ -147,6 +152,15 @@ bool ScriptEmitter::emit_value_operator(const IRAddress &p_target, Variant::Oper
 			line(vformat("evaluate(&%s, &%s, &result);", a, b));
 			line(store(p_target, "std::move(result)"));
 		}
+		depth--;
+		line("}");
+		return true;
+	}
+	if (packed_result) {
+		line(vformat("static const GDExtensionPtrOperatorEvaluator evaluate = gdnc::ptr_operator(Variant::%s, %s, %s);", OPERATOR_ENUMS[p_op], type_enum(left_type), type_enum(right_type)));
+		line(vformat("gdnc::EmptyPacked<%s> result;", Variant::get_type_name(result_type)));
+		line(vformat("evaluate(&%s, %s, &result.get());", a, p_right != nullptr ? "&" + b : String("nullptr")));
+		line(store(p_target, "std::move(result.get())"));
 		depth--;
 		line("}");
 		return true;
@@ -356,12 +370,17 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 		}
 	}
 	const bool returns = Variant::has_builtin_method_return_value(type, name);
-	const Kind return_kind = returns ? kind_of_builtin(Variant::get_builtin_method_return_type(type, name)) : Kind::VARIANT;
+	const Variant::Type return_type = returns ? Variant::get_builtin_method_return_type(type, name) : Variant::NIL;
+	const Kind return_kind = returns ? kind_of_builtin(return_type) : Kind::VARIANT;
 	// A Variant result (AABB.intersects_ray(): null or a Vector3), which the
 	// method assigns to a nil Variant.
-	const bool variant_result = returns && Variant::get_builtin_method_return_type(type, name) == Variant::NIL;
-	if (returns ? !is_native(return_kind) && !variant_result : target.mode != Address::NIL) {
-		return false; // A result with heap storage, or the value of a void method (an error, reported by the dynamic call).
+	const bool variant_result = returns && return_type == Variant::NIL;
+	// A result with heap storage (Color.to_html()'s String), held as
+	// emit_variant_builtin_method() holds one.
+	const bool heap_result = returns && !is_native(return_kind) && !variant_result;
+	const bool packed_result = return_type >= Variant::PACKED_BYTE_ARRAY && return_type <= Variant::PACKED_VECTOR4_ARRAY;
+	if (returns ? return_type == Variant::OBJECT : target.mode != Address::NIL) {
+		return false; // An object result, or the value of a void method (an error, reported by the dynamic call).
 	}
 	// Argument `p_index`, natively: an untyped one converted (guarded above).
 	const auto native_argument = [&](int p_index) {
@@ -415,7 +434,7 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 			(vector_2d_3d && listed({ "min", "max", "minf", "maxf", "mini", "maxi", "abs", "sign" })) ||
 			((type == Variant::RECT2 || type == Variant::AABB) && listed({ "get_center", "is_equal_approx", "is_finite" })) ||
 			(type == Variant::COLOR && listed({ "lerp", "darkened", "lightened", "blend", "inverted", "get_luminance", "is_equal_approx" }));
-	if (returns && !variant_result && target.mode != Address::NIL && args.size() == count && inline_method) {
+	if (returns && !variant_result && !heap_result && target.mode != Address::NIL && args.size() == count && inline_method) {
 		line("{");
 		depth++;
 		const String self_value = native_lvalue(base, base_kind, "base");
@@ -453,14 +472,30 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 		line(vformat("const GDExtensionConstTypePtr args[] = { %s };", String(", ").join(pointers)));
 		arguments = "args";
 	}
+	String result_pointer = variant_result ? "&ret.get()" : (returns ? "&ret" : "nullptr");
 	if (variant_result) {
 		line("gdnc::LocalVariant ret;");
+	} else if (heap_result && return_type == Variant::STRING) {
+		declare_storage("String", "ret"); // Empty without an engine call; the method assigns it.
+	} else if (heap_result && packed_result) {
+		line(vformat("gdnc::EmptyPacked<%s> ret;", Variant::get_type_name(return_type)));
+		result_pointer = "&ret.get()";
+	} else if (heap_result) {
+		line(vformat("%s ret = %s();", Variant::get_type_name(return_type), Variant::get_type_name(return_type)));
 	} else if (returns) {
 		line(vformat("%s ret = %s;", cpp_type(return_kind), zero_value(return_kind)));
 	}
-	line(vformat("method(&%s, %s, %s, %d);", self_value, arguments, variant_result ? "&ret.get()" : (returns ? "&ret" : "nullptr"), count));
+	line(vformat("method(&%s, %s, %s, %d);", self_value, arguments, result_pointer, count));
 	if (returns && target.mode != Address::NIL) {
-		line(store(target, variant_result ? read_local_variant("ret", kind_of(target.type), true) : through_variant("ret", return_kind, kind_of(target.type))));
+		String value;
+		if (variant_result) {
+			value = read_local_variant("ret", kind_of(target.type), true);
+		} else if (heap_result) {
+			value = packed_result ? "std::move(ret.get())" : "std::move(ret)";
+		} else {
+			value = through_variant("ret", return_kind, kind_of(target.type));
+		}
+		line(store(target, value));
 	}
 	depth--;
 	line("}");
@@ -851,7 +886,11 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 		}
 	}
 
-	if (emit_value_operator(target, op, left, &right)) {
+	// A String format with an operand inferred, untyped in the source: the
+	// interpreter's OPCODE_OPERATOR, whose debug build stops at a format
+	// error (gdnc::evaluate_at()).
+	const bool untyped_format = untyped_format_ops.has(current_op) && left.type.kind == GDScriptDataType::BUILTIN && (left.type.builtin_type == Variant::STRING || left.type.builtin_type == Variant::STRING_NAME);
+	if (!untyped_format && emit_value_operator(target, op, left, &right)) {
 		return true;
 	}
 	const String message = vformat("gdnc::operator_error(Variant::%s, gdnc::as_variant(%s), gdnc::as_variant(%s))", OPERATOR_ENUMS[op], a, b);
@@ -989,12 +1028,7 @@ bool ScriptEmitter::typed_container_check(const String &p_value, const GDScriptD
 bool ScriptEmitter::emit_assign_with_conversion(const IROp &p_op) {
 	const IRAddress &target = address(p_op, "target");
 	const IRAddress &source = address(p_op, "source");
-	const String value = converted(read(source), kind_of(source.type), target.type, cleared_next(source) && kind_of(target.type) == Kind::VARIANT);
-	if (value.is_empty()) {
-		return false;
-	}
-	line(store(target, value));
-	return true;
+	return store_converted(target, read(source), kind_of(source.type), cleared_next(source) && kind_of(target.type) == Kind::VARIANT);
 }
 
 bool ScriptEmitter::emit_unary_operator(const IROp &p_op) {
