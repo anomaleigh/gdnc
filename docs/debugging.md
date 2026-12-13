@@ -29,9 +29,10 @@ Compiled) works with Godot's script debugger the way GDScript does
 How it works: generated code keeps a small frame per running function and
 records the current line (`bridge/src/gdnc_debugger.h`). With no debugger
 attached, a line costs a test of one flag, plus a store on lines that call
-out of the function (so an error or a backtrace from there names the
-line). Release builds compile none of it, unless the project keeps call
-stacks in release (below).
+out of the function or run engine code (so an error or a backtrace from
+there names the line); a runtime error stores its own. Release builds
+compile none of it, unless the project keeps call stacks in release
+(below).
 
 With a debugger attached, compiled code asks the engine about breakpoints
 and stepping only when something may have changed the answer: after a
@@ -64,7 +65,7 @@ home. Compiled release builds do the same:
 - with it on (for every build, or through a feature tag such as
   `always_track_call_stacks.release`), the export compiles a light frame per
   function, and those functions, `Engine.capture_script_backtraces()` and the
-  GDScript backtrace under engine errors report the stack with its lines.
+  backtrace under errors report the stack with its lines.
   The game reads the setting at start-up, with feature tags applied, as the
   interpreter does.
 
@@ -280,7 +281,7 @@ line, through the slower lookup by name.
 ## Engine messages
 
 Errors the engine itself prints (`ERROR: ...`, as opposed to script
-errors) read the same compiled as interpreted, with three exceptions the
+errors) read the same compiled as interpreted, with four exceptions the
 engine's own code imposes, which no extension can change:
 
 - A message naming a script's class says `GDNCScript` where the
@@ -296,6 +297,12 @@ engine's own code imposes, which no extension can change:
   interpreted code (a mod) calling `get_method()` on a compiled lambda, or
   on the connection a compiled `await` made, gets an empty name; compiled
   code gets the interpreter's.
+- The backtrace under an error is headed "GDNC backtrace" where the
+  interpreter's says "GDScript backtrace", and a `ScriptBacktrace` from
+  `Engine.capture_script_backtraces()` says "GDNC" from
+  `get_language_name()`: the engine takes both from the script language,
+  and it refuses a second language named GDScript. The frames, their
+  functions, files and lines are the same.
 - A `load()` that fails prints one more line compiled, after the same
   errors: "Error loading resource: 'res://...'.". The engine's
   ResourceLoader class, the only loader an extension can call, adds it;

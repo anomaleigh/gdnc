@@ -84,6 +84,12 @@ void find_dynamic_names(const IRClass &p_class, Vector<String> &r_dynamic) {
 				}
 				continue;
 			}
+			if (op.op == StringName("call_builtin_type_static") && find_field(op, "type")->text == "Callable" && find_field(op, "method")->text == "create") {
+				if (args != nullptr && args->list.size() == 2 && args->list[1].mode != Address::CONSTANT) {
+					r_dynamic.push_back(where + ": Callable.create() with a method name computed at run time");
+				}
+				continue;
+			}
 			const String method = called_method(op);
 			if (method.is_empty()) {
 				continue;

@@ -156,6 +156,25 @@ The compiled script prints the errors `GDScript::reload()` and
 the line moves); `mirror_check.py` watches both prints, and
 `res://gdnc/editor_only_class.gd` compares them with an interpreted export.
 
+## Preloads and dependencies at load
+
+Engine patch `compiler/patches/0007-gdscript-load-order-observers.patch`
+tells the compiler of each preload as `GDScriptAnalyzer::reduce_preload()`
+resolves it, and of each script a script depends on as `GDScriptCache`
+adds it to `dependencies` (three places). `record_load()` in
+`gdnc_compiler.cpp` keeps them: the compiled script loads its preloaded
+resources among its load errors, in that order (`print_load_errors()`),
+then loads its dependencies in theirs (`load_dependencies()` in
+`bridge/src/class_info.cpp`), as `GDScriptCache::finish_compiling()` does.
+On every upgrade, check that the analyser still loads preloads there and
+that no new `dependencies[...].insert()` bypasses the hook;
+`mirror_check.py` watches `get_full_script()` and `finish_compiling()`, and
+`res://gdnc/preload_order.gd` compares the order with an interpreted
+export. A preload whose loading may load the script itself (the scene
+whose root has it) stays loaded on first use (`keep_acyclic_preloads()`):
+GDScript takes the copy the outer load is filling, which the extension
+API lacks.
+
 ## Code that mirrors the engine
 
 For speed, and to behave exactly as the interpreter does, GDNC does some
@@ -392,7 +411,7 @@ them (`typed_array()`, `typed_dictionary()`), a failed `_init()` is reported
 with `Variant::get_call_error_text()`'s text (`engine_call_error_text()`),
 and the engine errors Godot prints while compiling a script at load (a
 folded constant call such as `posmod(5, 0)`) are recorded by the compiler
-(`load_errors()` in `gdnc_compiler.cpp`) and printed when the compiled
+(`record_load()` in `gdnc_compiler.cpp`) and printed when the compiled
 script loads, and again at each `reload()` (`print_load_errors()`). A script
 that fails to compile is reported with the error `GDScript::reload()`
 prints for it, its "Parse Error: " or "Compile Error: " taken off
@@ -458,8 +477,8 @@ converted to binary).
 **Engine memory read natively.** Reference counts, Array storage, packed
 array elements, String lengths, empty Strings and packed arrays (zero
 bytes), the values inside Variants (String, Array,
-Dictionary..., and the transforms, Basis, AABB and Projection they point to), Dictionary entries with int, StringName and String keys, an
-object's ID and an object's script instance are read straight from the engine's memory. Each
+Dictionary..., and the transforms, Basis, AABB and Projection they point to), Dictionary entries with int, StringName and String keys, a
+StringName's text, an object's ID and an object's script instance are read straight from the engine's memory. Each
 layout is found and checked against the engine's own answers when the
 library loads; if a release changes it, that path turns itself off and the
 engine's slower path is used instead. Nothing breaks, but the speed is lost
@@ -491,6 +510,15 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   the engine's operator writes into the target's String, and a target
   holding anything else is first made an empty String in place, a null
   data pointer (`CowData` in `core/templates/cowdata.h`, as `String()`).
+- **A StringName's text** (`name_characters()`, `assign_name_text()`,
+  `find_name_string()`; `textual_constructors.gd`, `string_in.gd`): the
+  String `StringName::_Data` keeps as `name`, which `string()` returns
+  (no data is the empty String); `String(name)` copies it, and `in` with
+  StringNames reads it (`OperatorEvaluatorInStringFind`,
+  `InArrayFind<StringName, PackedStringArray>`). `mirror_check.py`:
+  `engine_stringname_string`, `string_name_text_data`,
+  `construct_string_from_name`, `operator_InStringFind_name`,
+  `operator_in_strings`, `register_string_op`.
 - **String and StringName `==`** (`same_string()`, `same_name()`): a
   String compares its length and then its characters
   (`String::operator==` in `core/string/ustring.cpp`), a StringName its
@@ -596,6 +624,16 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   character in place while the String alone holds its data, with
   `VariantIndexedSetGet_String::set()`'s checks (a one-character String,
   the index negative from the end). `mirror_check.py`: `string_indexed_set`.
+- **A String loop's characters** (`string_character()` in
+  `gdnc_runtime.cpp`; `string_loop_characters.gd`): each character,
+  `substr(i, 1)`, is written over the loop variable's own one-character
+  String while it alone holds its data, else made by the interface's
+  UTF-32 constructor, except the characters `append_utf32()` replaces
+  (NUL, a lone surrogate, past U+10FFFF), which `substr()` copies as they
+  are and so still makes. If either function changes which characters
+  it keeps, change the check to match. `mirror_check.py`: `string_substr`,
+  `string_append_utf32`, `string_append_utf32_unchecked`,
+  `interface_string_new_utf32_len`.
 - **Packed array `==`** (`same_packed()`; `generic_packed_equality.gd`):
   sizes, then the elements as `Vector::operator==` compares them
   (`are_spans_equal()`, `Span ==`). `mirror_check.py`: `vector_equal`,
@@ -618,9 +656,11 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   `float_maths_division.gd`): integer vectors check every component for
   zero, as `OperatorEvaluatorDivNZ`/`ModNZ` do, and divide with
   `Math::division_no_overflow()`/`modulo_no_overflow()`; float vectors,
-  Colors and Quaternions divide as their operators do. `mirror_check.py`:
-  `operator_DivNZ_*`, `operator_ModNZ_*`, `vector*i_div_*`,
-  `vector*i_mod_*`, `math_*_no_overflow_int32_t`, `operator_Div_float_maths`.
+  Colors, Quaternions, transforms and Basis divide as their operators do
+  (godot-cpp's copies). `mirror_check.py`: `operator_DivNZ_*`,
+  `operator_ModNZ_*`, `vector*i_div_*`, `vector*i_mod_*`,
+  `math_*_no_overflow_int32_t`, `operator_Div_float_maths`, `file_*` for
+  the maths headers.
 - **Number utilities** (`utility::max_numbers()` and the others,
   `emit_number_utility()`, and `infer_local_types()`'s result types;
   `inferred_utilities.gd`, `utility_typed_numbers.gd`): `max()`, `min()`,
@@ -634,12 +674,17 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   `clear()` and `append()` as `Array`'s own code. `mirror_check.py`:
   `array_indexed_set`, `array_resize`, `array_fill`, `array_push_back`,
   `array_clear`.
-- **PackedStringArray reads and moves** (`packed_string_get()`, the packed
-  `assign()` of a temporary; `packed_string_reads.gd`,
+- **PackedStringArray reads, writes and moves** (`packed_string_get()`,
+  `packed_string_set()`, the packed `assign()` of a temporary;
+  `packed_string_reads.gd`, `packed_string_writes.gd`,
   `packed_string_array_moves.gd`, `packed_array_results.gd`): an element
   read into a variable holding that String already does nothing, as
-  `CowData::_ref()` does; a temporary moves in where its Variant alone
-  holds the array (the count read as for packed arrays above).
+  `CowData::_ref()` does, and so does writing an element its own String;
+  a String is written in place only while the array alone holds its
+  elements (otherwise the engine copies them first), the index negative
+  from the end as `INDEXED_SETGET_STRUCT_TYPED`'s setter takes it; a
+  temporary moves in where its Variant alone holds the array (the count
+  read as for packed arrays above).
   `mirror_check.py`: `engine_cowdata__ref`, `setget_typed`,
   `vm_iterate_*packed`.
 - **Value fields and indexes** (`write_component()`, `write_column()`,

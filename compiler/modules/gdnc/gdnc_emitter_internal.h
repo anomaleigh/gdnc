@@ -99,7 +99,7 @@ class ScriptEmitter {
 	// The other scripts of the project this one refers to, by index: their
 	// headers are included, and, except for this class's own inner classes
 	// (initialised after it), their static initialisation runs before this
-	// script's (ClassInfo::dependencies).
+	// script's (ClassInfo::dependencies), in the order GDScript loads them.
 	Vector<int> dependencies;
 	Vector<String> source_lines;
 	String error;
@@ -285,6 +285,7 @@ class ScriptEmitter {
 	bool emit_prologue();
 	String self_reference() const;
 	bool line_leaves_function(int p_start) const;
+	bool line_runs_engine_code(int p_start) const;
 	bool runs_no_script(const IROp &p_op) const;
 	static bool may_hold_object(const IRAddress &p_address);
 	// Per op of the function: whether it is in a loop iterating a value that
@@ -527,6 +528,7 @@ class ScriptEmitter {
 	void find_typed_native_locals();
 	bool written_flag(uint32_t p_slot) const;
 	bool operator_runs_script(const IROp &p_op) const;
+	bool operator_reports_engine_error(const IROp &p_op) const;
 	void infer_local_types();
 	String index_failure(const String &p_base, const String &p_index, const IRAddress &p_value, bool p_set);
 	bool emit_value_index(const IRAddress &p_base, const IRAddress &p_index, const IRAddress &p_value, bool p_set);

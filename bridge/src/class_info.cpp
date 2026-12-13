@@ -12,6 +12,7 @@
 #include <godot_cpp/core/gdextension_interface_loader.hpp>
 #include <godot_cpp/core/memory.hpp>
 
+#include <algorithm>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -289,10 +290,21 @@ void ensure_static_init(const CompiledClass *p_compiled) {
 	static_init_done.notify_all();
 }
 
+// The scripts whose dependencies this thread is loading (load_dependencies()).
+static thread_local std::vector<const CompiledClass *> loading_dependencies;
+
+// The compiled class of the file `p_path` (a class's path, or an inner
+// class's fully qualified name) is in.
+static const CompiledClass *file_class(const char *p_path) {
+	return find_class(String::utf8(p_path).get_slice("::", 0));
+}
+
 static void run_static_init(const CompiledClass *p_compiled) {
 	for (const char *dependency : p_compiled->info->dependencies) {
 		const CompiledClass *other = find_class(String::utf8(dependency));
-		if (other != nullptr) {
+		// A script loading its dependencies, one of which depends on it back,
+		// initialises after them: GDScriptCache finds it loaded.
+		if (other != nullptr && std::find(loading_dependencies.begin(), loading_dependencies.end(), file_class(dependency)) == loading_dependencies.end()) {
 			ensure_static_init(other);
 		}
 	}
@@ -341,7 +353,30 @@ static void rerun_static_init(const CompiledClass *p_compiled) {
 	}
 }
 
-bool fails_to_load_here(const CompiledClass *p_compiled, const String &p_path) {
+static std::mutex loaded_mutex;
+
+bool first_load(const CompiledClass *p_compiled) {
+	std::lock_guard<std::mutex> lock(loaded_mutex);
+	const bool first = !p_compiled->loaded;
+	p_compiled->loaded = true;
+	return first;
+}
+
+void load_dependencies(const CompiledClass *p_compiled) {
+	loading_dependencies.push_back(p_compiled);
+	for (const char *dependency : p_compiled->info->dependencies) {
+		const CompiledClass *other = file_class(dependency);
+		if (other == nullptr || !first_load(other) || fails_to_load_here(other, String::utf8(other->info->path), PRINT_RELOAD)) {
+			continue;
+		}
+		print_load_errors(other, true);
+		load_dependencies(other);
+		ensure_static_init(other);
+	}
+	loading_dependencies.pop_back();
+}
+
+bool fails_to_load_here(const CompiledClass *p_compiled, const String &p_path, LoadFailurePrint p_print) {
 	for (const char *entry : p_compiled->info->load_errors) {
 		if (entry[0] != 'P') {
 			continue;
@@ -354,10 +389,16 @@ bool fails_to_load_here(const CompiledClass *p_compiled, const String &p_path) {
 		if (!missing) {
 			return false;
 		}
+		if (p_print == PRINT_NOTHING) {
+			return true;
+		}
 		// GDScript::reload(): each analysis error, as a script error.
 		for (const String &error : text.get_slice("\x1f", 1).split("\x1d", false)) {
 			const String message = "Parse Error: " + error.get_slice("\x1e", 1);
 			gdextension_interface::print_script_error(message.utf8().get_data(), "GDScript::reload", p_path.utf8().get_data(), int32_t(error.get_slice("\x1e", 0).to_int()), false);
+		}
+		if (p_print == PRINT_RELOAD) {
+			return true;
 		}
 		// ResourceFormatLoaderGDScript::load(), which still returns the script.
 		const String failed = vformat("Failed to load script \"%s\" with error \"Parse error\".", p_path);
@@ -367,10 +408,16 @@ bool fails_to_load_here(const CompiledClass *p_compiled, const String &p_path) {
 	return false;
 }
 
-void print_load_errors(const CompiledClass *p_compiled) {
+void print_load_errors(const CompiledClass *p_compiled, bool p_preload) {
 	for (const char *entry : p_compiled->info->load_errors) {
 		if (entry[0] == 'P') {
 			continue; // fails_to_load_here()'s.
+		}
+		if (entry[0] == 'R') {
+			if (p_preload) {
+				intern_resource(entry + 1); // Kept, as the script's constant keeps it.
+			}
+			continue;
 		}
 #ifndef DEBUG_ENABLED
 		if (entry[0] == 'e' || entry[0] == 'w') {

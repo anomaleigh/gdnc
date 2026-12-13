@@ -1,0 +1,25 @@
+Error GDScriptCache::finish_compiling(const String &p_owner) {
+	MutexLock lock(singleton->mutex);
+
+	// Mark this as compiled.
+	Ref<GDScript> script = get_cached_script(p_owner);
+	singleton->full_gdscript_cache[p_owner] = script;
+	singleton->shallow_gdscript_cache.erase(p_owner);
+
+	HashSet<String> depends(singleton->dependencies[p_owner]);
+
+	Error err = OK;
+	for (const String &E : depends) {
+		Error this_err = OK;
+		// No need to save the script. We assume it's already referenced in the owner.
+		get_full_script(E, this_err);
+
+		if (this_err != OK) {
+			err = this_err;
+		}
+	}
+
+	singleton->dependencies.erase(p_owner);
+
+	return err;
+}

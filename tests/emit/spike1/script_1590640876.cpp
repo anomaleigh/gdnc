@@ -342,11 +342,11 @@ void fn2_implicit_new(void *p_self, const Variant *const *p_args, GDExtensionInt
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L9: @export var speed: int = 3
-	GDNC_LINE(9, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_ENGINE_LINE(9, gdnc_locals(gdnc_frame.refresh_locals()));
 	// construct
 	self->m0 = 0;
 	// L11: var frames := 0
-	GDNC_LINE(11, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_ENGINE_LINE(11, gdnc_locals(gdnc_frame.refresh_locals()));
 	// construct
 	self->m1 = 0;
 	// L9: @export var speed: int = 3

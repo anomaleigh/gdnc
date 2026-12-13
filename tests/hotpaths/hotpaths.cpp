@@ -48,11 +48,13 @@ HOT bool hot_booleanize(const Variant &p_value) { return gdnc::booleanize(p_valu
 HOT bool hot_is_null(const Variant &p_value) { return gdnc::is_null(p_value); }
 HOT bool hot_is_int(const Variant &p_value) { return gdnc::can_convert_strict(p_value, Variant::INT); }
 HOT GDExtensionObjectPtr hot_validated_object(const Variant &p_value) { return gdnc::validated_object(p_value); }
+HOT void hot_assign_name_text(Variant &r_target, const Variant &p_name) { gdnc::assign_name_text(r_target, p_name); }
 
 // Containers: Array and packed array elements, sizes, Dictionary reads.
 HOT bool hot_array_get(const Variant &p_array, int64_t p_index, Variant &r_ret) { return gdnc::get_indexed(p_array, p_index, r_ret); }
 HOT bool hot_array_set(Variant &r_array, int64_t p_index, const Variant &p_value) { return gdnc::set_indexed(r_array, p_index, p_value); }
 HOT int64_t hot_array_size(const Variant &p_array) { return gdnc::array_size(p_array); }
+HOT void hot_iter_get_into(const Variant &p_container, const Variant &p_iter, Variant &r_variable, bool &r_valid) { gdnc::iter_get_into(p_container, p_iter, r_variable, r_valid); }
 HOT bool hot_packed_float64_get(const Variant &p_array, int64_t p_index, double &r_value) { return gdnc::packed_get<PackedFloat64Array>(p_array, p_index, r_value); }
 HOT bool hot_packed_float64_set(Variant &r_array, int64_t p_index, double p_value) { return gdnc::packed_set<PackedFloat64Array>(r_array, p_index, p_value); }
 HOT bool hot_native_array_get(const gdnc::NativeArray<bool> &p_array, int64_t p_index, bool &r_value) { return p_array.get(p_index, r_value); }

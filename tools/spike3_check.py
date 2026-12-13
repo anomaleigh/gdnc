@@ -95,7 +95,7 @@ def check_emit_unsupported():
 
     # Constants GDNC cannot compute on the device as the interpreter would:
     # refused at their line, with what to change.
-    for script, line in (("debug_check_device.gd", 7), ("uncertain_constant.gd", 11)):
+    for script, line in (("debug_check_device.gd", 7), ("uncertain_constant.gd", 12)):
         result = emit(UNSUPPORTED, out_dir, f"res://{script}")
         output = result.stdout + result.stderr
         if result.returncode != 1 or f"res://{script}:{line}: a constant GDNC cannot compute on the device" not in output:
@@ -110,6 +110,25 @@ def check_emit_unsupported():
     if sorted(path.name for path in out_dir.iterdir()) != ["script_0.cpp"] or (out_dir / "script_0.cpp").read_text() != "// earlier output\n":
         raise CheckFailed(f"emit-unsupported: a failed emit changed {out_dir}")
     print("PASS emit-unsupported")
+
+
+def check_dynamic_names():
+    """`report --names` names each place a method name is built at run time, so a stripped build keeps every name."""
+    project = EMIT_OUT / "dynamic_names"
+    shutil.rmtree(project, ignore_errors=True)
+    project.mkdir(parents=True)
+    (project / "project.godot").write_text('[application]\n\nconfig/name="dynamic_names"\n')
+    (project / "main.gd").write_text(
+        "extends Node\n\n\nfunc target() -> void:\n\tpass\n\n\nfunc _ready() -> void:\n"
+        "\tvar name := \"tar\" + str(get_child_count())\n"
+        "\tCallable(self, name).call()\n"
+        "\tCallable.create(self, name).call()\n")
+    report = gdnc_command(project, "report", "--names").stdout
+    shutil.rmtree(project, ignore_errors=True)
+    for line, what in ((10, "Callable()"), (11, "Callable.create()")):
+        if f"res://main.gd:{line}: {what} with a method name computed at run time" not in report:
+            raise CheckFailed(f"dynamic-names: no warning for {what} at res://main.gd:{line}\n{report[-2000:]}")
+    print("PASS dynamic-names")
 
 
 def check_emit_all():
@@ -253,6 +272,7 @@ def main():
         check_emit_deterministic()
         check_emit_unsupported()
         check_emit_names()
+        check_dynamic_names()
         check_emit_all()
         check_semantics()
         check_cross_build()

@@ -9,10 +9,44 @@
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
+#include <godot_cpp/classes/resource_loader.hpp>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef NOGDI
+#define NOGDI
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+#endif
 
 using namespace godot;
 
 namespace gdnc {
+
+// Whether the process `p_pid` is running. OS.is_process_running() knows
+// only the engine's own child processes.
+static bool process_running(int64_t p_pid) {
+#ifdef _WIN32
+	HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(p_pid));
+	if (process == nullptr) {
+		return GetLastError() == ERROR_ACCESS_DENIED; // Another user's.
+	}
+	DWORD code = 0;
+	const bool running = GetExitCodeProcess(process, &code) && code == STILL_ACTIVE;
+	CloseHandle(process);
+	return running;
+#else
+	return kill(pid_t(p_pid), 0) == 0 || errno == EPERM;
+#endif
+}
 
 // This run's copy of the pack, deleted at exit. (No String global: one would
 // be constructed when the library loads, before the engine's interface.)
@@ -23,6 +57,17 @@ static String overlay_copy() {
 }
 
 void overlay_builtin_scripts() {
+	// The copies of runs that ended without deleting theirs (a crash, a
+	// stop from the editor): their process is gone.
+	const String temp = OS::get_singleton()->get_temp_dir();
+	for (const String &file : DirAccess::get_files_at(temp)) {
+		if (file.begins_with("gdnc-builtin-scripts-") && file.ends_with(".pck")) {
+			const String pid = file.trim_prefix("gdnc-builtin-scripts-").trim_suffix(".pck");
+			if (pid.is_valid_int() && pid.to_int() > 0 && !process_running(pid.to_int())) {
+				DirAccess::remove_absolute(temp.path_join(file));
+			}
+		}
+	}
 	if (!has_builtin_scripts()) {
 		return;
 	}
@@ -87,16 +132,25 @@ Variant GDNCLoader::_load(const String &p_path, const String &p_original_path, b
 
 	Ref<GDNCScript> script;
 	script.instantiate();
+	// ResourceFormatLoaderGDScript::load(): the script compiles on its first
+	// load and on one that ignores the cache (gdnc::first_load()).
+	const bool first = compiled != nullptr && gdnc::first_load(compiled);
+	const bool compiles = first || p_cache_mode == ResourceLoader::CACHE_MODE_IGNORE || p_cache_mode == ResourceLoader::CACHE_MODE_IGNORE_DEEP;
 	// A script naming a class this engine lacks fails to load, as GDScript
 	// fails it: an invalid script, which the loader still returns.
-	if (compiled != nullptr && gdnc::fails_to_load_here(compiled, path)) {
+	if (compiled != nullptr && gdnc::fails_to_load_here(compiled, path, compiles ? gdnc::PRINT_RELOAD_AND_LOADER : gdnc::PRINT_NOTHING)) {
 		return script;
 	}
 	script->set_compiled_class(compiled);
 
 	if (compiled != nullptr) {
-		gdnc::print_load_errors(compiled);
+		if (compiles) {
+			gdnc::print_load_errors(compiled, first);
+		}
 		gdnc::intern_loaded_script(compiled->info, script);
+		if (first) {
+			gdnc::load_dependencies(compiled);
+		}
 		gdnc::ensure_static_init(compiled);
 	} else {
 		// Normally the compiler rejects an incomplete export; this is the

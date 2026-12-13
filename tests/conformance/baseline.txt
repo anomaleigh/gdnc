@@ -154,6 +154,7 @@ PASS res://gdnc/folded_match_pattern.gd
 PASS res://gdnc/folded_math_constants.gd
 PASS res://gdnc/folded_math_lookup.gd
 PASS res://gdnc/folded_math_nested.gd
+PASS res://gdnc/folded_shared_slots.gd
 PASS res://gdnc/foreign_script_instances.gd
 PASS res://gdnc/function_state_methods.gd
 PASS res://gdnc/gdscript_utility_values.gd
@@ -237,7 +238,9 @@ PASS res://gdnc/packed_in.gd
 PASS res://gdnc/packed_method_results.gd
 PASS res://gdnc/packed_string_array_moves.gd
 PASS res://gdnc/packed_string_reads.gd
+PASS res://gdnc/packed_string_writes.gd
 PASS res://gdnc/pointer_call_defaults.gd
+PASS res://gdnc/preload_order.gd
 PASS res://gdnc/property_by_name.gd
 PASS res://gdnc/property_get_then_set.gd
 PASS res://gdnc/property_list_fixed.gd
@@ -283,6 +286,7 @@ PASS res://gdnc/string_format_errors.gd
 PASS res://gdnc/string_in.gd
 PASS res://gdnc/string_index_reads.gd
 PASS res://gdnc/string_index_writes.gd
+PASS res://gdnc/string_loop_characters.gd
 PASS res://gdnc/string_property_reads.gd
 PASS res://gdnc/super_engine_method.gd
 PASS res://gdnc/temporary_values.gd
@@ -315,6 +319,7 @@ PASS res://gdnc/untyped_dictionary_calls.gd
 PASS res://gdnc/untyped_in_place.gd
 PASS res://gdnc/untyped_indexed_writes.gd
 PASS res://gdnc/untyped_int_bitwise.gd
+PASS res://gdnc/untyped_loop_variable.gd
 PASS res://gdnc/untyped_numbers.gd
 PASS res://gdnc/untyped_packed_access.gd
 PASS res://gdnc/untyped_property_values.gd

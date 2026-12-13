@@ -1,0 +1,8 @@
+#define register_string_op(m_op_type, m_op_code) \
+	if constexpr (true) { \
+		register_op<m_op_type<String, String>>(m_op_code, Variant::STRING, Variant::STRING); \
+		register_op<m_op_type<String, StringName>>(m_op_code, Variant::STRING, Variant::STRING_NAME); \
+		register_op<m_op_type<StringName, String>>(m_op_code, Variant::STRING_NAME, Variant::STRING); \
+		register_op<m_op_type<StringName, StringName>>(m_op_code, Variant::STRING_NAME, Variant::STRING_NAME); \
+	} else \
+		((void)0)

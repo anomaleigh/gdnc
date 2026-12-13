@@ -133,17 +133,6 @@ void float_components(const Variant &p_value, LocalVector<double> &r_out) {
 	}
 }
 
-bool has_nan(const Variant &p_value) {
-	LocalVector<double> components;
-	float_components(p_value, components);
-	for (double component : components) {
-		if (std::isnan(component)) {
-			return true;
-		}
-	}
-	return false;
-}
-
 // A result with integer components made from floats outside int32's range
 // (or NaN, or infinite): C++ leaves that conversion to the CPU, x86 giving
 // the lowest int and ARM the nearest one. Int32's range is checked for int64
@@ -210,14 +199,11 @@ bool cpu_dependent(const Variant &p_result, const Vector<Variant> &p_args) {
 }
 
 // Color's OKHSL components come from the math library (powf(), cbrtf(),
-// atan2f() in ok_color::srgb_to_okhsl()); its 8-bit components convert a
-// NaN component to int32 (Color::get_r8(): CLAMP() passes a NaN on).
-bool color_member_uses_cpu(const Variant &p_base, const StringName &p_name) {
-	if (p_base.get_type() != Variant::COLOR) {
-		return false;
-	}
-	const String name = p_name;
-	return name.begins_with("ok_hsl_") || (name.length() == 2 && name.ends_with("8") && has_nan(p_base));
+// atan2f() in ok_color::srgb_to_okhsl()). Its 8-bit components, which
+// convert a NaN component to int32 (Color::get_r8(): CLAMP() passes a NaN
+// on), are cpu_dependent().
+bool color_member_uses_math_library(const Variant &p_base, const StringName &p_name) {
+	return p_base.get_type() == Variant::COLOR && String(p_name).begins_with("ok_hsl_");
 }
 
 // An int shifted by 64 or more, or by a negative count in a release build
@@ -624,12 +610,15 @@ struct Builder {
 			Ref<Fold> fold = make_fold(Fold::GET_NAMED);
 			fold->name = p_subscript->attribute != nullptr ? p_subscript->attribute->name : StringName();
 			Vector<Variant> values;
-			r_device = build_all({ p_subscript->base }, fold->args, values) || color_member_uses_cpu(values[0], fold->name);
+			r_device = build_all({ p_subscript->base }, fold->args, values) || color_member_uses_math_library(values[0], fold->name);
+			// A member can make a NaN (Rect2's end: INF + -INF; Color's h: INF / INF).
+			r_device = r_device || (p_subscript->is_constant && cpu_dependent(p_subscript->reduced_value, values));
 			return fold;
 		}
 		Ref<Fold> fold = make_fold(Fold::GET_INDEXED);
 		Vector<Variant> values;
 		r_device = build_all({ p_subscript->base, p_subscript->index }, fold->args, values);
+		r_device = r_device || (p_subscript->is_constant && cpu_dependent(p_subscript->reduced_value, values));
 		return fold;
 	}
 

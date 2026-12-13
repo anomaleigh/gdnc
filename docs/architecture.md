@@ -41,7 +41,7 @@ Godot's own GDScript tests both ways and comparing the output.
 
 ### The compiler: `gdnc` (`compiler/`)
 
-`gdnc` is a headless Godot editor build with one extra module and six
+`gdnc` is a headless Godot editor build with one extra module and seven
 small engine patches. `tools/build_gdnc.py` builds it from the pinned Godot
 source.
 
@@ -54,6 +54,8 @@ source.
   threads from starting a thread as the compiler quits, which crashed it.
   0006 lets the module hide the editor's classes from GDScript's analyser,
   to learn how a script naming one fails to load in an export template.
+  0007 tells the module which resources a script preloads and which
+  scripts it depends on, in the order the engine loads them.
   Games never run patched code.
 - `compiler/modules/gdnc/`:
   - `gdnc_recorder.*`: the recording code generator. It forwards every call

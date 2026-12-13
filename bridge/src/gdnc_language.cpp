@@ -13,6 +13,7 @@ using namespace godot;
 GDNCLanguage *GDNCLanguage::singleton = nullptr;
 thread_local int GDNCLanguage::debug_parse_line = -1;
 thread_local String *GDNCLanguage::debug_parse_file = nullptr;
+thread_local const String *GDNCLanguage::debug_error = nullptr;
 
 GDNCLanguage::GDNCLanguage() {
 	singleton = this;
@@ -86,9 +87,9 @@ void GDNCLanguage::_frame() {
 
 void GDNCLanguage::debug_break(const String &p_error, bool p_allow_continue) {
 	// As GDScriptLanguage::debug_break() (modules/gdscript/gdscript_editor.cpp).
-	debug_error = p_error;
+	debug_error = &p_error;
 	EngineDebugger::get_singleton()->script_debug(this, p_allow_continue, p_error != "Breakpoint");
-	debug_error = String();
+	debug_error = nullptr;
 	gdnc::debug_stopped(); // The breakpoints and stepping may have changed.
 }
 
@@ -100,11 +101,11 @@ void GDNCLanguage::debug_break_parse(const String &p_file, int p_line, const Str
 	String file = p_file;
 	debug_parse_line = p_line;
 	debug_parse_file = &file;
-	debug_error = p_error;
+	debug_error = &p_error;
 	EngineDebugger::get_singleton()->script_debug(this, false, true);
 	debug_parse_line = -1;
 	debug_parse_file = nullptr;
-	debug_error = String();
+	debug_error = nullptr;
 }
 
 // Stack level `p_level` as a DebugFrame: every frame of a debug build is

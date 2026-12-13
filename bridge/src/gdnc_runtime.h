@@ -1288,6 +1288,18 @@ inline uint8_t *held_pointer(const godot::Variant &p_value) {
 	return data;
 }
 
+// Where StringName::_Data keeps its text (`name`, the String that
+// StringName::string() returns), or -1 where find_name_string() did not
+// find it; the text is then read through the engine.
+[[gnu::visibility("hidden")]] extern int32_t name_string_offset;
+// The characters (CowData::_ptr, null for an empty String) of the text of
+// the StringName `p_name` holds, as StringName::string() reads it (an empty
+// StringName, no data, is the empty String); only with name_string_offset.
+inline const uint8_t *name_characters(const godot::Variant &p_name) {
+	const uint8_t *data = held_pointer(p_name);
+	return data == nullptr ? nullptr : pointer_in(data, name_string_offset);
+}
+
 // Adds `p_delta` to the reference count of the String, StringName, NodePath
 // or packed array `p_value` (of type `p_type`, is_shared_counted()) holds if
 // the count is at least `p_minimum`, as add_if_at_least(); true for one that
@@ -2069,11 +2081,16 @@ extern GDExtensionPtrBuiltInMethod string_substr;
 // String.chr() (the same), for char()'s String written in place
 // (gdnc_utility.cpp).
 extern GDExtensionPtrBuiltInMethod string_chr;
+// A String loop's character, `substr(index, 1)`, into `r_target`
+// (iter_get_other(), and a typed String loop's).
+void string_character(const godot::Variant &p_string, int64_t p_index, godot::Variant &r_target);
 // iter_init(), iter_get() and iter_next() for anything but a Dictionary
 // or an Array, out of line: a packed array or a String natively, the rest
 // from the engine.
 bool iter_init_other(const godot::Variant &p_container, godot::Variant &r_iter, bool &r_valid);
 const godot::Variant &iter_get_other(const godot::Variant &p_container, const godot::Variant &p_iter, LocalVariant &r_storage, bool &r_valid);
+// iter_get_other() straight into the loop's variable (iter_get_into()).
+void iter_get_other_into(const godot::Variant &p_container, const godot::Variant &p_iter, godot::Variant &r_variable, bool &r_valid);
 bool iter_next_other(const godot::Variant &p_container, godot::Variant &r_iter, bool &r_valid);
 // Variant::iter_init() (core/variant/variant_setget.cpp): for an Array,
 // index 0 unless it is empty, in place; anything else out of line
@@ -2107,6 +2124,28 @@ inline bool iter_init(const godot::Variant &p_container, godot::Variant &r_iter,
 		}
 	}
 	return iter_get_other(p_container, p_iter, r_storage, r_valid);
+}
+// iter_get() into an untyped loop variable, as OPCODE_ITERATE writes its
+// iterator: a value made for the element (a String's character, a packed
+// array's element...) is made in the variable, not in storage and then
+// copied into it.
+// One copy inline, of a Dictionary's key or an Array's element.
+[[gnu::always_inline]] inline void iter_get_into(const godot::Variant &p_container, const godot::Variant &p_iter, godot::Variant &r_variable, bool &r_valid) {
+	const godot::Variant *element = nullptr;
+	if (type_of(p_container) == godot::Variant::DICTIONARY) {
+		element = &p_iter;
+	} else if (type_of(p_container) == godot::Variant::ARRAY) {
+		const int index = int(to_int(p_iter));
+		if (index >= 0 && index < array_size(p_container)) {
+			element = &array_at(p_container, index);
+		}
+	}
+	if (element == nullptr) {
+		iter_get_other_into(p_container, p_iter, r_variable, r_valid);
+		return;
+	}
+	r_valid = true;
+	assign(r_variable, *element);
 }
 // Variant::iter_next(): for a Dictionary, Dictionary::next() of the
 // iterator's key (the next element's key, or the end; none if the key has
@@ -2327,7 +2366,15 @@ inline void assign(godot::Variant &r_target, const T &p_value) {
 		if (type_of(r_target) == godot::internal::VariantInternalType<T>::type) {
 			*internal_pointer<T>(r_target) = p_value;
 		} else {
-			r_target = p_value;
+			// One engine call, where `r_target = p_value` also destroyed a
+			// temporary; built before the old value is released, as the
+			// engine's assignment orders them.
+			alignas(godot::Variant) uint8_t built[sizeof(godot::Variant)];
+			new (built) godot::Variant(p_value);
+			if (!is_trivial(type_of(r_target))) {
+				release_counted(r_target);
+			}
+			std::memcpy(r_target._native_ptr(), built, sizeof(built));
 		}
 	} else {
 		assign_converted(r_target, p_value);
@@ -2359,6 +2406,26 @@ inline void assign(godot::Variant &r_target, godot::String &&p_value) {
 		return;
 	}
 	assign_converted(r_target, p_value);
+}
+// `r_target = String(p_name)` for the StringName `p_name` holds
+// (VariantConstructor<String, StringName>: a copy of StringName::string()):
+// its text read in the engine's memory and copied as assign() copies a
+// String (counted before the old value goes, so `r_target` may hold
+// `p_name`); where the text or the count is not found, the engine's
+// constructor through godot-cpp (assign_name_text_engine(), out of line).
+[[gnu::cold]] void assign_name_text_engine(godot::Variant &r_target, const godot::Variant &p_name);
+inline void assign_name_text(godot::Variant &r_target, const godot::Variant &p_name) {
+	if (name_string_offset >= 0 && string_refcount_offset != 0) {
+		// The text viewed as the Variant that would hold it (as packed_string_get()).
+		alignas(godot::Variant) uint8_t view[sizeof(godot::Variant)] = {};
+		const int32_t type = godot::Variant::STRING;
+		std::memcpy(view, &type, sizeof(type));
+		const uint8_t *characters = name_characters(p_name);
+		std::memcpy(view + 8, &characters, sizeof(characters));
+		assign(r_target, *std::launder(reinterpret_cast<const godot::Variant *>(view)));
+		return;
+	}
+	assign_name_text_engine(r_target, p_name);
 }
 // The same for a packed array about to be discarded (a constructor's or a
 // method's result): swapped into a target already holding that type (as a
@@ -3117,8 +3184,9 @@ inline bool evaluate(godot::Variant::Operator p_op, const godot::Variant &p_a, c
 bool evaluate_at_place(godot::Variant::Operator p_op, const godot::Variant &p_a, const godot::Variant &p_b, godot::Variant &r_target, std::atomic<uint32_t> &r_place);
 // An integer vector / or % by the same type or an int (/ by a float too),
 // on a divisor with no zero, where both builds' results are the validated
-// evaluator's (gdnc::vector_div()), or a float vector, Color or Quaternion
-// / by a float, an int or (a vector or a Color) the same type; false, computing nothing, otherwise.
+// evaluator's (gdnc::vector_div()), or a float vector, Color, Quaternion,
+// Transform2D, Basis or Transform3D / by a float, an int or (a vector or a
+// Color) the same type; false, computing nothing, otherwise.
 // For evaluate_at_place(), which these reach: evaluate_at() inlines
 // numbers only, and stays as small as that at every untyped operator.
 bool evaluate_vector(godot::Variant::Operator p_op, const godot::Variant &p_a, const godot::Variant &p_b, godot::Variant &r_target);

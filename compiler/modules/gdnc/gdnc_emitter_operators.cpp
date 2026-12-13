@@ -1337,6 +1337,19 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 	// the interpreter's time through construct_in(), 1.4x so).
 	const bool in_variant = (type == Variant::STRING_NAME || type == Variant::NODE_PATH || type == Variant::ARRAY || type == Variant::DICTIONARY) && is_variant_variable(target) &&
 			!is_typed_container(target.type) && (target.type.kind == GDScriptDataType::VARIANT || (target.type.kind == GDScriptDataType::BUILTIN && target.type.builtin_type == type));
+	// String(name) of a StringName, into a Variant that takes a String:
+	// the name's text copied natively (gdnc::assign_name_text()), where the
+	// constructor made a String and the store swapped it in, its old one
+	// destroyed through the engine.
+	const bool name_text = type == Variant::STRING && args.size() == 1 && is_variant_variable(target) &&
+			(target.type.kind == GDScriptDataType::VARIANT || (target.type.kind == GDScriptDataType::BUILTIN && target.type.builtin_type == Variant::STRING));
+	const auto emit_name_text = [&](int p_constructor) {
+		if (!name_text || Variant::get_constructor_argument_type(type, p_constructor, 0) != Variant::STRING_NAME) {
+			return false;
+		}
+		line(vformat("gdnc::assign_name_text(%s, gdnc::as_variant(%s));", write(target), read(args[0])));
+		return true;
+	};
 	const auto emit_heap_construct = [&]() {
 		if (in_variant) {
 			line(vformat("gdnc::construct_in(%s, %s, constructor, args);", write(target), type_enum(type)));
@@ -1357,6 +1370,9 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 						(is_native(arg_kind) ? builtin_type_of(arg_kind) == parameter : (is_heap_builtin(args[i]) && args[i].type.builtin_type == parameter));
 			}
 			constructor = exact ? c : -1;
+		}
+		if (constructor >= 0 && emit_name_text(constructor)) {
+			return true;
 		}
 		if (constructor >= 0) {
 			line("{");

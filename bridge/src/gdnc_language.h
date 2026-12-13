@@ -33,9 +33,6 @@ class GDNCLanguage : public godot::ScriptLanguageExtension {
 	std::mutex global_slots_mutex;
 	void set_global(const godot::StringName &p_name, const godot::Variant &p_value);
 
-	// What the debugger shows while stopped (debug_break()).
-	godot::String debug_error;
-
 protected:
 	static void _bind_methods() {}
 
@@ -79,7 +76,11 @@ public:
 	// (a line of -1 otherwise), per thread, as GDScriptLanguage keeps it.
 	static thread_local int debug_parse_line;
 	static thread_local godot::String *debug_parse_file;
-	godot::String _debug_get_error() const override { return debug_error; }
+	// What the debugger shows while this thread is stopped (debug_break()),
+	// per thread as GDScriptLanguage keeps it: threads may stop at once.
+	// The caller's text, which lives while the stop lasts; null otherwise.
+	static thread_local const godot::String *debug_error;
+	godot::String _debug_get_error() const override { return debug_error != nullptr ? *debug_error : godot::String(); }
 	int32_t _debug_get_stack_level_count() const override;
 	int32_t _debug_get_stack_level_line(int32_t p_level) const override;
 	godot::String _debug_get_stack_level_function(int32_t p_level) const override;

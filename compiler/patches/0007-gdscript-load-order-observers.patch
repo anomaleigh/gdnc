@@ -1,0 +1,102 @@
+GDNC engine patch 0007: which resources a script preloads, and which
+scripts it depends on, in the order the engine meets them.
+
+Why: when an interpreted game loads a script, GDScript's analyser loads
+each resource the script preloads (GDScriptAnalyzer::reduce_preload()),
+and once the script is compiled, GDScriptCache::finish_compiling() fully
+loads every script it depends on, in the order they were first named,
+before the script's static initialisation. The compiled game must do the
+same at the same point: a preloaded resource's loading has effects (its
+scripts' _init(), the time it takes), and so does a dependency's (its load
+errors, its static initialisation). GDNC analyses each script again with
+two static pointers set: one called as the analyser resolves a preload,
+one as GDScriptCache records a dependency of a script being compiled.
+While they are null, nothing changes.
+
+Applied only to GDNC's compiler build (tools/build_gdnc.py), never to the
+engine games run on.
+
+--- a/modules/gdscript/gdscript_analyzer.cpp
++++ b/modules/gdscript/gdscript_analyzer.cpp
+@@ -4790,6 +4790,8 @@
+ 
+ 	p_literal->type_constraint = type_from_variant(p_literal->reduced_value, p_literal);
+ }
++
++void (*GDScriptAnalyzer::preload_observer)(const GDScriptParser::PreloadNode *p_preload) = nullptr; // GDNC patch 0007.
+ 
+ void GDScriptAnalyzer::reduce_preload(GDScriptParser::PreloadNode *p_preload) {
+ 	if (!p_preload->path) {
+@@ -4844,6 +4846,10 @@
+ 				}
+ 			}
+ 		}
++	}
++
++	if (preload_observer != nullptr) { // GDNC patch 0007.
++		preload_observer(p_preload);
+ 	}
+ 
+ 	p_preload->is_constant = true;
+--- a/modules/gdscript/gdscript_analyzer.h
++++ b/modules/gdscript/gdscript_analyzer.h
+@@ -174,6 +174,8 @@
+ 
+ 	Variant make_variable_default_value(GDScriptParser::VariableNode *p_variable);
+ 
++	// GDNC patch 0007: when set, told of each preload() the analyser resolves.
++	static void (*preload_observer)(const GDScriptParser::PreloadNode *p_preload);
+ 	static bool check_type_compatibility(const GDScriptParser::DataType &p_target, const GDScriptParser::DataType &p_source, bool p_allow_implicit_conversion = false, const GDScriptParser::Node *p_source_node = nullptr);
+ 	static GDScriptParser::DataType type_from_metatype(const GDScriptParser::DataType &p_meta_type);
+ 	static bool class_exists(const StringName &p_class);
+--- a/modules/gdscript/gdscript_cache.cpp
++++ b/modules/gdscript/gdscript_cache.cpp
+@@ -210,11 +210,16 @@
+ 	singleton->full_gdscript_cache.erase(p_path);
+ }
+ 
++void (*GDScriptCache::dependency_observer)(const String &p_owner, const String &p_path) = nullptr; // GDNC patch 0007.
++
+ Ref<GDScriptParserRef> GDScriptCache::get_parser(const String &p_path, GDScriptParserRef::Status p_status, Error &r_error, const String &p_owner) {
+ 	MutexLock lock(singleton->mutex);
+ 	Ref<GDScriptParserRef> ref;
+ 	if (!p_owner.is_empty() && p_path != p_owner) {
+ 		singleton->dependencies[p_owner].insert(p_path);
++		if (dependency_observer != nullptr) { // GDNC patch 0007.
++			dependency_observer(p_owner, p_path);
++		}
+ 		singleton->parser_inverse_dependencies[p_path].insert(p_owner);
+ 	}
+ 	if (singleton->parser_map.has(p_path)) {
+@@ -301,6 +306,9 @@
+ 
+ 	if (!p_owner.is_empty() && p_path != p_owner) {
+ 		singleton->dependencies[p_owner].insert(p_path);
++		if (dependency_observer != nullptr) { // GDNC patch 0007.
++			dependency_observer(p_owner, p_path);
++		}
+ 	}
+ 	if (singleton->full_gdscript_cache.has(p_path)) {
+ 		return singleton->full_gdscript_cache[p_path];
+@@ -344,6 +352,9 @@
+ 
+ 	if (!p_owner.is_empty() && p_path != p_owner) {
+ 		singleton->dependencies[p_owner].insert(p_path);
++		if (dependency_observer != nullptr) { // GDNC patch 0007.
++			dependency_observer(p_owner, p_path);
++		}
+ 	}
+ 
+ 	Ref<GDScript> script;
+--- a/modules/gdscript/gdscript_cache.h
++++ b/modules/gdscript/gdscript_cache.h
+@@ -116,6 +116,9 @@
+ 	static void remove_parser(const String &p_path);
+ 	static String get_source_code(const String &p_path);
+ 	static Vector<uint8_t> get_binary_tokens(const String &p_path);
++	// GDNC patch 0007: when set, told of each script a script being
++	// compiled depends on, as it is added to `dependencies`.
++	static void (*dependency_observer)(const String &p_owner, const String &p_path);
+ 	static Ref<GDScript> get_shallow_script(const String &p_path, Error &r_error, const String &p_owner = String());
+ 	/**
+ 	 * Returns a fully loaded GDScript using an already cached script if one exists.

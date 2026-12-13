@@ -53,24 +53,40 @@ void GDNCRecordingGenerator::record(const char *p_op, const Vector<IRField> &p_f
 	op.fields = p_fields;
 	op.method_hash = p_method_hash;
 	check_reads(p_op, op.fields);
-	for (IRField &field : op.fields) {
-		if (field.kind == IRField::ADDRESS) {
-			attach_fold(field.address);
-		}
-		for (IRAddress &address : field.list) {
-			attach_fold(address);
+	// In the order the compiler parsed the operands (parsed_last()).
+	for (int pass = 0; pass < 2; pass++) {
+		for (IRField &field : op.fields) {
+			if (parsed_last(p_op, field.key) != (pass == 1)) {
+				continue;
+			}
+			if (field.kind == IRField::ADDRESS) {
+				attach_fold(field.address);
+			}
+			for (IRAddress &address : field.list) {
+				attach_fold(address);
+			}
 		}
 	}
 	function.ops.push_back(op);
+}
+
+// Whether GDScriptCompiler parses the operand `p_key` of `p_op` after the
+// op's other fields, though it is recorded before them: an assignment's key
+// after its value (`d[key] = value`), a call's base after its arguments
+// (`base.method(args)`). The others are parsed in the order recorded.
+bool GDNCRecordingGenerator::parsed_last(const char *p_op, const String &p_key) {
+	return (p_key == "index" && String(p_op) == "set") || p_key == "base";
 }
 
 // Stops the build where it is not certain which constant an op's reads of
 // a slot holding constants that differ on the device are of: ops read
 // constants in the order the compiler adds them, except where it parses an
 // operand after one recorded before it (a method call's base, after its
-// arguments). Certain: the op reads every constant added to the slot and
-// not read yet, and reads one, or reads them from one list (arguments,
-// elements), or is a binary operator (left operand parsed first); or it
+// arguments, an assignment's key after its value: parsed_last()). Certain:
+// the op reads every constant added to the slot and not read yet, and reads
+// one, or reads them from one list (arguments, elements), or is an op whose
+// operands' parse order is known (a binary operator's left operand first; an
+// assignment to a key, a call on a value); or it
 // reads again the constant the slot's last read was of, its newest, with no
 // constant added since (a `match` pattern's value, read for its type, then
 // compared).
@@ -90,10 +106,12 @@ void GDNCRecordingGenerator::check_reads(const char *p_op, const Vector<IRField>
 			}
 		});
 	}
+	const String op = p_op;
+	const bool known_order = op == "binary_operator" || op == "set" || op.begins_with("call");
 	for (const KeyValue<uint32_t, int> &read : reads) {
 		const SlotConstants &slot = slots[read.key];
 		const int unread = slot.unused.size();
-		if (unread == 0 ? !(slot.last_used == slot.values.size() - 1 && slot.read_after == constants_added) : (read.value != unread || (read.value > 1 && fields_reading[read.key] > 1 && String(p_op) != "binary_operator"))) {
+		if (unread == 0 ? !(slot.last_used == slot.values.size() - 1 && slot.read_after == constants_added) : (read.value != unread || (read.value > 1 && fields_reading[read.key] > 1 && !known_order))) {
 			// Out of order (a `match` pattern's type constants, added before
 			// the pattern and read after it), or not all read: certain all
 			// the same if every add it may be of reads the same.

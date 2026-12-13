@@ -369,8 +369,10 @@ DebugFunction *first_debug_function();
 //
 // The line itself is stored only while a debugger is attached, or
 // (GDNC_CALL_LINE) on lines that may leave the function: a callee,
-// get_stack() or an error then sees where the call came from. Lines of plain
-// arithmetic and assignments store nothing.
+// get_stack() or an error then sees where the call came from; or
+// (GDNC_ENGINE_LINE) on lines whose engine code may print an error. Lines
+// of plain arithmetic and assignments store nothing: a runtime error stores
+// its own line (gdnc::runtime_error()).
 //
 // The engine is asked only where debug_line_due() says: a poll there may
 // stop (a pause from the editor), so the snapshot comes first.
@@ -400,6 +402,15 @@ DebugFunction *first_debug_function();
 			} \
 		} \
 	} while (false)
+// GDNC_LINE on a line that runs engine code but no script
+// (ScriptEmitter::line_runs_engine_code()): the line is stored, so that an
+// error the engine prints there (a typed Array refusing a value) names it
+// in its backtrace, as the interpreter's OPCODE_LINE stores every line.
+#define GDNC_ENGINE_LINE(m_line, m_snapshot) \
+	do { \
+		gdnc_frame.line = (m_line); \
+		GDNC_LINE(m_line, m_snapshot); \
+	} while (false)
 // Before a runtime error, which stops an attached debugger here.
 #define GDNC_SNAPSHOT(m_snapshot) \
 	do { \
@@ -413,6 +424,7 @@ DebugFunction *first_debug_function();
 #else
 #define GDNC_LINE(m_line, m_snapshot) ((void)0)
 #define GDNC_CALL_LINE(m_line, m_snapshot) ((void)0)
+#define GDNC_ENGINE_LINE(m_line, m_snapshot) ((void)0)
 #define GDNC_SNAPSHOT(m_snapshot) ((void)0)
 #define GDNC_WRITTEN(m_flag, m_value) ((void)0)
 #endif
@@ -431,12 +443,14 @@ DebugFunction *first_debug_function();
 #define GDNC_BREAKPOINT(m_snapshot) ((void)0)
 #endif
 
-// GDNC_CALL_LINE in a project whose release builds keep the call stack
-// (always_track_call_stacks): a release build stores the line too, in its
-// StackFrame. A macro of its own rather than a define in the generated file,
+// GDNC_CALL_LINE and GDNC_ENGINE_LINE in a project whose release builds
+// keep the call stack (always_track_call_stacks): a release build stores
+// the line too, in its StackFrame. A macro of its own rather than a define in the generated file,
 // which would come too late: builds include these headers precompiled.
 #ifdef DEBUG_ENABLED
 #define GDNC_TRACKED_CALL_LINE(m_line, m_snapshot) GDNC_CALL_LINE(m_line, m_snapshot)
+#define GDNC_TRACKED_ENGINE_LINE(m_line, m_snapshot) GDNC_ENGINE_LINE(m_line, m_snapshot)
 #else
 #define GDNC_TRACKED_CALL_LINE(m_line, m_snapshot) (gdnc_frame.line = (m_line))
+#define GDNC_TRACKED_ENGINE_LINE(m_line, m_snapshot) (gdnc_frame.line = (m_line))
 #endif

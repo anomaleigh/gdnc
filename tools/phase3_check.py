@@ -20,7 +20,8 @@ which must list the project's untyped variables and not run the autoload's
 code (the compiler never readies autoloads), and strict mode, in which
 they fail the compile, and `gdnc build` into a folder named with an
 apostrophe and a space, with zig's and clang's own variables set, and
-while another process holds the project's build lock.
+while another process holds the project's build lock or one a killed
+build left.
 
 Every run must print exactly the expected output, with no errors, warnings
 or leaks. tools/linux_check.py --project phase3 runs the same project in the
@@ -35,6 +36,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -73,7 +75,20 @@ def check_run_compiled():
     """`emit-all` + the bridge, run from source with `-- --gdnc`."""
     emit_all(PROJECT, EMIT_DIR)
     build_bridge(EMIT_DIR, project=PROJECT)
-    result = run([GODOT, "--headless", "--path", str(PROJECT), "--", "--gdnc"])
+    # The built-in scripts' copy a crashed run left is deleted; a running game's is kept.
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait()
+    left = Path(tempfile.gettempdir()) / f"gdnc-builtin-scripts-{ended.pid}.pck"
+    live = Path(tempfile.gettempdir()) / f"gdnc-builtin-scripts-{os.getpid()}.pck"
+    left.write_bytes(b"")
+    live.write_bytes(b"")
+    try:
+        result = run([GODOT, "--headless", "--path", str(PROJECT), "--", "--gdnc"])
+        if left.exists() or not live.exists():
+            raise CheckFailed(f"run-compiled: the copy of an ended run was {'kept' if left.exists() else 'deleted'}, a running one's {'kept' if live.exists() else 'deleted'}")
+    finally:
+        left.unlink(missing_ok=True)
+        live.unlink(missing_ok=True)
     expect_output("run-compiled", result, project=PROJECT)
     expect_clean("run-compiled", result)
     # The built-in scripts of main.tscn and binary_part.scn ran compiled: the scenes loaded from the
@@ -205,18 +220,18 @@ def check_library_folder_kept():
 def check_apostrophe_path():
     """`gdnc build` into a folder named with an apostrophe and a space, and of a project in one, linked through a response file: zig's response files cannot hold an apostrophe."""
     folder = EXPORTS / "Sam's Game"
-    folder.mkdir(parents=True, exist_ok=True)
-    library = folder / "libgame.dylib"
-    built = gdnc_command(PROJECT, "build", "--toolchain", os.environ["GDNC_TOOLCHAIN"], "--target", "macos-arm64", "--config", "template_debug", str(library))
-    if built.returncode != 0 or not library.exists():
-        raise CheckFailed(f"apostrophe-path: the build failed (exit code {built.returncode})\n{built.stdout}\n{built.stderr}")
-    # The project itself in such a folder, linked through a response file
-    # (as a big project's link is): its objects are named from the project's
-    # folder, so the file holds no apostrophe.
     project = EXPORTS / "Sam's Project"
-    shutil.rmtree(project, ignore_errors=True)
-    shutil.copytree(PROJECT, project, ignore=shutil.ignore_patterns(".godot"))
     try:
+        folder.mkdir(parents=True, exist_ok=True)
+        library = folder / "libgame.dylib"
+        built = gdnc_command(PROJECT, "build", "--toolchain", os.environ["GDNC_TOOLCHAIN"], "--target", "macos-arm64", "--config", "template_debug", str(library))
+        if built.returncode != 0 or not library.exists():
+            raise CheckFailed(f"apostrophe-path: the build failed (exit code {built.returncode})\n{built.stdout}\n{built.stderr}")
+        # The project itself in such a folder, linked through a response file
+        # (as a big project's link is): its objects are named from the project's
+        # folder, so the file holds no apostrophe.
+        shutil.rmtree(project, ignore_errors=True)
+        shutil.copytree(PROJECT, project, ignore=shutil.ignore_patterns(".godot"))
         import_project(project)
         library = project / "libgame.dylib"
         built = subprocess.run([str(GDNC), "--headless", "--path", str(project), "--script", str(CLI), "--", "build", "--toolchain", os.environ["GDNC_TOOLCHAIN"],
@@ -225,6 +240,7 @@ def check_apostrophe_path():
         if built.returncode != 0 or not library.exists() or "through a response file" not in built.stdout:
             raise CheckFailed(f"apostrophe-path: the project's build failed or did not use a response file (exit code {built.returncode})\n{built.stdout}\n{built.stderr}")
     finally:
+        shutil.rmtree(folder, ignore_errors=True)
         shutil.rmtree(project, ignore_errors=True)
     print("PASS apostrophe-path")
 
@@ -345,6 +361,10 @@ def check_excluded_scripts():
             raise CheckFailed(f"excluded-scripts: the export of scripts needing left-out ones did not fail with the interpreter's errors (exit code {failed.returncode})\n{output[-3000:]}")
     finally:
         shutil.rmtree(project, ignore_errors=True)
+        # What the failed export wrote before it failed.
+        broken = EXPORTS / "ExcludingBroken.app"
+        shutil.rmtree(broken, ignore_errors=True)
+        broken.with_suffix(".command").unlink(missing_ok=True)
     print("PASS excluded-scripts")
 
 
@@ -363,41 +383,54 @@ def check_build_environment():
     try:
         library = poisoned / "libgame.dylib"
         built = gdnc_command(PROJECT, "build", "--toolchain", os.environ["GDNC_TOOLCHAIN"], "--target", "macos-arm64", "--config", "template_debug", str(library))
+        written = library.exists()
     finally:
         for name, value in saved.items():
             if value is None:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-    if built.returncode != 0 or not library.exists():
+        shutil.rmtree(poisoned, ignore_errors=True)
+    if built.returncode != 0 or not written:
         raise CheckFailed(f"build-environment: the build failed (exit code {built.returncode})\n{built.stdout}\n{built.stderr}")
     print("PASS build-environment")
 
 
 def check_build_lock():
     """`gdnc build` waits while another process holds the project's build lock, and takes over a lock whose process
-    is gone (a killed build); it leaves no lock behind."""
+    is gone (a killed build), also one a build killed while taking it over left with its id moved aside; it leaves
+    no lock behind."""
     lock = PROJECT / ".godot" / "gdnc" / "build.lock"
     library = EXPORTS / "locked" / "libgame.dylib"
     library.parent.mkdir(parents=True, exist_ok=True)
     build = ["build", "--toolchain", os.environ["GDNC_TOOLCHAIN"], "--target", "macos-arm64", "--config", "template_debug", str(library)]
+
+    def built(label, lock_files, waits):
+        """Build with a lock holding ``lock_files`` (name: text) there; fail unless the build waited as ``waits`` says."""
+        lock.mkdir(parents=True, exist_ok=True)
+        for name, text in lock_files.items():
+            (lock / name).write_text(text)
+        result = gdnc_command(PROJECT, *build)
+        left = sorted(path.name for path in lock.parent.glob("build.lock*"))
+        if result.returncode != 0 or ("waiting for another build of this project to finish" in result.stdout) != waits or left:
+            raise CheckFailed(f"build-lock: {label} (exit code {result.returncode}, left {left})\n{result.stdout}\n{result.stderr}")
+
     try:
         finished = subprocess.Popen(["true"])
         finished.wait()
-        lock.mkdir(parents=True, exist_ok=True)
-        (lock / "pid").write_text(str(finished.pid))
-        built = gdnc_command(PROJECT, *build)
-        if built.returncode != 0 or "waiting for another build" in built.stdout or lock.exists():
-            raise CheckFailed(f"build-lock: a lock left by a finished process was not taken over (exit code {built.returncode})\n{built.stdout}\n{built.stderr}")
-        # Not this process's child, which would stay a zombie (and run, to `kill -0`) until waited for.
+        gone = str(finished.pid)
+        built("a lock left by a finished process was not taken over", {"pid": gone}, waits=False)
+        # Moved aside by a build killed while taking the lock over: of a gone process, then of one still building,
+        # which is put back and waited for. Not this process's child, which would stay a zombie (and run, to
+        # `kill -0`) until waited for.
+        built("a lock a killed build was taking over was not taken over", {f"pid.{gone}": gone}, waits=False)
         holder = run(["sh", "-c", "sleep 3 > /dev/null 2>&1 & echo $!"]).stdout.strip()
-        lock.mkdir(parents=True, exist_ok=True)
-        (lock / "pid").write_text(holder)
-        built = gdnc_command(PROJECT, *build)
-        if built.returncode != 0 or "waiting for another build of this project to finish" not in built.stdout or lock.exists():
-            raise CheckFailed(f"build-lock: the build did not wait for the lock's process (exit code {built.returncode})\n{built.stdout}\n{built.stderr}")
+        built("a lock a killed build was taking over from a running build was not given back", {f"pid.{gone}": holder}, waits=True)
+        holder = run(["sh", "-c", "sleep 3 > /dev/null 2>&1 & echo $!"]).stdout.strip()
+        built("the build did not wait for the lock's process", {"pid": holder}, waits=True)
     finally:
         shutil.rmtree(lock, ignore_errors=True)
+        shutil.rmtree(library.parent, ignore_errors=True)
     print("PASS build-lock")
 
 

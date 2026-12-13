@@ -102,7 +102,7 @@ MIRRORS = [
     # An int vector divided by a float: the validated evaluator divides as float vectors, unchecked (validated_result()).
     *[(f"operator_DivNZ_{name}", "core/variant/variant_op.cpp", "block", rf"^class OperatorEvaluatorDivNZ<{name}, {name}i, double>", "bridge/src/gdnc_runtime.cpp: validated_result(), int_vector_result()")
       for name in ("Vector2", "Vector3", "Vector4")],
-    # Untyped float maths / by a float, an int or the same type: `a / b` (evaluate_vector(); OperatorEvaluatorDiv is operator_Div), registered for these types.
+    # Untyped float maths and transforms / by a float, an int or the same type: `a / b` (evaluate_vector(); OperatorEvaluatorDiv is operator_Div), registered for these types.
     ("operator_Div_float_maths", "core/variant/variant_op.cpp", "lines:39", r"register_op<OperatorEvaluatorDiv<Vector2, Vector2, Vector2>>\(Variant::OP_DIVIDE", "bridge/src/gdnc_runtime.cpp: evaluate_vector()"),
     ("operator_XForm", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorXForm\b(?!<)", f"{EMITTER}: inline_operator()"),
     ("operator_DivNZ_int", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorDivNZ<int64_t, int64_t, int64_t>", f"{RUNTIME_H}: int_div(); {EMITTER}: emit_binary_operator()"),
@@ -116,7 +116,7 @@ MIRRORS = [
     # Indexed access of packed arrays (packed_get(), packed_set()) and
     # Variant::is_type_shared() (is_shared()).
     ("setget_typed_numeric", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(", f"{RUNTIME_H}: packed_get(), packed_set(); bridge/src/gdnc_runtime.cpp: get_indexed_engine(), set_indexed_engine()"),
-    ("setget_typed", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED\(", f"{RUNTIME_H}: packed_get(), packed_set(); bridge/src/gdnc_runtime.cpp: packed_string_get()"),
+    ("setget_typed", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED\(", f"{RUNTIME_H}: packed_get(), packed_set(); bridge/src/gdnc_runtime.cpp: packed_string_get(), packed_string_set()"),
     *[(f"setget_builtin_{kind.lower()}", "core/variant/variant_setget.cpp", "define", rf"^#define INDEXED_SETGET_STRUCT_BUILTIN_{kind}\(", f"{EMITTER}: emit_value_index(); bridge/src/gdnc_runtime.cpp: write_component(), write_column()")
       for kind in ("NUMERIC", "ACCESSOR", "FUNC")],
     ("setget_builtin_types", "core/variant/variant_setget.cpp", "lines:12", r"^INDEXED_SETGET_STRUCT_BUILTIN_NUMERIC\(Vector2,", f"{EMITTER}: emit_value_index(); bridge/src/gdnc_runtime.cpp: set_indexed_engine()"),
@@ -129,13 +129,23 @@ MIRRORS = [
     ("cowdata_copy_on_write", "core/templates/cowdata.h", "block", r"^\S.* CowData<T>::_copy_on_write\(\)", f"{RUNTIME_H}: packed_set()"),
     ("cowdata_ptrw", "core/templates/cowdata.h", "block", r"_FORCE_INLINE_ T \*ptrw\(\)", f"{RUNTIME_H}: packed_set()"),
     ("engine_cowdata__unref", "core/templates/cowdata.h", "block", r"^void CowData<T>::_unref\(\)", f"{RUNTIME_H}: Constructed; {RUNTIME_CPP}: add_shared_reference()"),
-    ("engine_cowdata__ref", "core/templates/cowdata.h", "block", r"^void CowData<T>::_ref\(const CowData &p_from\)", f"{RUNTIME_CPP}: packed_string_get()"),
+    ("engine_cowdata__ref", "core/templates/cowdata.h", "block", r"^void CowData<T>::_ref\(const CowData &p_from\)", f"{RUNTIME_CPP}: packed_string_get(), packed_string_set()"),
     ("packed_array_ref", "core/variant/variant.h", "block", r"struct PackedArrayRef : public PackedArrayRefBase", f"{RUNTIME_H}: internal_pointer()"),
     # String and StringName == (same_string(), same_name()).
     ("string_equal", "core/string/ustring.cpp", "block", r"^bool String::operator==\(const String &p_str\) const", f"{RUNTIME_H}: same_string()"),
     ("span_equal", "core/templates/span.h", "block", r"^bool operator==\(const Span<LHS> &p_lhs, const Span<RHS> &p_rhs\)", f"{RUNTIME_H}: same_string(); bridge/src/gdnc_runtime.cpp: same_packed()"),
     ("string_length", "core/string/ustring.h", "block", r"_FORCE_INLINE_ int length\(\) const", f"{RUNTIME_H}: string_length()"),
     ("string_name_equal", "core/string/string_name.h", "block", r"_FORCE_INLINE_ bool operator==\(const StringName &p_name\) const", f"{RUNTIME_H}: same_name()"),
+    # A StringName's text read in the engine's memory (name_characters(), find_name_string()): _Data's `name`, what
+    # string() returns, and String(StringName) a copy of it (assign_name_text()); `in` with StringNames reading it
+    # (evaluate_native_in(); OperatorEvaluatorInStringFind's operand types, InArrayFind<StringName, PackedStringArray>
+    # is in operator_in_packed).
+    ("engine_stringname_string", "core/string/string_name.h", "block", r"_FORCE_INLINE_ const String &string\(\) const", f"{RUNTIME_H}: name_characters(), assign_name_text(); {RUNTIME_CPP}: find_name_string()"),
+    ("string_name_text_data", "core/string/string_name.h", "block", r"struct _Data \{", f"{RUNTIME_H}: name_characters(); {RUNTIME_CPP}: find_name_string()"),
+    ("construct_string_from_name", "core/variant/variant_construct.cpp", "lines:1", r"add_constructor<VariantConstructor<String, StringName>>", f"{RUNTIME_H}: assign_name_text(); {EMITTER}: emit_construct()"),
+    ("operator_InStringFind_name", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInStringFind<Left, StringName>", f"{RUNTIME_CPP}: evaluate_native_in()"),
+    ("operator_in_strings", "core/variant/variant_op.cpp", "lines:1", r"register_string_op\(OperatorEvaluatorInStringFind, Variant::OP_IN\);", f"{RUNTIME_CPP}: evaluate_native_in()"),
+    ("register_string_op", "core/variant/variant_op.cpp", "define", r"^#define register_string_op\(", f"{RUNTIME_CPP}: evaluate_native_in()"),
     # A signal of the script emitted through Object.emit_signal
     # (emit_own_signal_emit()), as Signal.emit() would.
     ("signal_emit", "core/variant/callable.cpp", "block", r"^Error Signal::emit\(", f"{EMITTER}: emit_own_signal_emit()"),
@@ -185,6 +195,13 @@ MIRRORS = [
     ("array_push_back", "core/variant/array.cpp", "block", r"^void Array::push_back\(const Variant &p_value\)", f"{RUNTIME_H}: NativeArray::append()"),
     ("array_clear", "core/variant/array.cpp", "block", r"^void Array::clear\(\)", f"{RUNTIME_H}: NativeArray::clear()"),
     ("string_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_String \{", "bridge/src/gdnc_runtime.cpp: string_set_char()"),
+    # A String loop's character (string_character()): substr()'s copy of
+    # it as it is, which the engine's UTF-32 constructor matches but for
+    # the characters it replaces, and the interface's constructor.
+    ("string_substr", "core/string/ustring.cpp", "block", r"^String String::substr\(int p_from, int p_chars\) const", f"{RUNTIME_CPP}: string_character()"),
+    ("string_append_utf32", "core/string/ustring.cpp", "block", r"^Error String::append_utf32\(const Span<char32_t> &p_cstr\)", f"{RUNTIME_CPP}: string_character()"),
+    ("string_append_utf32_unchecked", "core/string/ustring.cpp", "block", r"^void String::append_utf32_unchecked\(", f"{RUNTIME_CPP}: string_character()"),
+    ("interface_string_new_utf32_len", "core/extension/gdextension_interface.cpp", "block", r"^static void gdextension_string_new_with_utf32_chars_and_len\(", f"{RUNTIME_CPP}: string_character()"),
     # `x in array` scanned natively (array_has(); hash_compare and the comparator are the dictionary_ entries above).
     ("array_find", "core/variant/array.cpp", "block", r"^int Array::find\(const Variant &p_value", f"{RUNTIME_H}: array_has()"),
     ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"{RUNTIME_H}: array_has(); {EMITTER}: emit_value_operator(); bridge/src/gdnc_runtime.cpp: packed_find(), evaluate_at_place()"),
@@ -249,6 +266,9 @@ MIRRORS = [
     ("engine_gdscriptparser_constructor", "modules/gdscript/gdscript_parser.cpp", "lines:4", r"^GDScriptParser::GDScriptParser\(\) \{$", "bridge/src/gdnc_runtime.cpp: intern_native_class()"),
     # A script compiles and initialises holding the cache's one lock: one thread at a time.
     ("engine_gdscriptcache_get_full_script_lock", "modules/gdscript/gdscript_cache.cpp", "lines:2", r"^Ref<GDScript> GDScriptCache::get_full_script\(", "bridge/src/class_info.cpp: ensure_static_init()"),
+    # Loading a script: compiled on its first load and on one ignoring the cache, then its dependencies fully loaded in order.
+    ("engine_gdscriptcache_get_full_script_cached", "modules/gdscript/gdscript_cache.cpp", "lines:15", r"^Ref<GDScript> GDScriptCache::get_full_script\(", "bridge/src/class_info.cpp: first_load()"),
+    ("engine_gdscriptcache_finish_compiling", "modules/gdscript/gdscript_cache.cpp", "block", r"^Error GDScriptCache::finish_compiling\(", "bridge/src/class_info.cpp: load_dependencies()"),
     ("engine_gdscript_reload_static_init", "modules/gdscript/gdscript.cpp", "lines:12", r"^\tif \(can_run\) \{$", "bridge/src/class_info.cpp: reload_statics()"),
     ("engine_gdscriptcompiler__compile_class", "modules/gdscript/gdscript_compiler.cpp", "lines:1", r"^\tp_script->_static_default_init\(\);", "bridge/src/class_info.cpp: reset_statics()"),
     ("engine_gdscript__static_default_init", "modules/gdscript/gdscript.cpp", "block", r"^void GDScript::_static_default_init\(\)", "bridge/src/class_info.cpp: reset_statics() (the generated Statics' defaults)"),
@@ -470,7 +490,7 @@ MIRRORS = [
     # ported because extensions cannot call into the GDScript module.
     *[(f"file_{Path(path).name.replace('.', '_')}", path, "file", None, "thirdparty/godot-cpp's copy; tests/conformance/gdnc/inline_math.gd, float_maths_division.gd")
       for path in ("core/math/vector2.h", "core/math/vector2.cpp", "core/math/vector3.h", "core/math/vector3.cpp", "core/math/vector4.h",
-                   "core/math/vector4.cpp", "core/math/vector2i.h", "core/math/vector3i.h", "core/math/vector4i.h", "core/math/transform_3d.h",
+                   "core/math/vector4.cpp", "core/math/vector2i.h", "core/math/vector3i.h", "core/math/vector4i.h", "core/math/transform_2d.h", "core/math/transform_3d.h",
                    "core/math/transform_3d.cpp", "core/math/basis.h", "core/math/basis.cpp", "core/math/aabb.h", "core/math/aabb.cpp",
                    "core/math/color.h", "core/math/color.cpp", "core/math/rect2.h", "core/math/rect2.cpp",
                    "core/math/quaternion.h", "core/math/quaternion.cpp")],
@@ -511,6 +531,7 @@ MIRRORS = [
 NOT_COPIES = {
     "EngineDebugger::iteration": "named as the idle poll before the frame count, watched as main_iteration_debugger",
     "GDScriptAnalyzer::class_exists": "hooked by engine patch 0006, not copied",
+    "GDScriptAnalyzer::reduce_preload": "hooked by engine patch 0007, not copied",
     "LipO::create_file": "called",
     "ClassDB::instantiate_without_postinitialization_with_refcount": "named as why construct_object() calls the deprecated construct; nothing copied",
     "OS::get_ticks_usec": "named as the engine profiler's clock; GDNC reads its own monotonic clock",

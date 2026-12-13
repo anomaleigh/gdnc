@@ -135,7 +135,17 @@ struct IRClass {
 	// posmod(5, 0)): the compiled script prints them when it loads. And,
 	// for a script that names editor classes, "P" and how it fails to load
 	// where they are missing (template_load_failure() in gdnc_compiler.cpp).
+	//
+	// And, in order among them, "R" then the path of each resource the
+	// script preloads: GDScript's analyser loads it then
+	// (GDScriptAnalyzer::reduce_preload()). Scripts are not among them, the
+	// analyser only parses those; they load as dependencies.
 	Vector<String> load_errors;
+	// The scripts' paths it depends on, in the order GDScript names them
+	// as it compiles the script (GDScriptCache's `dependencies`):
+	// GDScriptCache::finish_compiling() fully loads each in that order,
+	// before the script's static initialisation.
+	Vector<String> dependency_order;
 };
 
 // The field of `p_op` named `p_key`, or nullptr if it has none.

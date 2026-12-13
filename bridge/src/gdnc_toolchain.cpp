@@ -486,7 +486,14 @@ static String sha256_of_file(const String &p_path) {
 	hash.instantiate();
 	hash->start(HashingContext::HASH_SHA256);
 	while (file->get_position() < file->get_length()) {
-		hash->update(file->get_buffer(1 << 20));
+		const PackedByteArray chunk = file->get_buffer(1 << 20);
+		// A read that fails (a disk gone) moves the position no further:
+		// without this the loop never ended, and Cancel could not stop it.
+		// Empty, the caller reports the download as damaged.
+		if (chunk.is_empty()) {
+			return String();
+		}
+		hash->update(chunk);
 	}
 	return hash->finish().hex_encode();
 }
@@ -941,12 +948,12 @@ static std::string outdated_against;
 static std::atomic<bool> addon_outdated_flag{ false };
 
 static String manual_addon_update() {
-	return "Download " + download_base() + "/gdnc-addon-" + godot_version() + ".zip, replace the addon's folder with the one in it, and restart the editor.";
+	return "To update it by hand, download " + download_base() + "/gdnc-addon-" + godot_version() + ".zip, replace the addon's folder with the one inside it, and restart the editor.";
 }
 
 static void check_addon(const String &p_toolchain) {
 	if (!addon_matches(p_toolchain)) {
-		UtilityFunctions::print("GDNC: this project's GDNC addon (", String::utf8(addon_folder.c_str()), ") is from another GDNC release than the toolchain. ", manual_addon_update());
+		UtilityFunctions::print("GDNC: a new version of the GDNC addon (", String::utf8(addon_folder.c_str()), ") is ready. ", manual_addon_update());
 		outdated_against = p_toolchain.utf8().get_data();
 		addon_outdated_flag.store(true, std::memory_order_release);
 	}

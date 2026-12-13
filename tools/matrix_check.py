@@ -36,7 +36,7 @@ release, and run:
   ratio); one no longer slower is named, to be taken off the list.
 
 Usage:
-    python3 tools/matrix_check.py [--runs 5] [--only PATTERN] [--keep]
+    python3 tools/matrix_check.py [--runs 5] [--only PATTERN[,PATTERN...]] [--keep]
     python3 tools/matrix_check.py --self-test
 """
 
@@ -465,7 +465,7 @@ def self_test():
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--runs", type=int, default=5)
-    parser.add_argument("--only", help="only the cases whose names match this glob")
+    parser.add_argument("--only", help="only the cases whose names match this glob (several, comma-separated)")
     parser.add_argument("--keep", action="store_true", help="keep the exported apps and the project (build/matrix)")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
@@ -474,7 +474,7 @@ def main():
         return 0
     selected = cases(json.loads(godot_version.api_file().read_text()))
     if args.only:
-        selected = [case for case in selected if fnmatch.fnmatch(case[0], args.only)]
+        selected = [case for case in selected if any(fnmatch.fnmatch(case[0], glob) for glob in args.only.split(","))]
     print(f"{len(selected)} cases")
     try:
         project = write_project(selected)

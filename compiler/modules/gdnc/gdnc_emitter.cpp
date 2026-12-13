@@ -1945,6 +1945,44 @@ bool ScriptEmitter::line_leaves_function(int p_start) const {
 	return false;
 }
 
+// Whether the ops of the source line starting at `p_start`, which stays
+// inside the function (line_leaves_function()), run engine code that may
+// print an error of its own (a typed container refusing a value, a String
+// format failing), so the backtrace under it needs the line
+// (GDNC_ENGINE_LINE in bridge/src/gdnc_debugger.h). The script errors of
+// compiled code store theirs (gdnc::runtime_error()).
+bool ScriptEmitter::line_runs_engine_code(int p_start) const {
+	const int line_number = function->ops[p_start].line;
+	for (int i = p_start; i < function->ops.size() && function->ops[i].line == line_number; i++) {
+		const IROp &op = function->ops[i];
+		if (op.op == StringName("clear_temporaries") || op.op == StringName("clear_address")) {
+			continue; // Releasing values prints nothing.
+		}
+		if (!(op_flags(op.op) & OP_INSIDE) || (op.op == StringName("binary_operator") && operator_reports_engine_error(op))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The operators whose evaluation may print an engine error: a String
+// format (format_validated() in the runtime) and `in` on a freed object.
+bool ScriptEmitter::operator_reports_engine_error(const IROp &p_op) const {
+	const auto may_be = [](const IRAddress &p_address, Variant::Type p_type, Variant::Type p_other) {
+		const bool constant = p_address.mode == Address::CONSTANT && p_address.type.kind != GDScriptDataType::BUILTIN;
+		const Variant::Type type = constant ? p_address.constant.get_type() : p_address.type.builtin_type;
+		return (!constant && (p_address.type.kind != GDScriptDataType::BUILTIN || type == Variant::NIL)) || type == p_type || type == p_other;
+	};
+	switch (operator_from_name(text(p_op, "operator"))) {
+		case Variant::OP_IN:
+			return may_be(address(p_op, "right"), Variant::OBJECT, Variant::OBJECT);
+		case Variant::OP_MODULE:
+			return may_be(address(p_op, "left"), Variant::STRING, Variant::STRING_NAME);
+		default:
+			return false;
+	}
+}
+
 // The operators that may run a script's code: `name in object` reads the
 // property (Object::get(), a script's _get()), and a String format of a
 // value that may hold an object stringifies it (_to_string()). The rest
@@ -2189,7 +2227,13 @@ bool ScriptEmitter::emit_ops_body() {
 			if (project.line_map) {
 				out += vformat("#line %d %s\n", op.line, c_string(project.source_files[index]));
 			}
-			line(vformat("%s(%d, %s);", line_leaves_function(op_index) ? (project.track_call_stacks ? "GDNC_TRACKED_CALL_LINE" : "GDNC_CALL_LINE") : "GDNC_LINE", op.line, debug_snapshot()));
+			const char *kind = "GDNC_LINE";
+			if (line_leaves_function(op_index)) {
+				kind = project.track_call_stacks ? "GDNC_TRACKED_CALL_LINE" : "GDNC_CALL_LINE";
+			} else if (line_runs_engine_code(op_index)) {
+				kind = project.track_call_stacks ? "GDNC_TRACKED_ENGINE_LINE" : "GDNC_ENGINE_LINE";
+			}
+			line(vformat("%s(%d, %s);", kind, op.line, debug_snapshot()));
 			// A new line runs no code, but an attached debugger may stop at it
 			// and evaluate some: the kept lookups are read again then.
 			if (!self_cache.is_empty()) {
@@ -2516,8 +2560,9 @@ String ScriptEmitter::property_desc(const IRMember &p_member) {
 }
 
 // Collects `dependencies`: every other project script a constant or a
-// static type of this script's code refers to. Godot loads (and so
-// statically initialises) such a script before the one referring to it.
+// static type of this script's code refers to, or GDScript names compiling
+// it. Godot loads (and so statically initialises) such a script before the
+// one referring to it, in the order it named them.
 void ScriptEmitter::collect_dependencies() {
 	const auto add_script = [&](int p_script) {
 		if (p_script >= 0 && p_script != index && !dependencies.has(p_script)) {
@@ -2571,7 +2616,27 @@ void ScriptEmitter::collect_dependencies() {
 			}
 		}
 	}
+	for (const String &path : ir.dependency_order) {
+		const int *found = project.index_of_path.getptr(path);
+		add_script(found != nullptr ? *found : -1);
+	}
 	dependencies.sort();
+	// GDScriptCache::finish_compiling() loads them in the order GDScript
+	// named them (IRClass::dependency_order); the others follow, by path.
+	Vector<int> ordered;
+	for (const String &path : ir.dependency_order) {
+		for (int dependency : dependencies) {
+			if (project.classes[dependency].script_path == path && !ordered.has(dependency)) {
+				ordered.push_back(dependency);
+			}
+		}
+	}
+	for (int dependency : dependencies) {
+		if (!ordered.has(dependency)) {
+			ordered.push_back(dependency);
+		}
+	}
+	dependencies = ordered;
 }
 
 // The header: what other scripts may use of this one.

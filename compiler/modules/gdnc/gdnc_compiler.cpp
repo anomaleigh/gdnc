@@ -543,12 +543,20 @@ String template_load_failure(const String &p_path) {
 	return "P" + String(",").join(classes) + "\x1f" + String("\x1d").join(errors);
 }
 
-// What the engine prints analysing the script `p_path` (load_errors in
-// gdnc_ir.h): its errors and warnings, as "E" or "W", the error's code, a
-// unit separator and its message. The scripts it depends on are compiled
-// already, so only its own print.
-Vector<String> load_errors(const String &p_path) {
-	Vector<String> messages;
+// What the analysis of a script records (engine patch 0007): the script, and
+// where its preloads and dependencies go.
+static String recording_path;
+static Vector<String> *recording_messages = nullptr;
+static Vector<String> *recording_dependencies = nullptr;
+
+// What the engine does analysing the script `p_path` (load_errors and
+// dependency_order in gdnc_ir.h) into `r_class`: its errors and warnings,
+// as "E" or "W", the error's code, a unit separator and its message, and the
+// resources it preloads, as "R" and the path, in order; and the scripts it
+// depends on. The scripts it depends on are compiled already, so only its
+// own print.
+static void record_load(const String &p_path, gdnc::IRClass &r_class) {
+	Vector<String> &messages = r_class.load_errors;
 	ErrorHandlerList handler;
 	handler.userdata = &messages;
 	handler.errfunc = [](void *p_userdata, const char *, const char *p_file, int p_line, const char *p_error, const char *p_message, bool, ErrorHandlerType p_type) {
@@ -561,6 +569,21 @@ Vector<String> load_errors(const String &p_path) {
 			static_cast<Vector<String> *>(p_userdata)->push_back(type + text);
 		}
 	};
+	recording_path = p_path;
+	recording_messages = &messages;
+	recording_dependencies = &r_class.dependency_order;
+	GDScriptAnalyzer::preload_observer = [](const GDScriptParser::PreloadNode *p_preload) {
+		const Ref<Resource> &resource = p_preload->resource;
+		if (resource.is_valid() && !Object::cast_to<Script>(resource.ptr()) && resource->get_path().begins_with("res://")) {
+			recording_messages->push_back("R" + resource->get_path());
+		}
+	};
+	GDScriptCache::dependency_observer = [](const String &p_owner, const String &p_path) {
+		const String path = ResourceUID::ensure_path(p_path);
+		if (p_owner == recording_path && !recording_dependencies->has(path)) {
+			recording_dependencies->push_back(path);
+		}
+	};
 	GDScriptParser parser;
 	add_error_handler(&handler);
 	if (parser.parse(script_source(p_path), p_path, false) == OK) {
@@ -568,11 +591,71 @@ Vector<String> load_errors(const String &p_path) {
 		analyzer.analyze();
 	}
 	remove_error_handler(&handler);
+	GDScriptAnalyzer::preload_observer = nullptr;
+	GDScriptCache::dependency_observer = nullptr;
+	recording_messages = nullptr;
+	recording_dependencies = nullptr;
 	const String template_failure = template_load_failure(p_path);
 	if (!template_failure.is_empty()) {
 		messages.push_back(template_failure);
 	}
-	return messages;
+}
+
+// Whether loading the resource `p_path` may load the script `p_script`:
+// through the resources it uses, and what each script among them loads as
+// it loads (`p_loads`: its dependencies and preloads).
+static bool loads_script(const String &p_path, const String &p_script, const HashMap<String, Vector<String>> &p_loads, HashSet<String> &r_seen) {
+	if (p_path == p_script) {
+		return true;
+	}
+	if (r_seen.has(p_path)) {
+		return false;
+	}
+	r_seen.insert(p_path);
+	Vector<String> next;
+	if (const Vector<String> *loads = p_loads.getptr(p_path)) {
+		next = *loads;
+	} else {
+		List<String> used;
+		ResourceLoader::get_dependencies(p_path, &used);
+		for (const String &entry : used) {
+			// "uid://...::Type::res://path", or the path.
+			next.push_back(ResourceUID::ensure_path(entry.get_slice("::", entry.get_slice_count("::") - 1)));
+		}
+	}
+	for (const String &path : next) {
+		if (loads_script(path, p_script, p_loads, r_seen)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Leaves out of each script's preloads those whose loading may load the
+// script itself, such as the scene whose root has it: loaded as the script
+// loads, the interpreter would find it being loaded already (and take the
+// copy the outer load is filling, which the API extensions have lacks); the
+// compiled script loads it on first use instead, by when it is loaded.
+static void keep_acyclic_preloads(Vector<gdnc::IRClass> &r_classes, const PackedStringArray &p_paths) {
+	HashMap<String, Vector<String>> loads;
+	for (int i = 0; i < p_paths.size(); i++) {
+		Vector<String> &script_loads = loads[p_paths[i]];
+		script_loads = r_classes[i].dependency_order;
+		for (const String &entry : r_classes[i].load_errors) {
+			if (entry.begins_with("R")) {
+				script_loads.push_back(entry.substr(1));
+			}
+		}
+	}
+	for (int i = 0; i < p_paths.size(); i++) {
+		Vector<String> &entries = r_classes.write[i].load_errors;
+		for (int j = entries.size() - 1; j >= 0; j--) {
+			HashSet<String> seen;
+			if (entries[j].begins_with("R") && loads_script(entries[j].substr(1), p_paths[i], loads, seen)) {
+				entries.remove_at(j);
+			}
+		}
+	}
 }
 
 // Pass 1 of emit_cpp() and names_report(): compiles every script of the
@@ -593,9 +676,10 @@ void compile_project(const PackedStringArray &p_paths, bool p_strict, gdnc::Proj
 	}
 	for (int i = 0; i < p_paths.size(); i++) {
 		if (r_errors[i].is_empty()) {
-			r_project.classes.write[i].load_errors = load_errors(p_paths[i]);
+			record_load(p_paths[i], r_project.classes.write[i]);
 		}
 	}
+	keep_acyclic_preloads(r_project.classes, p_paths);
 	for (const gdnc::IRClass &inner : inner_classes) {
 		r_project.index_of_path[inner.path] = r_project.classes.size();
 		r_project.classes.push_back(inner);

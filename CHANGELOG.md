@@ -5,6 +5,85 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc4.2 for Godot 4.8 (2026-12-13)
+
+### Changed
+
+- **A clearer message when the addon can be updated.** The editor now
+  says "A new version of GDNC is ready" and asks to update the addon,
+  with **Update and Restart** or **Later**, rather than naming releases
+  and toolchains; the Output panel's note and its manual steps read the
+  same way.
+- **StringNames are faster in `in` and `String(name)`.** Compiled code now
+  reads a StringName's text directly, where the engine makes a String of
+  it each time: `name in other_name`, `name in text` and
+  `name in packed_strings` take a half to four fifths of the interpreted
+  time, and `String(name)` about a third.
+- **Writing a String into a PackedStringArray (`names[i] = s`) is
+  faster**, now done in place, about 0.7-0.8x the interpreted time.
+- **Untyped `for` loops are faster over Strings and PackedStringArrays**:
+  each element is made straight in the loop's variable, one copy fewer
+  per element.
+- **`for c in text` loops are faster.** Where the loop doesn't keep its
+  characters (`if c == " "`), each one is written over the last, with no
+  new String: a fifth of the interpreted time typed, under half untyped.
+  Kept characters are made with one copy fewer.
+- **Untyped division of a Transform2D, Basis or Transform3D
+  (`t / 2.0`) is faster**, computed in compiled code where it went
+  through the engine, and a transform, Basis, AABB or Projection stored
+  into a variable that held another type takes one engine call fewer.
+
+### Fixed
+
+- **Threads stopping in the debugger at once each show their own
+  reason.** Compiled code kept one stop reason for every thread, as an
+  error or "Breakpoint", where Godot keeps one per thread: two threads
+  stopping together could show each other's, or crash the game writing
+  it at once. Each thread now has its own.
+- **`Callable.create(object, name)` with a name built at run time keeps
+  names.** A release build strips the names nothing looks up, and must
+  keep them all where a script builds a method name at run time, as
+  `Callable(object, name)` already did. `Callable.create()` was missed,
+  so the method it named was stripped and the call failed.
+- **More lines with two equal constants compile.** Where a line held two
+  constants equal here, one of them computed on the device (a math
+  function, `**`), such as `d[1.0] = cos(0)` or
+  `TURNED.slerp(Quaternion(), t)`, the build stopped and asked for one
+  of them in a variable. GDNC now knows which is which for an assignment
+  to a key and for a call on a value, as Godot reads them in a set order.
+- **A constant member that makes a NaN has the device's NaN.** A constant
+  like `Rect2(INF, 0, -INF, 0).end` or `Color(INF, INF, 0).h` makes a NaN
+  whose sign comes from the CPU; compiled code kept the sign of the
+  machine that built it, so a game built on an ARM Mac printed another
+  `var_to_bytes()` on x86 than the interpreter. It is now computed on the
+  device, as other such constants are.
+- **A Run Compiled game that crashes no longer leaves a file behind.**
+  Each run with built-in scripts copies them to the temporary folder and
+  deletes the copy at exit; a crash, or a stop from the editor, left it
+  there. The next Run Compiled now deletes the copies of runs that have
+  ended.
+- **Backtraces name the right line.** The backtrace printed under an
+  error named, for the function that failed, the last line that called
+  out of it rather than the failing line; and an engine error raised by
+  an operator or a built-in call named a line before it too. Now each
+  frame names its line, as interpreted.
+- **Preloaded resources load when their script loads**, as in an
+  interpreted game, not when the code first uses them: what loading them
+  does (their scripts' `_init()`, the time a big scene takes) now happens
+  at the same point. The scripts a script uses also load in the same
+  order as interpreted, each with its load errors and its static
+  initialisation, where these ran in path order and a used script's load
+  errors could be missing.
+- **Two command-line builds of one project can no longer both run after
+  a killed one.** `gdnc build` takes over the lock a killed build left;
+  two builds waiting for it could both take it, and then write the same
+  generated code and objects. Now only one can. Exports from the editor
+  already ran one at a time.
+- **A toolchain download no longer hangs if its file cannot be read
+  back.** Checking a downloaded pack's SHA-256 went on for good when a
+  read failed (a disk unplugged), and Cancel could not stop it; the
+  export now fails, saying the download is damaged.
+
 ## 1.0.0-rc4.1 for Godot 4.8 (2026-12-12)
 
 ### Changed

@@ -1,0 +1,12 @@
+	struct _Data {
+		SafeRefCount refcount;
+		SafeNumeric<uint32_t> static_count;
+		String name;
+#ifdef DEBUG_ENABLED
+		uint32_t debug_references = 0;
+#endif
+
+		uint32_t hash = 0;
+		_Data *prev = nullptr;
+		_Data *next = nullptr;
+	};

@@ -704,7 +704,7 @@ def check_failure(toolchain):
     broken = PROJECT / "broken.gd"
     # Two constants that may differ on the device, read in an order GDNC
     # cannot be certain of (tests/emit/unsupported/uncertain_constant.gd).
-    broken.write_text("extends Node\n\nconst TURNED := Quaternion(Vector3(0, 2, 0), 0.5)\n\n\nfunc _ready() -> void:\n\tvar other := Quaternion(1, 0, 0, 0)\n\tprint(TURNED.slerp(Quaternion(), other.x))\n")
+    broken.write_text("extends Node\n\nconst TURNED := Quaternion(Vector3(0, 2, 0), 0.5)\n\n\nfunc _ready() -> void:\n\tvar turns := {Quaternion(): Quaternion()}\n\tturns[Quaternion()] *= TURNED\n\tprint(turns)\n")
     try:
         env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
         result = export("macOS", OUT / "Broken.app", env, release=True)

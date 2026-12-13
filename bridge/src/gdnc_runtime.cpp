@@ -68,11 +68,17 @@ bool is_engine_class(GDExtensionObjectPtr p_object, const StringName &p_class) {
 }
 
 void runtime_error(const char *p_path, int p_line, const String &p_message) {
+	// The error's own frame on the error's line, for the backtrace printed
+	// with it: compiled code stores the line only before calling out
+	// (GDNC_CALL_LINE), where the interpreter's OPCODE_LINE stores every one.
+	StackFrame *frame = stack_level(0);
+	if (frame != nullptr) {
+		frame->line = p_line;
+	}
 #ifdef DEBUG_ENABLED
 	// As the interpreter reports a runtime error (the end of
 	// GDScriptFunction::call(), gdscript_vm.cpp): a script error at the
 	// function and line, then a stop in the debugger, which cannot continue.
-	const StackFrame *frame = stack_level(0);
 	gdextension_interface::print_script_error(p_message.utf8().get_data(), frame != nullptr ? frame->function.name : "", p_path, p_line, false);
 	if (debugger_active) {
 		GDNCLanguage::get_singleton()->debug_break(p_message, false);
@@ -512,8 +518,14 @@ bool evaluate_vector(Variant::Operator p_op, const Variant &p_a, const Variant &
 			return float_math_result<Color, true>(p_op, p_a, p_b, r_target);
 		case Variant::QUATERNION:
 			return float_math_result<Quaternion, false>(p_op, p_a, p_b, r_target);
-		// Not Transform2D, Basis or Transform3D: a Variant holds them on the
-		// heap, and a new one each time measured slower than the engine's.
+		// Held on the heap: assign() writes into a target already holding
+		// one, as the engine's validated evaluator does.
+		case Variant::TRANSFORM2D:
+			return float_math_result<Transform2D, false>(p_op, p_a, p_b, r_target);
+		case Variant::BASIS:
+			return float_math_result<Basis, false>(p_op, p_a, p_b, r_target);
+		case Variant::TRANSFORM3D:
+			return float_math_result<Transform3D, false>(p_op, p_a, p_b, r_target);
 		case Variant::VECTOR2I:
 			return int_vector_result<Vector2i>(p_op, p_a, p_b, r_target);
 		case Variant::VECTOR3I:
@@ -572,17 +584,36 @@ static bool string_has(const uint8_t *p_string, const uint8_t *p_part) {
 }
 
 // `a in b` for a packed array `b` and an element value `a` of a type its
-// evaluator takes, or two Strings, both builds' result, read in the
-// engine's memory (packed_data_offset, string_size_native); false,
-// computing nothing, for other operands (a StringName too).
+// evaluator takes, or Strings and StringNames (a StringName's text where
+// name_string_offset is known), both builds' result, read in the engine's
+// memory (packed_data_offset, string_size_native); false, computing
+// nothing, for other operands.
 static bool evaluate_native_in(const Variant &p_a, const Variant &p_b, Variant &r_target) {
 	const Variant::Type a_type = type_of(p_a);
+	// A String's characters, or a StringName's text, as
+	// OperatorEvaluatorInStringFind and InArrayFind<StringName,
+	// PackedStringArray> convert it to a String; false where unknown.
+	const auto text = [](const Variant &p_value, const uint8_t *&r_text) {
+		const Variant::Type type = type_of(p_value);
+		if (type == Variant::STRING) {
+			r_text = held_pointer(p_value);
+			return true;
+		}
+		if (type == Variant::STRING_NAME && name_string_offset >= 0) {
+			r_text = name_characters(p_value);
+			return true;
+		}
+		return false;
+	};
+	const uint8_t *a_text;
+	const uint8_t *b_text;
 	switch (type_of(p_b)) {
 		case Variant::STRING:
-			if (a_type != Variant::STRING || !string_size_native) {
+		case Variant::STRING_NAME:
+			if (!string_size_native || !text(p_a, a_text) || !text(p_b, b_text)) {
 				return false;
 			}
-			assign(r_target, string_has(held_pointer(p_b), held_pointer(p_a)));
+			assign(r_target, string_has(b_text, a_text));
 			return true;
 		case Variant::PACKED_BYTE_ARRAY:
 			return a_type == Variant::INT ? packed_find<PackedByteArray>(p_b, to_int(p_a), r_target)
@@ -609,10 +640,10 @@ static bool evaluate_native_in(const Variant &p_a, const Variant &p_b, Variant &
 		case Variant::PACKED_VECTOR4_ARRAY:
 			return a_type == Variant::VECTOR4 && packed_find<PackedVector4Array>(p_b, to_value<Vector4>(p_a), r_target);
 		case Variant::PACKED_STRING_ARRAY: {
-			if (a_type != Variant::STRING || !string_size_native || packed_data_offset < 0) {
+			if (!string_size_native || packed_data_offset < 0 || !text(p_a, a_text)) {
 				return false;
 			}
-			const uint8_t *value = held_pointer(p_a);
+			const uint8_t *value = a_text;
 			const uint8_t *data = packed_elements<PackedStringArray>(p_b);
 			const int64_t size = cow_size(data);
 			bool found = false;
@@ -1583,6 +1614,44 @@ bool packed_string_get(const Variant &p_array, int64_t p_index, Variant &r_ret) 
 	return true;
 }
 
+// `p_array[p_index] = p_value` for a String into a PackedStringArray, in the
+// engine's memory as VariantIndexedSetGet_PackedStringArray::set() writes
+// it (INDEXED_SETGET_STRUCT_TYPED): the index negative from the end, then
+// the element's String replaced as CowData::_ref() replaces it (nothing for
+// the same characters; the new count up, then the old String's down).
+// False, writing nothing, where the engine must: the array shared with a
+// copy (written after copying it), the index out of bounds (an error), or
+// a count not read natively.
+static bool packed_string_set(Variant &r_array, int64_t p_index, const Variant &p_value) {
+	if (packed_data_offset < 0 || string_refcount_offset == 0) {
+		return false;
+	}
+	uint8_t *data = packed_elements<PackedStringArray>(r_array);
+	const int64_t size = cow_size(data);
+	const int64_t index = p_index < 0 ? p_index + size : p_index;
+	if (index < 0 || index >= size || reinterpret_cast<const std::atomic<uint64_t> *>(data + string_refcount_offset)->load(std::memory_order_acquire) != 1) {
+		return false;
+	}
+	uint8_t *element = data + index * int64_t(sizeof(String));
+	const uint8_t *characters = held_pointer(p_value);
+	if (std::memcmp(element, &characters, sizeof(characters)) == 0) {
+		return true;
+	}
+	if (!add_shared_reference(p_value, Variant::STRING, 1, 1)) {
+		return false;
+	}
+	// The old String, viewed as the Variant that would hold it.
+	alignas(Variant) uint8_t old[sizeof(Variant)] = {};
+	const int32_t type = Variant::STRING;
+	std::memcpy(old, &type, sizeof(type));
+	std::memcpy(old + 8, element, sizeof(String));
+	std::memcpy(element, &characters, sizeof(characters));
+	if (!add_shared_reference(*reinterpret_cast<const Variant *>(old), Variant::STRING, 2, -1)) {
+		destroy_variant[Variant::STRING](old);
+	}
+	return true;
+}
+
 bool get_indexed_engine(const Variant &p_base, int64_t p_index, Variant &r_ret) {
 	switch (type_of(p_base)) {
 		case Variant::PACKED_STRING_ARRAY:
@@ -1722,6 +1791,11 @@ bool set_indexed_engine(Variant &r_base, int64_t p_index, const Variant &p_value
 			}
 			if (value_type == Variant::FLOAT) {
 				return packed_set<PackedFloat64Array>(r_base, p_index, to_float(p_value));
+			}
+			break;
+		case Variant::PACKED_STRING_ARRAY:
+			if (value_type == Variant::STRING && packed_string_set(r_base, p_index, p_value)) {
+				return true;
 			}
 			break;
 		case Variant::STRING:
@@ -2816,6 +2890,33 @@ static void check_dictionary_writes() {
 	}
 }
 
+int32_t name_string_offset = -1;
+
+void assign_name_text_engine(Variant &r_target, const Variant &p_name) {
+	assign(r_target, String(*internal_pointer<StringName>(p_name)));
+}
+
+// Finds where StringName::_Data keeps its text (name_string_offset): the
+// String the engine's String(StringName) copies, sharing its characters,
+// at the same offset in names of every kind of text (ASCII, a space,
+// beyond Latin-1); none for an empty StringName, which holds no data.
+static void find_name_string() {
+	name_string_offset = -1;
+	const StringName names[] = { StringName("gdnc_name_probe"), StringName("gdnc name probe"), StringName(String::utf8("gdnc \u00e9\u4e2d\U0001f600")) };
+	if (held_pointer(Variant(StringName())) != nullptr) {
+		return;
+	}
+	for (int32_t offset = 0; offset <= 4 * int32_t(sizeof(void *)) && name_string_offset < 0; offset += int32_t(sizeof(void *))) {
+		bool all = true;
+		for (const StringName &name : names) {
+			const String text = name;
+			const uint8_t *characters = pointer_in(reinterpret_cast<const uint8_t *>(text._native_ptr()), 0);
+			all = all && name_data(name) != nullptr && characters != nullptr && pointer_in(name_data(name), offset) == characters;
+		}
+		name_string_offset = all ? offset : -1;
+	}
+}
+
 bool check_variant_layout() {
 	// An int and a float, read back through the engine's own accessors.
 	const int64_t number = INT64_C(0x123456789abcdef);
@@ -2843,6 +2944,7 @@ bool check_variant_layout() {
 	check_internal_layout();
 	check_packed_layout();
 	check_dictionary_layout();
+	find_name_string();
 	check_dictionary_writes();
 	check_array_writes();
 	const String empty;
@@ -3824,17 +3926,54 @@ bool iter_next_other(const Variant &p_container, Variant &r_iter, bool &r_valid)
 	return p_container.iter_next(r_iter, r_valid);
 }
 
+// ITERATE_STRING's character, `str->substr(idx, 1)`, into `r_target`.
+// Where the target holds a one-character String no copy shares (CowData's
+// count 1, as string_set_char()), the character is written over its own,
+// as substr() copies it (append_utf32_unchecked()): no String is made.
+// Else a character the engine's UTF-32 constructor keeps as it is (not
+// NUL, a lone surrogate or past U+10FFFF, which it replaces) is made by
+// that constructor in the target's String, saving the copy out of
+// substr()'s return; anything else by substr() itself.
+void string_character(const Variant &p_string, int64_t p_index, Variant &r_target) {
+	if (string_size_native && p_index >= 0 && p_index < string_length(p_string)) {
+		const char32_t character = reinterpret_cast<const char32_t *>(held_pointer(p_string))[p_index];
+		if (string_refcount_offset != 0 && type_of(r_target) == Variant::STRING && string_length(r_target) == 1) {
+			uint8_t *own = const_cast<uint8_t *>(held_pointer(r_target));
+			if (reinterpret_cast<const std::atomic<uint64_t> *>(own + string_refcount_offset)->load(std::memory_order_acquire) == 1) {
+				reinterpret_cast<char32_t *>(own)[0] = character;
+				return;
+			}
+		}
+		if (character != 0 && (character & 0xfffff800) != 0xd800 && character <= 0x10ffff) {
+			release(r_target);
+			std::memset(reinterpret_cast<uint8_t *>(r_target._native_ptr()) + 8, 0, sizeof(Variant) - 8);
+			gdextension_interface::string_new_with_utf32_chars_and_len(internal_pointer<String>(r_target), &character, 1);
+			const int32_t type = Variant::STRING;
+			std::memcpy(r_target._native_ptr(), &type, sizeof(type));
+			return;
+		}
+	}
+	if (string_substr != nullptr) {
+		const int64_t length = 1;
+		const GDExtensionConstTypePtr args[] = { &p_index, &length };
+		string_substr(internal_value<String>(p_string), args, string_in(r_target), 2);
+		return;
+	}
+	assign(r_target, Variant(internal_value<String>(p_string)->substr(p_index, 1)));
+}
+
 // Variant::iter_get(): a count is itself (native_iter_count()); a packed
 // array's element, `arr->get(idx)`, the Variant it returns (an int, a
 // float, a String, a vector or a Color), read in place; a String's
-// character, `str->substr(r_iter, 1)`, by the engine's method, into the
-// storage's String (as a typed loop's, emit_loop_op(): godot-cpp's
-// String::substr() returns a temporary the engine copies into and
-// destroys). Anything else, a negative index (which packed_get() would
+// character, `str->substr(r_iter, 1)`, made in the value
+// (string_character(), as a typed loop's). Anything else, a negative index (which packed_get() would
 // count from the end) or one out of range (which the engine reports), from
 // the engine.
-const Variant &iter_get_other(const Variant &p_container, const Variant &p_iter, LocalVariant &r_storage, bool &r_valid) {
-	Variant &value = r_storage.get();
+// The natively read part of iter_get_other() and iter_get_other_into():
+// the element, in `r_value` or (numbers and vectors) the iterator itself;
+// null where the engine must give it.
+static const Variant *iter_get_native(const Variant &p_container, const Variant &p_iter, Variant &r_value, bool &r_valid) {
+	Variant &value = r_value;
 	bool native = false;
 	switch (type_of(p_container)) {
 		case Variant::INT:
@@ -3844,15 +3983,10 @@ const Variant &iter_get_other(const Variant &p_container, const Variant &p_iter,
 		case Variant::VECTOR3:
 		case Variant::VECTOR3I:
 			r_valid = true;
-			return p_iter;
+			return &p_iter;
 		case Variant::STRING:
-			if (string_substr != nullptr) {
-				const int64_t index = to_int(p_iter);
-				const int64_t length = 1;
-				const GDExtensionConstTypePtr args[] = { &index, &length };
-				string_substr(internal_value<String>(p_container), args, string_in(value), 2);
-				native = true;
-			}
+			string_character(p_container, to_int(p_iter), value);
+			native = true;
 			break;
 		case Variant::PACKED_BYTE_ARRAY:
 			native = to_int(p_iter) >= 0 && packed_get_value<PackedByteArray, int64_t>(p_container, to_int(p_iter), value);
@@ -3889,10 +4023,29 @@ const Variant &iter_get_other(const Variant &p_container, const Variant &p_iter,
 	}
 	if (native) {
 		r_valid = true;
-		return value;
+		return &value;
+	}
+	return nullptr;
+}
+
+const Variant &iter_get_other(const Variant &p_container, const Variant &p_iter, LocalVariant &r_storage, bool &r_valid) {
+	if (const Variant *value = iter_get_native(p_container, p_iter, r_storage.get(), r_valid)) {
+		return *value;
 	}
 	r_storage = p_container.iter_get(p_iter, r_valid);
-	return value;
+	return r_storage.get();
+}
+
+void iter_get_other_into(const Variant &p_container, const Variant &p_iter, Variant &r_variable, bool &r_valid) {
+	if (const Variant *value = iter_get_native(p_container, p_iter, r_variable, r_valid)) {
+		if (value != &r_variable) {
+			assign(r_variable, *value);
+		}
+		return;
+	}
+	LocalVariant value;
+	value = p_container.iter_get(p_iter, r_valid);
+	assign(r_variable, std::move(value.get()));
 }
 
 // `a == b` for two packed arrays of one type: OperatorEvaluatorEqual

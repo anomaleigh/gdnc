@@ -196,6 +196,32 @@ def engine_errors(stderr):
     return messages
 
 
+# A frame of the backtrace under an error: `[0] test (res://x.gd:5)`.
+BACKTRACE_FRAME = re.compile(r"^\s+\[\d+\] (\S+) \((res://[^\s()]+):(-?\d+)\)$")
+
+
+def backtraces(stderr):
+    """The ordered backtraces under the errors in ``stderr``, script errors'
+    and the engine's (ENGINE_LINE_LIMITS left out, as engine_errors()), each
+    a list of (function, path, line) frames, most recent first. Only the
+    heading differs compiled ("GDNC backtrace": Godot refuses a second
+    language named GDScript, docs/debugging.md)."""
+    traces = []
+    trace = None
+    for line in stderr.splitlines():
+        if line[:1] not in ("", " ", "\t"):
+            # A new message: an error's backtrace follows it, indented.
+            trace = None
+            if line.startswith("SCRIPT ERROR:") or (line.startswith("ERROR:") and not line.startswith("ERROR: res://")):
+                message = line.removeprefix("SCRIPT ERROR:").removeprefix("ERROR:").strip()
+                if not any(pattern.match(message) for pattern in ENGINE_LINE_LIMITS):
+                    trace = []
+                    traces.append(trace)
+        elif trace is not None and (found := BACKTRACE_FRAME.match(line)):
+            trace.append((found.group(1), found.group(2), int(found.group(3))))
+    return traces
+
+
 def error_locations(stderr, test, helpers=()):
     """The ordered (path, line) locations of runtime_errors()."""
     return [(path, line) for path, line, _ in runtime_errors(stderr, test, helpers)]
@@ -257,6 +283,9 @@ def compare(test, interpreted, compiled, release=False, helpers=()):
         return "error messages differ"
     if engine_errors(interpreted.stderr) != engine_errors(compiled.stderr):
         return "engine errors differ"
+    # Release builds report no backtrace unless the project keeps call stacks.
+    if not release and backtraces(interpreted.stderr) != backtraces(compiled.stderr):
+        return "backtraces differ"
     # What the engine finds still alive at exit: compiled scripts must be
     # released as interpreted ones are, even from objects a test leaks.
     if leaks(interpreted.stderr) != leaks(compiled.stderr):
@@ -653,6 +682,14 @@ def self_test():
     assert error_locations("ERROR: res://errors/b.gd:3: x", "res://errors/a.gd", ["res://errors/b.gd"]) == [("res://errors/b.gd", 3)]
     assert runtime_errors(interpreted_err, "res://errors/a.gd") == [("res://errors/a.gd", 5, "Out of bounds get index '4' (on base: 'Array')")]
     assert runtime_errors(gdnc_err, "res://errors/a.gd") == [("res://errors/a.gd", 5, "Out of bounds get index '4'")]
+    # backtraces(): each error's frames, the heading aside; a warning's and a
+    # left-out engine line's are not an error's.
+    assert backtraces(interpreted_err) == [[("test", "res://errors/a.gd", 5), ("_ready", "res://errors/a.gd", 9)]]
+    assert backtraces(interpreted_err.replace("GDScript backtrace", "GDNC backtrace")) == backtraces(interpreted_err)
+    assert backtraces(interpreted_err.replace(":5)\n       [1]", ":4)\n       [1]")) != backtraces(interpreted_err)
+    warned = "WARNING: w\n   at: f (x.cpp:1)\n   GDScript backtrace (most recent call first):\n       [0] f (res://b.gd:2)\n"
+    loading = "ERROR: Error loading resource: 'res://m.tres'.\n   at: load (core/core_bind.cpp:82)\n   GDNC backtrace (most recent call first):\n       [0] test (res://b.gd:4)\n"
+    assert backtraces(interpreted_err + warned + loading + "ERROR: e\n   at: f (x.cpp:1)\n") == backtraces(interpreted_err) + [[]]
 
     old = {"res://a.gd": "PASS", "res://b.gd": "FAIL", "res://c.gd": "PASS"}
     new = {"res://a.gd": "PASS", "res://b.gd": "PASS", "res://c.gd": "UNSUPPORTED"}

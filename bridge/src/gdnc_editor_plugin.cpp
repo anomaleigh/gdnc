@@ -122,12 +122,13 @@ void GDNCEditorPlugin::offer_addon_update() {
 		return;
 	}
 	ConfirmationDialog *dialog = memnew(ConfirmationDialog);
-	dialog->set_title("GDNC");
-	dialog->set_text("This project's GDNC addon is from another GDNC release than its toolchain.\n"
-					 "Update the addon and restart the editor? Its files in the project are replaced\n"
-					 "(commit them if the project is under version control).");
+	dialog->set_title("GDNC Update");
+	dialog->set_text("A new version of GDNC is ready.\n"
+					 "Update the GDNC addon in this project now? The editor will restart.\n\n"
+					 "This replaces the addon's files in the project, so commit them first\n"
+					 "if you use version control.");
 	dialog->set_ok_button_text("Update and Restart");
-	dialog->set_cancel_button_text("Not Now");
+	dialog->set_cancel_button_text("Later");
 	dialog->connect("confirmed", callable_mp(this, &GDNCEditorPlugin::update_addon));
 	EditorInterface::get_singleton()->popup_dialog_centered(dialog);
 }
@@ -135,7 +136,7 @@ void GDNCEditorPlugin::offer_addon_update() {
 void GDNCEditorPlugin::update_addon() {
 	bool updated = false;
 	if (!gdnc::run_with_progress("Updating GDNC", true, [&]() { updated = gdnc::update_addon(); }, nullptr)) {
-		UtilityFunctions::push_warning("GDNC: the addon can be updated once the export or Run Compiled has finished: restart the editor to be asked again.");
+		UtilityFunctions::push_warning("GDNC: the addon can't be updated while an export or Run Compiled is running. Restart the editor once it has finished to be asked again.");
 		return;
 	}
 	if (updated) {

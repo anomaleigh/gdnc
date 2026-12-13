@@ -1,0 +1,1 @@
+	register_string_op(OperatorEvaluatorInStringFind, Variant::OP_IN);

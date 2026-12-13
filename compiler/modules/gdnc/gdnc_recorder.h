@@ -63,6 +63,7 @@ class GDNCRecordingGenerator : public GDScriptCodeGenerator {
 		Vector<int> read_now; // The adds read since the statement began.
 	};
 	static bool reads_agree(const SlotConstants &p_slot, const Vector<int> &p_adds);
+	static bool parsed_last(const char *p_op, const String &p_key);
 	HashMap<uint32_t, SlotConstants> slots;
 	int constants_added = 0;
 

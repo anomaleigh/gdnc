@@ -20,6 +20,10 @@ const NEGATED = -(INF - INF)
 const NEGATIVE_NAN = -NAN
 # x's NaN passed on, y's made.
 const PARTLY_MADE = Vector2(NAN, INF) - Vector2(0, INF)
+# Made by reading a member or an index: INF + -INF, INF / INF.
+const END = Rect2(INF, 0, -INF, 0).end
+const BOX_END = AABB(Vector3(INF, 0, 0), Vector3(-INF, 0, 0))["end"]
+const HUE = Color(INF, INF, 0).h
 const TRUNCATED = Vector2i(Vector2(3e9, -3e9))
 const TOO_BIG = int(3e19)
 const AS_FLOAT: float = 7 ** 19
@@ -67,6 +71,7 @@ func test() -> void:
 	print(bytes(TAN_30), " ", bytes(DOUBLED), " ", AS_INT, " ", POWER, " ", PICKED, " ", BIG)
 	print(bytes(ARRAY), " ", bytes(DICTIONARY), " ", ARRAY.is_read_only())
 	print(bytes(NOT_A_NUMBER), " ", bytes(NEGATED), " ", bytes(NEGATIVE_NAN), " ", bytes(0.0 / 0.0), " ", bytes(NAN * 2.0), " ", bytes(PARTLY_MADE))
+	print(bytes(END), " ", bytes(BOX_END), " ", bytes(HUE))
 	print(bytes(TRUNCATED), " ", TOO_BIG, " ", int(-3e19), " ", bytes(Vector3i(Vector3(NAN, 1e10, -1e10))))
 	print(bytes(AS_FLOAT), " ", bytes(JOINED), " ", JOINED.is_read_only(), " ", bytes(NESTED), " ", bytes(INDEXED))
 	print(Kind.HUGE, " ", Kind.NEXT, " ", bytes(Kind), " ", Kind.keys())

@@ -383,46 +383,32 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 	return result
 
 
-## How long a build lock may stay without its process's id before it counts
-## as left by a build killed while taking it, in milliseconds.
-const UNCLAIMED_LOCK_MSEC := 10000
-
-
-## Takes the project's build lock, `cache`/build.lock (a folder, made
-## atomically on every OS, holding the process id), waiting while another
-## gdnc process builds the project: builds share the generated code, the
-## object files and zig's cache. A lock whose process is gone (a killed
-## build) is taken over.
+## Takes the project's build lock, `cache`/build.lock (a folder holding the
+## process id in `pid`), waiting while another gdnc process builds the
+## project: builds share the generated code, the object files and zig's
+## cache. The folder is made with its id under another name and renamed into
+## place, so a lock always has its id. One whose process is gone (a killed
+## build) is taken over (_take_over()).
 func _lock_build(cache: String) -> bool:
 	DirAccess.make_dir_recursive_absolute(cache)
 	var lock := cache.path_join("build.lock")
+	var claim := "%s.%d" % [lock, OS.get_process_id()]
 	var announced := false
-	var unclaimed_since := -1
 	while true:
-		if DirAccess.make_dir_absolute(lock) == OK:
-			var file := FileAccess.open(lock.path_join("pid"), FileAccess.WRITE)
-			if file == null:
-				DirAccess.remove_absolute(lock)
-				printerr("gdnc: cannot write " + lock.path_join("pid"))
-				return false
-			file.store_string(str(OS.get_process_id()))
-			file.close()
+		DirAccess.make_dir_absolute(claim)
+		var file := FileAccess.open(claim.path_join("pid"), FileAccess.WRITE)
+		if file == null:
+			_remove_tree(claim)
+			printerr("gdnc: cannot write " + claim.path_join("pid"))
+			return false
+		file.store_string(str(OS.get_process_id()))
+		file.close()
+		# Fails while another lock is there (but for an emptied one, about to
+		# be removed, which it may replace).
+		if DirAccess.rename_absolute(claim, lock) == OK:
 			return true
-		var owner := FileAccess.get_file_as_string(lock.path_join("pid"))
-		var gone := false
-		if owner.is_valid_int():
-			unclaimed_since = -1
-			gone = not _process_exists(owner.to_int())
-		elif unclaimed_since < 0:
-			unclaimed_since = Time.get_ticks_msec()  # Just made: its id comes next.
-		else:
-			gone = Time.get_ticks_msec() - unclaimed_since > UNCLAIMED_LOCK_MSEC
-		if gone:
-			# Unless another build took it over meanwhile.
-			if FileAccess.get_file_as_string(lock.path_join("pid")) == owner:
-				DirAccess.remove_absolute(lock.path_join("pid"))
-				DirAccess.remove_absolute(lock)
-			unclaimed_since = -1
+		_remove_tree(claim)
+		if _take_over(lock):
 			continue
 		if _stopped():
 			return false
@@ -431,6 +417,43 @@ func _lock_build(cache: String) -> bool:
 			announced = true
 		OS.delay_msec(250)
 	return false
+
+
+## Removes the build lock `lock` if the process holding it is gone; true if
+## it is gone now. The id is moved aside first, to `pid.<this process>`,
+## which only one build can do: two builds waiting for the same gone process
+## once both removed the lock, the second the one the first had just taken.
+## An id whose process runs is put back. A build stopped while taking a lock
+## over leaves its `pid.<n>`, which the next takes over the same way.
+func _take_over(lock: String) -> bool:
+	var dir := DirAccess.open(lock)
+	if dir == null:
+		return true
+	var ids := dir.get_files()
+	if ids.is_empty():
+		# Emptied by a build stopped while removing it.
+		return DirAccess.remove_absolute(lock) == OK
+	var id := "pid" if ids.has("pid") else ids[0]
+	# The process holding the lock, or the one taking it over.
+	var process := _read_quietly(lock.path_join(id)) if id == "pid" else id.get_extension()
+	if process.is_valid_int() and _process_exists(process.to_int()):
+		return false
+	var aside := lock.path_join("pid.%d" % OS.get_process_id())
+	if DirAccess.rename_absolute(lock.path_join(id), aside) != OK:
+		return false  # Another build moved it first.
+	var holder := _read_quietly(aside)
+	if holder.is_valid_int() and _process_exists(holder.to_int()):
+		DirAccess.rename_absolute(aside, lock.path_join("pid"))
+		return false
+	DirAccess.remove_absolute(aside)
+	return DirAccess.remove_absolute(lock) == OK
+
+
+## The text of the file `path`, or "" if it cannot be read: another build
+## may have moved it since it was listed, which is no error.
+func _read_quietly(path: String) -> String:
+	var file := FileAccess.open(path, FileAccess.READ)
+	return file.get_as_text() if file != null else ""
 
 
 ## Whether `build --stop-file`'s file exists: the build stops, failing,

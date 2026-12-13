@@ -1,0 +1,15 @@
+Ref<GDScript> GDScriptCache::get_full_script(const String &p_path, Error &r_error, const String &p_owner, bool p_update_from_disk) {
+	MutexLock lock(singleton->mutex);
+
+	if (!p_owner.is_empty() && p_path != p_owner) {
+		singleton->dependencies[p_owner].insert(p_path);
+	}
+
+	Ref<GDScript> script;
+	r_error = OK;
+	if (singleton->full_gdscript_cache.has(p_path)) {
+		script = singleton->full_gdscript_cache[p_path];
+		if (!p_update_from_disk) {
+			return script;
+		}
+	}

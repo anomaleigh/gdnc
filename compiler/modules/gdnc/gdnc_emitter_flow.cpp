@@ -150,16 +150,9 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			}
 			line(vformat("while (%smore) {", v));
 			depth++;
-			// The engine's substr() writes into the character's String
-			// (gdnc::string_in()), as ITERATE_STRING into its iterator's.
-			line("{");
-			depth++;
-			line(vformat("static const GDExtensionPtrBuiltInMethod substr = gdnc::ptr_builtin_method(Variant::STRING, %s, INT64_C(%d));", cached_name("substr"), (int64_t)Variant::get_builtin_method_hash(Variant::STRING, "substr")));
-			line("const int64_t one = 1;");
-			line(vformat("const GDExtensionConstTypePtr args[] = { &%scount, &one };", v));
-			line(vformat("substr(gdnc::internal_value<String>(%sarray), args, gdnc::string_in(%s), 2);", v, character));
-			depth--;
-			line("}");
+			// Made in the character's Variant, as ITERATE_STRING makes it in
+			// its iterator.
+			line(vformat("gdnc::string_character(%sarray, %scount, %s);", v, v, character));
 			if (in_place) {
 				return true;
 			}
@@ -230,11 +223,23 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 				line(fail_runtime_or(vformat("gdnc::iterate_error(%scontainer, \"init\", %s)", v, loop.object_container ? "true" : "false"), ""));
 			depth--;
 			line("}");
-			if (!coroutine) {
+			// Into an untyped variable, the element made in it, as
+			// OPCODE_ITERATE writes its iterator (gdnc::iter_get_into()).
+			const bool into_variable = !coroutine && !conversion && !variable.type.has_type() && is_variant_variable(variable);
+			if (!coroutine && !into_variable) {
 				line(vformat("gdnc::LocalVariant %sstorage;", v));
 			}
 			line(vformat("while (%smore) {", v));
 			depth++;
+			if (into_variable) {
+				line(vformat("gdnc::iter_get_into(%scontainer, %scounter, %s, %svalid);", v, v, write(variable), v));
+				line(vformat("if (!%svalid) {", v));
+				depth++;
+				line(fail_runtime_or(vformat("gdnc::iterate_error(%scontainer, \"get\", %s)", v, loop.object_container ? "true" : "false"), ""));
+				depth--;
+				line("}");
+				return true;
+			}
 			// A reference, used at once (a Dictionary's key is read in
 			// place, gdnc::iter_get()); a coroutine's locals are fields of
 			// its frame, so it keeps a copy.

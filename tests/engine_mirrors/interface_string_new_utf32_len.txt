@@ -1,0 +1,5 @@
+static void gdextension_string_new_with_utf32_chars_and_len(GDExtensionUninitializedStringPtr r_dest, const char32_t *p_contents, GDExtensionInt p_char_count) {
+	const size_t string_length = p_contents ? (p_char_count < 0 ? strlen(p_contents) : strnlen(p_contents, p_char_count)) : 0;
+	String *string = memnew_placement(r_dest, String);
+	string->append_utf32(Span(p_contents, string_length));
+}

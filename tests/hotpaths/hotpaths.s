@@ -948,6 +948,36 @@ L1:
 	mov	x0, #0x0
 	ret
 
+== hot_assign_name_text (25 instructions)
+	adrp	x8, gdnc::name_string_offset@PAGE21
+	ldr	w8, [x8] ; gdnc::name_string_offset@PAGEOFF12
+	tbnz	w8, #0x1f, L3
+	adrp	x9, gdnc::string_refcount_offset@PAGE21
+	ldr	w9, [x9] ; gdnc::string_refcount_offset@PAGEOFF12
+	cbz	w9, L3
+	sub	sp, sp, #0x30
+	stp	x29, x30, [sp, #0x20]
+	add	x29, sp, #0x20
+	stp	xzr, xzr, [sp, #0x8]
+	str	xzr, [sp, #0x18]
+	mov	w9, #0x4
+	str	w9, [sp, #0x8]
+	ldr	x9, [x1, #0x8]
+	cbz	x9, L1
+	ldr	x8, [x9, x8]
+	b	L2
+L1:
+	mov	x8, #0x0
+L2:
+	str	x8, [sp, #0x10]
+	add	x1, sp, #0x8
+	bl	gdnc::assign_counted(godot::Variant&, godot::Variant const&)@BRANCH26
+	ldp	x29, x30, [sp, #0x20]
+	add	sp, sp, #0x30
+	ret
+L3:
+	b	gdnc::assign_name_text_engine(godot::Variant&, godot::Variant const&)@BRANCH26
+
 == hot_array_get (72 instructions)
 	sub	sp, sp, #0x40
 	stp	x22, x21, [sp, #0x10]
@@ -1197,6 +1227,184 @@ L6:
 	ldr	x8, [x8, #0xe0]
 	blr	x8
 	b	L3
+
+== hot_iter_get_into (159 instructions)
+	sub	sp, sp, #0x80
+	stp	x24, x23, [sp, #0x40]
+	stp	x22, x21, [sp, #0x50]
+	stp	x20, x19, [sp, #0x60]
+	stp	x29, x30, [sp, #0x70]
+	add	x29, sp, #0x70
+	ldr	w8, [x0]
+	cmp	w8, #0x1b
+	b.eq	L11
+	cmp	w8, #0x1c
+	b.ne	L7
+	ldr	w8, [x1]
+	cmp	w8, #0x2
+	b.ne	L1
+	ldr	x19, [x1, #0x8]
+	tbz	w19, #0x1f, L2
+	b	L7
+L1:
+	mov	x20, x0
+	mov	x0, x1
+	mov	x19, x2
+	mov	x22, x3
+	mov	x21, x1
+	bl	godot::Variant::operator long long() const@BRANCH26
+	mov	x1, x21
+	mov	x3, x22
+	mov	x2, x19
+	mov	x19, x0
+	mov	x0, x20
+	tbnz	w19, #0x1f, L7
+L2:
+	adrp	x20, gdnc::array_data_offset@PAGE21
+	ldr	w8, [x20] ; gdnc::array_data_offset@PAGEOFF12
+	tbnz	w8, #0x1f, L3
+	ldr	x9, [x0, #0x8]
+	ldr	x8, [x9, x8]
+	cbz	x8, L7
+	adrp	x9, gdnc::array_size_offset@PAGE21
+	ldrsw	x9, [x9] ; gdnc::array_size_offset@PAGEOFF12
+	ldr	x8, [x8, x9]
+	b	L6
+L3:
+	ldr	w8, [x0]
+	cmp	w8, #0x1c
+	b.ne	L14
+L4:
+	adrp	x8, gdnc::internal_inline_native@PAGE21
+	ldrb	w8, [x8] ; gdnc::internal_inline_native@PAGEOFF12
+	mov	x21, x1
+	mov	x22, x3
+	mov	x23, x2
+	cmp	w8, #0x1
+	b.ne	L15
+	mov	x24, x0
+	add	x0, x0, #0x8
+L5:
+	bl	godot::Array::size() const@BRANCH26
+	mov	x8, x0
+	mov	x2, x23
+	mov	x3, x22
+	mov	x0, x24
+	mov	x1, x21
+L6:
+	and	x19, x19, #0x7fffffff
+	cmp	x19, x8
+	b.ge	L7
+	ldr	w8, [x20] ; gdnc::array_data_offset@PAGEOFF12
+	tbnz	w8, #0x1f, L8
+	ldr	x9, [x0, #0x8]
+	ldr	x8, [x9, x8]
+	cbz	x8, L7
+	mov	w9, #0x18
+	umaddl	x1, w19, w9, x8
+	b	L11
+L7:
+	bl	gdnc::iter_get_other_into(godot::Variant const&, godot::Variant const&, godot::Variant&, bool&)@BRANCH26
+	b	L13
+L8:
+	ldr	w1, [x0]
+	cmp	w1, #0x1c
+	b.ne	L16
+L9:
+	adrp	x8, gdnc::internal_inline_native@PAGE21
+	ldrb	w8, [x8] ; gdnc::internal_inline_native@PAGEOFF12
+	mov	x20, x3
+	mov	x21, x2
+	cmp	w8, #0x1
+	b.ne	L17
+	add	x0, x0, #0x8
+L10:
+	mov	x1, x19
+	bl	godot::Array::operator[](long long) const@BRANCH26
+	mov	x1, x0
+	mov	x2, x21
+	mov	x3, x20
+L11:
+	mov	w8, #0xf7ef
+	movk	w8, #0x90, lsl #16
+	mov	w9, #0x1
+	strb	w9, [x3]
+	ldr	w10, [x2]
+	lsl	x9, x9, x10
+	tst	x9, x8
+	b.eq	L12
+	ldr	w9, [x1]
+	lsr	x8, x8, x9
+	tbz	w8, #0x0, L12
+	ldr	q0, [x1]
+	ldr	x8, [x1, #0x10]
+	str	x8, [x2, #0x10]
+	str	q0, [x2]
+	b	L13
+L12:
+	mov	x0, x2
+	bl	gdnc::assign_counted(godot::Variant&, godot::Variant const&)@BRANCH26
+L13:
+	ldp	x29, x30, [sp, #0x70]
+	ldp	x20, x19, [sp, #0x60]
+	ldp	x22, x21, [sp, #0x50]
+	ldp	x24, x23, [sp, #0x40]
+	add	sp, sp, #0x80
+	ret
+L14:
+	stp	x2, x0, [sp, #0x10]
+	mov	w0, #0x1c
+	stp	x3, x1, [sp]
+	mov	x1, x8
+	bl	gdnc::report_mistyped_variable(godot::Variant::Type, godot::Variant::Type)@BRANCH26
+	add	x0, sp, #0x20
+	bl	godot::Array::Array()@BRANCH26
+	add	x0, sp, #0x28
+	add	x1, sp, #0x20
+	bl	godot::Variant::Variant(godot::Array const&)@BRANCH26
+	add	x1, sp, #0x28
+	ldr	x0, [sp, #0x18]
+	bl	godot::Variant::operator=(godot::Variant&&)@BRANCH26
+	add	x0, sp, #0x28
+	bl	godot::Variant::~Variant()@BRANCH26
+	add	x0, sp, #0x20
+	bl	godot::Array::~Array()@BRANCH26
+	ldp	x3, x1, [sp]
+	ldp	x2, x0, [sp, #0x10]
+	b	L4
+L15:
+	adrp	x8, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
+	ldr	x8, [x8] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
+	ldr	x8, [x8, #0xe0]
+	mov	x24, x0
+	blr	x8
+	b	L5
+L16:
+	stp	x2, x0, [sp, #0x10]
+	mov	w0, #0x1c
+	mov	x20, x3
+	bl	gdnc::report_mistyped_variable(godot::Variant::Type, godot::Variant::Type)@BRANCH26
+	add	x0, sp, #0x20
+	bl	godot::Array::Array()@BRANCH26
+	add	x0, sp, #0x28
+	add	x1, sp, #0x20
+	bl	godot::Variant::Variant(godot::Array const&)@BRANCH26
+	add	x1, sp, #0x28
+	ldr	x0, [sp, #0x18]
+	bl	godot::Variant::operator=(godot::Variant&&)@BRANCH26
+	add	x0, sp, #0x28
+	bl	godot::Variant::~Variant()@BRANCH26
+	add	x0, sp, #0x20
+	bl	godot::Array::~Array()@BRANCH26
+	ldp	x2, x0, [sp, #0x10]
+	mov	x3, x20
+	b	L9
+L17:
+	adrp	x8, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
+	ldr	x8, [x8] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
+	ldr	x8, [x8, #0xe0]
+	blr	x8
+	b	L10
 
 == hot_packed_float64_get (68 instructions)
 	stp	x22, x21, [sp, #-0x30]!

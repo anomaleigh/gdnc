@@ -252,7 +252,9 @@ class Host:
 
     def stop(self):
         for binary in self.apps.values():
-            shutil.rmtree(binary.parent.parent.parent, ignore_errors=True)
+            app = binary.parent.parent.parent
+            shutil.rmtree(app, ignore_errors=True)
+            app.with_suffix(".command").unlink(missing_ok=True)  # Debug exports' launch script.
         self.apps = {}
         (self.project / "export_presets.cfg").unlink(missing_ok=True)
 

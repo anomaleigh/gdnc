@@ -81,7 +81,7 @@ void fn1_implicit_new(void *p_self, const Variant *const *p_args, GDExtensionInt
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L5: var total := 0
-	GDNC_LINE(5, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_ENGINE_LINE(5, gdnc_locals(gdnc_frame.refresh_locals()));
 	// construct
 	self->m0 = 0;
 	// assign

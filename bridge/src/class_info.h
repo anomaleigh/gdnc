@@ -154,7 +154,8 @@ struct ClassInfo {
 	// script, on the device.
 	void (*init_folded)() = nullptr;
 	// The paths of the other compiled scripts this one refers to. Godot loads
-	// those, and so initialises their statics, before this script.
+	// those, and so initialises their statics, before this script, in this
+	// order (GDScriptCache::finish_compiling()).
 	std::vector<const char *> dependencies;
 	// The static variables by name, for access through an instance
 	// (`instance.get("count")`); `get` and `set` ignore their `p_self`.
@@ -183,7 +184,9 @@ struct ClassInfo {
 	// Godot folds that fails, such as posmod(5, 0). A "P" entry, for a
 	// script naming editor classes: the classes, comma-separated, \x1f, then
 	// the analyser's errors where they are missing, each its line, \x1e and
-	// its message, separated by \x1d (fails_to_load_here()).
+	// its message, separated by \x1d (fails_to_load_here()). And, in order
+	// among them, "R" then the path of each resource the script preloads,
+	// which GDScript's analyser loads as the script loads (print_load_errors()).
 	std::vector<const char *> load_errors;
 	// intern_compiled_script()'s answer once known (never in the generated
 	// initialiser): read without its lock, as code creating typed Arrays or
@@ -266,6 +269,8 @@ struct CompiledClass {
 	std::vector<godot::String> property_list_hints;
 	// See ensure_static_init(): 0 not started, 1 running, 2 done; under its mutex.
 	mutable uint8_t static_init_state = 0;
+	// Loaded, by the resource loader or as a dependency (first_load()).
+	mutable bool loaded = false;
 	// `methods` and `properties` again, keyed by each name's identity
 	// (name_id()), for the calls the engine makes into scripts: hashing or
 	// comparing a godot-cpp StringName is an engine call each, looking up an
@@ -367,14 +372,36 @@ inline const CompiledClass *base_of(const CompiledClass *p_compiled) {
 // there too: it depends on which reference compiles first).
 void ensure_static_init(const CompiledClass *p_compiled);
 
+// Marks the script loaded; false if it was already. As
+// GDScriptCache::get_full_script(), a script compiles (printing its load
+// errors) on its first load, whether the resource loader's or as another's
+// dependency, and on a load that ignores the cache; other loads find it.
+bool first_load(const CompiledClass *p_compiled);
+
 // Prints what Godot printed compiling the script (ClassInfo::load_errors),
-// as it does each time it loads or reloads it.
-void print_load_errors(const CompiledClass *p_compiled);
+// as it does each time it loads or reloads it; with `p_preload` (its first
+// load), loading its preloaded resources among them, as GDScript's analyser
+// does. Later compiles find them loaded: they are kept.
+void print_load_errors(const CompiledClass *p_compiled, bool p_preload = false);
+
+// GDScriptCache::finish_compiling() for a script loading for the first time:
+// each script it depends on that has not loaded yet, in order, loaded as the
+// resource loader loads one (fails_to_load_here(), print_load_errors(),
+// these dependencies of its own, ensure_static_init()), before the script's
+// static initialisation, which then skips it.
+void load_dependencies(const CompiledClass *p_compiled);
+
 // Whether the script `p_compiled` fails to load in this engine, as
 // GDScript fails a script naming a class it lacks (an editor class, in an
-// export template): if so, prints GDScript's errors for `p_path`, as
-// GDScript::reload() and its loader print them, and returns true.
-bool fails_to_load_here(const CompiledClass *p_compiled, const godot::String &p_path);
+// export template): if so, returns true, having printed, as `p_print`
+// says, GDScript::reload()'s errors for `p_path` (a compile), and the
+// loader's (a compile by the resource loader).
+enum LoadFailurePrint {
+	PRINT_NOTHING,
+	PRINT_RELOAD,
+	PRINT_RELOAD_AND_LOADER,
+};
+bool fails_to_load_here(const CompiledClass *p_compiled, const godot::String &p_path, LoadFailurePrint p_print);
 
 // What recompiling a script cancels (GDScriptCompiler::_prepare_compilation()
 // for the class, then each inner class): the coroutines of their functions

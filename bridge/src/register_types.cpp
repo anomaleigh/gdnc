@@ -116,6 +116,7 @@ void initialize_gdnc_module(ModuleInitializationLevel p_level) {
 	UtilityFunctions::print_verbose(gdnc::internal_heap_native ? "GDNC: native transforms inside Variants (Transform2D, AABB, Basis, Transform3D, Projection)" : "GDNC: native transforms inside Variants off (layout not as expected)");
 	UtilityFunctions::print_verbose(gdnc::packed_array_offset >= 0 && gdnc::packed_data_offset >= 0 ? vformat("GDNC: packed arrays read natively (Vector at %d, elements at %d)", gdnc::packed_array_offset, gdnc::packed_data_offset) : String("GDNC: packed arrays read through the engine (layout not as expected)"));
 	UtilityFunctions::print_verbose(gdnc::string_size_native ? "GDNC: native String lengths and comparisons" : "GDNC: String lengths and comparisons through the engine (layout not as expected)");
+	UtilityFunctions::print_verbose(gdnc::name_string_offset >= 0 ? vformat("GDNC: StringName text read natively (at %d)", gdnc::name_string_offset) : String("GDNC: StringName text read through the engine (layout not as expected)"));
 	// String methods by their hashes (godot-cpp's own, from the API it was
 	// generated with): an engine that changed a signature answers none, and
 	// loops over a String take the engine's iter_get(), char() godot-cpp's
