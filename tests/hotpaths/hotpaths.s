@@ -1060,6 +1060,98 @@ L8:
 	add	sp, sp, #0x40
 	ret
 
+== hot_array_get_int (39 instructions)
+	adrp	x8, gdnc::array_data_offset@PAGE21
+	ldr	w8, [x8] ; gdnc::array_data_offset@PAGEOFF12
+	tbnz	w8, #0x1f, L5
+	ldr	w9, [x0]
+	cmp	w9, #0x1c
+	b.ne	L5
+	ldr	x9, [x0, #0x8]
+	ldr	x8, [x9, x8]
+	cbz	x8, L1
+	adrp	x9, gdnc::array_size_offset@PAGE21
+	ldrsw	x9, [x9] ; gdnc::array_size_offset@PAGEOFF12
+	ldr	x10, [x8, x9]
+	b	L2
+L1:
+	mov	x10, #0x0
+L2:
+	and	x9, x10, x1, asr #63
+	adds	x9, x9, x1
+	b.mi	L5
+	cmp	x9, x10
+	b.ge	L5
+	cbz	x8, L5
+	mov	w10, #0x18
+	madd	x0, x9, x10, x8
+	ldr	w8, [x0]
+	cmp	w8, #0x2
+	b.ne	L3
+	ldr	x0, [x0, #0x8]
+	b	L4
+L3:
+	stp	x20, x19, [sp, #-0x20]!
+	stp	x29, x30, [sp, #0x10]
+	add	x29, sp, #0x10
+	mov	x19, x2
+	bl	godot::Variant::operator long long() const@BRANCH26
+	mov	x2, x19
+	ldp	x29, x30, [sp, #0x10]
+	ldp	x20, x19, [sp], #0x20
+L4:
+	str	x0, [x2]
+	mov	w0, #0x1
+	ret
+L5:
+	b	bool gdnc::array_get_other<long long>(godot::Variant const&, long long, long long&)@BRANCH26
+
+== hot_array_get_vector2 (39 instructions)
+	adrp	x8, gdnc::array_data_offset@PAGE21
+	ldr	w8, [x8] ; gdnc::array_data_offset@PAGEOFF12
+	tbnz	w8, #0x1f, L5
+	ldr	w9, [x0]
+	cmp	w9, #0x1c
+	b.ne	L5
+	ldr	x9, [x0, #0x8]
+	ldr	x8, [x9, x8]
+	cbz	x8, L1
+	adrp	x9, gdnc::array_size_offset@PAGE21
+	ldrsw	x9, [x9] ; gdnc::array_size_offset@PAGEOFF12
+	ldr	x10, [x8, x9]
+	b	L2
+L1:
+	mov	x10, #0x0
+L2:
+	and	x9, x10, x1, asr #63
+	adds	x9, x9, x1
+	b.mi	L5
+	cmp	x9, x10
+	b.ge	L5
+	cbz	x8, L5
+	mov	w10, #0x18
+	madd	x0, x9, x10, x8
+	ldr	w8, [x0]
+	cmp	w8, #0x5
+	b.ne	L3
+	ldp	s0, s1, [x0, #0x8]
+	b	L4
+L3:
+	stp	x20, x19, [sp, #-0x20]!
+	stp	x29, x30, [sp, #0x10]
+	add	x29, sp, #0x10
+	mov	x19, x2
+	bl	godot::Variant::operator godot::Vector2() const@BRANCH26
+	mov	x2, x19
+	ldp	x29, x30, [sp, #0x10]
+	ldp	x20, x19, [sp], #0x20
+L4:
+	stp	s0, s1, [x2]
+	mov	w0, #0x1
+	ret
+L5:
+	b	bool gdnc::array_get_other<godot::Vector2>(godot::Variant const&, long long, godot::Vector2&)@BRANCH26
+
 == hot_array_set (98 instructions)
 	stp	x24, x23, [sp, #-0x40]!
 	stp	x22, x21, [sp, #0x10]
@@ -2455,3 +2547,205 @@ L26:
 	ldp	x2, x4, [sp, #0x8]
 	mov	x3, x27
 	b	L12
+
+== bool gdnc::array_get_other<long long>(godot::Variant const&, long long, long long&) (87 instructions)
+	sub	sp, sp, #0x50
+	stp	x22, x21, [sp, #0x20]
+	stp	x20, x19, [sp, #0x30]
+	stp	x29, x30, [sp, #0x40]
+	add	x29, sp, #0x40
+	mov	x19, x2
+	mov	x20, x1
+	mov	x21, x0
+	stp	xzr, xzr, [sp]
+	str	xzr, [sp, #0x10]
+	adrp	x8, gdnc::array_data_offset@PAGE21
+	ldr	w8, [x8] ; gdnc::array_data_offset@PAGEOFF12
+	ldr	w9, [x0]
+	tbnz	w8, #0x1f, L1
+	cmp	w9, #0x1c
+	b.ne	L1
+	ldr	x9, [x21, #0x8]
+	ldr	x8, [x9, x8]
+	cbz	x8, L2
+	adrp	x9, gdnc::array_size_offset@PAGE21
+	ldrsw	x9, [x9] ; gdnc::array_size_offset@PAGEOFF12
+	ldr	x9, [x8, x9]
+	b	L3
+L1:
+	cmp	w9, #0x1b
+	b.ne	L4
+	add	x4, sp, #0x18
+	mov	x0, x21
+	mov	w1, #0x2
+	mov	x2, x20
+	mov	x3, #0x0
+	bl	gdnc::dictionary_element(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&)@BRANCH26
+	cbz	w0, L5
+	cmp	w0, #0x1
+	b.ne	L4
+	ldr	x8, [sp, #0x18]
+	mov	x0, sp
+	add	x1, x8, #0x28
+	b	L7
+L2:
+	mov	x9, #0x0
+L3:
+	and	x10, x9, x20, asr #63
+	adds	x10, x10, x20
+	b.mi	L4
+	cmp	x10, x9
+	b.ge	L4
+	mov	w9, #0x18
+	madd	x1, x10, x9, x8
+	ldr	w8, [x1]
+	mov	w9, #0x1
+	lsl	x8, x9, x8
+	mov	w9, #0xf7ef
+	movk	w9, #0x90, lsl #16
+	tst	x8, x9
+	b.eq	L6
+	ldr	q0, [x1]
+	ldr	x8, [x1, #0x10]
+	str	x8, [sp, #0x10]
+	str	q0, [sp]
+	b	L8
+L4:
+	mov	x2, sp
+	mov	x0, x21
+	mov	x1, x20
+	bl	gdnc::get_indexed_engine(godot::Variant const&, long long, godot::Variant&)@BRANCH26
+	tbnz	w0, #0x0, L8
+L5:
+	mov	w19, #0x0
+	b	L11
+L6:
+	mov	x0, sp
+L7:
+	bl	gdnc::assign_counted(godot::Variant&, godot::Variant const&)@BRANCH26
+L8:
+	ldr	w8, [sp]
+	cmp	w8, #0x2
+	b.ne	L9
+	ldr	x0, [sp, #0x8]
+	b	L10
+L9:
+	mov	x0, sp
+	bl	godot::Variant::operator long long() const@BRANCH26
+L10:
+	str	x0, [x19]
+	mov	w19, #0x1
+L11:
+	ldr	w8, [sp]
+	cmp	w8, #0x4
+	b.lo	L12
+	mov	x0, sp
+	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
+L12:
+	mov	x0, x19
+	ldp	x29, x30, [sp, #0x40]
+	ldp	x20, x19, [sp, #0x30]
+	ldp	x22, x21, [sp, #0x20]
+	add	sp, sp, #0x50
+	ret
+
+== bool gdnc::array_get_other<godot::Vector2>(godot::Variant const&, long long, godot::Vector2&) (87 instructions)
+	sub	sp, sp, #0x50
+	stp	x22, x21, [sp, #0x20]
+	stp	x20, x19, [sp, #0x30]
+	stp	x29, x30, [sp, #0x40]
+	add	x29, sp, #0x40
+	mov	x19, x2
+	mov	x20, x1
+	mov	x21, x0
+	stp	xzr, xzr, [sp]
+	str	xzr, [sp, #0x10]
+	adrp	x8, gdnc::array_data_offset@PAGE21
+	ldr	w8, [x8] ; gdnc::array_data_offset@PAGEOFF12
+	ldr	w9, [x0]
+	tbnz	w8, #0x1f, L1
+	cmp	w9, #0x1c
+	b.ne	L1
+	ldr	x9, [x21, #0x8]
+	ldr	x8, [x9, x8]
+	cbz	x8, L2
+	adrp	x9, gdnc::array_size_offset@PAGE21
+	ldrsw	x9, [x9] ; gdnc::array_size_offset@PAGEOFF12
+	ldr	x9, [x8, x9]
+	b	L3
+L1:
+	cmp	w9, #0x1b
+	b.ne	L4
+	add	x4, sp, #0x18
+	mov	x0, x21
+	mov	w1, #0x2
+	mov	x2, x20
+	mov	x3, #0x0
+	bl	gdnc::dictionary_element(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&)@BRANCH26
+	cbz	w0, L5
+	cmp	w0, #0x1
+	b.ne	L4
+	ldr	x8, [sp, #0x18]
+	mov	x0, sp
+	add	x1, x8, #0x28
+	b	L7
+L2:
+	mov	x9, #0x0
+L3:
+	and	x10, x9, x20, asr #63
+	adds	x10, x10, x20
+	b.mi	L4
+	cmp	x10, x9
+	b.ge	L4
+	mov	w9, #0x18
+	madd	x1, x10, x9, x8
+	ldr	w8, [x1]
+	mov	w9, #0x1
+	lsl	x8, x9, x8
+	mov	w9, #0xf7ef
+	movk	w9, #0x90, lsl #16
+	tst	x8, x9
+	b.eq	L6
+	ldr	q0, [x1]
+	ldr	x8, [x1, #0x10]
+	str	x8, [sp, #0x10]
+	str	q0, [sp]
+	b	L8
+L4:
+	mov	x2, sp
+	mov	x0, x21
+	mov	x1, x20
+	bl	gdnc::get_indexed_engine(godot::Variant const&, long long, godot::Variant&)@BRANCH26
+	tbnz	w0, #0x0, L8
+L5:
+	mov	w19, #0x0
+	b	L11
+L6:
+	mov	x0, sp
+L7:
+	bl	gdnc::assign_counted(godot::Variant&, godot::Variant const&)@BRANCH26
+L8:
+	ldr	w8, [sp]
+	cmp	w8, #0x5
+	b.ne	L9
+	ldp	s0, s1, [sp, #0x8]
+	b	L10
+L9:
+	mov	x0, sp
+	bl	godot::Variant::operator godot::Vector2() const@BRANCH26
+L10:
+	stp	s0, s1, [x19]
+	mov	w19, #0x1
+L11:
+	ldr	w8, [sp]
+	cmp	w8, #0x4
+	b.lo	L12
+	mov	x0, sp
+	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
+L12:
+	mov	x0, x19
+	ldp	x29, x30, [sp, #0x40]
+	ldp	x20, x19, [sp, #0x30]
+	ldp	x22, x21, [sp, #0x20]
+	add	sp, sp, #0x50
+	ret

@@ -15,11 +15,11 @@ version.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports, typed code doing heavy
-  computation runs up to 17× faster than interpreted. Untyped logic runs
-  3.2–4.9× faster (untyped locals that hold one type, as code often has
-  them, 3.3–50×), and engine-heavy code 1.2–1.8× faster, since most of its
+  computation runs up to 18× faster than interpreted. Untyped logic runs
+  3.3–5.2× faster (untyped locals that hold one type, as code often has
+  them, 3.3–52×), and engine-heavy code 1.2–1.8× faster, since most of its
   time is spent in the engine. A real game's computer-against-computer
-  matches run 5.6× faster ([benchmarks](docs/benchmarks.md)).
+  matches run 5.7× faster ([benchmarks](docs/benchmarks.md)).
 - **Nothing new to learn.** No annotations, no special subset, no changes
   to your scripts. You write, run and debug GDScript as usual: F5 still
   runs interpreted, with hot reload.
@@ -167,22 +167,22 @@ compiled export was run there and matched the interpreted game; the
 conformance suite (Godot's GDScript tests and GDNC's) passes where a count
 is given, each test compared between a compiled and an interpreted export
 made with Godot's official template. Checked against Godot 4.8 stable on
-2026-12-11 (533 tests).
+2026-12-13 (557 tests; the iOS simulator on 2026-12-12, 546 tests).
 
 | Platform | Architecture | Built | Run here | Conformance | Status |
 | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 533/533 | done |
+| macOS | arm64 | yes | yes | 557/557 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | done |
 | Linux | x86-64 | yes | yes (Docker) | — | done |
 | Linux | arm64 | yes | yes (Docker) | — | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 533/533 | done |
-| Linux | arm32 | yes | yes (Docker, emulated) | 533/533 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 532/533 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 557/557 | done |
+| Linux | arm32 | yes | yes (Docker, emulated) | 557/557 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 556/557 | done |
 | Windows | arm64 | yes | not yet | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 532/533 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 556/557 | done |
 | Android | arm64, arm32, x86-64, x86 | yes | no (no emulator installed) | — | built only |
-| iOS | arm64 | device and simulator | yes (simulator) | 533/533 | done |
+| iOS | arm64 | device and simulator | yes (simulator) | 546/546 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | built only |
 
 "Built only" means the GDNC library is checked for its format,

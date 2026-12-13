@@ -409,10 +409,11 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 		return true;
 	};
 	// Inline where godot-cpp's method is the engine's code, line for line
-	// (see inline_operator(); tests/conformance/gdnc/inline_math.gd and
-	// inline_methods.gd hash their results): arithmetic, Math::sqrt()
-	// and exact rounding only, and nothing that can report an engine
-	// error (whose message would name godot-cpp's file instead).
+	// (see inline_operator(); tests/conformance/gdnc/inline_math.gd,
+	// inline_methods.gd and inline_rect_basis_methods.gd hash their
+	// results): arithmetic, Math::sqrt() and exact rounding only, and
+	// nothing that can report an engine error (whose message would name
+	// godot-cpp's file instead) unless guarded to the engine's call.
 	const auto listed = [&](std::initializer_list<const char *> p_names) {
 		for (const char *method : p_names) {
 			if (name == StringName(method)) {
@@ -426,13 +427,17 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 	const bool inline_method = (vector && listed({ "length", "length_squared", "dot", "normalized", "distance_to", "distance_squared_to", "direction_to", "is_equal_approx", "is_zero_approx", "is_normalized", "lerp", "floor", "ceil", "round", "is_finite" })) ||
 			// Not cross(), Vector4.clamp() or Color.clamp(): the same source,
 			// but the engine's arm32 build computes them differently.
-			(type == Variant::VECTOR2 && listed({ "limit_length", "clamp", "project", "move_toward" })) ||
+			(type == Variant::VECTOR2 && listed({ "limit_length", "clamp", "project", "move_toward", "orthogonal" })) ||
 			(type == Variant::VECTOR3 && listed({ "limit_length", "project", "move_toward", "inverse" })) ||
 			(type == Variant::VECTOR4 && listed({ "inverse" })) ||
 			// The component-wise min, max, abs and sign of 2D and 3D
 			// vectors: MIN, MAX, Math::abs() and SIGN per component in both.
 			(vector_2d_3d && listed({ "min", "max", "minf", "maxf", "mini", "maxi", "abs", "sign" })) ||
 			((type == Variant::RECT2 || type == Variant::AABB) && listed({ "get_center", "is_equal_approx", "is_finite" })) ||
+			// has_point() of a Rect2 with a negative size reports an engine
+			// error in debug builds: the engine's call (has_point_guard).
+			(type == Variant::RECT2 && listed({ "grow", "has_point" })) ||
+			(type == Variant::BASIS && listed({ "scaled" })) ||
 			(type == Variant::COLOR && listed({ "lerp", "darkened", "lightened", "blend", "inverted", "get_luminance", "is_equal_approx" }));
 	if (returns && !variant_result && !heap_result && target.mode != Address::NIL && args.size() == count && inline_method) {
 		line("{");
@@ -449,8 +454,23 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 			arguments.write[0] = vformat("static_cast<int32_t>(%s)", arguments[0]);
 		}
 		const bool int_abs = name == StringName("abs") && (type == Variant::VECTOR2I || type == Variant::VECTOR3I); // Wraps, as inline_operator().
+		const bool has_point_guard = type == Variant::RECT2 && name == StringName("has_point");
+		if (has_point_guard) {
+			// The engine's MATH_CHECKS test, negated: a negative size takes
+			// the engine's call, whose debug build reports it.
+			line(vformat("if (!(%s.size.x < 0 || %s.size.y < 0)) {", self_value, self_value));
+			depth++;
+		}
 		line(vformat("const %s ret = %s;", cpp_type(return_kind), int_abs ? vformat("gdnc::wrap_vector_abs(%s)", self_value) : vformat("%s.%s(%s)", self_value, name, String(", ").join(arguments))));
 		line(store(target, through_variant("ret", return_kind, kind_of(target.type))));
+		if (has_point_guard) {
+			depth--;
+			line("} else {");
+			depth++;
+			emit_dynamic_call(p_op, p_name);
+			depth--;
+			line("}");
+		}
 		depth--;
 		line("}");
 		return finish();

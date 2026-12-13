@@ -212,6 +212,8 @@ func _ready() -> void:
 	start = Time.get_ticks_usec()
 	report("game_typed_arrays", game_typed_arrays(N), start)
 	start = Time.get_ticks_usec()
+	report("game_typed_paths", game_typed_paths(N), start)
+	start = Time.get_ticks_usec()
 	report("game_object_calls", game_object_calls(N, pieces), start)
 	start = Time.get_ticks_usec()
 	report("game_conversions", game_conversions(N), start)
@@ -235,6 +237,8 @@ func _ready() -> void:
 	report("game_names", game_names(N), start)
 	start = Time.get_ticks_usec()
 	report("game_vectors", game_vectors(N), start)
+	start = Time.get_ticks_usec()
+	report("game_shape_methods", game_shape_methods(N), start)
 	start = Time.get_ticks_usec()
 	report("game_ui", game_ui(N), start)
 	start = Time.get_ticks_usec()
@@ -323,6 +327,8 @@ func _ready() -> void:
 	report("game_untyped_counts", game_untyped_counts(N), start)
 	start = Time.get_ticks_usec()
 	report("game_untyped_clamps", game_untyped_clamps(), start)
+	start = Time.get_ticks_usec()
+	report("game_untyped_int_utilities", game_untyped_int_utilities(N), start)
 	start = Time.get_ticks_usec()
 	report("game_untyped_vectors", game_untyped_vectors(), start)
 	start = Time.get_ticks_usec()
@@ -528,6 +534,28 @@ func game_typed_arrays(n: int) -> float:
 		var to := squares[j]
 		total += worths[j] * (to.x - to.y)
 		worths[j] = worths[j] * 0.5 + 1.0
+	return total
+
+
+# A path followed as games often keep one: waypoints in an Array[Vector2]
+# and tints in an Array[Color], each element read into a typed value to
+# step towards the next waypoint and blend the tint.
+func game_typed_paths(n: int) -> float:
+	var waypoints: Array[Vector2] = []
+	var tints: Array[Color] = []
+	for i in 16:
+		waypoints.append(Vector2(cos(i * 0.4), sin(i * 0.4)) * (10.0 + i))
+		tints.append(Color(i / 16.0, 0.5, 1.0 - i / 16.0))
+	var position := Vector2.ZERO
+	var total := 0.0
+	var target := 0
+	for step in range(n / 32):
+		var goal: Vector2 = waypoints[target]
+		position = position.move_toward(goal, 0.75)
+		if position.distance_squared_to(goal) < 0.01:
+			target = (target + 1) % waypoints.size()
+		var tint: Color = tints[target].lerp(tints[(target + 1) % tints.size()], 0.5)
+		total += tint.r + position.x * 0.001
 	return total
 
 
@@ -742,6 +770,28 @@ func game_names(n: int) -> int:
 # The vector, transform and colour maths of a 3D game: points moved by a
 # transform and a basis, a box transformed, grid steps with integer
 # vectors, and distances, directions and interpolation.
+# Hit tests and shapes: a point against grown button rectangles
+# (Rect2.grow(), has_point()), a direction turned by orthogonal() and a
+# Basis scaled.
+func game_shape_methods(n: int) -> float:
+	var buttons: Array[Rect2] = []
+	for i in 16:
+		buttons.append(Rect2(i * 40.0, (i % 4) * 30.0, 36.0, 26.0))
+	var basis := Basis.IDENTITY
+	var direction := Vector2(1.0, 0.25)
+	var hits := 0
+	var total := 0.0
+	for i in n / 64:
+		var point := Vector2(float(i % 640), float(i % 120))
+		for button: Rect2 in buttons:
+			if button.grow(2.0).has_point(point):
+				hits += 1
+		direction = direction.orthogonal()
+		total += direction.x
+		basis = basis.scaled(Vector3(1.0, 1.0001, 1.0))
+	return hits + total + basis.y.y
+
+
 func game_vectors(n: int) -> float:
 	var transform := Transform3D(Basis(Vector3(0.8, 0.1, 0), Vector3(-0.1, 0.9, 0.2), Vector3(0, -0.2, 1.1)), Vector3(1, 2, 3))
 	var basis := transform.basis
@@ -1512,6 +1562,20 @@ func game_untyped_clamps():
 		var blend = clamp(speed / 12.0, 0.0, 1.0)
 		score += combo + int(blend * 3.0)
 	return score + int(health)
+
+
+# Utility functions of ints and floats called with untyped values, as
+# untyped code often calls them: elements of an untyped Array given to
+# absi(), mini(), absf(), sqrt(), lerpf() and floori().
+func game_untyped_int_utilities(n):
+	var samples = [3, -7, 12, 0, 25, -1, 8, 40, 2.5, -0.75]
+	var total = 0
+	var drift = 0.0
+	for i in range(n / 16):
+		var s = samples[i % 10]
+		total = clampi(total + absi(s), -1000, 1000) - mini(s, 5)
+		drift = lerpf(drift, sqrt(absf(s)), 0.25) + floori(s) * 0.01
+	return total + floori(drift)
 
 
 # Movement as untyped code often writes it: vector locals stepped,

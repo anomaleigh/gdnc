@@ -115,6 +115,7 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			}
 			declare_local("int64_t", v + key, converted_value);
 		}
+		loop.variable_step = address(p_op, "step").mode != Address::CONSTANT;
 		return true;
 	}
 	if (p_op_name == "for") {
@@ -125,6 +126,15 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 		if (loop.range) {
 			declare_local("int64_t", v + "count", v + "from");
 			declare_local("bool", v + "more", vformat("%sfrom == %sto ? false : (%sfrom < %sto ? %sstep > 0 : %sstep < 0)", v, v, v, v, v, v));
+			if (loop.variable_step) {
+				// The interpreter's test after each step, `(step < 0 && count <=
+				// to) || (step > 0 && count >= to)` ends the loop, is `count <
+				// to` going up and `count > to` going down: the loop is entered
+				// only with a step of its direction (never 0), which does not
+				// change, and ~x reverses the order of ints exactly. So one
+				// compare, with the step's sign tested once here.
+				declare_local("int64_t", v + "flip", vformat("%sstep < 0 ? -1 : 0", v));
+			}
 			line(vformat("while (%smore) {", v));
 			depth++;
 			value = v + "count";
@@ -277,7 +287,11 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 		}
 		if (loop.range) {
 			line(vformat("%scount = gdnc::wrap_add(%scount, %sstep);", v, v, v));
-			line(vformat("%smore = !((%sstep < 0 && %scount <= %sto) || (%sstep > 0 && %scount >= %sto));", v, v, v, v, v, v, v));
+			if (loop.variable_step) {
+				line(vformat("%smore = (%scount ^ %sflip) < (%sto ^ %sflip);", v, v, v, v, v));
+			} else {
+				line(vformat("%smore = !((%sstep < 0 && %scount <= %sto) || (%sstep > 0 && %scount >= %sto));", v, v, v, v, v, v, v));
+			}
 		} else if (loop.bounded == Variant::STRING) {
 			line(vformat("%scount++;", v));
 			line(vformat("%smore = %scount < %ssize;", v, v, v));
@@ -955,12 +969,15 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 	// Packed arrays of ints and floats with a plain value, and of
 	// vectors and colours with a value of exactly the element's type:
 	// through the array, without a Variant per element
-	// (gdnc::packed_get()).
+	// (gdnc::packed_get()). An Array's element read into an int, a float, a
+	// bool or a value type: converted in place, without a Variant copy
+	// (gdnc::array_get()).
 	bool numbers = false;
 	const char *packed = packed_class(type, &numbers);
 	const Kind value_kind = kind_of(value.type);
 	const bool plain = numbers ? (value_kind == Kind::INT || value_kind == Kind::FLOAT) : value_kind == kind_of_builtin(Variant::get_indexed_element_type(type));
-	if (packed != nullptr && plain) {
+	const bool array_native = !p_set && type == Variant::ARRAY && is_native(value_kind);
+	if ((packed != nullptr && plain) || array_native) {
 		line("{");
 		depth++;
 		String base_variant;
@@ -974,7 +991,8 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 		} else {
 			base_variant = vformat("gdnc::as_variant(%s)", read(base));
 			line(vformat("%s element;", cpp_type(value_kind)));
-			line(vformat("if (!gdnc::packed_get<%s>(%s, %s, element)) {", packed, base_variant, read(index)));
+			const String getter = array_native ? String("gdnc::array_get") : vformat("gdnc::packed_get<%s>", packed);
+			line(vformat("if (!%s(%s, %s, element)) {", getter, base_variant, read(index)));
 		}
 		depth++;
 		// Release: SET_INDEXED_VALIDATED goes on; GET_INDEXED_VALIDATED
@@ -1084,6 +1102,8 @@ bool ScriptEmitter::emit_keyed(const IROp &p_op, bool p_set) {
 		return true;
 	}
 	const bool direct = !p_set && is_variant_variable(address(p_op, "target")); // Read straight into the variable.
+	const Kind target_kind = p_set ? Kind::VARIANT : kind_of(address(p_op, "target").type);
+	const bool native = is_native(target_kind);
 	line("{");
 	depth++;
 	String base_variant;
@@ -1100,10 +1120,17 @@ bool ScriptEmitter::emit_keyed(const IROp &p_op, bool p_set) {
 		line(vformat("if (!gdnc::set_keyed(%s, %s, value)) {", base_variant, index_variant));
 	} else {
 		base_variant = vformat("gdnc::as_variant(%s)", read(address(p_op, "source")));
-		if (!direct) {
-			line("gdnc::LocalVariant value;");
+		if (native) {
+			// Into an int, a float, a bool or a value type: converted where
+			// it is (gdnc::get_keyed_native()), no Variant copy.
+			line(vformat("%s value;", cpp_type(target_kind)));
+			line(vformat("if (!gdnc::get_keyed_native(%s, %s, value)) {", base_variant, index_variant));
+		} else {
+			if (!direct) {
+				line("gdnc::LocalVariant value;");
+			}
+			line(vformat("if (!gdnc::get_keyed(%s, %s, %s)) {", base_variant, index_variant, direct ? write(address(p_op, "target")) : String("value")));
 		}
-		line(vformat("if (!gdnc::get_keyed(%s, %s, %s)) {", base_variant, index_variant, direct ? write(address(p_op, "target")) : String("value")));
 	}
 	depth++;
 	// Release: SET_KEYED goes on; GET_KEYED too, with the engine's
@@ -1113,6 +1140,8 @@ bool ScriptEmitter::emit_keyed(const IROp &p_op, bool p_set) {
 	line("}");
 	if (p_set) {
 		write_back(address(p_op, "target"));
+	} else if (native) {
+		line(store(address(p_op, "target"), "value"));
 	} else if (!direct) {
 		line(store(address(p_op, "target"), read_local_variant("value", kind_of(address(p_op, "target").type))));
 	}

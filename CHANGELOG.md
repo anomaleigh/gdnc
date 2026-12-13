@@ -5,6 +5,33 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc4.4 for Godot 4.8 (2026-12-13)
+
+### Changed
+
+- **Reading a typed Array's elements is faster.** Reading an element
+  into an int, a float, a bool, a vector, a Color or another value type
+  (`var n: int = counts[i]`, `var p: Vector2 = points[i]`) now converts
+  it where it is, with no temporary copy: twice as fast as in rc4.3 in
+  the typed-array benchmark, and particle-style loops take about 13 %
+  less time.
+- **`for i in range(from, to, step)` is faster when the step is a
+  variable.** Each pass now checks the end with one comparison, as with
+  a constant step. With the faster Array reads, a segmented sieve of
+  Eratosthenes takes 16 % less time than in rc4.3.
+- **Int and float utility functions are faster on untyped values.**
+  `absi()`, `mini()`, `maxf()`, `clampf()`, `lerpf()`, `floori()`,
+  `sqrt()`, `wrapi()` and the others already computed in compiled code
+  for typed values now are for untyped ones too, where they called into
+  the engine: about twice as fast.
+- **Reading a Dictionary value into a typed variable is faster.**
+  `var gems: int = inventory["gem"]` now converts the value where it is
+  found, one copy fewer.
+- **`Rect2.has_point()`, `Rect2.grow()`, `Basis.scaled()` and
+  `Vector2.orthogonal()` are faster**, computed in compiled code where
+  they called into the engine: hit tests against grown rectangles take
+  under half the time they did in rc4.3.
+
 ## 1.0.0-rc4.3 for Godot 4.8 (2026-12-13)
 
 ### Fixed

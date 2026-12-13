@@ -184,11 +184,27 @@ def exports(game):
     export("macOS", compiled, project=project, release=True)
     expect_no_sources(next(compiled.glob("Contents/Resources/*.pck")), main_scene=False)
     try:
-        presets.write_text(original.replace("[preset.0.options]\n", "[preset.0.options]\n\ngdnc/compile_scripts=false\n", 1))
+        presets.write_text(interpreted_presets(original))
         export("macOS", interpreted, project=project, release=True)
     finally:
         presets.write_text(original)
+    expect_sources(next(interpreted.glob("Contents/Resources/*.pck")))
     return app_binary(compiled), app_binary(interpreted)
+
+
+def interpreted_presets(original):
+    """``original`` with the macOS preset's (preset 0's) `gdnc/compile_scripts` set to false, replacing a value the project sets."""
+    head, header, rest = original.partition("[preset.0.options]\n")
+    options, next_header, tail = rest.partition("\n[")
+    options = re.sub(r"^gdnc/compile_scripts=.*\n?", "", options, flags=re.M)
+    return head + header + "gdnc/compile_scripts=false\n" + options + next_header + tail
+
+
+def expect_sources(pck):
+    """Fail unless the exported pack ``pck`` holds GDScript: an interpreted export left compiled would be timed against itself."""
+    listing = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "pck_ls.py"), str(pck)], capture_output=True, text=True)
+    if not any(entry.endswith((".gd", ".gdc")) for entry in listing.stdout.splitlines()):
+        raise CheckFailed(f"the interpreted export holds no GDScript: it was compiled\n{listing.stdout}{listing.stderr}")
 
 
 def symbol_folders(game):

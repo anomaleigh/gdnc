@@ -2745,6 +2745,67 @@ bool packed_string_get(const godot::Variant &p_array, int64_t p_index, godot::Va
 	return get_indexed_engine(p_base, p_index, r_ret);
 }
 
+// `base[index]` read into an int, a float, a bool or a value type (Vector2,
+// Color...), as get_indexed() and to_int(), to_float(), to_bool() or
+// to_value() read it: an Array's element converted in place, without a
+// Variant copy; out of bounds and anything else, through get_indexed()
+// (array_get_other()).
+template <typename T>
+inline T to_native(const godot::Variant &p_value) {
+	if constexpr (std::is_same_v<T, int64_t>) {
+		return to_int(p_value);
+	} else if constexpr (std::is_same_v<T, double>) {
+		return to_float(p_value);
+	} else if constexpr (std::is_same_v<T, bool>) {
+		return to_bool(p_value);
+	} else {
+		return to_value<T>(p_value);
+	}
+}
+template <typename T>
+[[gnu::cold, gnu::noinline]] bool array_get_other(const godot::Variant &p_base, int64_t p_index, T &r_value) {
+	LocalVariant value;
+	if (!get_indexed(p_base, p_index, value.get())) {
+		return false;
+	}
+	r_value = to_native<T>(value.get());
+	return true;
+}
+template <typename T>
+[[gnu::always_inline]] inline bool array_get(const godot::Variant &p_base, int64_t p_index, T &r_value) {
+	if (const godot::Variant *element = array_element(p_base, p_index)) {
+		r_value = to_native<T>(*element);
+		return true;
+	}
+	return array_get_other(p_base, p_index, r_value);
+}
+
+// get_keyed() read into an int, a float, a bool or a value type
+// (to_native()): a Dictionary's value converted where it is, without a
+// Variant copy. On failure `r_value` is what the caller's release build
+// stores, get_keyed()'s failure value (nil) converted. Out of line: the
+// lookup is large.
+template <typename T>
+[[gnu::noinline]] bool get_keyed_native(const godot::Variant &p_base, const godot::Variant &p_key, T &r_value) {
+	if (type_of(p_base) == godot::Variant::DICTIONARY) {
+		const uint8_t *element;
+		switch (dictionary_element(p_base, p_key, element)) {
+			case DictionaryFind::FOUND:
+				r_value = to_native<T>(dictionary_value(element));
+				return true;
+			case DictionaryFind::ABSENT:
+				r_value = to_native<T>(nil_variant.get());
+				return false;
+			case DictionaryFind::ENGINE:
+				break;
+		}
+	}
+	LocalVariant value;
+	const bool found = get_keyed(p_base, p_key, value.get());
+	r_value = to_native<T>(value.get());
+	return found;
+}
+
 // Array writes in the engine's memory, as VariantIndexedSetGet_Array::set()
 // and Array::set() make them: not read-only, the index in bounds (negative
 // from the end), the value of the typed element type exactly (or the Array

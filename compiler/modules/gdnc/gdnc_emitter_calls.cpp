@@ -430,7 +430,11 @@ void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &
 // absi(), floori(), lerpf() and the other utility functions of a few
 // operations, with arguments of exactly their types: computed inline
 // (gdnc::utility in bridge/src/gdnc_runtime.h mirrors the engine's code).
-bool ScriptEmitter::emit_inline_utility(const IROp &p_op, const String &p_name) {
+// With `p_untyped`, after the debug build's argument check, untyped
+// arguments too: converted to an int or float parameter by to_int() or
+// to_float(), the conversion godot-cpp's call made (Variant's operator
+// int64_t or double), without the engine's call.
+bool ScriptEmitter::emit_inline_utility(const IROp &p_op, const String &p_name, bool p_untyped) {
 	static const char *const INLINE[] = { "absi", "absf", "signi", "signf", "maxi", "maxf", "mini", "minf", "clampi", "clampf",
 		"floori", "ceili", "roundi", "posmod", "fposmod", "wrapi", "lerpf", "inverse_lerp", "remap", "move_toward",
 		"sqrt", "deg_to_rad", "rad_to_deg", "is_zero_approx", "is_equal_approx", "smoothstep", "wrapf", "snappedf" };
@@ -454,6 +458,10 @@ bool ScriptEmitter::emit_inline_utility(const IROp &p_op, const String &p_name) 
 		if (argument == Kind::INT && parameter == Kind::FLOAT) {
 			// The call with Variants converts it so (VariantCaster<double>).
 			values.push_back(vformat("double(%s)", read(args[i])));
+			continue;
+		}
+		if (p_untyped && argument == Kind::VARIANT && (parameter == Kind::INT || parameter == Kind::FLOAT)) {
+			values.push_back(vformat("gdnc::%s(gdnc::as_variant(%s))", parameter == Kind::INT ? "to_int" : "to_float", read(args[i])));
 			continue;
 		}
 		if (argument != parameter) {
@@ -641,7 +649,7 @@ bool ScriptEmitter::emit_call_utility(const IROp &p_op) {
 		return true;
 	}
 	emit_utility_argument_check(p_op, name);
-	if (emit_variant_utility(p_op, name)) {
+	if (emit_inline_utility(p_op, name, true) || emit_variant_utility(p_op, name)) {
 		return true;
 	}
 	Vector<String> args;

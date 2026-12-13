@@ -52,6 +52,8 @@ HOT void hot_assign_name_text(Variant &r_target, const Variant &p_name) { gdnc::
 
 // Containers: Array and packed array elements, sizes, Dictionary reads.
 HOT bool hot_array_get(const Variant &p_array, int64_t p_index, Variant &r_ret) { return gdnc::get_indexed(p_array, p_index, r_ret); }
+HOT bool hot_array_get_int(const Variant &p_array, int64_t p_index, int64_t &r_value) { return gdnc::array_get(p_array, p_index, r_value); }
+HOT bool hot_array_get_vector2(const Variant &p_array, int64_t p_index, Vector2 &r_value) { return gdnc::array_get(p_array, p_index, r_value); }
 HOT bool hot_array_set(Variant &r_array, int64_t p_index, const Variant &p_value) { return gdnc::set_indexed(r_array, p_index, p_value); }
 HOT int64_t hot_array_size(const Variant &p_array) { return gdnc::array_size(p_array); }
 HOT void hot_iter_get_into(const Variant &p_container, const Variant &p_iter, Variant &r_variable, bool &r_valid) { gdnc::iter_get_into(p_container, p_iter, r_variable, r_valid); }

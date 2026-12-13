@@ -51,10 +51,10 @@ KINDS = [
     ("object creation", r"gdnc::script_new\(", True),
     ("for loop, generic iteration", r"\.iter_init\(", True),
     # An int index on a typed Array, Dictionary or packed array: in place.
-    ("index of a typed value", r"gdnc::((get|set)_indexed|array_element)\(|gdnc::packed_(get|set)<", False),
+    ("index of a typed value", r"gdnc::((get|set)_indexed|array_element|array_get)\(|gdnc::packed_(get|set)<", False),
     # Native for Arrays and Dictionaries held in the Variant; the engine's
     # for anything else.
-    ("index or key, generic", r"gdnc::(get|set)_keyed\(", True),
+    ("index or key, generic", r"gdnc::(get|set)_keyed(_native)?\(", True),
     ("operator, generic", r"gdnc::evaluate(_at)?\(", True),
     ("constructor, generic", r"gdnc::construct_call\(", True),
     ("engine call, Variant arguments", r"gdnc::call_method_bind\(", True),
@@ -100,7 +100,9 @@ def self_test():
         ("property by name", "valid = gdnc::get_named(gdnc::as_variant(l3_v), name_7(), value);"),
         ("property by name", "valid = gdnc::get_named_not_member(gdnc::as_variant(l3_v), name_7(), value);"),
         ("index of a typed value", "if (!gdnc::get_indexed(gdnc::as_variant(l4_v), l12_i, value)) {"),
+        ("index of a typed value", "if (!gdnc::array_get(gdnc::as_variant(self->m3.get()), l8_i, element)) {"),
         ("index or key, generic", "if (!gdnc::get_keyed(gdnc::as_variant(l4_v), key, value)) {"),
+        ("index or key, generic", "if (!gdnc::get_keyed_native(gdnc::as_variant(l5_v), key, value)) {"),
         ("call by name", "l4_v.callp(name_57(), args, 1, ret.get(), call_error);"),
         ("operator, generic", "if (!gdnc::evaluate_at(Variant::OP_ADD, gdnc::as_variant(l5_v), b, t0_v, place)) {"),
         ("engine call, Variant arguments", "if (!gdnc::call_method_bind(cache, self->owner.object(), args, 1, ret, error)) {"),

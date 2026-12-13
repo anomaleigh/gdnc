@@ -140,6 +140,8 @@ class ScriptEmitter {
 		int id = 0;
 		bool is_for = false;
 		bool range = false;
+		// A range's step is known only at run time (for<id>_flip).
+		bool variable_step = false;
 		bool continued = false; // A `continue` jumps to for<id>_next.
 		// The container is typed as an object, which the interpreter iterates
 		// with its own opcodes (ITERATE_BEGIN_OBJECT) and messages.
@@ -421,7 +423,7 @@ class ScriptEmitter {
 	bool emit_call_native_static(const IROp &p_op);
 	bool emit_call_builtin_type_static(const IROp &p_op);
 	void emit_utility_argument_check(const IROp &p_op, const String &p_name);
-	bool emit_inline_utility(const IROp &p_op, const String &p_name);
+	bool emit_inline_utility(const IROp &p_op, const String &p_name, bool p_untyped = false);
 	bool emit_number_utility(const IROp &p_op, const String &p_name);
 	bool emit_call_utility(const IROp &p_op);
 	bool emit_variant_utility(const IROp &p_op, const StringName &p_name);
