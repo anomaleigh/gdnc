@@ -37,6 +37,12 @@ public:
 	// are neither in the editor nor in any export.
 	static bool skips_folder(const String &p_path);
 
+	// Ends this process (and on Unix the process group it leads, with the
+	// compiles it started) as soon as the process `p_pid`, its parent, is
+	// gone: a compiler whose editor was killed never runs on, even stuck
+	// (`gdnc build --parent-pid`).
+	static void exit_with_parent(int64_t p_pid);
+
 	// Writes the universal (fat) Mach-O file `p_out` holding the thin
 	// libraries `p_slices`, as Godot's macOS export writes one
 	// (LipO::create_file()); returns an error, or an empty string.

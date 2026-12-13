@@ -1260,6 +1260,8 @@ bool build_library(const String &p_toolchain, const String &p_target, const Stri
 	// compiler runs, rather than being killed while they write the cache
 	// (run_compiler() ends it only if it does not stop).
 	args.append_array({ "--stop-file", build_stop_file() });
+	// A compiler whose editor is killed ends with it, as Cancel cannot reach it.
+	args.append_array({ "--parent-pid", String::num_int64(OS::get_singleton()->get_process_id()) });
 	args.push_back(temporary);
 	const String compiler = p_toolchain.path_join(on_windows() ? "gdnc.exe" : "gdnc");
 	String text;

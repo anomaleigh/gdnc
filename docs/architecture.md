@@ -138,7 +138,9 @@ The same library, loaded in the editor, adds:
   stops responding. Its Cancel button stops a download at once, and a
   compile through `gdnc build --stop-file` between compiler runs; a
   compiler still running ten seconds later is ended
-  (`gdnc_toolchain.cpp`, `BUILD_KILL_MSEC`).
+  (`gdnc_toolchain.cpp`, `BUILD_KILL_MSEC`). A compiler whose editor is
+  killed ends itself (`gdnc build --parent-pid`,
+  `GDNCCompiler::exit_with_parent()`).
 
 ### The toolchain (`tools/package_toolchain.py`, `tools/zig_build.py`)
 

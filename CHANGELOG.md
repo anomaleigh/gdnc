@@ -5,6 +5,17 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc4.3 for Godot 4.8 (2026-12-13)
+
+### Fixed
+
+- **A compiler no longer runs on after its editor is killed.** If the
+  editor was killed or crashed during an export or Run Compiled, the
+  compiler it had started could keep running, holding the addon's files
+  so that they could not be deleted or replaced. It now ends, with the compiles it
+  started, as soon as the editor is gone. Reported by
+  [AntzGames](https://youtube.com/@AntzGames).
+
 ## 1.0.0-rc4.2 for Godot 4.8 (2026-12-13)
 
 ### Changed

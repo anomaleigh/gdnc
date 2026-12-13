@@ -382,6 +382,7 @@ void GDNCCompiler::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("leave_out", "paths"), &GDNCCompiler::leave_out);
 	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("find_builtin_scripts", "file"), &GDNCCompiler::find_builtin_scripts);
 	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("skips_folder", "path"), &GDNCCompiler::skips_folder);
+	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("exit_with_parent", "pid"), &GDNCCompiler::exit_with_parent);
 	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("write_fat", "out", "slices"), &GDNCCompiler::write_fat);
 	ClassDB::bind_method(D_METHOD("dump_ir", "path"), &GDNCCompiler::dump_ir);
 	ClassDB::bind_method(D_METHOD("get_last_error"), &GDNCCompiler::get_last_error);

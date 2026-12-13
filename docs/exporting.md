@@ -183,7 +183,8 @@ once, a compile once the files already compiling finish (a second or
 two; a compiler that has not stopped ten seconds later is ended). The
 export then fails as cancelled, or Run Compiled runs nothing,
 and no library is left behind. Closing the editor stops the
-download, and the next start begins it again. Each other target (a
+download, and the next start begins it again; if the editor is killed
+during a compile, the compiler ends too. Each other target (a
 universal macOS export needs the x86-64 one too) adds its runtime pack on
 its first export. Every pack is checked against the `.sha256` file published
 next to it and unpacked into the cache. To keep the host pack small, it

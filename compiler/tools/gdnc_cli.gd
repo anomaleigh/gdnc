@@ -28,7 +28,7 @@
 #
 #   build [--toolchain <dir>] --target <target> --config <config> [--key <hex>]
 #         [--symbols <dir>] [--keep-public-names] [--strip-names-aggressively]
-#         [--protect-strings] [--leave-out <file>] [--stop-file <file>] <out>
+#         [--protect-strings] [--leave-out <file>] [--stop-file <file>] [--parent-pid <pid>] <out>
 #                        Compile every script and build the game's GDExtension
 #                        library <out> (an absolute path) with the toolchain
 #                        bundle's zig (Xcode's clang for iOS and visionOS)
@@ -59,6 +59,10 @@
 #                        --stop-file names a file whose existence stops the
 #                        build, failing, once the compiler runs already
 #                        started finish: the editor's Cancel button makes it.
+#                        --parent-pid names the process that started the
+#                        build (the editor): once it is gone, the compiler
+#                        ends at once with the compiles it started, even
+#                        stuck (GDNCCompiler.exit_with_parent()).
 #
 #   symbolize [--symbols <dir>] [--library <file>] [<crash.txt>]
 #                        Print a crash log (the file, or standard input) with
@@ -299,7 +303,7 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 			i += 1
 			continue
 		match args[i]:
-			"--toolchain", "--target", "--config", "--key", "--symbols", "--leave-out", "--stop-file":
+			"--toolchain", "--target", "--config", "--key", "--symbols", "--leave-out", "--stop-file", "--parent-pid":
 				if i + 1 >= args.size():
 					printerr("gdnc: %s needs a value" % args[i])
 					return 1
@@ -316,6 +320,11 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 					leave_out = value
 				elif args[i] == "--stop-file":
 					_stop_file = value
+				elif args[i] == "--parent-pid":
+					if not value.is_valid_int():
+						printerr("gdnc: --parent-pid must be a process ID")
+						return 1
+					GDNCCompiler.exit_with_parent(value.to_int())
 				else:
 					config = value
 				i += 2
@@ -323,7 +332,7 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 				out = args[i]
 				i += 1
 	if target.is_empty() or config.is_empty() or out.is_empty():
-		printerr("gdnc: usage: build [--toolchain <dir>] --target <target> --config <config> [--key <hex>] [--symbols <dir>] [--keep-public-names] [--strip-names-aggressively] [--protect-strings] [--leave-out <file>] [--stop-file <file>] <out>")
+		printerr("gdnc: usage: build [--toolchain <dir>] --target <target> --config <config> [--key <hex>] [--symbols <dir>] [--keep-public-names] [--strip-names-aggressively] [--protect-strings] [--leave-out <file>] [--stop-file <file>] [--parent-pid <pid>] <out>")
 		return 1
 	if not key.is_empty() and (key.length() != 64 or not key.is_valid_hex_number()):
 		printerr("gdnc: --key must be 64 hex digits (32 bytes)")

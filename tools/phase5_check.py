@@ -29,7 +29,10 @@ export presets, and the development toolchain bundle
 - stop-file: a build stopped mid-compile (the editor's Cancel) leaves no
   library, lock or broken object behind.
 - cancel: a compiler that does not stop after Cancel is ended, and the
-  export fails as cancelled.
+  export fails as cancelled; the editor names itself as the compiler's
+  --parent-pid.
+- editor-gone: a compiler whose editor is killed mid-build ends at once
+  with the compiles it started, leaving no library (issue #8).
 
 Linux and Windows export templates are not installed; the Linux exports use
 the official Linux Godot binary (tools/linux_check.py downloads it) as
@@ -334,7 +337,7 @@ def check_update(env, fetched, data, toolchain, served, expect_fetched):
         for path in (stale, stale_checksum):
             os.utime(path, (old, old))
         # The addon is checked last, against the update.
-        opened = open_editor_until(env, "GDNC: this project's GDNC addon")
+        opened = open_editor_until(env, "GDNC: a new version of the GDNC addon")
         staging = sorted(path.name for path in update.parent.glob(host_pack_name() + ".*"))
         shutil.rmtree(current)
         if staging != [current.name]:
@@ -834,8 +837,9 @@ def check_cancel(toolchain):
         if entry.name != "gdnc":
             (hung / entry.name).symlink_to(entry)
     pid_file = hung / "pid"
+    args_file = hung / "args"
     gdnc = hung / "gdnc"
-    gdnc.write_text(f"#!/bin/sh\necho $$ > '{pid_file}'\nexec sleep 600\n")
+    gdnc.write_text(f"#!/bin/sh\necho $$ > '{pid_file}'\necho $PPID \"$@\" > '{args_file}'\nexec sleep 600\n")
     gdnc.chmod(0o755)
     env = dict(os.environ, GDNC_TOOLCHAIN=str(hung), GDNC_CANCEL_BUILD_AFTER_MSEC="500")
     start = time.monotonic()
@@ -853,7 +857,66 @@ def check_cancel(toolchain):
             pass
     if pid is None or running or result.returncode == 0 or "export failed: cancelled" not in output or took > 120:
         raise CheckFailed(f"cancel: the stuck compiler was not ended (started: {pid is not None}, still running: {running}, exit code {result.returncode}, {took:.0f} s)\n{output[-3000:]}")
+    # Its parent is the editor, which must name itself (check_editor_gone()).
+    parent, *arguments = args_file.read_text().split() if args_file.exists() else ["?"]
+    if f"--parent-pid {parent}" not in " ".join(arguments):
+        raise CheckFailed(f"cancel: the editor (pid {parent}) did not pass --parent-pid naming itself: {arguments}")
     print(f"PASS cancel ({took:.0f} s)")
+
+
+def check_editor_gone(toolchain, parent_pid=True):
+    """A compiler whose editor is killed mid-build ends at once, with the
+    compiles it started (issue #8: compilers left running after the editor
+    was killed held the addon's files). A stand-in editor starts `gdnc
+    build --parent-pid` as the editor does (a session of its own, output
+    to a file it cannot lose) and is killed once compiling has begun; the
+    whole process group must be gone within seconds, with no library.
+    parent_pid=False leaves the option out: the check must then fail, the
+    build running on or finishing."""
+    obj = PROJECT / ".godot" / "gdnc" / "obj"
+    shutil.rmtree(obj, ignore_errors=True)  # A build long enough to kill.
+    library = WORK / "orphan" / "libgdnc.macos.template_debug.dylib"
+    log = WORK / "orphan.log"
+    library.parent.mkdir(parents=True, exist_ok=True)
+    command = [str(toolchain / "gdnc"), "--headless", "--path", str(PROJECT), "--script", str(toolchain / "gdnc_cli.gd"), "--",
+               "build", "--target", "macos-arm64", "--config", "template_debug", str(library)]
+    editor_code = (
+        "import os, subprocess, sys, time\n"
+        "command = sys.argv[3:]\n"
+        "if sys.argv[2] == '1':\n"
+        "    command[-1:-1] = ['--parent-pid', str(os.getpid())]\n"
+        "with open(sys.argv[1], 'w') as log:\n"
+        "    print(subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True).pid, flush=True)\n"
+        "time.sleep(600)\n")
+    editor = subprocess.Popen([sys.executable, "-I", "-c", editor_code, str(log), "1" if parent_pid else "0", *command],
+                              stdout=subprocess.PIPE, text=True)
+    compiler = int(editor.stdout.readline())
+    deadline = time.monotonic() + 300
+    # The precompiled header comes first; the scripts compile after it.
+    while not list(obj.rglob("*.pch")) and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+    def group_alive():
+        try:
+            os.killpg(compiler, 0)
+            return True
+        except ProcessLookupError:
+            return False
+
+    alive_before = group_alive()
+    editor.kill()
+    editor.wait()
+    killed = time.monotonic()
+    while group_alive() and time.monotonic() - killed < 300:
+        time.sleep(0.05)
+    took = time.monotonic() - killed
+    if group_alive():
+        os.killpg(compiler, 9)
+    built = library.exists()
+    shutil.rmtree(library.parent, ignore_errors=True)
+    if not alive_before or took > 5 or built:
+        raise CheckFailed(f"editor-gone: the compiler did not end with its editor (compiling when killed: {alive_before}, gone {took:.1f} s later, library built: {built})\n{log.read_text()[-3000:]}")
+    print(f"PASS editor-gone ({took:.1f} s)")
 
 
 def check_library_key(toolchain):
@@ -950,6 +1013,7 @@ def main():
         check_run_compiled_button(toolchain, main_scene=False)
         check_stop_file(toolchain)
         check_cancel(toolchain)
+        check_editor_gone(toolchain)
         if not args.skip_linux:
             check_linux(toolchain)
     except CheckFailed as failure:
