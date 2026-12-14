@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Run the conformance tests of a Windows bundle, on Windows.
 
-tools/conformance.py --target windows-<arch> writes the bundle
+tools/conformance.py [--release] --target windows-<arch> writes the bundle
 (build/windows/, tools/test_targets.py) with this file as run_tests.py. On
 the Windows PC, with Python 3 and nothing else:
 
     python run_tests.py
 
-runs every test of each architecture in the bundle, interpreted and
-compiled, and writes results-<arch>.json beside this file. Bring those
+runs every test of each folder in the bundle (an architecture, with
+-release for release exports), interpreted and compiled, and writes
+results-<folder>.json beside this file. Bring those
 files back to build/windows/ on the machine that made the bundle, and run
 the same conformance.py command again to compare them.
 """

@@ -47,7 +47,9 @@ With --target the tests run elsewhere (tools/test_targets.py): in a Linux
 container of another architecture, in the iOS simulator, or on a Windows PC
 (a bundle the first run writes, run there by hand, whose results the second
 run compares). Both runs, the reference included, happen there; the
-results are compared with the same baseline.
+results are compared with the same baseline. --release works there too: on
+Windows its bundle goes beside the debug one (build/windows/<arch>-release),
+and one run_tests.py runs both.
 
 Usage:
     python3 tools/conformance.py [--update] [--only <glob>] [--strip-names] [--release] [--target <target>]
@@ -600,14 +602,14 @@ def run_all(tests, target, strip_names=False, show_diff=False):
         for test in [test for test in supported if test in WINDOWS_SET_ASIDE]:
             results[test] = ("UNSUPPORTED", WINDOWS_SET_ASIDE[test] + " (set aside on Windows)")
             supported.remove(test)
+    if getattr(target, "config", None) == "template_release":
+        set_aside = {**RELEASE_CRASHES, **RELEASE_DIFFERS}
+        for test in [test for test in supported if test in set_aside]:
+            results[test] = ("UNSUPPORTED", set_aside[test] + " (set aside with --release)")
+            supported.remove(test)
     target.tests = supported  # What a Windows bundle runs.
     target.start()
     try:
-        if getattr(target, "config", None) == "template_release":
-            set_aside = {**RELEASE_CRASHES, **RELEASE_DIFFERS}
-            for test in [test for test in supported if test in set_aside]:
-                results[test] = ("UNSUPPORTED", set_aside[test] + " (set aside with --release)")
-                supported.remove(test)
         if supported:
             try:
                 probe = target.run(supported[0], True, verbose=True)
@@ -777,7 +779,7 @@ def main():
     parser.add_argument("--only", help="run only tests matching this glob, e.g. 'res://runtime/features/for_*'")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--strip-names", action="store_true", help="compile with release name stripping")
-    parser.add_argument("--release", action="store_true", help="release exports, names stripped (host only)")
+    parser.add_argument("--release", action="store_true", help="release exports, names stripped (host and Windows only)")
     parser.add_argument("--diff", action="store_true", help="print how each failing test's runs differ")
     parser.add_argument("--target", choices=test_targets.TARGETS, default="host", help="where the tests run (tools/test_targets.py)")
     args = parser.parse_args()

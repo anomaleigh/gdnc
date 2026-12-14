@@ -167,21 +167,21 @@ compiled export was run there and matched the interpreted game; the
 conformance suite (Godot's GDScript tests and GDNC's) passes where a count
 is given, each test compared between a compiled and an interpreted export
 made with Godot's official template. Checked against Godot 4.8 stable on
-2026-12-14 (568 tests; Windows on 2026-12-13, 557 tests; the iOS simulator
-on 2026-12-12, 546 tests).
+2026-12-14 (570 tests; Windows 569 tests; the iOS simulator on 2026-12-12,
+546 tests).
 
 | Platform | Architecture | Built | Run here | Conformance | Status |
 | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 568/568 | done |
+| macOS | arm64 | yes | yes | 570/570 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | done |
 | Linux | x86-64 | yes | yes (Docker) | — | done |
 | Linux | arm64 | yes | yes (Docker) | — | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 568/568 | done |
-| Linux | arm32 | yes | yes (Docker, emulated) | 568/568 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 556/557 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 570/570 | done |
+| Linux | arm32 | yes | yes (Docker, emulated) | 570/570 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 568/569 | done |
 | Windows | arm64 | yes | not yet | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 556/557 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 568/569 | done |
 | Android | arm64, arm32, x86-64, x86 | yes | no (no emulator installed) | — | built only |
 | iOS | arm64 | device and simulator | yes (simulator) | 546/546 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | built only |
@@ -198,6 +198,11 @@ to `add_child()` crashes Godot's own Windows build, interpreted too. There
 the inline maths tests compare results with every NaN alike, as Godot's
 Windows build can give a NaN another sign (requirements.md, the sign of a
 NaN).
+
+## Special Thanks
+
+[AntzGames](https://youtube.com/@AntzGames) for his invaluable help, testing
+and feedback during the development of gdnc.
 
 ## AI-Assisted Development
 

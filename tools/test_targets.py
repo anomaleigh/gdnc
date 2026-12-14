@@ -278,7 +278,7 @@ class Linux(Host):
 
     def build(self, emit_dir):
         try:
-            zig_build.build(self.target, "template_debug", emit_dir, self.project / "bin" / zig_build.library_name(self.target, "template_debug"))
+            zig_build.build(self.target, self.config, emit_dir, self.project / "bin" / zig_build.library_name(self.target, self.config))
         except RuntimeError as error:
             return False, str(error)
         return True, ""
@@ -336,12 +336,16 @@ class Windows(Linux):
     (see the module's docstring). The results are those of the commit the
     bundle was made from: another commit's are refused."""
 
-    def __init__(self, project, target):
-        Host.__init__(self, project)
+    def __init__(self, project, target, config="template_debug"):
+        Host.__init__(self, project, config)
         self.name = self.target = target
         self.arch = target.split("-", 1)[1]
-        self.template = TEMPLATES / f"windows_debug_{self.arch}.exe"
-        self.results_file = WINDOWS_BUNDLE / f"results-{self.arch}.json"
+        release = config == "template_release"
+        self.template = TEMPLATES / f"windows_{'release' if release else 'debug'}_{self.arch}.exe"
+        # The bundle's folder: a release run beside the debug one, so one
+        # run_tests.py on Windows runs both.
+        self.folder_name = f"{self.arch}-release" if release else self.arch
+        self.results_file = WINDOWS_BUNDLE / f"results-{self.folder_name}.json"
         self.tests = []  # Set by conformance.run_all(): what the bundle runs.
         self.recorded = None
 
@@ -355,14 +359,15 @@ class Windows(Linux):
         for template in (self.template, self.template.with_name(self.template.stem + "_console.exe")):
             if not template.exists():
                 raise CheckFailed(f"{template} is missing: extract templates/{template.name} from Godot's export templates there")
-        folder = WINDOWS_BUNDLE / self.arch
+        folder = WINDOWS_BUNDLE / self.folder_name
         shutil.rmtree(folder, ignore_errors=True)
         (self.project / "export_presets.cfg").write_text("".join(
             WINDOWS_PRESET.format(index=index, name=f"Windows {kind}", features=features, arch=self.arch, template=self.template)
             for index, (kind, features) in enumerate((("interpreted", ""), ("compiled", "gdnc")))))
         for kind in ("interpreted", "compiled"):
             (folder / kind).mkdir(parents=True)
-            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), "--export-debug", f"Windows {kind}", str(folder / kind / "game.exe")],
+            export = "--export-release" if self.config == "template_release" else "--export-debug"
+            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), export, f"Windows {kind}", str(folder / kind / "game.exe")],
                                       capture_output=True, text=True, timeout=600)
             if exported.returncode != 0 or not (folder / kind / "game.exe").exists():
                 raise CheckFailed(f"the Windows {kind} export failed\n{exported.stdout[-3000:]}\n{exported.stderr[-3000:]}")
@@ -649,15 +654,16 @@ WINDOWS_BUNDLE = REPO / "build" / "windows"
 
 
 def target(name, project, release=False):
-    """The target called ``name`` (one of TARGETS) for ``project``; in release on the host only."""
+    """The target called ``name`` (one of TARGETS) for ``project``; in release on the host and Windows only."""
+    config = "template_release" if release else "template_debug"
     if name == "host":
-        return Host(project, "template_release" if release else "template_debug")
+        return Host(project, config)
+    if name.startswith("windows-"):
+        return Windows(project, name, config)
     if release:
-        raise CheckFailed("release builds run on the host target only")
+        raise CheckFailed("release builds run on the host and Windows targets only")
     if name == "ios-simulator":
         return IOSSimulator(project)
-    if name.startswith("windows-"):
-        return Windows(project, name)
     return Linux(project, name)
 
 
@@ -679,6 +685,14 @@ def self_test():
     assert linux.command("res://t.gd", False)[3] == "/w/conformance-arm32-interpreted/game"
     windows = target("windows-x86_32", Path("/p"))
     assert windows.template.name == "windows_debug_x86_32.exe" and windows.results_file.name == "results-x86_32.json"
+    released = target("windows-x86_64", Path("/p"), release=True)
+    assert released.config == "template_release" and released.template.name == "windows_release_x86_64.exe", released.template
+    assert released.folder_name == "x86_64-release" and released.results_file.name == "results-x86_64-release.json"
+    try:
+        target("linux-arm32", Path("/p"), release=True)
+        raise AssertionError("a release Linux target must be refused")
+    except CheckFailed:
+        pass
     windows.recorded = {"timeout": 60, "results": {"res://t.gd": {"interpreted": {"code": 0, "stdout": "a\n", "stderr": ""}, "compiled": {"code": None}}}}
     assert windows.run("res://t.gd", False).stdout == "a\n"
     try:

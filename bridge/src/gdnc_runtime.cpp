@@ -3042,7 +3042,12 @@ void clear_constants() {
 }
 
 Variant singleton(const char *p_name) {
-	return Engine::get_singleton()->get_singleton(StringName(String::utf8(p_name)));
+	// The engine's object, not godot-cpp's wrapper: a wrapper stays bound to
+	// it, and the engine frees Time, OS, ClassDB and other core singletons
+	// after unloading extensions (unregister_core_types()), calling the
+	// wrapper's free callback in unloaded code (a crash at exit on Windows).
+	const StringName name = StringName(String::utf8(p_name));
+	return object_variant(gdextension_interface::global_get_singleton(name._native_ptr()));
 }
 
 bool is_shared(const Variant &p_value) {

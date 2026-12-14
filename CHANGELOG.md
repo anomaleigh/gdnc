@@ -56,6 +56,11 @@ editor.
 
 ### Fixed
 
+- **A Windows game using `Time`, `IP` or `ResourceUID` no longer crashes
+  when it quits.** Compiled code left a godot-cpp object bound to each
+  engine singleton it read. Godot frees these three after unloading
+  GDNC's library, and on Windows that called into the unloaded library.
+  Compiled code now reads every singleton as the engine's own object.
 - **Scripts naming an add-on missing on the export platform fail as in
   GDScript.** A script naming a class or singleton of a GDExtension that
   has no library for the platform exported to (a Steam or voice add-on in a

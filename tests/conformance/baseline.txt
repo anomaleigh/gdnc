@@ -153,6 +153,7 @@ PASS res://gdnc/float_to_int.gd
 PASS res://gdnc/folded_conversions.gd
 PASS res://gdnc/folded_debug_checks.gd
 PASS res://gdnc/folded_gdscript_utilities.gd
+PASS res://gdnc/folded_int_arguments.gd
 PASS res://gdnc/folded_match_pattern.gd
 PASS res://gdnc/folded_math_constants.gd
 PASS res://gdnc/folded_math_lookup.gd
@@ -199,6 +200,7 @@ PASS res://gdnc/iterator_call_lines.gd
 PASS res://gdnc/lambda_call_checks.gd
 PASS res://gdnc/lambda_lifetimes.gd
 PASS res://gdnc/lambdas.gd
+PASS res://gdnc/late_singletons.gd
 PASS res://gdnc/leaked_at_exit.gd
 PASS res://gdnc/len_values.gd
 PASS res://gdnc/lent_arguments.gd

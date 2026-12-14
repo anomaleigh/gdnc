@@ -5,7 +5,8 @@ Windows 11 x86-64, in about 30 minutes, for each release (candidate
 first). It needs the published release: it checks the release's addon
 and the toolchain download too. The exported games themselves are checked
 test by test by `conformance.py --target windows-x86_64` and
-`windows-x86_32`; this checks the editor side.
+`windows-x86_32`, in debug and with `--release`; this checks the editor
+side.
 
 It needs Git, Python 3 and nothing else. Write down anything that differs
 from what a step says, with the exact message, and bring back the files
