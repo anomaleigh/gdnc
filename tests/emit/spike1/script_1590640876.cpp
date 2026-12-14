@@ -226,6 +226,7 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		#ifndef DEBUG_ENABLED
 		if (!gdnc::call_named(self->m2.get(), name_6(), args, 1, ret.get(), call_error))
 		#endif
+		if (!gdnc::call_script_function(self->m2.get(), name_6(), args, 1, ret.get(), call_error))
 		self->m2.get().callp(name_6(), args, 1, ret.get(), call_error);
 		if (call_error.error == GDEXTENSION_CALL_ERROR_INVALID_METHOD) { gdnc::call_script_static(self->m2.get(), name_6(), args, 1, ret.get(), call_error); }
 		if (call_error.error != GDEXTENSION_CALL_OK) {
@@ -392,6 +393,7 @@ extern const gdnc::ClassInfo class_info = {
 	/* static_create */ nullptr,
 	/* static_free */ nullptr,
 	/* static_init */ nullptr,
+	/* static_default */ nullptr,
 	/* init_folded */ nullptr,
 	/* dependencies */ { "res://counter.gd" },
 	/* static_properties */ {

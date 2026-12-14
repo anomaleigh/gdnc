@@ -1140,6 +1140,40 @@ void ScriptEmitter::declare_storage(const String &p_type, const String &p_name) 
 	line(vformat("%s &%s = %s_storage.get();", p_type, p_name, p_name));
 }
 
+// Declares `p_name`, where an engine call writes its result of C++ type
+// `p_storage`, a builtin the engine keeps on the heap, and returns what a
+// store moves into the result's target; an empty String, declaring
+// nothing, for any other storage. A String or StringName is held over
+// gdnc::LocalString or LocalStringName, and a packed array over
+// gdnc::EmptyPacked, empty without an engine call (gdnc::assign() moves
+// them on). Any other (Array, Dictionary, NodePath, Callable, Signal) is
+// the value inside a Variant made with its type, `p_name`_variant, as the
+// interpreter makes a call's result (VariantInternal::initialize()):
+// godot-cpp's value would be built, copied into the target and destroyed
+// through three engine calls.
+String ScriptEmitter::declare_heap_result(const String &p_storage, const String &p_name) {
+	if (p_storage == "String" || p_storage == "StringName") {
+		declare_storage(p_storage, p_name);
+		return vformat("std::move(%s)", p_name);
+	}
+	for (int i = Variant::NIL + 1; i < Variant::VARIANT_MAX; i++) {
+		const Variant::Type type = Variant::Type(i);
+		if (type == Variant::OBJECT || is_native(kind_of_builtin(type)) || p_storage != Variant::get_type_name(type)) {
+			continue;
+		}
+		if (type >= Variant::PACKED_BYTE_ARRAY && type <= Variant::PACKED_VECTOR4_ARRAY) {
+			line(vformat("gdnc::EmptyPacked<%s> %s_storage;", p_storage, p_name));
+			line(vformat("%s &%s = %s_storage.get();", p_storage, p_name, p_name));
+			return vformat("std::move(%s)", p_name);
+		}
+		declare_storage("Variant", p_name + "_variant");
+		line(vformat("gdnc::construct_empty(%s_variant, %s);", p_name, type_enum(type)));
+		line(vformat("%s &%s = *gdnc::internal_pointer<%s>(%s_variant);", p_storage, p_name, p_storage, p_name));
+		return vformat("std::move(%s_variant)", p_name);
+	}
+	return String();
+}
+
 // Declares variable `p_name` of C++ type `p_type`, set to `p_init`. In a
 // coroutine it is a frame field (bound by reference at the body's start)
 // and this only assigns it, so a resume jump never crosses an
@@ -1263,8 +1297,10 @@ bool ScriptEmitter::emit_parameter(int p_position, bool p_optional) {
 	};
 	if (is_typed_container(type)) {
 		String call;
-		const String example = typed_example(type);
-		const String example_argument = example.is_empty() ? String() : example + ", ";
+		bool scripted = false;
+		const String example = typed_example(type, scripted);
+		// A script element type's tests take the example's function (gdnc::TypedExample).
+		const String example_argument = example.is_empty() ? String() : example + (scripted ? ", " : "(), ");
 		if (type.builtin_type == Variant::ARRAY) {
 			const String element = element_type(type.get_container_element_type(0));
 			call = element.is_empty() ? String() : vformat("gdnc::typed_array_argument(%s, %s, %s%s)", arg, element, example_argument, name);
@@ -1711,10 +1747,14 @@ bool ScriptEmitter::emit_function(int p_index) {
 		if (const String reference = self_reference(); !reference.is_empty()) {
 			line(reference);
 		}
+		const int self_variant_at = out.length();
 		declare_variables();
 		out += debug_frame(p_index);
 		if (!emit_ops()) {
 			return false;
+		}
+		if (out.find("self_variant.get()", self_variant_at) != -1) {
+			out = out.insert(self_variant_at, "\t" + String(SELF_VARIANT) + "\n");
 		}
 		line("return;");
 		out += "}\n";
@@ -1749,6 +1789,7 @@ bool ScriptEmitter::emit_function(int p_index) {
 	if (const String reference = self_reference(); !reference.is_empty()) {
 		line(reference);
 	}
+	const int self_variant_at = out.length();
 	declare_variables();
 	if (rest_used()) {
 		line(vformat("l%d_v = gdnc::rest_arguments(p_args, p_argc, %d); // ...%s", function->rest_slot, function->params.size(), rest_name()));
@@ -1756,6 +1797,9 @@ bool ScriptEmitter::emit_function(int p_index) {
 	out += debug_frame(p_index);
 	if (!emit_ops()) {
 		return false;
+	}
+	if (out.find("self_variant.get()", self_variant_at) != -1) {
+		out = out.insert(self_variant_at, "\t" + String(SELF_VARIANT) + "\n");
 	}
 	line("return;");
 	out += "}\n";
@@ -1792,6 +1836,11 @@ String ScriptEmitter::rest_name() const {
 	}
 	return String();
 }
+
+// `self` read as a value (read() of Address::SELF): one Variant per run of
+// the function (gdnc::SelfVariant), declared after the self reference
+// where the emitted body reads it.
+const char *const ScriptEmitter::SELF_VARIANT = "gdnc::SelfVariant self_variant(self != nullptr ? self->owner.object() : nullptr);";
 
 // The reference GDScriptFunction::call() holds on the object of a
 // RefCounted script's instance while a function of it runs
@@ -2395,6 +2444,9 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 	if (const String reference = self_reference(); !reference.is_empty()) {
 		out += "\t" + reference + "\n";
 	}
+	if (body.contains("self_variant.get()")) {
+		out += "\t" + String(SELF_VARIANT) + "\n";
+	}
 	out += "\tGDExtensionInt &p_argc = frame->argc;\n\t(void)p_argc;\n\tVariant *r_ret = &frame->result.get();\n";
 	for (int i = 0; i < function->params.size(); i++) {
 		const String type = cpp_type(kind_of(function->params[i].type));
@@ -2900,6 +2952,20 @@ Error ScriptEmitter::emit(String &r_cpp, String &r_header, String &r_error) {
 	} else {
 		cpp += "\t/* static_init */ nullptr,\n";
 	}
+	// GDScript::_static_default_init(): each static variable of a builtin
+	// type its type's empty value, a typed container's typed. Those of a
+	// value type already are (Statics' zero values).
+	Vector<String> static_defaults;
+	for (const IRMember &variable : ir.statics) {
+		const GDScriptDataType &type = variable.type;
+		if (type.kind != GDScriptDataType::BUILTIN || type.builtin_type == Variant::NIL || kind_of(type) != Kind::VARIANT) {
+			continue;
+		}
+		const String target = vformat("statics->s%d", variable.index);
+		const String typed = is_typed_container(type) ? empty_typed_container(target, type) : String();
+		static_defaults.push_back(typed.is_empty() ? vformat("gdnc::construct_empty(%s, %s);", target, type_enum(type.builtin_type)) : typed);
+	}
+	cpp += static_defaults.is_empty() ? String("\t/* static_default */ nullptr,\n") : vformat("\t/* static_default */ []() {\n\t\t%s\n\t},\n", String("\n\t\t").join(static_defaults));
 	cpp += folded_inits.is_empty() ? String("\t/* init_folded */ nullptr,\n") : vformat("\t/* init_folded */ []() {\n\t\t%s\n\t},\n", String("\n\t\t").join(folded_inits));
 	Vector<String> static_dependencies;
 	for (int dependency : dependencies) {

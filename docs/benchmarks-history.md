@@ -1334,15 +1334,15 @@ The table that stood at the top of benchmarks.md before the re-run on Godot
 battle-board 4.34× (board AI 4.37×, fight AI 3.87×, fight simulation
 3.97×), monsters 1.46×.
 
-Three benchmarks are slower compiled on rc2: node_properties (9.2 to
-10.1 ms), engine_calls (7.4 to 7.8 ms) and grit_node_properties (23.7 to
-25.8 ms). That is Godot's build, not GDNC's: `bench.py --template-ab` runs
-the same GDNC library on rc1's and rc2's official macOS templates and
-shows the same slowdown. rc2's template gained the Vulkan driver (3.4 MB
-more code), which moved the engine's node functions to other alignments
-with identical machine code (`set_position` starts on a 64-byte boundary
-in rc1, 28 bytes past one in rc2). Every benchmark is still faster
-compiled than interpreted.
+Three compiled benchmarks take longer on rc2 than on rc1: node_properties
+(9.2 to 10.1 ms), engine_calls (7.4 to 7.8 ms) and grit_node_properties
+(23.7 to 25.8 ms). That is Godot's build, not GDNC's:
+`bench.py --template-ab` runs the same GDNC library on rc1's and rc2's
+official macOS templates and shows the same slowdown. rc2's template gained the
+Vulkan driver (3.4 MB more code), which moved the engine's node functions
+to other alignments with identical machine code (`set_position` starts on
+a 64-byte boundary in rc1, 28 bytes past one in rc2). Every benchmark is
+still faster compiled than interpreted.
 
 Release exports on Godot 4.8 rc1, measured 2026-12-02 23:35 GMT:
 

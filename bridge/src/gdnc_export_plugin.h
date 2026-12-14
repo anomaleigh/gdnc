@@ -77,6 +77,7 @@ public:
 	godot::String _get_name() const override { return "GDNC"; }
 	bool _supports_platform(const godot::Ref<godot::EditorExportPlatform> &p_platform) const override;
 	godot::TypedArray<godot::Dictionary> _get_export_options(const godot::Ref<godot::EditorExportPlatform> &p_platform) const override;
+	godot::String _get_export_option_warning(const godot::Ref<godot::EditorExportPlatform> &p_platform, const godot::String &p_option) const override;
 	godot::PackedStringArray _get_export_features(const godot::Ref<godot::EditorExportPlatform> &p_platform, bool p_debug) const override;
 	void _export_begin(const godot::PackedStringArray &p_features, bool p_is_debug, const godot::String &p_path, uint32_t p_flags) override;
 	void _export_file(const godot::String &p_path, const godot::String &p_type, const godot::PackedStringArray &p_features) override;

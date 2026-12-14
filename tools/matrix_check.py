@@ -10,9 +10,14 @@ an engine upgrade adds its new ones: every operator on every pair of
 operand types, every built-in method, member, index, constructor and
 utility function, iteration over every iterable type, and GDScript's own
 utility functions, each written untyped (`var a = ...`) and typed
-(`var a: Vector2 = ...`). Cases needing an object, a Callable or a typed
-container are left out, and so are those whose result changes from run to
-run (random numbers, hashes of addresses); EXCLUDED names the rest.
+(`var a: Vector2 = ...`). Objects get cases of their own (object_*): every
+operator the engine registers for an object, every method of Object, the
+utility functions taking one, and what GDScript does with one (`is`, `as`,
+truth, `== null`, `self`, storing and passing), each with every kind of
+object in OBJECTS (a Node, a RefCounted, the script's own instance, null,
+a freed object). Cases needing a Callable or a typed container are left
+out, and so are those whose result changes from run to run (random
+numbers, hashes, addresses); EXCLUDED names the rest.
 
 Each case is one function: a loop doing the operation four times per
 pass on values passed in as arguments (so no compiler can fold it). The
@@ -129,6 +134,50 @@ EXCLUDED = {
 }
 
 
+# The kinds of object the object cases use: (sample, static type in typed
+# cases). The helpers are in each cases script (CASES_HELPERS).
+OBJECTS = {
+    "node": ("_node()", "Node"),
+    "counted": ("_counted()", "RefCounted"),
+    "self": ("self", "RefCounted"),
+    "null": ("null", "Node"),
+    "freed": ("_freed()", "Object"),
+}
+# Object's methods left out: they change from run to run (ids,
+# addresses), queue work never run, or break the object.
+EXCLUDED_OBJECT_METHODS = {"get_instance_id", "to_string", "notification", "set_script", "call_deferred", "set_deferred", "free"}
+CASES_HELPERS = """\
+var made: Array[Node] = []
+var held = null
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for node in made:
+			node.free()
+
+
+func _node() -> Node:
+	var node := Node.new()
+	made.append(node)
+	return node
+
+
+func _counted() -> RefCounted:
+	return RefCounted.new()
+
+
+func _freed():
+	var object := Object.new()
+	object.free()
+	return object
+
+
+func _same(x):
+	return x
+"""
+
+
 def sample(type_name):
     """The sample for a type the API names, or None if the cases cannot make one."""
     if type_name.startswith(("enum::", "bitfield::")):
@@ -164,11 +213,11 @@ def cases(api):
 
     seen = set()
 
-    def add(name, params, args, body, result_type=None, mutating=None):
+    def add(name, params, args, body, result_type=None, mutating=None, flavours=("u", "t")):
         if name in seen:
             return  # `==` with a Variant, made the same type as an entry of its own.
         seen.add(name)
-        for flavour in ("u", "t"):
+        for flavour in flavours:
             ps = [(p, t if flavour == "t" else None) for p, t in params]
             rt = result_type if flavour == "t" else None
             receiver = mutating(flavour) if mutating else None
@@ -267,6 +316,66 @@ def cases(api):
         if function_name == "char":
             args = ["65"]
         add(f"gdscript_{name}", params, args, f"r = {function_name}({', '.join(p for p, _ in params)})", result)
+
+    # Objects: each case with each kind of object.
+    for kind, (object_sample, object_type) in OBJECTS.items():
+        # The operators the API lists with an object on the right.
+        for c in classes.values():
+            left = c["name"]
+            for op in c.get("operators", []):
+                if op.get("right_type") != "Object" or op["name"] not in BINARY or op["name"] == "%" or sample(left) is None:
+                    continue  # `%` writes the object's address.
+                add(f"object_op_{left}_{WORDS[op['name']]}_{kind}", [("a", typed(left)), ("b", object_type)], [sample(left), object_sample],
+                    f"r = a {BINARY[op['name']]} b", typed(op["return_type"]))
+        # Those the engine registers with one on the left (variant_op.cpp),
+        # which the API does not list: Object is not a built-in class.
+        for other, (other_sample, other_type) in OBJECTS.items():
+            for op in ("==", "!=", "and", "or"):
+                add(f"object_op_{WORDS[op]}_{kind}_{other}", [("a", object_type), ("b", other_type)], [object_sample, other_sample], f"r = a {op} b", "bool")
+        for right in ("bool", "int", "float"):
+            for op in ("and", "or"):
+                add(f"object_op_{WORDS[op]}_{kind}_{right}", [("a", object_type), ("b", right)], [object_sample, sample(right)], f"r = a {op} b", "bool")
+        for container in ("Array", "Dictionary"):
+            add(f"object_op_in_{kind}_{container}", [("a", object_type), ("b", container)], [object_sample, sample(container)], "r = a in b", "bool")
+        add(f"object_op_not_{kind}", [("a", object_type)], [object_sample], "r = not a", "bool")
+        if kind == "freed":
+            # A method or property of a freed object, untyped, is the freed
+            # memory's, unless the debugger is on (Variant::callp()): exported
+            # builds crash, interpreted as compiled. Typed, the argument is
+            # refused before the call.
+            continue
+        # Release interpreters call a typed null's method unchecked, and
+        # crash (OPCODE_CALL_METHOD_BIND): null's are untyped only.
+        flavours = ("u",) if kind == "null" else ("u", "t")
+        # Object's methods.
+        for method in next(c for c in api["classes"] if c["name"] == "Object")["methods"]:
+            arguments = method.get("arguments", [])
+            if method.get("is_vararg") or method["name"] in EXCLUDED_OBJECT_METHODS or any(sample(a["type"]) is None for a in arguments):
+                continue
+            names = [f"x{i}" for i in range(len(arguments))]
+            returned = method.get("return_value", {}).get("type")
+            result = "Array" if returned and returned.startswith("typedarray::") else typed(returned) if returned else None
+            call = f"a.{method['name']}({', '.join(names)})"
+            add(f"object_method_{method['name']}_{kind}", [("a", object_type)] + [(p, typed(a["type"])) for p, a in zip(names, arguments)],
+                [object_sample] + [sample(a["type"]) for a in arguments], f"r = {call}" if returned else call, result, flavours=flavours)
+        add(f"object_method_call_{kind}", [("a", object_type)], [object_sample], 'r = a.call(&"get_class")', None, flavours=flavours)
+        add(f"object_get_name_{kind}", [("a", object_type)], [object_sample], "r = a.name", None)
+        add(f"object_set_name_{kind}", [("a", object_type)], [object_sample], 'a.name = &"n"', None)
+    for kind, (object_sample, object_type) in OBJECTS.items():
+        # What GDScript does with one.
+        for label, body, result in [
+            ("is_Node", "r = a is Node", "bool"), ("is_RefCounted", "r = a is RefCounted", "bool"), ("as_Node", "r = a as Node", None),
+            ("truth", "r = 1 if a else 0", "int"), ("eq_null", "r = a == null", "bool"), ("ne_null", "r = a != null", "bool"),
+            ("typeof", "r = typeof(a)", "int"), ("is_instance_valid", "r = is_instance_valid(a)", "bool"),
+            ("weakref", "r = weakref(a)", None), ("store", "held = a", None), ("pass", "r = _same(a)", None),
+            ("eq_self", "r = a == self", "bool"), ("self_ne", "r = self != a", "bool"), ("is_same_self", "r = is_same(self, a)", "bool"),
+        ]:
+            if label == "as_Node" and kind == "freed":
+                continue  # Release interpreters cast the freed memory, and crash.
+            add(f"object_{label}_{kind}", [("a", object_type)], [object_sample], body, result)
+        add(f"object_is_same_{kind}", [("a", object_type), ("b", object_type)], [object_sample, object_sample], "r = is_same(a, b)", "bool")
+    for label, body in [("self", "r = self"), ("self_get_class", "r = self.get_class()"), ("implicit_get_class", "r = get_class()")]:
+        add(f"object_{label}", [], [], body, None)
     return out
 
 
@@ -318,9 +427,19 @@ func _ready() -> void:
 				var start := Time.get_ticks_usec()
 				result = cases.callv(name, [passes] + arguments)
 				nanoseconds = (Time.get_ticks_usec() - start) * 1000 / passes
-			print("%s %s%s %d" % [name, "error:" if failed else "", var_to_str(result).replace("\\n", "\\\\n").replace(" ", ""), nanoseconds])
+			print("%s %s%s %d" % [name, "error:" if failed else "", shown(result).replace("\\n", "\\\\n").replace(" ", ""), nanoseconds])
 	OS.remove_logger(counter)
 	get_tree().quit()
+
+
+# A result as text: an object as its class (or "freed"), since var_to_str()
+# would write its properties, some of them run to run different.
+static func shown(value) -> String:
+	if typeof(value) == TYPE_OBJECT:
+		return "<%s>" % (value.get_class() if is_instance_valid(value) else "freed")
+	if typeof(value) == TYPE_ARRAY:
+		return "[%s]" % ",".join(value.map(shown))
+	return var_to_str(value)
 '''
 
 
@@ -345,7 +464,7 @@ def write_project(selected):
         chunk = selected[first:first + CASES_PER_SCRIPT]
         path = f"res://cases_{first // CASES_PER_SCRIPT:03d}.gd"
         listing = ",\n\t\t".join(f'["{name}", [{", ".join(args)}]]' for name, _, args in chunk)
-        source = f"# Generated by tools/matrix_check.py.\nextends RefCounted\n\n\nfunc cases() -> Array:\n\treturn [\n\t\t{listing},\n\t]\n\n\n"
+        source = f"# Generated by tools/matrix_check.py.\nextends RefCounted\n\n{CASES_HELPERS}\n\nfunc cases() -> Array:\n\treturn [\n\t\t{listing},\n\t]\n\n\n"
         source += "\n\n\n".join(code for _, code, _ in chunk) + "\n"
         (project / path.removeprefix("res://")).write_text(source)
         scripts.append(path)
@@ -449,6 +568,9 @@ def self_test():
     assert by_name["gdscript_len_Array_u"].count("r = len(x0)") == 4
     assert "a = [" in by_name["method_Array_append_u"], by_name["method_Array_append_u"]
     assert "func get_Vector2_x_t(n: int, a: Vector2):" in by_name["get_Vector2_x_t"]
+    assert "func object_op_eq_node_self_t(n: int, a: Node, b: RefCounted):" in by_name["object_op_eq_node_self_t"]
+    assert "r = a.get_class()" in by_name["object_method_get_class_node_u"] and "r = a in b" in by_name["object_op_in_counted_Array_t"]
+    assert "object_op_bool_and_null_u" in by_name and "object_method_get_class_null_t" not in by_name and "object_method_get_class_null_u" in by_name and "object_method_get_instance_id_node_u" not in by_name and "object_method_get_class_freed_u" not in by_name
     interpreted = [{"a": ("1", 100), "b": ("1", 100), "c": ("error:null", 0), "d": ("1", 100)}] * 3
     compiled = [{"a": ("1", 150), "b": ("1", 99), "c": ("error:null", 0), "d": ("error:1", 0)}] * 3
     assert verdicts(interpreted, compiled) == ([(1.5, "a")], [(0.99, "b")])

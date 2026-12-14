@@ -17,7 +17,8 @@
 # names compared, game_vectors the vector, transform and colour maths of
 # a 3D game, game_ui the text, names, paths and metadata of a user
 # interface passed to and from the engine, game_validity objects checked
-# with is_instance_valid() and asked their class, game_hierarchy objects of
+# with is_instance_valid() and asked their class, game_object_compare
+# objects compared with == and !=, game_hierarchy objects of
 # a class hierarchy tested and passed as their base classes, and the dict_*
 # benchmarks Dictionaries: String, StringName and int keys, untyped and
 # typed, read, written, tested and iterated, and read with an empty Array or
@@ -53,7 +54,9 @@
 # objects of the script's own classes made and dropped, and
 # game_script_values static functions and new() called on a class held in
 # a variable, and engine_defaults engine methods given only some arguments,
-# the rest their defaults (a vector, a StringName).
+# the rest their defaults (a vector, a StringName), and
+# engine_heap_results engine methods and properties returning a packed
+# array, an Array, a NodePath or a Dictionary.
 #
 # game_folded_constants reads constants Godot folds to a value that depends
 # on the machine (sin(), cos(), pow(), `**`, a rotation), which compiled
@@ -244,6 +247,8 @@ func _ready() -> void:
 	start = Time.get_ticks_usec()
 	report("game_validity", game_validity(N), start)
 	start = Time.get_ticks_usec()
+	report("game_object_compare", game_object_compare(N), start)
+	start = Time.get_ticks_usec()
 	report("game_hierarchy", game_hierarchy(N), start)
 	start = Time.get_ticks_usec()
 	report("dict_string_keys", dict_string_keys(N), start)
@@ -303,6 +308,8 @@ func _ready() -> void:
 	report("game_script_values", game_script_values(N), start)
 	start = Time.get_ticks_usec()
 	report("engine_defaults", engine_defaults(N), start)
+	start = Time.get_ticks_usec()
+	report("engine_heap_results", engine_heap_results(N), start)
 	start = Time.get_ticks_usec()
 	report("game_folded_constants", game_folded_constants(N), start)
 	start = Time.get_ticks_usec()
@@ -860,6 +867,36 @@ func game_validity(n: int) -> int:
 	return total
 
 
+# Objects compared, as games pick and skip targets: typed pieces against
+# the chosen one, nodes against each other and self, an untyped value.
+func game_object_compare(n: int) -> int:
+	var pieces: Array[Piece] = []
+	for i in 16:
+		pieces.append(Piece.new())
+	var holder := Node.new()
+	var nodes: Array[Node] = []
+	for i in 8:
+		var child := Node.new()
+		holder.add_child(child)
+		nodes.append(child)
+	var total := 0
+	for i in range(n / 16):
+		var chosen := pieces[i & 15]
+		var other := pieces[(i * 7) & 15]
+		if chosen == other:
+			total += 1
+		var node := nodes[i & 7]
+		if node != nodes[(i * 3) & 7]:
+			total += 2
+		var untyped = other
+		if untyped == chosen:
+			total += 4
+		if node == self:
+			total += 8
+	holder.free()
+	return total
+
+
 # An inventory with String keys: counts read, written and tested.
 func dict_string_keys(n: int) -> int:
 	var items := ["sword", "shield", "potion", "arrow", "gem", "key", "map", "rope"]
@@ -1372,6 +1409,34 @@ func engine_defaults(n: int) -> int:
 		node.look_at(Vector3(i % 7 + 1, 1, 2))
 		total += tr("bench").length()
 	node.free()
+	return total
+
+
+# Engine methods and properties returning a packed array, an Array, a
+# NodePath or a Dictionary, as code reading a shape's points and polygons,
+# a node path and a match's groups does.
+func engine_heap_results(n: int) -> int:
+	var line := Line2D.new()
+	line.points = PackedVector2Array([Vector2.ZERO, Vector2.ONE])
+	var shape := Polygon2D.new()
+	shape.polygons = [PackedInt32Array([0, 1, 2])]
+	var remote := RemoteTransform2D.new()
+	remote.remote_path = NodePath("../Target")
+	var pattern := RegEx.create_from_string("(?<word>[a-z]+)")
+	var found := pattern.search("text")
+	var total := 0
+	for i in range(n / 16):
+		var points := line.points
+		total += points.size()
+		var polygons = shape.polygons
+		total += polygons.size()
+		var path := remote.remote_path
+		total += path.get_name_count()
+		var names := found.get_names()
+		total += names.size()
+	line.free()
+	shape.free()
+	remote.free()
 	return total
 
 

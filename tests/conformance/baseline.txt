@@ -103,10 +103,12 @@ PASS res://analyzer/features/virtual_method_implemented.gd
 PASS res://analyzer/features/warning_ignore_targets.gd
 PASS res://analyzer/features/warning_ignore_warnings.gd
 PASS res://analyzer/features/weak_initializer.gd
+PASS res://gdnc/addon_missing.gd
 PASS res://gdnc/array_in_integers.gd
 PASS res://gdnc/array_literals.gd
 PASS res://gdnc/array_size_reads.gd
 PASS res://gdnc/autoload_access.gd
+PASS res://gdnc/autoload_access_thread.gd
 PASS res://gdnc/await.gd
 PASS res://gdnc/await_instance_freed.gd
 PASS res://gdnc/await_signal_sources.gd
@@ -132,6 +134,7 @@ PASS res://gdnc/coroutine_signal_callback.gd
 PASS res://gdnc/coroutine_thread_resume.gd
 PASS res://gdnc/default_argument_skipped.gd
 PASS res://gdnc/default_arguments_passed.gd
+PASS res://gdnc/depended_failure.gd
 PASS res://gdnc/devirtualized_calls.gd
 PASS res://gdnc/dictionary_get_default.gd
 PASS res://gdnc/dictionary_literals.gd
@@ -162,6 +165,7 @@ PASS res://gdnc/generic_bounded_loops.gd
 PASS res://gdnc/generic_for_loops.gd
 PASS res://gdnc/generic_packed_equality.gd
 PASS res://gdnc/heap_ptrcall.gd
+PASS res://gdnc/heap_results.gd
 PASS res://gdnc/hook_result_errors.gd
 PASS res://gdnc/in_freed_object.gd
 PASS res://gdnc/indexed_access.gd
@@ -225,10 +229,12 @@ PASS res://gdnc/native_property_scripted.gd
 PASS res://gdnc/new_virtual_base.gd
 PASS res://gdnc/node_path_constants.gd
 PASS res://gdnc/null_comparisons.gd
+PASS res://gdnc/object_equality.gd
 PASS res://gdnc/object_member_sets.gd
 PASS res://gdnc/object_properties.gd
 PASS res://gdnc/object_results_ptrcall.gd
 PASS res://gdnc/objects_by_pointer.gd
+PASS res://gdnc/objects_by_pointer_freed.gd
 PASS res://gdnc/operator_place_types.gd
 PASS res://gdnc/operators_and_keywords.gd
 PASS res://gdnc/overridden_calls.gd
@@ -268,11 +274,13 @@ PASS res://gdnc/script_static_assign_errors.gd
 PASS res://gdnc/script_typed_constants.gd
 PASS res://gdnc/script_typed_elements.gd
 PASS res://gdnc/script_typed_gdscript.gd
+PASS res://gdnc/script_value_engine_names.gd
 PASS res://gdnc/script_value_static_call.gd
 PASS res://gdnc/script_values.gd
 PASS res://gdnc/scripts_as_gdscript.gd
 PASS res://gdnc/self_arguments.gd
 PASS res://gdnc/self_references.gd
+PASS res://gdnc/self_values.gd
 PASS res://gdnc/set_script_native_type.gd
 PASS res://gdnc/setters_getters.gd
 PASS res://gdnc/shared_value_copies.gd
@@ -290,6 +298,7 @@ PASS res://gdnc/string_index_reads.gd
 PASS res://gdnc/string_index_writes.gd
 PASS res://gdnc/string_loop_characters.gd
 PASS res://gdnc/string_property_reads.gd
+PASS res://gdnc/stringname_property_reads.gd
 PASS res://gdnc/super_engine_method.gd
 PASS res://gdnc/temporary_values.gd
 PASS res://gdnc/textual_constructors.gd
@@ -312,7 +321,9 @@ PASS res://gdnc/typed_literals_built.gd
 PASS res://gdnc/typed_local_initial_value.gd
 PASS res://gdnc/typed_loop_elements.gd
 PASS res://gdnc/typed_member_conversion.gd
+PASS res://gdnc/typed_object_values.gd
 PASS res://gdnc/typed_packed_results.gd
+PASS res://gdnc/typed_script_containers.gd
 PASS res://gdnc/typed_sets_by_name.gd
 PASS res://gdnc/unary_operator_errors.gd
 PASS res://gdnc/untyped_arguments.gd

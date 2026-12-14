@@ -57,6 +57,11 @@ public:
 	// the scene saves the same values.
 	void make_stand_in(const godot::String &p_path, const godot::Ref<godot::Script> &p_original);
 	const gdnc::CompiledClass *get_compiled_class() const { return compiled; }
+	// The compiled class of `p_object` if it is a compiled script, else
+	// null: its script instance (set_compiled_class()) read as
+	// gdnc::compiled_head() reads an instance's, recognised by its info
+	// table, with no engine call; the wrapper until that lookup is known.
+	static const gdnc::CompiledClass *compiled_class_of(GDExtensionObjectPtr p_object);
 
 	// `new()` on a script value, as GDScript.new(): an instance of the
 	// script's base class with this script attached.

@@ -60,6 +60,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -112,7 +113,7 @@ RELEASE_DIFFERS = {
 }
 # Tests set aside on Windows (--target windows-*), never run there.
 WINDOWS_SET_ASIDE = {
-    "res://gdnc/objects_by_pointer.gd": "Godot's Windows build crashes (x86-64) or hangs (x86-32) passing a freed object to add_child(), interpreted too",
+    "res://gdnc/objects_by_pointer_freed.gd": "Godot's Windows build crashes (x86-64) or hangs (x86-32) passing a freed object to add_child(), interpreted too",
 }
 # Tests whose results' bytes Windows does not compare, only their NaN-blind
 # hash (nan_blind.notest.gd): where two NaNs meet in a sum, Godot's Windows
@@ -373,6 +374,34 @@ def format_results(results):
     return "\n".join(lines) + "\n"
 
 
+# The test add-on (tests/conformance/addon), which only the editor loads:
+# every conformance export leaves its folder out (test_targets.py), as a
+# platform an add-on's library does not support has none of it.
+TEST_ADDON = "gdnc_test_addon"
+
+
+def build_test_addon(project):
+    """Build the test add-on into ``project``, with a .gdextension naming its
+    library for this machine's editor only."""
+    import zig_build
+    zig_build.generate_bindings(64)
+    zig = shutil.which("zig")
+    if zig is None:
+        raise CheckFailed("zig not found: the conformance project's test add-on is built with it")
+    os_tag, name = {"Darwin": ("macos", "libgdnc_test_addon.dylib"), "Linux": ("linux", "libgdnc_test_addon.so"),
+                    "Windows": ("windows", "gdnc_test_addon.dll")}[platform.system()]
+    folder = project / TEST_ADDON
+    folder.mkdir()
+    built = subprocess.run([zig, "cc", "-shared", "-O1", "-fPIC", "-I", str(zig_build.GEN_DIR / "include"),
+                            str(HERE / "addon" / "test_addon.c"), "-o", str(folder / name)], capture_output=True, text=True)
+    if built.returncode != 0:
+        raise CheckFailed(f"building the test add-on failed\n{built.stdout}{built.stderr}")
+    arch = "" if os_tag == "macos" else ".arm64" if platform.machine().lower() in ("arm64", "aarch64") else ".x86_64"
+    (folder / "gdnc_test_addon.gdextension").write_text(
+        f'[configuration]\n\nentry_symbol = "gdnc_test_addon_init"\ncompatibility_minimum = "4.3"\n\n'
+        f'[libraries]\n\n{os_tag}.editor{arch} = "res://{TEST_ADDON}/{name}"\n')
+
+
 def make_project(scripts=None):
     """(Re)create the conformance project from Godot's tests and
     tests/conformance, or with ``scripts`` ({path under gdnc/: source}) as
@@ -390,6 +419,7 @@ def make_project(scripts=None):
     settings += "\n[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n"
     (PROJECT / "project.godot").write_text(settings)
     shutil.copy2(REPO / "tests" / "projects" / "spike1" / "bin" / "gdnc.gdextension", PROJECT / "bin")
+    build_test_addon(PROJECT)
     for name in ("main.tscn", "runner.gd"):
         shutil.copy2(HERE / name, PROJECT / name)
     if scripts is not None:

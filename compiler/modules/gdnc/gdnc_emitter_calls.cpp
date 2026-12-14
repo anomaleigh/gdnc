@@ -309,18 +309,18 @@ bool ScriptEmitter::emit_call_builtin_type_static(const IROp &p_op) {
 			arguments = "args";
 		}
 		const Kind return_kind = returns ? kind_of_builtin(return_type) : Kind::VARIANT;
+		String moved;
 		if (returns) {
-			// A result with heap storage is a godot-cpp value of that type, which the method assigns.
+			// A result with heap storage is a value of that type, which the method assigns (declare_heap_result()).
 			const String storage = is_native(return_kind) ? cpp_type(return_kind) : String(Variant::get_type_name(return_type));
-			if (storage == "String") {
-				declare_storage("String", "ret");
-			} else {
+			moved = is_native(return_kind) ? String() : declare_heap_result(storage, "ret");
+			if (moved.is_empty()) {
 				line(vformat("%s ret = %s;", storage, is_native(return_kind) ? zero_value(return_kind) : storage + "()"));
 			}
 		}
 		line(vformat("method(nullptr, %s, %s, %d);", arguments, returns ? "&ret" : "nullptr", count));
 		if (returns && target.mode != Address::NIL) {
-			line(store(target, is_native(return_kind) ? through_variant("ret", return_kind, kind_of(target.type)) : String("std::move(ret)")));
+			line(store(target, is_native(return_kind) ? through_variant("ret", return_kind, kind_of(target.type)) : moved.is_empty() ? String("std::move(ret)") : moved));
 		}
 		depth--;
 		line("}");
@@ -983,6 +983,16 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 		line("#ifndef DEBUG_ENABLED");
 		line(vformat("if (!gdnc::call_named(%s, %s, %s, %d, ret.get(), call_error))", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
 		line("#endif");
+	}
+	// On a value that may hold a compiled script (`s.twice(1)`, or
+	// `s.get_path()` for its own get_path()): the script's function first,
+	// as GDScript::callp() looks (gdnc::call_script_function()), where the
+	// engine would call into the script and back, or call its own method
+	// of that name. Typed bases call an engine method by its bind, as the
+	// interpreter does, so they get here only with other names.
+	const bool script_base = !base.type.has_type() || (base.type.kind == GDScriptDataType::NATIVE && ClassDB::is_parent_class("ScriptExtension", base.type.native_type));
+	if (script_base && p_name != "new") {
+		line(vformat("if (!gdnc::call_script_function(%s, %s, %s, %d, ret.get(), call_error))", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
 	}
 	line(vformat("%s.callp(%s, %s, %d, ret.get(), call_error);", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
 	// A static function of a compiled script held as a value.

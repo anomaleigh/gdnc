@@ -147,6 +147,11 @@ struct ClassInfo {
 	// values, then _static_init()), or nullptr if it has none. Called once,
 	// by ensure_static_init().
 	void (*static_init)() = nullptr;
+	// Gives each static variable of a builtin type its type's empty value
+	// (a typed container's typed), as GDScript::_static_default_init(), for
+	// a script whose static initialisation never runs (skip_static_init()),
+	// or nullptr if it has none such.
+	void (*static_default)() = nullptr;
 	// Computes the script's folded int, float and bool constants whose
 	// value depends on the machine, into globals that its code reads, or
 	// nullptr if it has none. Called once, at registration, before any of
@@ -181,10 +186,12 @@ struct ClassInfo {
 	// then the code, a unit separator (\x1f) and the
 	// message, UTF-8): printed when it loads
 	// (GDNCLoader::_load()). Typically a call with constant arguments
-	// Godot folds that fails, such as posmod(5, 0). A "P" entry, for a
-	// script naming editor classes: the classes, comma-separated, \x1f, then
-	// the analyser's errors where they are missing, each its line, \x1e and
-	// its message, separated by \x1d (fails_to_load_here()). And, in order
+	// Godot folds that fails, such as posmod(5, 0). "P" entries, for a
+	// script naming editor or add-on classes or singletons, one for each set
+	// of them missing where its analysis fails: the names, comma-separated,
+	// \x1f, then the analyser's errors where they are missing, each its
+	// line, \x1e and its message, separated by \x1d (fails_to_load_here()).
+	// And, in order
 	// among them, "R" then the path of each resource the script preloads,
 	// which GDScript's analyser loads as the script loads (print_load_errors()).
 	std::vector<const char *> load_errors;
@@ -388,14 +395,27 @@ void print_load_errors(const CompiledClass *p_compiled, bool p_preload = false);
 // each script it depends on that has not loaded yet, in order, loaded as the
 // resource loader loads one (fails_to_load_here(), print_load_errors(),
 // these dependencies of its own, ensure_static_init()), before the script's
-// static initialisation, which then skips it.
-void load_dependencies(const CompiledClass *p_compiled);
+// static initialisation, which then skips it. Returns whether one failed
+// to load: one naming a class this engine lacks (fails_to_load_here()), or
+// one whose own dependency failed, which prints so and is not initialised
+// (fail_dependent()). Either is loaded all the same (GDScriptCache takes a
+// script as loaded whether or not it compiles), so a script loading later
+// that depends on it finds it loaded and does not fail.
+bool load_dependencies(const CompiledClass *p_compiled);
+
+// A script whose dependency failed to load (load_dependencies()), as
+// GDScript::reload() leaves it: its compile error printed for `p_path`, and
+// the loader's (`p_loader`: the resource loader loads it); its code usable,
+// but its static variables, and its inner classes', left at their types'
+// empty values, never initialised (ClassInfo::static_default).
+void fail_dependent(const CompiledClass *p_compiled, const godot::String &p_path, bool p_loader);
 
 // Whether the script `p_compiled` fails to load in this engine, as
-// GDScript fails a script naming a class it lacks (an editor class, in an
-// export template): if so, returns true, having printed, as `p_print`
-// says, GDScript::reload()'s errors for `p_path` (a compile), and the
-// loader's (a compile by the resource loader).
+// GDScript fails a script naming a class or singleton it lacks (an editor
+// class, in an export template; an add-on's, where its library is missing):
+// if so, returns true, having printed, as `p_print` says,
+// GDScript::reload()'s errors for `p_path` (a compile), and the loader's (a
+// compile by the resource loader).
 enum LoadFailurePrint {
 	PRINT_NOTHING,
 	PRINT_RELOAD,

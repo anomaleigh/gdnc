@@ -5,6 +5,79 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc4.5 for Godot 4.8 (2026-12-14)
+
+### Changed
+
+- **Typed containers of script classes are checked faster.** Assigning,
+  returning, passing or testing with `is` an `Array[Enemy]` or a
+  `Dictionary[String, Enemy]`, whose elements are a script's class, now
+  compares the container's type in one engine call where it took four or
+  more: 79 % less time in the typed-check benchmark.
+- **Comparing two objects with `==` or `!=` is faster.** The objects are
+  compared directly, as the engine's own comparison does, instead of through
+  a general engine call; and `self`, read as a value (compared, stored,
+  passed), is made once per function run instead of at every read, which
+  cost two engine calls each. Together: 43 % less time in the new
+  object-comparison benchmark, where `x == self` now runs twice as fast
+  as interpreted.
+- **More object work is faster.** Values typed as objects compared with
+  each other, with `null` or with `self`; `get_class()` and `is_class()`
+  on a Node or a value of a script's class; and engine methods returning a
+  StringName (`get_name()`), or properties holding one (`name`), now make
+  fewer engine calls: 32 % less time in the validity benchmark, 15 % less
+  in the object-comparison one, 3 to 6 % less in the UI one.
+- **Static functions called through a script held in a variable are
+  faster.** `var kind = Enemy` then `kind.make()` calls the function
+  directly, as GDScript does, where it went into the engine and back:
+  17 % less time in the script-values benchmark.
+- **Engine results held on the heap make fewer engine calls.** An Array,
+  Dictionary, NodePath or packed array returned by an engine method or
+  read from a property (`line.points`, `Time.get_datetime_dict_from_unix_time()`)
+  is written into its Variant as the interpreter writes it, where it was
+  built, copied and destroyed through three more engine calls.
+
+### Added
+
+- **The addon names only the files it ships.** Its `gdnc.gdextension` now
+  lists the editor's libraries only, as Godot's Asset Library requires, and
+  the first compiled export adds the lines for the export libraries to its
+  `[libraries]` section, changing nothing else in the file. An export that
+  cannot write the file fails and lists the lines to add by hand
+  ([exporting.md](docs/exporting.md)).
+- **A clean export, with nothing from GDNC.** With Compile Scripts off,
+  Godot still ships GDNC's `.gdextension` (and a library an earlier export
+  left), so the game loads GDNC's library, or reports it missing. Excluding
+  `addons/gdnc/*` in the preset's filters gives a clean export; the GDNC
+  options now say so while the addon is still exported, and an export that
+  compiles with the addon excluded fails with a clear message instead of
+  making a game that cannot load its compiled scripts
+  ([exporting.md](docs/exporting.md#a-clean-export)).
+
+### Fixed
+
+- **Scripts naming an add-on missing on the export platform fail as in
+  GDScript.** A script naming a class or singleton of a GDExtension that
+  has no library for the platform exported to (a Steam or voice add-on in a
+  web export) fails to load there with GDScript's errors, as it fails
+  interpreted, where compiled it ran. A script that depends on one that
+  fails (a `preload()`, a `class_name` it names) now fails with it, as in
+  GDScript: "Failed to compile depended scripts.", with its static
+  variables left at their defaults, where compiled it loaded and ran its
+  static initialisers. This also covers scripts naming the editor's classes.
+
+- **A non-static function named like a Script method is refused.** A
+  script held in an untyped variable, called by a name its engine class
+  also has (`script.get_path()`, for a script with its own non-static
+  `get_path()`), ran the engine's method in a compiled build; as
+  interpreted, it now stops with "Can't call non-static function". Calls
+  made through a Callable or by interpreted code still reach the engine's
+  method, which only a GDScript object can intercept
+  ([requirements.md §5](requirements.md#5-language-support)).
+- **A script answers `is_class()` as a GDScript.** In a compiled build,
+  `script.is_class("ScriptExtension")` and `script is ScriptExtension` were
+  true for a project script, where an interpreted GDScript answers false.
+
 ## 1.0.0-rc4.4 for Godot 4.8 (2026-12-13)
 
 ### Changed

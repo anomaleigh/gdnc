@@ -8,7 +8,9 @@
 #include "gdnc_recorder.h"
 #include "gdnc_report.h"
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/extension/gdextension.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/pck_packer.h"
@@ -484,41 +486,63 @@ String GDNCCompiler::report(const PackedStringArray &p_paths) {
 
 namespace {
 
-// The editor classes the analysis below found the script naming.
-HashSet<StringName> *editor_classes_named = nullptr;
+// The group a name the analyser checks belongs to, if the engine a game
+// runs on may lack it: EDITOR_GROUP for the editor's classes and
+// singletons, which export templates never register (ClassDB's API_EDITOR
+// and API_EDITOR_EXTENSION); the .gdextension path of an add-on's classes
+// and singletons (API_EXTENSION), which a platform its library does not
+// support lacks; or an empty string.
+const char *const EDITOR_GROUP = "editor";
 
-// Whether `p_class` is one of the editor's classes, which export templates
-// never register (ClassDB's API_EDITOR and API_EDITOR_EXTENSION): for
+String missing_group(const StringName &p_name) {
+	StringName class_name = p_name;
+	if (!ClassDB::class_exists(class_name)) {
+		Object *singleton = Engine::get_singleton()->has_singleton(p_name) ? Engine::get_singleton()->get_singleton_object(p_name) : nullptr;
+		if (singleton == nullptr) {
+			return String();
+		}
+		class_name = singleton->get_class_name();
+	}
+	const ClassDB::APIType api = ClassDB::get_api_type(class_name);
+	if (api == ClassDB::API_EDITOR || api == ClassDB::API_EDITOR_EXTENSION) {
+		return EDITOR_GROUP;
+	}
+	const ClassDB::ClassInfo *info = ClassDB::classes.getptr(class_name);
+	if (api != ClassDB::API_EXTENSION || info == nullptr || info->gdextension == nullptr || info->gdextension->library == nullptr) {
+		return String();
+	}
+	return info->gdextension->library->get_path();
+}
+
+// What the analysis below hides: the editor's names, and those of the
+// add-ons in hidden_groups (every add-on's while it is null); and the hidden
+// names it met, with their groups.
+const HashSet<String> *hidden_groups = nullptr;
+HashMap<StringName, String> *hidden_named = nullptr;
+
 // GDScriptAnalyzer::class_hidden (engine patch 0006).
-bool editor_class(const StringName &p_class) {
-	if (!ClassDB::class_exists(p_class)) {
+bool hidden_name(const StringName &p_class) {
+	const String group = missing_group(p_class);
+	if (group.is_empty() || (group != EDITOR_GROUP && hidden_groups != nullptr && !hidden_groups->has(group))) {
 		return false;
 	}
-	const ClassDB::APIType api = ClassDB::get_api_type(p_class);
-	if (api != ClassDB::API_EDITOR && api != ClassDB::API_EDITOR_EXTENSION) {
-		return false;
-	}
-	if (editor_classes_named != nullptr) {
-		editor_classes_named->insert(p_class);
-	}
+	hidden_named->insert(p_class, group);
 	return true;
 }
 
-// How the script `p_path` fails to load in an exported game, whose engine
-// has no editor classes: GDScript's analyser run as there, the editor's
-// classes hidden (engine patch 0006). A load_errors entry (gdnc_ir.h): "P",
-// the editor classes it names, comma-separated, a unit separator (\x1f),
-// then each error GDScript::reload() prints, as its line, a record
-// separator (\x1e) and its message, separated by group separators (\x1d);
-// or an empty string where it loads.
-String template_load_failure(const String &p_path) {
+// Whether the script `p_path` fails GDScript's analysis with the editor's
+// names and those of the add-ons in `p_groups` (all of them if null)
+// missing; `r_named`: the hidden names the analysis met; `r_errors`: each
+// error GDScript::reload() prints, as its line, a record separator (\x1e)
+// and its message, separated by group separators (\x1d).
+bool fails_analysis(const String &p_path, const HashSet<String> *p_groups, HashMap<StringName, String> &r_named, String &r_errors) {
 	GDScriptParser parser;
 	if (parser.parse(script_source(p_path), p_path, false) != OK) {
-		return String();
+		return false;
 	}
-	HashSet<StringName> named;
-	editor_classes_named = &named;
-	GDScriptAnalyzer::class_hidden = &editor_class;
+	hidden_groups = p_groups;
+	hidden_named = &r_named;
+	GDScriptAnalyzer::class_hidden = &hidden_name;
 	// The engine's own prints here are of this analysis only.
 	ErrorHandlerList quiet;
 	quiet.errfunc = [](void *, const char *, const char *, int, const char *, const char *, bool, ErrorHandlerType) {};
@@ -527,21 +551,75 @@ String template_load_failure(const String &p_path) {
 	const Error err = analyzer.analyze();
 	remove_error_handler(&quiet);
 	GDScriptAnalyzer::class_hidden = nullptr;
-	editor_classes_named = nullptr;
-	if (err == OK || named.is_empty()) {
-		return String();
+	hidden_named = nullptr;
+	hidden_groups = nullptr;
+	if (err == OK) {
+		return false;
 	}
-	PackedStringArray classes;
-	for (const StringName &name : named) {
-		classes.push_back(name);
-	}
-	classes.sort();
 	// GDScript::reload() prints every analysis error, in order.
 	PackedStringArray errors;
 	for (const GDScriptParser::ParserError &error : parser.get_errors()) {
 		errors.push_back(itos(error.start_line) + "\x1e" + error.message);
 	}
-	return "P" + String(",").join(classes) + "\x1f" + String("\x1d").join(errors);
+	r_errors = String("\x1d").join(errors);
+	return true;
+}
+
+// More add-ons than this named by one script get no entry for each set of
+// them missing, only for all of them.
+// shortcut: a script naming over 4 add-ons, some missing where it runs, loads
+// as if none were; upgrade if a game ever names that many in one script.
+constexpr int MAX_ADDON_SETS = 4;
+
+// How the script `p_path` fails to load in an exported game whose engine
+// lacks the editor's classes and some add-ons': GDScript's analyser run as
+// there (engine patch 0006), once for each set of the add-ons it names
+// missing (each loads whole or not at all). load_errors entries
+// (gdnc_ir.h): "P", the missing names the script names, comma-separated, a
+// unit separator (\x1f), then the errors (fails_analysis()); none for a set
+// whose analysis passes. fails_to_load_here() takes the entry whose names
+// are those missing where the game runs.
+Vector<String> template_load_failures(const String &p_path) {
+	HashMap<StringName, String> named;
+	String all_errors;
+	if (!fails_analysis(p_path, nullptr, named, all_errors) || named.is_empty()) {
+		return Vector<String>();
+	}
+	Vector<String> addons;
+	for (const KeyValue<StringName, String> &name : named) {
+		if (name.value != EDITOR_GROUP && !addons.has(name.value)) {
+			addons.push_back(name.value);
+		}
+	}
+	addons.sort();
+	const bool each_set = addons.size() <= MAX_ADDON_SETS;
+	const int all = each_set ? (1 << addons.size()) - 1 : 1;
+	Vector<String> entries;
+	for (int set = 0; set <= all; set++) {
+		HashSet<String> hidden;
+		for (int i = 0; i < addons.size(); i++) {
+			if (each_set ? (set & (1 << i)) != 0 : set == all) {
+				hidden.insert(addons[i]);
+			}
+		}
+		PackedStringArray names;
+		for (const KeyValue<StringName, String> &name : named) {
+			if (name.value == EDITOR_GROUP || hidden.has(name.value)) {
+				names.push_back(name.key);
+			}
+		}
+		if (names.is_empty()) {
+			continue;
+		}
+		String errors = all_errors;
+		HashMap<StringName, String> met;
+		if (set != all && !fails_analysis(p_path, &hidden, met, errors)) {
+			continue;
+		}
+		names.sort();
+		entries.push_back("P" + String(",").join(names) + "\x1f" + errors);
+	}
+	return entries;
 }
 
 // What the analysis of a script records (engine patch 0007): the script, and
@@ -596,10 +674,7 @@ static void record_load(const String &p_path, gdnc::IRClass &r_class) {
 	GDScriptCache::dependency_observer = nullptr;
 	recording_messages = nullptr;
 	recording_dependencies = nullptr;
-	const String template_failure = template_load_failure(p_path);
-	if (!template_failure.is_empty()) {
-		messages.push_back(template_failure);
-	}
+	messages.append_array(template_load_failures(p_path));
 }
 
 // Whether loading the resource `p_path` may load the script `p_script`:

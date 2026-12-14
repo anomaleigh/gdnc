@@ -12,9 +12,12 @@
 The .gdextension gives the editor, a game the editor runs and an export
 each their own file, picked by Godot's feature tags (editor_hint,
 editor_runtime, template), so an export or a failed build never touches
-the library the editor has loaded. Exports write the template files
-(libgdnc.<platform>.template_debug...) into bin/ as they need them; the
-lookup is gdnc::library_path() (bridge/src/gdnc_toolchain.cpp).
+the library the editor has loaded. It names the editor's libraries only:
+Godot's Asset Library refuses a .gdextension naming files its download
+lacks. The first compiled export adds the export libraries' lines
+(gdnc::add_export_libraries(), bridge/src/gdnc_toolchain.cpp), and
+exports write those files (libgdnc.<platform>.template_debug...) into bin/
+as they need them; the lookup is gdnc::library_path().
 
 The bridge libraries are built with `gdnc build` from an empty project, so
 the toolchain must hold the runtimes of every editor host (EDITOR_HOSTS).
@@ -42,8 +45,7 @@ import package_toolchain  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / "build" / "addon"
 RES = "res://addons/gdnc/bin/"
-# The test projects' .gdextension lists every export target; the addon's
-# template entries are derived from it.
+# A test project's .gdextension, whose [configuration] the addon's copies.
 TEMPLATE_SOURCE = REPO / "tests" / "projects" / "phase3" / "bin" / "gdnc.gdextension"
 # Editor hosts with a published host pack (bridge/src/gdnc_toolchain.cpp,
 # host_target()): (gdnc build target, platform, architecture or None, suffix).
@@ -70,8 +72,9 @@ def gdextension(bridge="", godot="4.8"):
     lines = [
         "; The GDNC addon (tools/package_addon.py). The editor, a game the editor",
         "; runs and an export each load their own library (feature tags",
-        "; editor_hint, editor_runtime, template). The bridge stays inert unless",
-        "; the game is a GDNC export or is run with `-- --gdnc`.",
+        "; editor_hint, editor_runtime, template); the first compiled export adds",
+        "; the export libraries' lines. The bridge stays inert unless the game is",
+        "; a GDNC export or is run with `-- --gdnc`.",
         "",
         "[configuration]",
         "",
@@ -86,10 +89,6 @@ def gdextension(bridge="", godot="4.8"):
         for role in ("editor_hint", "editor_runtime"):
             name = file_name(platform, "editor" if role == "editor_hint" else role, arch, suffix)
             lines.append(f'{platform}.{role}{tail} = "{RES}{name}"')
-    for key, value in source["libraries"].items():
-        platform, rest = key.split(".", 1)
-        path = value.strip('"').replace("res://bin/", RES)
-        lines.append(f'{platform}.template.{rest} = "{path}"')
     # Not read by Godot: the editor compares it with its toolchain's.
     lines += ["", "[gdnc]", "", f'bridge = "{bridge}"']
     return "\n".join(lines) + "\n"
@@ -127,8 +126,7 @@ def self_test():
     assert text.endswith('[gdnc]\n\nbridge = "0123"\n')
     assert 'macos.editor_hint = "res://addons/gdnc/bin/libgdnc.macos.editor.dylib"' in text
     assert 'linux.editor_runtime.arm64 = "res://addons/gdnc/bin/libgdnc.linux.editor_runtime.arm64.so"' in text
-    assert 'linux.template.debug.x86_64 = "res://addons/gdnc/bin/libgdnc.linux.template_debug.x86_64.so"' in text
-    assert 'ios.template.release = "res://addons/gdnc/bin/libgdnc.ios.template_release.xcframework"' in text
+    assert ".template." not in text, "the Asset Library refuses a .gdextension naming files the download lacks"
     assert 'entry_symbol = "gdnc_library_init"' in text
     assert "res://bin/" not in text
     # The addon zip is written inside the folder it zips, over an earlier one.

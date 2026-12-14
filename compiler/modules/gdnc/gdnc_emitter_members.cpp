@@ -65,10 +65,10 @@ bool ScriptEmitter::open_native_property(const StringName &p_class, const String
 			line(vformat("if (!%s) {", set));
 		}
 	} else {
-		declare_property_result(storage);
+		const String moved = declare_property_result(storage);
 		line(vformat("if (gdnc::%s&direct)) {", call));
 		depth++;
-		store_property_result(bind, storage, p_value);
+		store_property_result(bind, storage, moved, p_value);
 		depth--;
 		line("} else {");
 	}
@@ -76,28 +76,28 @@ bool ScriptEmitter::open_native_property(const StringName &p_class, const String
 	return true;
 }
 
-// `direct`, where a getter of C++ type `p_storage` writes its result: a
-// String over gdnc::LocalString, empty without an engine call, which the
-// store then moves into its target (gdnc::assign() swaps it into a String
-// already there), as a method's String result (emit_method_ptrcall()).
-void ScriptEmitter::declare_property_result(const String &p_storage) {
-	if (p_storage == "String") {
-		declare_storage("String", "direct");
-	} else {
+// `direct`, where a getter of C++ type `p_storage` writes its result, as a
+// method's result (declare_heap_result()); returns what the store moves
+// for a heap-stored builtin, else an empty String.
+String ScriptEmitter::declare_property_result(const String &p_storage) {
+	const String moved = declare_heap_result(p_storage, "direct");
+	if (moved.is_empty()) {
 		line(vformat("%s direct = %s();", p_storage, p_storage));
 	}
+	return moved;
 }
 
-// Stores the getter result `direct` (declare_property_result()) in
-// `p_target`: an object as the interpreter's lookup stores it
-// (gdnc::object_result(); a Ref<T> result's reference passes to it).
-void ScriptEmitter::store_property_result(const MethodBind *p_bind, const String &p_storage, const IRAddress &p_target) {
+// Stores the getter result `direct` (declare_property_result(), which
+// gave `p_moved`) in `p_target`: an object as the interpreter's lookup
+// stores it (gdnc::object_result(); a Ref<T> result's reference passes
+// to it).
+void ScriptEmitter::store_property_result(const MethodBind *p_bind, const String &p_storage, const String &p_moved, const IRAddress &p_target) {
 	if (p_storage == "GDExtensionObjectPtr") {
 		line("gdnc::LocalVariant object;");
 		line(vformat("gdnc::object_result(direct, %s, object.get());", returns_reference(p_bind) ? "true" : "false"));
 		line(store_variant(p_target, "object.get()"));
 	} else {
-		line(store(p_target, p_storage == "String" ? "std::move(direct)" : "direct"));
+		line(store(p_target, p_moved.is_empty() ? String("direct") : p_moved));
 	}
 }
 
@@ -769,12 +769,12 @@ bool ScriptEmitter::emit_member_direct(const IROp &p_op, bool p_set) {
 		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage, kind)));
 		line("gdnc::ptrcall_method_bind(cache, self->owner.object(), args, nullptr);");
 	} else {
-		declare_property_result(storage);
+		const String moved = declare_property_result(storage);
 		if (index >= 0) {
 			line("const void *args[] = { &index };");
 		}
 		line(vformat("gdnc::ptrcall_method_bind(cache, self->owner.object(), %s, &direct);", index >= 0 ? "args" : "nullptr"));
-		store_property_result(bind, storage, value);
+		store_property_result(bind, storage, moved, value);
 	}
 	depth--;
 	line("}");

@@ -66,7 +66,16 @@ static void remove_unshipped_symbols(const String &p_root, const String &p_curre
 void compile_scripts(ExportContext &p_context) {
 	PackedStringArray libraries;
 	for (int64_t i = 0; i < p_context.targets.size(); i++) {
-		const String library = library_path(export_features(p_context.features, p_context.archs[i]), p_context.error);
+		const HasFeature features = export_features(p_context.features, p_context.archs[i]);
+		String library = library_path(features, p_context.error);
+		if (library.is_empty()) {
+			// The addon's .gdextension names the editor's libraries only.
+			p_context.error = String();
+			if (!add_export_libraries(p_context.error)) {
+				return;
+			}
+			library = library_path(features, p_context.error);
+		}
 		if (library.is_empty()) {
 			return;
 		}

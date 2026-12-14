@@ -141,10 +141,12 @@ does, with the export's features without its other architectures
 (`gdextension_*`); `phase5_check.py` (library-key) exports with a key
 GDNC's own `.gdextension` does not use.
 
-## Scripts naming editor classes
+## Scripts naming editor or add-on classes
 
 Engine patch `compiler/patches/0006-gdscript-analyzer-class-hook.patch`
-lets the compiler hide the editor's classes from
+lets the compiler hide the editor's classes, and the classes and
+singletons of the project's GDExtensions (each add-on's apart, by the
+library `ClassDB` records for its classes), from
 `GDScriptAnalyzer::class_exists()`, through which the analyser checks every
 class, and from the global constants an identifier can name
 (`GDScriptLanguage::init()` adds one for every class). On every upgrade,
@@ -154,7 +156,18 @@ The compiled script prints the errors `GDScript::reload()` and
 `ResourceFormatLoaderGDScript::load()` print (`fails_to_load_here()` in
 `bridge/src/class_info.cpp`, which names that loader's line: update it if
 the line moves); `mirror_check.py` watches both prints, and
-`res://gdnc/editor_only_class.gd` compares them with an interpreted export.
+`res://gdnc/editor_only_class.gd` and `res://gdnc/addon_missing.gd` (with
+the test add-on, tests/conformance/addon, which only the editor loads)
+compare them with an interpreted export.
+A script whose dependency fails to load fails too: `GDScriptCompiler::compile()`
+prints "Failed to compile depended scripts." after
+`GDScriptCache::finish_compiling()`, and `GDScript::reload()` returns before
+`_static_init()`, so its statics keep the defaults
+`GDScript::_static_default_init()` gives (`fail_dependent()` and the
+generated `static_default`); `get_full_script()` takes a script that fails
+as loaded all the same, so only the first script to load it fails with it.
+`mirror_check.py` watches all four, and `res://gdnc/depended_failure.gd`
+compares them with an interpreted export.
 
 ## Preloads and dependencies at load
 

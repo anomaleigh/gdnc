@@ -57,12 +57,14 @@ bool object_is_class(GDExtensionObjectPtr p_object, const StringName &p_class) {
 // values. A compiled script counts as a GDScript: in a compiled build every
 // project script is a GDNCScript, and code testing for GDScript means "a
 // script of the project" (my call; reflect_call() answers get_class() and
-// is_class() to match).
+// is_class() to match). It is a GDScript's classes, then: not a GDNCScript
+// or a ScriptExtension, the two classes a GDScript lacks.
 bool is_engine_class(GDExtensionObjectPtr p_object, const StringName &p_class) {
 	static const StringName gdscript("GDScript");
 	static const StringName gdnc_script("GDNCScript");
-	if (same_name(p_class, gdscript) && object_is_class(p_object, gdnc_script)) {
-		return true;
+	static const StringName script_extension("ScriptExtension");
+	if ((same_name(p_class, gdscript) || same_name(p_class, gdnc_script) || same_name(p_class, script_extension)) && object_is_class(p_object, gdnc_script)) {
+		return same_name(p_class, gdscript);
 	}
 	return object_is_class(p_object, p_class);
 }
@@ -789,10 +791,32 @@ bool call_super_native(MethodBindCache &p_cache, GDExtensionObjectPtr p_self, co
 	return true;
 }
 
+// As GDScript::callp() first: a function of the script or a base script,
+// called if static, else refused. False if it has none.
+static bool call_script_function(const CompiledClass *p_compiled, const StringName &p_method, const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallError &r_error) {
+	const MethodDesc *const *method = p_compiled->methods.getptr(p_method);
+	if (method == nullptr) {
+		return false;
+	}
+	r_error = {};
+	if (((*method)->flags & METHOD_FLAG_STATIC) == 0) {
+		r_error.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
+		r_ret = "Can't call non-static function '" + String(p_method) + "' in script.";
+		return true;
+	}
+	(*method)->fn(nullptr, p_args, p_argc, &r_ret, r_error);
+	return true;
+}
+
+bool call_held_script_function(const Variant &p_base, const StringName &p_method, const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallError &r_error) {
+	const CompiledClass *compiled = GDNCScript::compiled_class_of(held_object(p_base));
+	return compiled != nullptr && call_script_function(compiled, p_method, p_args, p_argc, r_ret, r_error);
+}
+
 bool call_script_static(const Variant &p_base, const StringName &p_method, const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallError &r_error) {
-	// A compiled script always has its wrapper; any other object gets none.
-	const GDNCScript *script = Object::cast_to<GDNCScript>(existing_wrapper(held_object(p_base)));
-	if (script == nullptr || script->get_compiled_class() == nullptr) {
+	const GDExtensionObjectPtr object = held_object(p_base);
+	const CompiledClass *compiled = object != nullptr ? GDNCScript::compiled_class_of(object) : nullptr;
+	if (compiled == nullptr) {
 		return false;
 	}
 	// new() is the script's own (GDNCScript::_new()); a failure there, such
@@ -804,17 +828,11 @@ bool call_script_static(const Variant &p_base, const StringName &p_method, const
 	// As GDScript::callp(), after the engine found no method of the script
 	// object itself: a function of the script or a base script, then the
 	// engine class at the root of the hierarchy (its static methods).
-	r_error = {};
-	if (const MethodDesc *const *method = script->get_compiled_class()->methods.getptr(p_method)) {
-		if (((*method)->flags & METHOD_FLAG_STATIC) == 0) {
-			r_error.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
-			r_ret = "Can't call non-static function '" + String(p_method) + "' in script.";
-			return true;
-		}
-		(*method)->fn(nullptr, p_args, p_argc, &r_ret, r_error);
+	if (call_script_function(compiled, p_method, p_args, p_argc, r_ret, r_error)) {
 		return true;
 	}
-	Variant native = *intern_native_class(script->get_compiled_class()->info->base_type);
+	r_error = {};
+	Variant native = *intern_native_class(compiled->info->base_type);
 	native.callp(p_method, p_args, p_argc, r_ret, r_error);
 	return true;
 }
@@ -1360,6 +1378,34 @@ bool is_exactly_typed_dictionary(const Variant &p_value, const Variant &p_exampl
 	return type_of(p_value) == Variant::DICTIONARY && internal_value<Dictionary>(p_value)->is_same_typed(*internal_value<Dictionary>(p_example));
 }
 
+bool is_typed_array(const Variant &p_value, TypedExample p_example, ElementType p_element) {
+	return type_of(p_value) == Variant::ARRAY && (is_typed_array(p_value, p_example()) || is_typed_array(p_value, p_element));
+}
+
+bool is_typed_dictionary(const Variant &p_value, TypedExample p_example, ElementType p_key, ElementType p_value_type) {
+	return type_of(p_value) == Variant::DICTIONARY && (is_typed_dictionary(p_value, p_example()) || is_typed_dictionary(p_value, p_key, p_value_type));
+}
+
+bool is_exactly_typed_dictionary(const Variant &p_value, TypedExample p_example, ElementType p_key, ElementType p_value_type) {
+	return type_of(p_value) == Variant::DICTIONARY && (is_exactly_typed_dictionary(p_value, p_example()) || is_exactly_typed_dictionary(p_value, p_key, p_value_type));
+}
+
+bool typed_array_argument(const Variant &p_value, ElementType p_element, TypedExample p_example, Variant &r_ret) {
+	if (type_of(p_value) == Variant::ARRAY && is_typed_array(p_value, p_example())) {
+		assign(r_ret, p_value);
+		return true;
+	}
+	return typed_array_argument(p_value, p_element, r_ret);
+}
+
+bool typed_dictionary_argument(const Variant &p_value, ElementType p_key, ElementType p_value_type, TypedExample p_example, Variant &r_ret) {
+	if (type_of(p_value) == Variant::DICTIONARY && is_typed_dictionary(p_value, p_example())) {
+		assign(r_ret, p_value);
+		return true;
+	}
+	return typed_dictionary_argument(p_value, p_key, p_value_type, r_ret);
+}
+
 bool typed_array_argument(const Variant &p_value, ElementType p_element, Variant &r_ret) {
 	if (is_typed_array(p_value, p_element)) {
 		assign(r_ret, p_value);
@@ -1449,8 +1495,10 @@ bool evaluate_engine(Variant::Operator p_op, const Variant &p_a, const Variant &
 	// Two packed arrays of one type too (packed_equal()). The types compared
 	// first, then one test against all of these, so that other operands take
 	// no more tests than before (measured: one more made Vector2 == and
-	// StringName == String 5 % slower).
-	constexpr uint64_t NATIVE_EQUAL = (uint64_t(1) << Variant::STRING) | (uint64_t(1) << Variant::STRING_NAME) | (uint64_t(1) << Variant::PACKED_BYTE_ARRAY) |
+	// StringName == String 5 % slower). Two objects too, compared as
+	// OperatorEvaluatorEqualObject does: their validated objects, so that
+	// two freed ones are equal.
+	constexpr uint64_t NATIVE_EQUAL = (uint64_t(1) << Variant::STRING) | (uint64_t(1) << Variant::STRING_NAME) | (uint64_t(1) << Variant::OBJECT) | (uint64_t(1) << Variant::PACKED_BYTE_ARRAY) |
 			(uint64_t(1) << Variant::PACKED_INT32_ARRAY) | (uint64_t(1) << Variant::PACKED_INT64_ARRAY) | (uint64_t(1) << Variant::PACKED_FLOAT32_ARRAY) |
 			(uint64_t(1) << Variant::PACKED_FLOAT64_ARRAY) | (uint64_t(1) << Variant::PACKED_STRING_ARRAY) | (uint64_t(1) << Variant::PACKED_VECTOR2_ARRAY) |
 			(uint64_t(1) << Variant::PACKED_VECTOR3_ARRAY) | (uint64_t(1) << Variant::PACKED_COLOR_ARRAY) | (uint64_t(1) << Variant::PACKED_VECTOR4_ARRAY);
@@ -1461,6 +1509,8 @@ bool evaluate_engine(Variant::Operator p_op, const Variant &p_a, const Variant &
 		bool native = true; // Packed arrays without their layout: the engine's, below.
 		if (type == Variant::STRING || type == Variant::STRING_NAME) {
 			same = type == Variant::STRING ? same_string(*internal_pointer<String>(p_a), *internal_pointer<String>(p_b)) : same_name(*internal_pointer<StringName>(p_a), *internal_pointer<StringName>(p_b));
+		} else if (type == Variant::OBJECT) {
+			same = held_object(p_a) == held_object(p_b);
 		} else {
 			native = packed_equal(p_a, p_b, same);
 		}
@@ -2947,9 +2997,7 @@ bool check_variant_layout() {
 	find_name_string();
 	check_dictionary_writes();
 	check_array_writes();
-	const String empty;
-	const uint8_t zero[sizeof(String)] = {};
-	empty_string_is_zero = std::memcmp(empty._native_ptr(), zero, sizeof(String)) == 0;
+	empty_string_is_zero = empty_is_zero<String>() && empty_is_zero<StringName>();
 	empty_packed_is_zero = empty_is_zero<PackedByteArray>() && empty_is_zero<PackedInt32Array>() && empty_is_zero<PackedInt64Array>() &&
 			empty_is_zero<PackedFloat32Array>() && empty_is_zero<PackedFloat64Array>() && empty_is_zero<PackedStringArray>() &&
 			empty_is_zero<PackedVector2Array>() && empty_is_zero<PackedVector3Array>() && empty_is_zero<PackedColorArray>() &&
@@ -3017,6 +3065,12 @@ bool is_shared(const Variant &p_value) {
 		default:
 			return false;
 	}
+}
+
+bool objects_equal_engine(bool p_equal, const Variant &p_a, const Variant &p_b) {
+	LocalVariant result;
+	evaluate_engine(p_equal ? Variant::OP_EQUAL : Variant::OP_NOT_EQUAL, p_a, p_b, result.get());
+	return to_bool(result.get());
 }
 
 bool is_freed(const Variant &p_value) {
@@ -3241,7 +3295,23 @@ bool reflect_call(const char *p_method, const Variant &p_base, const Variant *p_
 		r_ret = method;
 		return true;
 	}
-	// A compiled script, or a compiled coroutine's state, always has its wrapper; any other object gets none.
+	// A compiled script, or a compiled coroutine's state, always has its
+	// wrapper; any other object gets none. Both are reference-counted: any
+	// other value is neither, without the lookups.
+	if (!is_ref_counted(p_base)) {
+		return false;
+	}
+	// is_class() differs for them only with the classes the interpreter's
+	// GDScript and GDScriptFunctionState have and theirs lack, or the
+	// reverse: any other StringName's answer is the engine's, without the
+	// lookups.
+	if (std::strcmp(p_method, "is_class") == 0 && p_arg != nullptr && type_of(*p_arg) == Variant::STRING_NAME) {
+		static const StringName names[] = { StringName("GDScript"), StringName("GDNCScript"), StringName("ScriptExtension"), StringName("GDScriptFunctionState"), StringName("GDNCFunctionState") };
+		const StringName &name = *internal_pointer<StringName>(*p_arg);
+		if (std::none_of(std::begin(names), std::end(names), [&](const StringName &p_name) { return same_name(name, p_name); })) {
+			return false;
+		}
+	}
 	Object *object = existing_wrapper(held_object(p_base));
 	if (Object::cast_to<GDNCFunctionState>(object) != nullptr) {
 		// The interpreter's GDScriptFunctionState, as which it shows (_to_string()).

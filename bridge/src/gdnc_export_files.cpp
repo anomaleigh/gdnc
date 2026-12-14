@@ -163,6 +163,45 @@ static void edit_filter_list(Paths &r_list, const String &p_filter, bool p_exclu
 	edit_files_with_filter(da, filters, r_list, p_exclude);
 }
 
+// Whether edit_filter_list() would find `p_path` with `p_filter`: a filter
+// naming it (with or without res://), in a folder edit_files_with_filter()
+// enters. Without walking the project.
+static bool filter_names(const String &p_filter, const String &p_path) {
+	for (String dir = p_path.get_base_dir(); dir != "res://" && !dir.is_empty(); dir = dir.get_base_dir()) {
+		if (dir.get_file().begins_with(".") || should_skip_directory(dir)) {
+			return false;
+		}
+	}
+	const String no_prefix = p_path.replace("res://", "");
+	for (const String &split : p_filter.split(",")) {
+		const String filter = split.strip_edges();
+		if (!filter.is_empty() && (p_path.matchn(filter) || no_prefix.matchn(filter))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool exports_file(const Ref<EditorExportPreset> &p_preset, const String &p_path) {
+	const EditorExportPreset::ExportFilter filter = p_preset->get_export_filter();
+	if (filter != EditorExportPreset::EXPORT_ALL_RESOURCES && filter != EditorExportPreset::EXCLUDE_SELECTED_RESOURCES) {
+		// shortcut: the other modes walk the project (left_out_files()), slow in the export dialog; fine while rare.
+		return !left_out_files(p_preset).has(p_path);
+	}
+	// As left_out_files(), for one file: find_resources() lists it...
+	EditorFileSystemDirectory *dir = file_system()->get_filesystem_path(p_path.get_base_dir());
+	const int64_t index = dir == nullptr ? -1 : dir->find_file_index(p_path.get_file());
+	bool shipped = index != -1 && dir->get_file_type(index) != StringName("TextFile");
+	if (filter == EditorExportPreset::EXCLUDE_SELECTED_RESOURCES && p_preset->get_files_to_export().has(p_path)) {
+		shipped = false;
+	}
+	// ...then the filters, in order.
+	if (filter_names("*.icns", p_path) || filter_names("*.ico", p_path) || filter_names(p_preset->get_include_filter(), p_path)) {
+		shipped = true;
+	}
+	return shipped && !filter_names(p_preset->get_exclude_filter(), p_path);
+}
+
 PackedStringArray left_out_files(const Ref<EditorExportPreset> &p_preset) {
 	EditorFileSystemDirectory *root = file_system()->get_filesystem();
 	// As the start of EditorExportPlatform::export_project_files(): the files it ships.

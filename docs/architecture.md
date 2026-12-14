@@ -162,7 +162,9 @@ a project installs (`gdnc-addon-<Godot version>.zip`,
 `tools/package_addon.py`): `addons/gdnc/gdnc.gdextension` and the bridge
 for each editor host, as one library for the editor and one for games it
 runs, picked by Godot's `editor_hint` and `editor_runtime` feature tags.
-Exports write their own `template` libraries beside them.
+Exports write their own `template` libraries beside them, after the first
+adds their lines to the `.gdextension` (`add_export_libraries()` in
+`gdnc_toolchain.cpp`), which names only the files the addon ships.
 
 ## Following one script
 

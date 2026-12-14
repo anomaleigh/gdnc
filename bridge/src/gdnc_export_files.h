@@ -27,4 +27,9 @@ namespace gdnc {
 // EditorExportPlatform::export_project_files() picks the files it ships.
 godot::PackedStringArray left_out_files(const godot::Ref<godot::EditorExportPreset> &p_preset);
 
+// Whether an export of `p_preset` ships the project's file `p_path`, as
+// left_out_files() finds, without walking the project in the commonest
+// export filters (for the export dialog).
+bool exports_file(const godot::Ref<godot::EditorExportPreset> &p_preset, const godot::String &p_path);
+
 } // namespace gdnc

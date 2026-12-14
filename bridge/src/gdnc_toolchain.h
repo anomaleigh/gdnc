@@ -130,11 +130,22 @@ void stop_build();
 // A game's features, as the .gdextension's [libraries] keys name them.
 using HasFeature = std::function<bool(const godot::String &)>;
 
+// The res:// path of the project's GDNC .gdextension (the loaded extension
+// whose entry symbol is GDNC's), or empty if none is loaded.
+godot::String extension_file();
+
 // The res:// path of the library the project's GDNC .gdextension names for
 // a game with the features `p_has_feature`, picked as Godot picks it
 // (GDExtensionLibraryLoader::find_extension_library()), or empty (with
 // r_error) if there is none.
 godot::String library_path(const HasFeature &p_has_feature, godot::String &r_error);
+
+// Adds to the project's GDNC .gdextension, at the end of its [libraries]
+// section, the line for each export library it lacks (the editor's are
+// all the addon ships: the Asset Library refuses a .gdextension naming
+// files its download lacks); the rest of the file stays as it is. False,
+// with r_error, if the file cannot be written.
+bool add_export_libraries(godot::String &r_error);
 
 // The features an export's library is picked with, as Godot's GDExtension
 // export picks the one it ships for architecture `p_arch`

@@ -223,6 +223,23 @@ bool call_super_native(MethodBindCache &p_cache, GDExtensionObjectPtr p_self, co
 // false, changing nothing, if `p_base` is not a compiled script or has no
 // such static function; otherwise calls it, setting `r_error`.
 bool call_script_static(const godot::Variant &p_base, const godot::StringName &p_method, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error);
+// A function of the compiled script `p_base` holds, as GDScript::callp()
+// tries it before the script object's own methods: called if static,
+// refused as GDScript refuses it if not. Compiled code tries it first on
+// any value that may hold a script: without it the engine would ask the
+// script instance a compiled script carries (GDNCScript::set_compiled_class()),
+// a trip into the engine and back, which answers only static functions;
+// its "no such method" lets the engine's own method of that name run
+// (`s.get_path()`), where GDScript refuses a non-static function.
+// Returns false, changing nothing, if `p_base` is not a compiled script
+// or has no function `p_method`.
+bool call_held_script_function(const godot::Variant &p_base, const godot::StringName &p_method, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error);
+inline bool is_ref_counted(const godot::Variant &p_value);
+// A script is reference-counted: any other value (a node) is ruled out
+// with no call, as these names are common on objects (`get`, `call`).
+inline bool call_script_function(const godot::Variant &p_base, const godot::StringName &p_method, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error) {
+	return is_ref_counted(p_base) && call_held_script_function(p_base, p_method, p_args, p_argc, r_ret, r_error);
+}
 
 // The same call with native arguments and result (int64_t, double, bool,
 // Vector2...), for a method whose argument and return types are all of
@@ -512,6 +529,17 @@ godot::Variant typed_example(ElementType p_key, ElementType p_value);
 bool is_typed_array(const godot::Variant &p_value, const godot::Variant &p_example);
 bool is_typed_dictionary(const godot::Variant &p_value, const godot::Variant &p_example);
 bool is_exactly_typed_dictionary(const godot::Variant &p_value, const godot::Variant &p_example);
+// The tests where an element type is a script's: first against the example
+// container typed with the class's own script (one engine call, the usual
+// case), then, if that fails, by compiled class as above, so the answer is
+// always the tests' above. The example comes from `p_example`, called only
+// once the value is a container of the type's kind: making it may load the
+// script (intern_compiled_script()), which the tests above never do for
+// other values.
+using TypedExample = const godot::Variant &(*)();
+bool is_typed_array(const godot::Variant &p_value, TypedExample p_example, ElementType p_element);
+bool is_typed_dictionary(const godot::Variant &p_value, TypedExample p_example, ElementType p_key, ElementType p_value_type);
+bool is_exactly_typed_dictionary(const godot::Variant &p_value, TypedExample p_example, ElementType p_key, ElementType p_value_type);
 
 // A typed-container argument, as GDScriptFunction::call() accepts it: the
 // value itself if it is already of the type, else a convertible value (e.g.
@@ -522,6 +550,9 @@ bool typed_dictionary_argument(const godot::Variant &p_value, ElementType p_key,
 // The same, tested against `p_example` (typed_example()).
 bool typed_array_argument(const godot::Variant &p_value, ElementType p_element, const godot::Variant &p_example, godot::Variant &r_ret);
 bool typed_dictionary_argument(const godot::Variant &p_value, ElementType p_key, ElementType p_value_type, const godot::Variant &p_example, godot::Variant &r_ret);
+// The same for script element types (the tests with a TypedExample above).
+bool typed_array_argument(const godot::Variant &p_value, ElementType p_element, TypedExample p_example, godot::Variant &r_ret);
+bool typed_dictionary_argument(const godot::Variant &p_value, ElementType p_key, ElementType p_value_type, TypedExample p_example, godot::Variant &r_ret);
 
 // `r_target = [a, b]` with a declared element type, as
 // OPCODE_CONSTRUCT_TYPED_ARRAY makes it: one typed Array, sized, each of the
@@ -1451,11 +1482,15 @@ inline const LocalVariant nil_variant;
 
 // A String held by compiled code (an error message, mostly never set),
 // constructed and destroyed without an engine call while empty: an empty
-// String is a null pointer (CowData::_ptr), which check_variant_layout()
-// verifies; godot-cpp's String makes one call for each.
+// String is a null pointer (CowData::_ptr), and so is an empty StringName
+// (StringName::_data), which check_variant_layout() verifies; godot-cpp's
+// String and StringName make one call for each. LocalStringName holds a
+// method's StringName result the same way.
 [[gnu::visibility("hidden")]] extern bool empty_string_is_zero;
-class LocalString {
-	alignas(godot::String) uint8_t raw[sizeof(godot::String)] = {};
+
+template <typename T>
+class LocalText {
+	alignas(T) uint8_t raw[sizeof(T)] = {};
 
 	bool is_zero() const {
 		for (uint8_t byte : raw) {
@@ -1467,21 +1502,23 @@ class LocalString {
 	}
 
 public:
-	LocalString() {
+	LocalText() {
 		if (!empty_string_is_zero) {
-			new (raw) godot::String();
+			new (raw) T();
 		}
 	}
-	LocalString(const LocalString &) = delete;
-	LocalString &operator=(const LocalString &) = delete;
-	~LocalString() {
+	LocalText(const LocalText &) = delete;
+	LocalText &operator=(const LocalText &) = delete;
+	~LocalText() {
 		if (!empty_string_is_zero || !is_zero()) {
-			get().~String();
+			get().~T();
 		}
 	}
-	godot::String &get() { return *reinterpret_cast<godot::String *>(raw); }
-	const godot::String &get() const { return *reinterpret_cast<const godot::String *>(raw); }
+	T &get() { return *reinterpret_cast<T *>(raw); }
+	const T &get() const { return *reinterpret_cast<const T *>(raw); }
 };
+using LocalString = LocalText<godot::String>;
+using LocalStringName = LocalText<godot::StringName>;
 
 // The state of a running compiled coroutine (a function that awaits); the
 // emitter derives one frame type per coroutine, holding its variables
@@ -2280,6 +2317,22 @@ inline bool is_null(const godot::Variant &p_value) {
 	}
 }
 
+// `p_a == p_b` (`p_equal`) or `p_a != p_b` for two values typed as objects
+// (a class, a script, `self`), which hold an object or nil: as
+// OperatorEvaluatorEqualObject, EqualObjectNil, EqualNilObject, their
+// NotEqual evaluators (variant_op.h) and nil == nil, the validated objects
+// compared, so that a freed object equals null and another freed one. A
+// value of another type (a release build checks no typed assignment) goes
+// to Variant::evaluate() (objects_equal_engine(), out of line).
+[[gnu::cold]] bool objects_equal_engine(bool p_equal, const godot::Variant &p_a, const godot::Variant &p_b);
+inline bool objects_equal(bool p_equal, const godot::Variant &p_a, const godot::Variant &p_b) {
+	constexpr uint64_t objects = (uint64_t(1) << godot::Variant::NIL) | (uint64_t(1) << godot::Variant::OBJECT);
+	if (((objects >> type_of(p_a)) & (objects >> type_of(p_b)) & 1) != 0) {
+		return (held_object(p_a) == held_object(p_b)) == p_equal;
+	}
+	return objects_equal_engine(p_equal, p_a, p_b);
+}
+
 // `not p_value` (OPCODE_OPERATOR with OP_NOT) into `r_ret`: for the types
 // booleanize() reads in place, its negation, which is what the engine's
 // evaluators compute (OperatorEvaluatorAlwaysTrue for nil, NotBool,
@@ -2402,6 +2455,27 @@ inline void assign(godot::Variant &r_target, godot::String &&p_value) {
 		std::memcpy(raw, &type, sizeof(type));
 		std::memcpy(raw + 8, static_cast<void *>(&p_value), sizeof(godot::String));
 		std::memset(static_cast<void *>(&p_value), 0, sizeof(godot::String));
+		assign(r_target, std::move(moved.get()));
+		return;
+	}
+	assign_converted(r_target, p_value);
+}
+// The same for a StringName about to be discarded (a method's result):
+// swapped into a target already holding one, or moved into a Variant (its
+// data pointer after the type), leaving `p_value` empty, zero bytes, which
+// LocalStringName releases with no engine call.
+inline void assign(godot::Variant &r_target, godot::StringName &&p_value) {
+	if (type_of(r_target) == godot::Variant::STRING_NAME) {
+		*internal_pointer<godot::StringName>(r_target) = std::move(p_value);
+		return;
+	}
+	if (internal_inline_native && empty_string_is_zero) {
+		LocalVariant moved;
+		uint8_t *raw = reinterpret_cast<uint8_t *>(moved.get()._native_ptr());
+		const int32_t type = godot::Variant::STRING_NAME;
+		std::memcpy(raw, &type, sizeof(type));
+		std::memcpy(raw + 8, static_cast<void *>(&p_value), sizeof(godot::StringName));
+		std::memset(static_cast<void *>(&p_value), 0, sizeof(godot::StringName));
 		assign(r_target, std::move(moved.get()));
 		return;
 	}
@@ -2574,6 +2648,38 @@ inline void object_result(GDExtensionObjectPtr p_object, bool p_owned, godot::Va
 	}
 	object_result_engine(p_object, p_owned, r_value);
 }
+// `self` as a Variant, for the reads of it in a function that reads it as
+// one (Address::SELF), built once per run of the function as
+// GDScriptFunction::call() builds stack[ADDR_STACK_SELF], where a Variant
+// per read cost two engine calls (godot-cpp's destructor, of the result
+// and of its moved-from source). It holds no reference: the function's
+// SelfReference holds the one the interpreter's Variant holds (a function
+// that reads `self` and can run other code has one, self_reference()), and
+// a Variant of an object that is not reference-counted owns nothing; so it
+// is dropped without an engine call. Copies of it reference the object as
+// any copy does. The ID is read where the start-up probe found it.
+class SelfVariant {
+	alignas(godot::Variant) uint8_t raw[sizeof(godot::Variant)];
+
+public:
+	explicit SelfVariant(GDExtensionObjectPtr p_object) {
+		struct ObjData {
+			uint64_t id;
+			GDExtensionObjectPtr object;
+		};
+		uint64_t id = 0;
+		if (p_object != nullptr && object_id_offset >= 0) {
+			std::memcpy(&id, static_cast<const uint8_t *>(p_object) + object_id_offset, sizeof(id));
+		} else if (p_object != nullptr) {
+			id = uint64_t(godot::gdextension_interface::object_get_instance_id(p_object));
+		}
+		write_trivial(*reinterpret_cast<godot::Variant *>(raw), godot::Variant::OBJECT, ObjData{ id, p_object });
+	}
+	SelfVariant(const SelfVariant &) = delete;
+	SelfVariant &operator=(const SelfVariant &) = delete;
+	const godot::Variant &get() const { return *reinterpret_cast<const godot::Variant *>(raw); }
+};
+
 // The reference GDScriptFunction::call() holds on a RefCounted instance's
 // object while one of its functions runs (stack[ADDR_STACK_SELF], a
 // Variant of the owner): the object outlives a call that drops its last

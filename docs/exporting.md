@@ -25,7 +25,12 @@ default; the others are below. With it on, the export:
 2. writes the game's GDNC library to the path the project's GDNC
    `.gdextension` lists for the platform (in the addon,
    `addons/gdnc/bin/libgdnc.<platform>.template_<debug|release>...`).
-   Godot's own GDExtension export then ships it. The editor, and a game
+   Godot's own GDExtension export then ships it. The addon's
+   `.gdextension` names the editor's libraries only, as Godot's Asset
+   Library requires of a download: when it names none for the export, the
+   export first adds a line for each export library at the end of its
+   `[libraries]` section and changes nothing else. If the file cannot be
+   written, the export fails and lists the lines to add by hand. The editor, and a game
    the editor runs, load their own copies of the bridge (Godot's
    `editor_hint` and `editor_runtime` feature tags), so an export, even a
    failed one, never touches them;
@@ -90,6 +95,20 @@ then kept until you delete them. Those of every other export are replaced
 by the next export for the same target (platform and architecture) and
 configuration, so exports made while developing do not pile up (each set
 is tens of MB).
+
+## A clean export
+
+Turning **Compile Scripts** off exports the scripts as GDScript, but Godot
+still ships GDNC's `.gdextension` (and its library for the platform, if an
+earlier compiled export left one in `addons/gdnc/bin/`): the game loads
+GDNC's library, which stays inert, or reports at startup that it is
+missing. An extension cannot leave itself out of an export, so for a clean
+export, with nothing from GDNC, also add `addons/gdnc/*` to the preset's
+**Filters to exclude files/folders** (Resources tab). The game then
+ships the same files as the project would without GDNC. The GDNC options
+say so while Compile Scripts is off and the addon is still exported; an
+export that compiles with the addon excluded fails, as its game could not
+load its compiled scripts.
 
 ## Names in release builds
 

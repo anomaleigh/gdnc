@@ -258,6 +258,7 @@ class ScriptEmitter {
 	static int param_position(const IRFunction &p_function, uint32_t p_slot);
 	bool emit_op(const IROp &p_op);
 	void declare_storage(const String &p_type, const String &p_name);
+	String declare_heap_result(const String &p_storage, const String &p_name);
 	void declare_local(const String &p_type, const String &p_name, const String &p_init);
 	void declare_variables();
 	int required_parameters() const;
@@ -286,6 +287,7 @@ class ScriptEmitter {
 	String rest_name() const;
 	bool emit_prologue();
 	String self_reference() const;
+	static const char *const SELF_VARIANT;
 	bool line_leaves_function(int p_start) const;
 	bool line_runs_engine_code(int p_start) const;
 	bool runs_no_script(const IROp &p_op) const;
@@ -458,8 +460,8 @@ class ScriptEmitter {
 	// gdnc_emitter_members.cpp: members, properties and signals.
 	const MethodBind *native_property_bind(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value);
 	bool open_native_property(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value, const String &p_object);
-	void declare_property_result(const String &p_storage);
-	void store_property_result(const MethodBind *p_bind, const String &p_storage, const IRAddress &p_target);
+	String declare_property_result(const String &p_storage);
+	void store_property_result(const MethodBind *p_bind, const String &p_storage, const String &p_moved, const IRAddress &p_target);
 	// Whether engine method `p_bind` returns a Ref<T> (its return class is
 	// RefCounted), which a pointer call encodes holding a reference.
 	static bool returns_reference(const MethodBind *p_bind) {
@@ -498,7 +500,7 @@ class ScriptEmitter {
 	static String container_class(const StringName &p_class);
 	String element_class(const String &p_class);
 	String element_type(const GDScriptDataType &p_element);
-	String typed_example(const GDScriptDataType &p_type);
+	String typed_example(const GDScriptDataType &p_type, bool &r_scripted);
 	String typed_container_test(const String &p_value, const GDScriptDataType &p_type, bool p_exact = false);
 	static bool is_straight_line(const IROp &p_op);
 	int lazy_default_use(const IRAddress &p_target) const;
@@ -655,8 +657,9 @@ class ScriptEmitter {
 		if (!pointers.is_empty()) {
 			line(vformat("const void *args[] = { %s };", String(", ").join(pointers)));
 		}
-		if (bind->has_return() && result_storage == "String") {
-			declare_storage("String", "ret"); // Empty without an engine call; the method assigns it.
+		const String moved = bind->has_return() ? declare_heap_result(result_storage, "ret") : String();
+		if (!moved.is_empty()) {
+			// Written in place by the method, then moved.
 		} else if (result_storage == "GDExtensionObjectPtr") {
 			line("GDExtensionObjectPtr ret = nullptr;");
 		} else if (result_storage == "Variant") {
@@ -680,7 +683,7 @@ class ScriptEmitter {
 		} else if (result_storage == "Variant" && target.mode != Address::NIL) {
 			line(store(target, read_local_variant("ret", is_variable(target) ? kind_of(target.type) : Kind::VARIANT, true)));
 		} else if (bind->has_return() && target.mode != Address::NIL) {
-			line(store(target, "std::move(ret)"));
+			line(store(target, moved.is_empty() ? String("std::move(ret)") : moved));
 		}
 		if (!objects_valid.is_empty()) {
 			depth--;
@@ -703,14 +706,20 @@ class ScriptEmitter {
 		const Vector<IRAddress> &args = list(p_op, "args");
 		const IRAddress &base = address(p_op, "base");
 		const bool reflection = (p_method == "get_class" && args.is_empty()) || (p_method == "is_class" && args.size() == 1) || (p_method == "get_method" && args.is_empty());
-		// `self` is an instance's owner: neither a script nor a callable.
-		if (!reflection || base.mode == Address::SELF) {
+		// `self` is an instance's owner: neither a script nor a callable;
+		// neither is a value typed as a script's instance, or as a native
+		// class no GDNCScript (a ScriptExtension, shown as a GDScript) or
+		// GDNCFunctionState (shown as a GDScriptFunctionState) can be.
+		const bool can_reflect = !base.type.has_type() || base.type.kind == GDScriptDataType::BUILTIN ||
+				(base.type.kind == GDScriptDataType::NATIVE && (ClassDB::is_parent_class("ScriptExtension", base.type.native_type) || ClassDB::is_parent_class("GDScript", base.type.native_type) ||
+																 ClassDB::is_parent_class("GDScriptFunctionState", base.type.native_type)));
+		if (!reflection || base.mode == Address::SELF || !can_reflect) {
 			return p_emit_call();
 		}
 		line("{");
 		depth++;
 		if (!args.is_empty()) {
-			line(vformat("const Variant reflect_arg = gdnc::as_variant(%s);", read(args[0])));
+			line(vformat("const Variant &reflect_arg = gdnc::as_variant(%s);", read(args[0])));
 		}
 		line("gdnc::LocalVariant reflected;");
 		line(vformat("if (gdnc::reflect_call(%s, gdnc::as_variant(%s), %s, reflected.get())) {", c_string(p_method), read(base), args.is_empty() ? "nullptr" : "&reflect_arg"));

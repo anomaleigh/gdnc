@@ -777,6 +777,16 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 		return true;
 	}
 
+	// Two values typed as objects (or one and null): gdnc::objects_equal(),
+	// which compares their objects as the engine's object evaluators do.
+	const auto object_typed = [](const IRAddress &p_address) {
+		return p_address.mode == Address::SELF || p_address.type.kind == GDScriptDataType::NATIVE || p_address.type.kind == GDScriptDataType::SCRIPT || p_address.type.kind == GDScriptDataType::GDSCRIPT;
+	};
+	if ((op == Variant::OP_EQUAL || op == Variant::OP_NOT_EQUAL) && object_typed(left) && object_typed(right) && (target_kind == Kind::BOOL || target_kind == Kind::VARIANT)) {
+		line(store(target, vformat("gdnc::objects_equal(%s, gdnc::as_variant(%s), gdnc::as_variant(%s))", op == Variant::OP_EQUAL ? "true" : "false", a, b)));
+		return true;
+	}
+
 	// Native fast paths, where C++ gives exactly GDScript's result
 	// (variant_op.cpp): int / and % report division by zero, as
 	// OperatorEvaluatorDivNZ/ModNZ do; float division never fails.

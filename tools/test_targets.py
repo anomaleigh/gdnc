@@ -490,7 +490,7 @@ runnable=false
 custom_features="{features}"
 export_filter="all_resources"
 include_filter="*"
-exclude_filter="*.dylib"
+exclude_filter="*.dylib,gdnc_test_addon/*"
 export_path=""
 script_export_mode=0
 
@@ -514,7 +514,7 @@ runnable=false
 custom_features="{features}"
 export_filter="all_resources"
 include_filter="*"
-exclude_filter="*.so"
+exclude_filter="*.so,gdnc_test_addon/*"
 export_path=""
 script_export_mode=0
 
@@ -539,7 +539,7 @@ runnable=false
 custom_features="{features}"
 export_filter="all_resources"
 include_filter="*"
-exclude_filter="*.dll"
+exclude_filter="*.dll,gdnc_test_addon/*"
 export_path=""
 script_export_mode=0
 
@@ -567,7 +567,7 @@ runnable=false
 custom_features="{features}"
 export_filter="all_resources"
 include_filter="*"
-exclude_filter=""
+exclude_filter="gdnc_test_addon/*"
 export_path=""
 script_export_mode=0
 

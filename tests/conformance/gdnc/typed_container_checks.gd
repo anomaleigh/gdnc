@@ -4,8 +4,9 @@
 # assignments and returns. Builtin and engine-class elements, a
 # subclass's element type (not the same type), untyped containers, a
 # dictionary typed only in its key or value (is compares only typed
-# parts; assignment needs both equal), and a script element type, which
-# keeps its own test. A refused return: typed_container_returns.gd.
+# parts; assignment needs both equal), and a script element type (more
+# of those: typed_script_containers.gd). A refused return:
+# typed_container_returns.gd.
 class Item:
 	var id := 0
 

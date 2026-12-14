@@ -90,7 +90,7 @@ MIRRORS = [
       for name in ("AlwaysTrue", "NotBool", "NotInt", "NotFloat", "NotObject")],
     ("operator_not_registrations", "core/variant/variant_op.cpp", "lines:5", r"register_op<OperatorEvaluatorAlwaysTrue>\(Variant::OP_NOT, Variant::NIL, Variant::NIL\);", f"{RUNTIME_H}: evaluate_not()"),
     # `x == null` and `x != null` (is_null()): every type has an evaluator against nil.
-    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"{RUNTIME_H}: is_null(); {EMITTER}: emit_binary_operator()")
+    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"{RUNTIME_H}: is_null()" + ("" if name == "AlwaysFalse" else ", objects_equal()") + f"; {EMITTER}: emit_binary_operator()")
       for name in ("AlwaysFalse", "EqualObjectNil", "EqualNilObject", "NotEqualObjectNil", "NotEqualNilObject")],
     *[(f"operator_null_{name}", "core/variant/variant_op.cpp", f"lines:{count}", pattern, f"{RUNTIME_H}: is_null()") for name, count, pattern in (
         ("equal_nil", 1, r"register_op<OperatorEvaluatorAlwaysTrue>\(Variant::OP_EQUAL, Variant::NIL, Variant::NIL\);"),
@@ -99,6 +99,12 @@ MIRRORS = [
         ("not_equal_nil", 1, r"register_op<OperatorEvaluatorAlwaysFalse>\(Variant::OP_NOT_EQUAL, Variant::NIL, Variant::NIL\);"),
         ("not_equal_object", 2, r"register_op<OperatorEvaluatorNotEqualObjectNil>\(Variant::OP_NOT_EQUAL, Variant::OBJECT, Variant::NIL\);"),
         ("not_equal_others", 75, r"register_op<OperatorEvaluatorAlwaysTrue>\(Variant::OP_NOT_EQUAL, Variant::BOOL, Variant::NIL\);"))],
+    # Two objects `==` and `!=`: their validated objects compared (evaluate_engine()).
+    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"bridge/src/gdnc_runtime.cpp: evaluate_engine(); {RUNTIME_H}: objects_equal(); {EMITTER}: emit_binary_operator()")
+      for name in ("EqualObject", "NotEqualObject")],
+    *[(f"operator_objects_{name}", "core/variant/variant_op.cpp", "lines:1", pattern, f"bridge/src/gdnc_runtime.cpp: evaluate_engine(); {RUNTIME_H}: objects_equal()") for name, pattern in (
+        ("equal", r"register_op<OperatorEvaluatorEqualObject>\(Variant::OP_EQUAL, Variant::OBJECT, Variant::OBJECT\);"),
+        ("not_equal", r"register_op<OperatorEvaluatorNotEqualObject>\(Variant::OP_NOT_EQUAL, Variant::OBJECT, Variant::OBJECT\);"))],
     # An int vector divided by a float: the validated evaluator divides as float vectors, unchecked (validated_result()).
     *[(f"operator_DivNZ_{name}", "core/variant/variant_op.cpp", "block", rf"^class OperatorEvaluatorDivNZ<{name}, {name}i, double>", "bridge/src/gdnc_runtime.cpp: validated_result(), int_vector_result()")
       for name in ("Vector2", "Vector3", "Vector4")],
@@ -268,10 +274,14 @@ MIRRORS = [
     ("engine_gdscriptcache_get_full_script_lock", "modules/gdscript/gdscript_cache.cpp", "lines:2", r"^Ref<GDScript> GDScriptCache::get_full_script\(", "bridge/src/class_info.cpp: ensure_static_init()"),
     # Loading a script: compiled on its first load and on one ignoring the cache, then its dependencies fully loaded in order.
     ("engine_gdscriptcache_get_full_script_cached", "modules/gdscript/gdscript_cache.cpp", "lines:15", r"^Ref<GDScript> GDScriptCache::get_full_script\(", "bridge/src/class_info.cpp: first_load()"),
-    ("engine_gdscriptcache_finish_compiling", "modules/gdscript/gdscript_cache.cpp", "block", r"^Error GDScriptCache::finish_compiling\(", "bridge/src/class_info.cpp: load_dependencies()"),
-    ("engine_gdscript_reload_static_init", "modules/gdscript/gdscript.cpp", "lines:12", r"^\tif \(can_run\) \{$", "bridge/src/class_info.cpp: reload_statics()"),
+    ("engine_gdscriptcache_finish_compiling", "modules/gdscript/gdscript_cache.cpp", "block", r"^Error GDScriptCache::finish_compiling\(", "bridge/src/class_info.cpp: load_dependencies(), which reports whether one failed"),
+    # A script whose dependency failed: its compile error, after it is taken as loaded.
+    ("engine_gdscriptcompiler_compile_depended", "modules/gdscript/gdscript_compiler.cpp", "lines:5", r"^\tError err = GDScriptCache::finish_compiling\(main_script->path\);", "bridge/src/class_info.cpp: fail_dependent()"),
+    # A script that fails to load is cached as loaded all the same (the `finish:` label), so later dependents find it.
+    ("engine_gdscriptcache_get_full_script", "modules/gdscript/gdscript_cache.cpp", "block", r"^Ref<GDScript> GDScriptCache::get_full_script\(", "bridge/src/class_info.cpp: load_dependencies() (first_load() before fails_to_load_here())"),
+    ("engine_gdscript_reload_static_init", "modules/gdscript/gdscript.cpp", "lines:12", r"^\tif \(can_run\) \{$", "bridge/src/class_info.cpp: reload_statics(); skip_static_init() (a compile error returns before it)"),
     ("engine_gdscriptcompiler__compile_class", "modules/gdscript/gdscript_compiler.cpp", "lines:1", r"^\tp_script->_static_default_init\(\);", "bridge/src/class_info.cpp: reset_statics()"),
-    ("engine_gdscript__static_default_init", "modules/gdscript/gdscript.cpp", "block", r"^void GDScript::_static_default_init\(\)", "bridge/src/class_info.cpp: reset_statics() (the generated Statics' defaults)"),
+    ("engine_gdscript__static_default_init", "modules/gdscript/gdscript.cpp", "block", r"^void GDScript::_static_default_init\(\)", "bridge/src/class_info.cpp: reset_statics() (the generated Statics' defaults); compiler/modules/gdnc/gdnc_emitter.cpp: static_default"),
     ("engine_gdscript_get_constants", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::get_constants\(", "bridge/src/gdnc_script.cpp: _get_constants()"),
     ("engine_gdscript_get_members", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::get_members\(", "bridge/src/gdnc_script.cpp: _get_members()"),
     ("engine_gdscriptcompiler__prepare_compilation", "modules/gdscript/gdscript_compiler.cpp", "lines:1", r'StringName name = vformat\("@group_%d_%s", p_script->members\.size\(\)', "bridge/src/class_info.h: member_name()"),
@@ -282,15 +292,15 @@ MIRRORS = [
     ("engine_classdb_get_property", "core/object/class_db.cpp", "block", r"^\S[^;]*\bClassDB::get_property\(", "compiler/modules/gdnc/gdnc_emitter_members.cpp"),
     ("engine_classdb_has_property", "core/object/class_db.cpp", "block", r"^\S[^;]*\bClassDB::has_property\(", "bridge/src/gdnc_runtime.cpp"),
     ("engine_classdb_instantiate_no_placeholders", "core/object/class_db.cpp", "block", r"^\S[^;]*\bClassDB::instantiate_no_placeholders\(", "bridge/src/gdnc_runtime.cpp"),
-    ("engine_editorexportplatform_export_project_files", "editor/export/editor_export_platform.cpp", "lines:56", r"^Error EditorExportPlatform::export_project_files\(", "bridge/src/gdnc_export_files.cpp: left_out_files()"),
+    ("engine_editorexportplatform_export_project_files", "editor/export/editor_export_platform.cpp", "lines:56", r"^Error EditorExportPlatform::export_project_files\(", "bridge/src/gdnc_export_files.cpp: left_out_files(), exports_file()"),
     ("engine_editorexportplatform__export_find_resources", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_export_find_resources\(", "bridge/src/gdnc_export_files.cpp: find_resources()"),
     ("engine_editorexportplatform__export_find_customized_resources", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_export_find_customized_resources\(", "bridge/src/gdnc_export_files.cpp: find_customized_resources()"),
     ("engine_editorexportplatform__export_find_dependencies", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_export_find_dependencies\(", "bridge/src/gdnc_export_files.cpp: find_dependencies()"),
-    ("engine_editorexportplatform__edit_files_with_filter", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_edit_files_with_filter\(", "bridge/src/gdnc_export_files.cpp: edit_files_with_filter()"),
+    ("engine_editorexportplatform__edit_files_with_filter", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_edit_files_with_filter\(", "bridge/src/gdnc_export_files.cpp: edit_files_with_filter(), filter_names()"),
     ("engine_editorexportplatform__edit_filter_list", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_edit_filter_list\(", "bridge/src/gdnc_export_files.cpp: edit_filter_list()"),
     ("engine_editorfilesystemdirectory_get_file_deps", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystemDirectory::get_file_deps\(", "bridge/src/gdnc_export_files.cpp: file_deps()"),
     ("engine_editorfilesystem__get_dependencies", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystem::_get_dependencies\(", "bridge/src/gdnc_export_files.cpp: file_deps()"),
-    ("engine_editorfilesystem__should_skip_directory", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystem::_should_skip_directory\(", "bridge/src/gdnc_export_files.cpp: should_skip_directory()"),
+    ("engine_editorfilesystem__should_skip_directory", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystem::_should_skip_directory\(", "bridge/src/gdnc_export_files.cpp: should_skip_directory(), filter_names()"),
     ("engine_editorfilesystem__find_file", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystem::_find_file\(", "bridge/src/gdnc_export_files.cpp: find_dependencies()"),
     ("engine_projectsettings_project_data_dir_name", "core/config/project_settings.cpp", "lines:2", r'bool use_hidden_directory = GLOBAL_GET\("application/config/use_hidden_project_data_directory"\);', "bridge/src/gdnc_export_files.cpp: should_skip_directory()"),
     ("engine_editorexportplatform__get_filtered_cache", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_get_filtered_cache\(", "bridge/src/gdnc_export_plugin.h"),
@@ -538,8 +548,10 @@ NOT_COPIES = {
     "ProjectSettings::get_project_data_path": "watched as engine_projectsettings_project_data_dir_name",
     "ResourceLoader::get_resource_type": "not offered to extensions: the editor's recorded type is used (gdnc_export_files.cpp)",
     "Array::size": "called",
+    "VariantInternal::initialize": "named as how the interpreter makes a call's result; GDNC calls the engine's own constructor (construct_empty())",
     "Object::cast_to": "called",
     "String::utf8": "called",
+    "FileAccess::get_open_error": "called",
     "TLSOptions::client": "called",
     "Variant::stringify": "called by str()",
     "Script::callp": "Script defines none: Object::callp, watched",

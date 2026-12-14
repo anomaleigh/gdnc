@@ -120,6 +120,29 @@ const GDExtensionScriptInstanceInfo3 static_instance_info = {
 
 } // namespace
 
+const gdnc::CompiledClass *GDNCScript::compiled_class_of(GDExtensionObjectPtr p_object) {
+	const int32_t offset = gdnc::instance_lookup.script_instance_offset.load(std::memory_order_acquire);
+	if (offset < 0) {
+		// The native lookup not known (yet): the wrapper a compiled script always has.
+		const GDNCScript *script = Object::cast_to<GDNCScript>(gdnc::existing_wrapper(p_object));
+		return script != nullptr ? script->compiled : nullptr;
+	}
+	// The fields compiled_head() reads, with this object's own info table.
+	const uint8_t *script_instance;
+	std::memcpy(&script_instance, static_cast<const uint8_t *>(p_object) + offset, sizeof(script_instance));
+	if (script_instance == nullptr) {
+		return nullptr;
+	}
+	const void *info;
+	std::memcpy(&info, script_instance + gdnc::instance_lookup.native_info_offset, sizeof(info));
+	if (info != &static_instance_info) {
+		return nullptr;
+	}
+	const gdnc::CompiledClass *compiled;
+	std::memcpy(&compiled, script_instance + gdnc::instance_lookup.instance_data_offset, sizeof(compiled));
+	return compiled;
+}
+
 void GDNCScript::set_compiled_class(const gdnc::CompiledClass *p_compiled) {
 	compiled = p_compiled;
 	if (compiled != nullptr) {

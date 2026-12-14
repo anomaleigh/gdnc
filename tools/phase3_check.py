@@ -21,7 +21,10 @@ code (the compiler never readies autoloads), and strict mode, in which
 they fail the compile, and `gdnc build` into a folder named with an
 apostrophe and a space, with zig's and clang's own variables set, and
 while another process holds the project's build lock or one a killed
-build left.
+build left, a clean export (Compile Scripts off, GDNC's folder
+excluded), which must ship what the project would without GDNC, and an
+export from the addon as published, whose .gdextension names the editor's
+libraries only, which must add the export libraries' lines.
 
 Every run must print exactly the expected output, with no errors, warnings
 or leaks. tools/linux_check.py --project phase3 runs the same project in the
@@ -31,6 +34,7 @@ Usage:
     python3 tools/phase3_check.py
 """
 
+import configparser
 import os
 import re
 import shutil
@@ -42,6 +46,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spike1_check import CLI, EXPORTS, GDNC, GODOT, CheckFailed, app_binary, build_bridge, expect_in_output, expect_no_sources, expect_output, export, remove_exports, run, import_project  # noqa: E402
 from spike2_check import gdnc_command  # noqa: E402
+import godot_version  # noqa: E402
+import package_addon  # noqa: E402
+import package_toolchain  # noqa: E402
 from package_toolchain import package  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -434,6 +441,126 @@ def check_build_lock():
     print("PASS build-lock")
 
 
+CLEAN_FILES = {
+    "project.godot": 'config_version=5\n\n[application]\n\nrun/main_scene="res://main.tscn"\n\n[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n',
+    "main.tscn": EXCLUDING_FILES["main.tscn"],
+    "main.gd": 'extends Node\n\n\nfunc _ready() -> void:\n\tprint("clean")\n\tget_tree().quit()\n',
+}
+
+
+def check_clean_export():
+    """With Compile Scripts off and GDNC's folder excluded (docs/exporting.md, "A clean export"), the game ships
+    the files the project would without GDNC and loads no library; compiling with the folder excluded fails."""
+    listings = {}
+    try:
+        for name, with_gdnc in (("CleanPlain", False), ("CleanGdnc", True)):
+            project = EXPORTS / name
+            shutil.rmtree(project, ignore_errors=True)
+            for file, text in CLEAN_FILES.items():
+                (project / file).parent.mkdir(parents=True, exist_ok=True)
+                (project / file).write_text(text)
+            presets = EXCLUDING_PRESET.format(index=0, name="Clean", compile="false").replace('"tools/*"', '"bin/*"' if with_gdnc else '""')
+            if with_gdnc:
+                # bin/ holds the libraries the earlier exports left, which Godot would ship.
+                shutil.copytree(PROJECT / "bin", project / "bin", ignore=shutil.ignore_patterns("*.dSYM"))
+                presets += "\n" + EXCLUDING_PRESET.format(index=1, name="Excluded", compile="true").replace('"tools/*"', '"bin/*"')
+            if not with_gdnc:
+                presets = presets.replace("gdnc/compile_scripts=false\n", "")
+            (project / "export_presets.cfg").write_text(presets)
+            import_project(project)
+            app = EXPORTS / f"{name}.app"
+            export("Clean", app, project=project, release=True)
+            listings[name] = (sorted(run([sys.executable, str(REPO / "tools" / "pck_ls.py"), str(next(app.glob("Contents/Resources/*.pck")))]).stdout.splitlines()),
+                              sorted(path.name for path in app.glob("Contents/Frameworks/*")))
+            result = run([str(app_binary(app)), "--headless"])
+            if [line for line in result.stdout.splitlines()[1:] if line] != ["clean"]:
+                raise CheckFailed(f"clean-export: {name} printed\n{result.stdout}")
+            expect_clean(f"clean-export {name}", result)
+            if with_gdnc:
+                failed = run([GODOT, "--headless", "--path", str(project), "--export-release", "Excluded", str(EXPORTS / "CleanExcluded.app")], timeout=600)
+                if failed.returncode == 0 or "leave out res://bin/gdnc.gdextension" not in failed.stdout + failed.stderr:
+                    raise CheckFailed(f"clean-export: compiling with GDNC's folder excluded did not fail (exit code {failed.returncode})\n{(failed.stdout + failed.stderr)[-3000:]}")
+        # The Compile Scripts option's note (the export dialog's), which Godot prints when it refuses an export for its
+        # configuration (here, a texture format arm64 needs): shown while GDNC's folder is exported, gone once excluded.
+        project = EXPORTS / "CleanGdnc"
+        (project / "project.godot").write_text(CLEAN_FILES["project.godot"].replace("import_etc2_astc=true", "import_etc2_astc=false"))
+        (project / "export_presets.cfg").write_text(EXCLUDING_PRESET.format(index=0, name="Clean", compile="false").replace('"tools/*"', '"bin/*"')
+                                                    + "\n" + EXCLUDING_PRESET.format(index=1, name="Off", compile="false").replace('"tools/*"', '""'))
+        for preset, shown in (("Off", True), ("Clean", False)):
+            refused = run([GODOT, "--headless", "--path", str(project), "--export-release", preset, str(EXPORTS / "CleanExcluded.app")], timeout=600)
+            output = refused.stdout + refused.stderr
+            if "configuration errors" not in output or ("add bin/* to the Resources tab's exclude filters" in output) != shown:
+                raise CheckFailed(f"clean-export: the {preset} preset's note was {'missing' if shown else 'shown'}\n{output[-3000:]}")
+        if listings["CleanGdnc"] != listings["CleanPlain"]:
+            raise CheckFailed(f"clean-export: the export differs from the project's without GDNC\nwithout: {listings['CleanPlain']}\nwith: {listings['CleanGdnc']}")
+    finally:
+        for name in ("CleanPlain", "CleanGdnc"):
+            shutil.rmtree(EXPORTS / name, ignore_errors=True)
+        for name in ("CleanPlain", "CleanGdnc", "CleanExcluded"):
+            shutil.rmtree(EXPORTS / f"{name}.app", ignore_errors=True)
+            (EXPORTS / f"{name}.command").unlink(missing_ok=True)
+    print("PASS clean-export")
+
+
+def check_export_libraries():
+    """The addon's .gdextension names the editor's libraries only (tools/package_addon.py): a compiled export adds
+    each export library's line at the end of its [libraries] section, as the test projects' .gdextension lists them,
+    and changes nothing else; the next export leaves it alone; one that cannot write it fails, naming the lines."""
+    project = EXPORTS / "AddonLibraries"
+    app = EXPORTS / "AddonLibraries.app"
+    extension = project / "addons" / "gdnc" / "gdnc.gdextension"
+    try:
+        shutil.rmtree(project, ignore_errors=True)
+        for file, text in CLEAN_FILES.items():
+            (project / file).parent.mkdir(parents=True, exist_ok=True)
+            (project / file).write_text(text)
+        (extension.parent / "bin").mkdir(parents=True)
+        for role in ("editor", "editor_runtime"):
+            shutil.copy2(PROJECT / "bin" / "libgdnc.macos.template_debug.dylib", extension.parent / "bin" / f"libgdnc.macos.{role}.dylib")
+        shipped = package_addon.gdextension(package_toolchain.bridge_digest(), ".".join(godot_version.full_version().split(".")[:2]))
+        extension.write_text(shipped)
+        (project / "export_presets.cfg").write_text(EXCLUDING_PRESET.format(index=0, name="Addon", compile="true").replace('"tools/*"', '""'))
+        import_project(project)
+        export("Addon", app, project=project, release=True)
+        result = run([str(app_binary(app)), "--headless"])
+        if [line for line in result.stdout.splitlines()[1:] if line] != ["clean"]:
+            raise CheckFailed(f"export-libraries: the game printed\n{result.stdout}\n{result.stderr}")
+        expect_clean("export-libraries", result)
+        updated = extension.read_text()
+        added = [line for line in updated.splitlines() if line not in shipped.splitlines()]
+        if [line for line in updated.splitlines() if line not in added] != shipped.splitlines():
+            raise CheckFailed(f"export-libraries: the export changed more of the .gdextension than its export libraries\n{updated}")
+        config = configparser.ConfigParser()
+        config.optionxform = str
+        config.read_string(updated)
+        source = configparser.ConfigParser()
+        source.optionxform = str
+        source.read(package_addon.TEMPLATE_SOURCE)
+        expected = {f"{key.split('.', 1)[0]}.template.{key.split('.', 1)[1]}": value.replace("res://bin/", package_addon.RES) for key, value in source["libraries"].items()}
+        got = {key: value for key, value in config["libraries"].items() if ".template." in key}
+        if got != expected or len(added) != len(expected):
+            raise CheckFailed(f"export-libraries: the lines added are not the test projects' libraries\nadded: {added}\nexpected: {sorted(expected.items())}")
+        export("Addon", app, project=project, release=True)
+        if extension.read_text() != updated:
+            raise CheckFailed("export-libraries: a second export changed the .gdextension")
+        extension.write_text(shipped)
+        # Read-only file and folder: Godot saves a file by replacing it, which a read-only file alone allows.
+        extension.chmod(0o444)
+        extension.parent.chmod(0o555)
+        failed = run([GODOT, "--headless", "--path", str(project), "--export-release", "Addon", str(app)], timeout=600)
+        output = failed.stdout + failed.stderr
+        if failed.returncode == 0 or "cannot add the export libraries to res://addons/gdnc/gdnc.gdextension" not in output or 'macos.template.release = "' not in output:
+            raise CheckFailed(f"export-libraries: an export that cannot write the .gdextension did not fail naming its lines (exit code {failed.returncode})\n{output[-3000:]}")
+    finally:
+        if extension.exists():
+            extension.parent.chmod(0o755)
+            extension.chmod(0o644)
+        shutil.rmtree(project, ignore_errors=True)
+        shutil.rmtree(app, ignore_errors=True)
+        app.with_suffix(".command").unlink(missing_ok=True)
+    print("PASS export-libraries")
+
+
 def main():
     try:
         check_interpreted()
@@ -448,6 +575,8 @@ def main():
         check_library_folder_kept()
         check_apostrophe_path()
         check_excluded_scripts()
+        check_clean_export()
+        check_export_libraries()
         check_build_environment()
         check_build_lock()
     except CheckFailed as failure:

@@ -1301,13 +1301,23 @@ bool build_library(const String &p_toolchain, const String &p_target, const Stri
 	return true;
 }
 
-String library_path(const HasFeature &p_has_feature, String &r_error) {
+String extension_file() {
 	for (const String &extension : GDExtensionManager::get_singleton()->get_loaded_extensions()) {
 		Ref<ConfigFile> config;
 		config.instantiate();
-		if (config->load(extension) != OK || String(config->get_value("configuration", "entry_symbol", "")) != "gdnc_library_init") {
-			continue;
+		if (config->load(extension) == OK && String(config->get_value("configuration", "entry_symbol", "")) == "gdnc_library_init") {
+			return extension;
 		}
+	}
+	return String();
+}
+
+String library_path(const HasFeature &p_has_feature, String &r_error) {
+	const String extension = extension_file();
+	if (!extension.is_empty()) {
+		Ref<ConfigFile> config;
+		config.instantiate();
+		config->load(extension);
 		// As GDExtensionLibraryLoader::find_extension_library(): the key
 		// with the most dot-separated tags, all of them features.
 		String library;
@@ -1332,6 +1342,77 @@ String library_path(const HasFeature &p_has_feature, String &r_error) {
 	}
 	r_error = "the project has no GDNC .gdextension loaded.";
 	return String();
+}
+
+// The lines naming each export library a GDNC .gdextension in p_folder
+// lists: <platform>.template.<debug|release>[.<arch>] =
+// "<p_folder>/bin/libgdnc.<platform>.template_<debug|release>[.<arch>]<suffix>".
+static PackedStringArray export_library_lines(const String &p_folder) {
+	static const struct {
+		const char *platform;
+		const char *archs; // Space-separated; empty for one library of every architecture.
+		const char *suffix;
+	} PLATFORMS[] = {
+		{ "macos", "", ".dylib" },
+		{ "linux", "x86_64 arm64 x86_32 arm32", ".so" },
+		{ "windows", "x86_64 arm64 x86_32", ".dll" },
+		{ "android", "arm64 arm32 x86_64 x86_32", ".so" },
+		{ "ios", "", ".xcframework" },
+		{ "visionos", "", ".xcframework" },
+	};
+	PackedStringArray lines;
+	for (const auto &platform : PLATFORMS) {
+		PackedStringArray archs = String(platform.archs).split(" ", false);
+		if (archs.is_empty()) {
+			archs.push_back(String());
+		}
+		for (const char *config : { "debug", "release" }) {
+			for (const String &arch : archs) {
+				const String tail = arch.is_empty() ? String() : "." + arch;
+				const String file = vformat("bin/libgdnc.%s.template_%s%s%s", platform.platform, config, tail, platform.suffix);
+				lines.push_back(vformat("%s.template.%s%s = \"%s\"", platform.platform, config, tail, p_folder.path_join(file)));
+			}
+		}
+	}
+	return lines;
+}
+
+bool add_export_libraries(String &r_error) {
+	const String extension = extension_file();
+	Ref<ConfigFile> config;
+	config.instantiate();
+	if (extension.is_empty() || config->load(extension) != OK) {
+		r_error = extension.is_empty() ? String("the project has no GDNC .gdextension loaded.") : "cannot read " + extension + ".";
+		return false;
+	}
+	PackedStringArray missing;
+	for (const String &line : export_library_lines(extension.get_base_dir())) {
+		if (!config->has_section_key("libraries", line.get_slice(" = ", 0))) {
+			missing.push_back(line);
+		}
+	}
+	if (missing.is_empty()) {
+		return true;
+	}
+	// At the end of the [libraries] section, the rest of the file as it was.
+	const String text = FileAccess::get_file_as_string(extension);
+	const int64_t section = text.begins_with("[libraries]") ? 0 : text.find("\n[libraries]");
+	const int64_t next = section < 0 ? -1 : text.find("\n[", section + 1);
+	const int64_t at = next < 0 ? text.length() : next + 1;
+	String head = text.substr(0, at).rstrip(" \t\r\n") + "\n";
+	if (section < 0) {
+		head += "\n[libraries]\n\n";
+	}
+	const String rest = text.substr(at);
+	const String updated = head + String("\n").join(missing) + "\n" + (rest.is_empty() ? String() : "\n" + rest);
+	const Ref<FileAccess> file = FileAccess::open(extension, FileAccess::WRITE);
+	if (file.is_null() || !file->store_string(updated)) {
+		r_error = "cannot add the export libraries to " + extension + " (" + UtilityFunctions::error_string(file.is_null() ? FileAccess::get_open_error() : file->get_error()) +
+				"). Make it writable, or add these lines to its [libraries] section:\n" + String("\n").join(missing);
+		return false;
+	}
+	UtilityFunctions::print("GDNC: added the export libraries to ", extension);
+	return true;
 }
 
 HasFeature export_features(const PackedStringArray &p_features, const String &p_arch) {

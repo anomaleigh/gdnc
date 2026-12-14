@@ -167,17 +167,18 @@ compiled export was run there and matched the interpreted game; the
 conformance suite (Godot's GDScript tests and GDNC's) passes where a count
 is given, each test compared between a compiled and an interpreted export
 made with Godot's official template. Checked against Godot 4.8 stable on
-2026-12-13 (557 tests; the iOS simulator on 2026-12-12, 546 tests).
+2026-12-14 (568 tests; Windows on 2026-12-13, 557 tests; the iOS simulator
+on 2026-12-12, 546 tests).
 
 | Platform | Architecture | Built | Run here | Conformance | Status |
 | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 557/557 | done |
+| macOS | arm64 | yes | yes | 568/568 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | done |
 | Linux | x86-64 | yes | yes (Docker) | — | done |
 | Linux | arm64 | yes | yes (Docker) | — | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 557/557 | done |
-| Linux | arm32 | yes | yes (Docker, emulated) | 557/557 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 568/568 | done |
+| Linux | arm32 | yes | yes (Docker, emulated) | 568/568 | done |
 | Windows | x86-64 | yes | yes (Windows 11) | 556/557 | done |
 | Windows | arm64 | yes | not yet | — | built only |
 | Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 556/557 | done |
@@ -192,7 +193,7 @@ Android export needs the Android SDK), but nothing ran it. Running those
 builds needs the platform: a Windows arm64 PC, an
 Android device or emulator, an Intel Mac, a Vision Pro or its simulator.
 
-On Windows, `objects_by_pointer.gd` is set aside: passing a freed object
+On Windows, `objects_by_pointer_freed.gd` is set aside: passing a freed object
 to `add_child()` crashes Godot's own Windows build, interpreted too. There
 the inline maths tests compare results with every NaN alike, as Godot's
 Windows build can give a NaN another sign (requirements.md, the sign of a

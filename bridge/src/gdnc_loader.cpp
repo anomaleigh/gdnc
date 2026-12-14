@@ -148,8 +148,8 @@ Variant GDNCLoader::_load(const String &p_path, const String &p_original_path, b
 			gdnc::print_load_errors(compiled, first);
 		}
 		gdnc::intern_loaded_script(compiled->info, script);
-		if (first) {
-			gdnc::load_dependencies(compiled);
+		if (first && gdnc::load_dependencies(compiled)) {
+			gdnc::fail_dependent(compiled, path, true);
 		}
 		gdnc::ensure_static_init(compiled);
 	} else {

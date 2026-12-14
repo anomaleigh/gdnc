@@ -63,6 +63,26 @@ TypedArray<Dictionary> GDNCExportPlugin::_get_export_options(const Ref<EditorExp
 	return options;
 }
 
+// The filter that leaves GDNC's addon out of an export: its .gdextension's folder.
+static String addon_filter() {
+	return gdnc::extension_file().get_base_dir().trim_prefix("res://") + "/*";
+}
+
+String GDNCExportPlugin::_get_export_option_warning(const Ref<EditorExportPlatform> &p_platform, const String &p_option) const {
+	// With compiling off Godot still ships the .gdextension (and the library
+	// it names, if an earlier export left one): only the preset's filters,
+	// which an extension cannot change, can leave GDNC out.
+	if (p_option != OPTION || !get_export_preset().is_valid() || bool(get_option(OPTION))) {
+		return String();
+	}
+	const String extension = gdnc::extension_file();
+	if (extension.is_empty() || !gdnc::exports_file(get_export_preset(), extension)) {
+		return String();
+	}
+	// One line of the export dialog's list; docs/exporting.md says why.
+	return "For a clean export with Compile Scripts off, add " + addon_filter() + " to the Resources tab's exclude filters.";
+}
+
 PackedStringArray GDNCExportPlugin::_get_export_features(const Ref<EditorExportPlatform> &p_platform, bool p_debug) const {
 	return compiling() ? PackedStringArray({ "gdnc" }) : PackedStringArray();
 }
@@ -107,6 +127,9 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 	}
 	// The files this export does not ship, which the compile must not see.
 	const PackedStringArray left_out = gdnc::left_out_files(get_export_preset());
+	if (context.error.is_empty() && left_out.has(gdnc::extension_file())) {
+		context.error = "the preset's filters leave out " + gdnc::extension_file() + ", so the game could not load its compiled scripts. For a clean export, turn off Compile Scripts; to compile, stop excluding " + addon_filter() + ".";
+	}
 	if (!left_out.is_empty()) {
 		const String list = ProjectSettings::get_singleton()->globalize_path("res://.godot/gdnc/left_out.txt");
 		DirAccess::make_dir_recursive_absolute(list.get_base_dir());

@@ -1024,7 +1024,7 @@ String ScriptEmitter::read(const IRAddress &p_address) {
 	const Kind kind = kind_of(p_address.type);
 	switch (p_address.mode) {
 		case Address::SELF:
-			return "gdnc::object_variant(self->owner.object())";
+			return "self_variant.get()";
 		case Address::MEMBER:
 			for (const IRMember &member : ir.members) {
 				if (member.index == p_address.slot) {

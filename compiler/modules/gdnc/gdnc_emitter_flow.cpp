@@ -557,24 +557,32 @@ String ScriptEmitter::element_type(const GDScriptDataType &p_element) {
 }
 
 // An empty container of typed container type `p_type`, built once per
-// script, which the tests compare with (gdnc::typed_example()); or an
-// empty string where an element type is a script's (or an Array's is
-// untyped, which no example can stand for).
-String ScriptEmitter::typed_example(const GDScriptDataType &p_type) {
-	const auto plain = [](const GDScriptDataType &p_element, bool p_variant) {
+// script, which the tests compare with (gdnc::typed_example()): the name of
+// the function that returns it, or an empty string where an Array's
+// element type is untyped (which no example can stand for) or a script
+// has no compiled class. `r_scripted` tells whether an element type is a
+// script's: those tests also take the element types, and the function
+// itself rather than its value (gdnc::TypedExample).
+String ScriptEmitter::typed_example(const GDScriptDataType &p_type, bool &r_scripted) {
+	r_scripted = false;
+	const auto usable = [&](const GDScriptDataType &p_element, bool p_variant) {
+		if (p_element.kind == GDScriptDataType::SCRIPT || p_element.kind == GDScriptDataType::GDSCRIPT) {
+			r_scripted = true;
+			return !script_class(p_element).is_empty();
+		}
 		return p_element.kind == GDScriptDataType::BUILTIN || p_element.kind == GDScriptDataType::NATIVE || (p_variant && p_element.kind == GDScriptDataType::VARIANT);
 	};
 	String make;
 	if (p_type.builtin_type == Variant::ARRAY) {
 		const GDScriptDataType element = p_type.get_container_element_type(0);
-		if (!plain(element, false)) {
+		if (!usable(element, false)) {
 			return String();
 		}
 		make = vformat("gdnc::typed_example(%s)", element_type(element));
 	} else {
 		const GDScriptDataType key = p_type.get_container_element_type_or_variant(0);
 		const GDScriptDataType value = p_type.get_container_element_type_or_variant(1);
-		if (!plain(key, true) || !plain(value, true)) {
+		if (!usable(key, true) || !usable(value, true)) {
 			return String();
 		}
 		make = vformat("gdnc::typed_example(%s, %s)", element_type(key), element_type(value));
@@ -585,7 +593,7 @@ String ScriptEmitter::typed_example(const GDScriptDataType &p_type) {
 		interned_index[key] = n;
 		interned.push_back(vformat("const Variant &typed_example_%d() {\n\tstatic const Variant *value = gdnc::intern_value(%s);\n\treturn *value;\n}\n", n, make));
 	}
-	return vformat("typed_example_%d()", interned_index[key]);
+	return vformat("typed_example_%d", interned_index[key]);
 }
 
 // The check that `p_value` is exactly the typed container `p_type`
@@ -594,18 +602,21 @@ String ScriptEmitter::typed_example(const GDScriptDataType &p_type) {
 // RETURN_TYPED_*): key and value types equal. Otherwise GDScriptDataType::
 // is_type(), which compares only a dictionary's typed parts.
 String ScriptEmitter::typed_container_test(const String &p_value, const GDScriptDataType &p_type, bool p_exact) {
-	const String example = typed_example(p_type);
-	if (!example.is_empty()) {
-		const char *test = p_type.builtin_type == Variant::ARRAY ? "is_typed_array" : p_exact ? "is_exactly_typed_dictionary" : "is_typed_dictionary";
-		return vformat("gdnc::%s(gdnc::as_variant(%s), %s)", test, p_value, example);
+	bool scripted = false;
+	const String example = typed_example(p_type, scripted);
+	const char *test = p_type.builtin_type == Variant::ARRAY ? "is_typed_array" : p_exact ? "is_exactly_typed_dictionary" : "is_typed_dictionary";
+	if (!example.is_empty() && !scripted) {
+		return vformat("gdnc::%s(gdnc::as_variant(%s), %s())", test, p_value, example);
 	}
+	// By element types (no example), or by both (a script's).
+	const String example_argument = example.is_empty() ? String() : example + ", ";
 	if (p_type.builtin_type == Variant::ARRAY) {
 		const String element = element_type(p_type.get_container_element_type(0));
-		return element.is_empty() ? String() : vformat("gdnc::is_typed_array(gdnc::as_variant(%s), %s)", p_value, element);
+		return element.is_empty() ? String() : vformat("gdnc::%s(gdnc::as_variant(%s), %s%s)", test, p_value, example_argument, element);
 	}
 	const String key = element_type(p_type.get_container_element_type_or_variant(0));
 	const String value = element_type(p_type.get_container_element_type_or_variant(1));
-	return key.is_empty() || value.is_empty() ? String() : vformat("gdnc::%s(gdnc::as_variant(%s), %s, %s)", p_exact ? "is_exactly_typed_dictionary" : "is_typed_dictionary", p_value, key, value);
+	return key.is_empty() || value.is_empty() ? String() : vformat("gdnc::%s(gdnc::as_variant(%s), %s%s, %s)", test, p_value, example_argument, key, value);
 }
 
 // `[a, b]` and `{k: v}`, typed or not (write_construct_array() and friends).

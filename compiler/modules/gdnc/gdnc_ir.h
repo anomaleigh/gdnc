@@ -133,8 +133,9 @@ struct IRClass {
 	// code, a unit separator (\x1f) and the message, while Godot compiles the script as an exported game loads
 	// it (a call with constant arguments it folds that fails, such as
 	// posmod(5, 0)): the compiled script prints them when it loads. And,
-	// for a script that names editor classes, "P" and how it fails to load
-	// where they are missing (template_load_failure() in gdnc_compiler.cpp).
+	// for a script that names editor classes or add-on classes, "P" and how
+	// it fails to load where they are missing, one entry for each set of
+	// them missing (template_load_failures() in gdnc_compiler.cpp).
 	//
 	// And, in order among them, "R" then the path of each resource the
 	// script preloads: GDScript's analyser loads it then

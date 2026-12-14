@@ -7,6 +7,7 @@
 #include "gdnc_script.h"
 
 #include <godot_cpp/classes/class_db_singleton.hpp>
+#include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/resource_uid.hpp>
 #include <godot_cpp/core/gdextension_interface_loader.hpp>
@@ -304,7 +305,8 @@ static void run_static_init(const CompiledClass *p_compiled) {
 		const CompiledClass *other = find_class(String::utf8(dependency));
 		// A script loading its dependencies, one of which depends on it back,
 		// initialises after them: GDScriptCache finds it loaded.
-		if (other != nullptr && std::find(loading_dependencies.begin(), loading_dependencies.end(), file_class(dependency)) == loading_dependencies.end()) {
+		// One that fails to load here never initialises (it never compiles).
+		if (other != nullptr && std::find(loading_dependencies.begin(), loading_dependencies.end(), file_class(dependency)) == loading_dependencies.end() && !(file_class(dependency) != nullptr && fails_to_load_here(file_class(dependency), String(), PRINT_NOTHING))) {
 			ensure_static_init(other);
 		}
 	}
@@ -362,50 +364,118 @@ bool first_load(const CompiledClass *p_compiled) {
 	return first;
 }
 
-void load_dependencies(const CompiledClass *p_compiled) {
+bool load_dependencies(const CompiledClass *p_compiled) {
+	bool failed = false;
 	loading_dependencies.push_back(p_compiled);
 	for (const char *dependency : p_compiled->info->dependencies) {
 		const CompiledClass *other = file_class(dependency);
-		if (other == nullptr || !first_load(other) || fails_to_load_here(other, String::utf8(other->info->path), PRINT_RELOAD)) {
+		if (other == nullptr || !first_load(other)) {
+			continue;
+		}
+		const String path = String::utf8(other->info->path);
+		if (fails_to_load_here(other, path, PRINT_RELOAD)) {
+			failed = true;
 			continue;
 		}
 		print_load_errors(other, true);
-		load_dependencies(other);
+		if (load_dependencies(other)) {
+			fail_dependent(other, path, false);
+			failed = true;
+			continue;
+		}
 		ensure_static_init(other);
 	}
 	loading_dependencies.pop_back();
+	return failed;
+}
+
+// The class's static variables at their types' empty values, and its inner
+// classes', taken as initialised: ensure_static_init() then skips them.
+static void skip_static_init(const CompiledClass *p_compiled) {
+	{
+		std::lock_guard<std::mutex> lock(static_init_mutex);
+		if (p_compiled->static_init_state != 0) {
+			return;
+		}
+		p_compiled->static_init_state = 2;
+	}
+	if (p_compiled->info->static_default != nullptr) {
+		p_compiled->info->static_default();
+	}
+	static_init_done.notify_all();
+	for (const CompiledClass *inner : inner_classes_of(p_compiled)) {
+		skip_static_init(inner);
+	}
+}
+
+void fail_dependent(const CompiledClass *p_compiled, const String &p_path, bool p_loader) {
+	// GDScriptCompiler::compile() after GDScriptCache::finish_compiling()
+	// fails, with no node: line 0.
+	gdextension_interface::print_script_error("Compile Error: Failed to compile depended scripts.", "GDScript::reload", p_path.utf8().get_data(), 0, false);
+	if (p_loader) {
+		// ResourceFormatLoaderGDScript::load(), for ERR_COMPILATION_FAILED.
+		const String failed = vformat("Failed to load script \"%s\" with error \"Compilation failed\".", p_path);
+		gdextension_interface::print_error(failed.utf8().get_data(), "load", "modules/gdscript/gdscript_resource_format.cpp", 50, true);
+	}
+	skip_static_init(p_compiled);
+}
+
+// The "P" entry of the script whose names are the ones this engine lacks,
+// or nullptr where it lacks none of them or its analysis passes without
+// them.
+static const char *failed_analysis(const CompiledClass *p_compiled) {
+	std::vector<String> names;
+	for (const char *entry : p_compiled->info->load_errors) {
+		if (entry[0] == 'P') {
+			for (const String &name : String::utf8(entry + 1).get_slice("\x1f", 0).split(",", false)) {
+				if (std::find(names.begin(), names.end(), name) == names.end()) {
+					names.push_back(name);
+				}
+			}
+		}
+	}
+	if (names.empty()) {
+		return nullptr;
+	}
+	PackedStringArray missing;
+	for (const String &name : names) {
+		if (!ClassDBSingleton::get_singleton()->class_exists(name) && !Engine::get_singleton()->has_singleton(name)) {
+			missing.push_back(name);
+		}
+	}
+	if (missing.is_empty()) {
+		return nullptr;
+	}
+	missing.sort();
+	const String wanted = String(",").join(missing);
+	for (const char *entry : p_compiled->info->load_errors) {
+		if (entry[0] == 'P' && String::utf8(entry + 1).get_slice("\x1f", 0) == wanted) {
+			return entry;
+		}
+	}
+	return nullptr;
 }
 
 bool fails_to_load_here(const CompiledClass *p_compiled, const String &p_path, LoadFailurePrint p_print) {
-	for (const char *entry : p_compiled->info->load_errors) {
-		if (entry[0] != 'P') {
-			continue;
-		}
-		const String text = String::utf8(entry + 1);
-		bool missing = false;
-		for (const String &name : text.get_slice("\x1f", 0).split(",", false)) {
-			missing = missing || !ClassDBSingleton::get_singleton()->class_exists(name);
-		}
-		if (!missing) {
-			return false;
-		}
-		if (p_print == PRINT_NOTHING) {
-			return true;
-		}
-		// GDScript::reload(): each analysis error, as a script error.
-		for (const String &error : text.get_slice("\x1f", 1).split("\x1d", false)) {
-			const String message = "Parse Error: " + error.get_slice("\x1e", 1);
-			gdextension_interface::print_script_error(message.utf8().get_data(), "GDScript::reload", p_path.utf8().get_data(), int32_t(error.get_slice("\x1e", 0).to_int()), false);
-		}
-		if (p_print == PRINT_RELOAD) {
-			return true;
-		}
-		// ResourceFormatLoaderGDScript::load(), which still returns the script.
-		const String failed = vformat("Failed to load script \"%s\" with error \"Parse error\".", p_path);
-		gdextension_interface::print_error(failed.utf8().get_data(), "load", "modules/gdscript/gdscript_resource_format.cpp", 50, true);
+	const char *entry = failed_analysis(p_compiled);
+	if (entry == nullptr) {
+		return false;
+	}
+	if (p_print == PRINT_NOTHING) {
 		return true;
 	}
-	return false;
+	// GDScript::reload(): each analysis error, as a script error.
+	for (const String &error : String::utf8(entry + 1).get_slice("\x1f", 1).split("\x1d", false)) {
+		const String message = "Parse Error: " + error.get_slice("\x1e", 1);
+		gdextension_interface::print_script_error(message.utf8().get_data(), "GDScript::reload", p_path.utf8().get_data(), int32_t(error.get_slice("\x1e", 0).to_int()), false);
+	}
+	if (p_print == PRINT_RELOAD) {
+		return true;
+	}
+	// ResourceFormatLoaderGDScript::load(), which still returns the script.
+	const String failed = vformat("Failed to load script \"%s\" with error \"Parse error\".", p_path);
+	gdextension_interface::print_error(failed.utf8().get_data(), "load", "modules/gdscript/gdscript_resource_format.cpp", 50, true);
+	return true;
 }
 
 void print_load_errors(const CompiledClass *p_compiled, bool p_preload) {
