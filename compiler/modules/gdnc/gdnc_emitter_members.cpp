@@ -385,7 +385,10 @@ bool ScriptEmitter::emit_object_named(const IROp &p_op, bool p_set) {
 			const IROp &set_op = function->ops[set];
 			if (native_property_bind(class_name, StringName(text(set_op, "name")), true, address(set_op, "source")) != nullptr) {
 				paired = vformat("gdnc_object%d", current_op);
-				line(vformat("GDExtensionObjectPtr %s = nullptr;", paired));
+				// Declared without an initialiser: a `continue` (a goto) may
+				// jump past it, which C++ refuses for an initialised one.
+				line(vformat("GDExtensionObjectPtr %s;", paired));
+				line(vformat("%s = nullptr;", paired));
 				object_pointer = vformat("(%s = %s)", paired, object_pointer);
 				paired_property_set = set;
 				paired_object = paired;

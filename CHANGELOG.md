@@ -56,6 +56,11 @@ editor.
 
 ### Fixed
 
+- **A `for` loop with `continue` before a node property change exports.**
+  Where a loop's `continue` came before a line that reads and then sets a
+  property of the same object (`node.position += Vector3.UP`), the
+  generated C++ did not compile ("cannot jump from this goto statement to
+  its label") and the export failed. Reported by frozenwill (github).
 - **A Windows game using `Time`, `IP` or `ResourceUID` no longer crashes
   when it quits.** Compiled code left a godot-cpp object bound to each
   engine singleton it read. Godot frees these three after unloading
