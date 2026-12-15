@@ -167,7 +167,7 @@ compiled export was run there and matched the interpreted game; the
 conformance suite (Godot's GDScript tests and GDNC's) passes where a count
 is given, each test compared between a compiled and an interpreted export
 made with Godot's official template. Checked against Godot 4.8 stable on
-2026-12-14 (570 tests; Windows 569 tests; the iOS simulator on 2026-12-12,
+2026-12-14 (570 tests; Windows 572 tests; the iOS simulator on 2026-12-12,
 546 tests).
 
 | Platform | Architecture | Built | Run here | Conformance | Status |
@@ -179,9 +179,9 @@ made with Godot's official template. Checked against Godot 4.8 stable on
 | Linux | arm64 | yes | yes (Docker) | — | done |
 | Linux | x86-32 | yes | yes (Docker, emulated) | 570/570 | done |
 | Linux | arm32 | yes | yes (Docker, emulated) | 570/570 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 568/569 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 571/572 | done |
 | Windows | arm64 | yes | not yet | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 568/569 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 571/572 | done |
 | Android | arm64, arm32, x86-64, x86 | yes | no (no emulator installed) | — | built only |
 | iOS | arm64 | device and simulator | yes (simulator) | 546/546 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | built only |

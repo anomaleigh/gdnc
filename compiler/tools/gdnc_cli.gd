@@ -709,11 +709,14 @@ func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: S
 		link.append("-Wl,--version-script," + exports)
 	link.append_array(objects)
 	link.append(runtime)
+	if slice.begins_with("windows-"):
+		OS.set_environment("_LINK_", WINDOWS_LINK)
 	if symbols.is_empty():
 		link.append_array(["-o", out])
 		failure = _link(cc, link, obj_dir)
 	else:
 		failure = _link_with_symbols(cc, link, slice, config, key, out, symbols, emit_dir, obj_dir)
+	OS.unset_environment("_LINK_")
 	if not failure.is_empty():
 		printerr("gdnc: linking %s failed:\n%s" % [out, failure])
 		return []
@@ -848,6 +851,15 @@ func _execute(program: String, args: PackedStringArray) -> String:
 ## must not inherit (_build()).
 const BUILD_ENVIRONMENT: Array[String] = ["ZIG_LIB_DIR", "ZIG_LIBC", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH",
 		"OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "LIBRARY_PATH", "CCC_OVERRIDE_OPTIONS", "LINK", "_LINK_"]
+
+
+## lld-link's options for every Windows link, through its _LINK_ variable
+## (zig takes no -Wl for them): keep unused sections. lld-link removes them
+## whenever zig writes no .pdb, and with them the static constructors that
+## register godot-cpp's engine classes (each tied to a variable nothing
+## reads), so every wrapped engine object printed "Cannot find instance
+## binding callbacks". Keep in sync with WINDOWS_LINK in tools/zig_build.py.
+const WINDOWS_LINK := "/OPT:NOREF"
 
 
 ## The longest command line a link passes directly: a Windows one holds at
@@ -995,19 +1007,17 @@ func _link_with_symbols(cc: String, link: PackedStringArray, target: String, con
 				link.append("-Wl,--strip-debug")
 			failure = _link(cc, link, obj_dir)
 	else:
-		# zig turns off unused-section removal when it writes a .pdb (the DLL
-		# then triples in size); lld-link's _LINK_ variable turns it back on.
-		# /DEBUG:SYMTAB adds a COFF symbol table at the end of the DLL, read
-		# below and then cut off. /PDBALTPATH keeps this machine's path out
-		# of the DLL: it names the .pdb by file name only, the name zig gives
-		# it (the -o path with .pdb for its extension), kept when it moves.
+		# lld-link's _LINK_ variable (WINDOWS_LINK, set by _build()) adds:
+		# /DEBUG:SYMTAB, a COFF symbol table at the end of the DLL, read
+		# below and then cut off; /PDBALTPATH, which keeps this machine's path
+		# out of the DLL: it names the .pdb by file name only, the name zig
+		# gives it (the -o path with .pdb for its extension), kept when it moves.
 		var pdb := out.get_basename() + ".pdb"
 		debug_file = pdb.get_file()
-		OS.set_environment("_LINK_", "/OPT:REF /DEBUG:SYMTAB /PDBALTPATH:%_PDB%")
+		OS.set_environment("_LINK_", WINDOWS_LINK + " /DEBUG:SYMTAB /PDBALTPATH:%_PDB%")
 		_remove_flag(link, "-s")
 		link.append_array(["-g", "-o", out])
 		failure = _link(cc, link, obj_dir)
-		OS.unset_environment("_LINK_")
 		if failure.is_empty():
 			table = _symbol_table(out)
 			DirAccess.remove_absolute(symbols.path_join(debug_file))

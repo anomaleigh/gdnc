@@ -5,6 +5,23 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc4.5.1 for Godot 4.8 (2026-12-15)
+
+### Fixed
+
+- **Windows release exports no longer print an engine error at every
+  run.** A compiled Windows game exported for release printed "Cannot find
+  instance binding callbacks for class 'RefCounted'" (and other classes),
+  where the interpreted game printed nothing. Linking the release DLL
+  removed the code that registers Godot's classes with godot-cpp, the
+  library GDNC is built on. The DLL now keeps it, as debug DLLs and other
+  platforms always did, which makes a release DLL somewhat larger.
+- **Windows debug exports no longer leave a `.pdb` file in the project.**
+  Each one wrote a 6 MB debug-symbols file next to GDNC's library in
+  `addons/gdnc/bin/`, and the add-on shipped two for its Windows editor
+  libraries. Symbol files are now written only when asked for
+  (docs/debugging.md); those earlier exports left can be deleted.
+
 ## 1.0.0-rc4.5 for Godot 4.8 (2026-12-14)
 
 ### Changed

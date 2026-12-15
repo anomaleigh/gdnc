@@ -228,6 +228,7 @@ PASS res://gdnc/native_new_targets.gd
 PASS res://gdnc/native_packed_access.gd
 PASS res://gdnc/native_property_direct.gd
 PASS res://gdnc/native_property_scripted.gd
+PASS res://gdnc/native_property_variant.gd
 PASS res://gdnc/new_virtual_base.gd
 PASS res://gdnc/node_path_constants.gd
 PASS res://gdnc/null_comparisons.gd

@@ -218,7 +218,7 @@ class Host:
 
     def build(self, emit_dir):
         """Build the library from ``emit_dir``; return (ok, compiler output)."""
-        build = subprocess.run(["scons", "-C", str(REPO / "bridge"), f"target={self.config}", f"compiled={emit_dir}", f"-j{os.cpu_count()}"],
+        build = subprocess.run(["scons", "-C", str(REPO / "bridge"), f"target={self.config}", f"compiled={emit_dir}", f"-j{os.cpu_count()}", "-k"],  # -k: one build names every test that does not compile
                                capture_output=True, text=True, timeout=1800)
         if build.returncode == 0:
             for library in (REPO / "bridge" / "bin").glob("libgdnc.*.dylib"):

@@ -19,7 +19,7 @@ The generator covers values: int and float edges (overflow, shifts,
 division, conversions), bool, String and StringName, Vector2 and
 Vector2i, Arrays and Dictionaries typed and untyped, typed and untyped
 variables, members, helper functions, lambdas, if/elif/else, for, while
-and match; and objects: inner classes (members, methods, _init, static
+(with continue and break) and match; and objects: inner classes (members, methods, _init, static
 variables and functions) used typed, untyped and by name (get(), call(),
 `is`), Node2D objects, signals (emitted, connected to lambdas and to
 methods, one-shot, disconnected), coroutines started and awaited, and
@@ -513,7 +513,7 @@ class Generator:
         name = self.name("n")
         return [simple(f"var {name}{': Node2D' if self.rng.random() < 0.6 else ''} = Node2D.new()"),
                 simple(f"{name}.name = {{}}", self.expr(scope, "String")),
-                simple(f"{name}.position = {{}}", self.expr(scope, "Vector2")),
+                simple(f"{name}.position {self.rng.choice(['=', '+='])} {{}}", self.expr(scope, "Vector2")),
                 simple(f'{name}.set_meta("k", {{}})', self.expr(scope, "int")),
                 simple(f"{name}.add_child(Node.new())"),
                 simple(f'print({name}.name, " ", {name}.position, " ", {name}.get_meta("k"), " ", {name}.get_child_count())'),
@@ -581,7 +581,8 @@ class Generator:
             loop = self.name("i")
             head = f"for {loop} in range({rng.randint(0, 4)}):" if rng.random() < 0.6 else f"for {loop} in ({{}} & 3):"
             exprs = [] if "{}" not in head else [self.expr(scope, "int")]
-            body = self.block(scope, depth - 1, frozen, {loop: Var(loop, "int", not exprs or exprs[0].static)})  # `for i in v & 3`: Variant if v is
+            locals_ = {loop: Var(loop, "int", not exprs or exprs[0].static)}  # `for i in v & 3`: Variant if v is
+            body = self.jump(scope + [locals_], self.block(scope, depth - 1, frozen, locals_))
             return [S([[head, exprs, body]])]
         if choice == 14:
             container = rng.choice(ARRAYS)
@@ -589,11 +590,12 @@ class Generator:
             if var is None:
                 return self.declare(scope, container)
             loop = self.name("e")
-            body = self.block(scope, depth - 1, frozen | {var.name}, {loop: Var(loop, "int", container == "Array[int]")})
+            locals_ = {loop: Var(loop, "int", container == "Array[int]")}
+            body = self.jump(scope + [locals_], self.block(scope, depth - 1, frozen | {var.name}, locals_))
             return [S([[f"for {loop} in {var.name}:", [], body]])]
         if choice == 15:
             counter = self.name("w")
-            body = [simple(f"{counter} += 1", fixed=True), *self.block(scope, depth - 1, frozen)]
+            body = [simple(f"{counter} += 1", fixed=True), *self.jump(scope, self.block(scope, depth - 1, frozen))]
             return [simple(f"var {counter} := 0"), S([[f"while {counter} < {rng.randint(1, 3)}:", [], body]])]
         if choice == 16:
             clauses = [["match {}:", [self.expr(scope, "int")], None]]
@@ -614,6 +616,15 @@ class Generator:
             call = self.call_helper(scope, type_, 2)
             return [simple("print({})", call)] if call else self.declare(scope, type_)
         return [simple("prints({}, {})", self.expr(scope, rng.choice(TYPES)), self.expr(scope, rng.choice(TYPES)))]
+
+    def jump(self, scope, body):
+        """The loop body, sometimes with an `if ...: continue` or `break`
+        somewhere in it (a for loop's continue is a C++ goto, which may not
+        jump past a declaration)."""
+        if self.rng.random() < 0.5:
+            word = self.rng.choice(["continue", "continue", "break"])
+            body.insert(self.rng.randint(0, len(body)), S([["if {}:", [self.expr(scope, "bool")], [simple(word)]]]))
+        return body
 
     def block(self, scope, depth, frozen, locals_=None):
         inner = scope + [dict(locals_ or {})]
@@ -931,7 +942,7 @@ def self_test():
         for mutation in mutations(program)[:50]:
             apply(program, mutation).text()
     texts = "".join(generate(1, i).text() for i in range(300))
-    for feature in ("\nclass K", "\nsignal s", "static func", "static var", ".connect(", ".emit(", "= await c", "\t\tawait s", "Node2D.new()", ".call(\"", ".get(\"", " is K"):
+    for feature in ("\nclass K", "\nsignal s", "static func", "static var", ".connect(", ".emit(", "= await c", "\t\tawait s", "Node2D.new()", ".position +=", "\tcontinue\n", "\tbreak\n", ".call(\"", ".get(\"", " is K"):
         assert feature in texts, feature
 
     # match patterns one tab in, their bodies two.

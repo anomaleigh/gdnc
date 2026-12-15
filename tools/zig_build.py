@@ -224,10 +224,24 @@ def libc_file(target, sysroot, out):
     return out
 
 
+# Extra lld-link options for every Windows link (zig takes no -Wl for them;
+# lld-link reads _LINK_). zig drops --gc-sections there, and lld-link removes
+# unused sections whenever zig writes no .pdb (-s): that also removes the
+# static constructors that register godot-cpp's engine classes, each tied to
+# a variable nothing reads, so every wrapped engine object then printed
+# "Cannot find instance binding callbacks". Keep in sync with WINDOWS_LINK in
+# compiler/tools/gdnc_cli.gd.
+WINDOWS_LINK = "/OPT:NOREF"
+
+
 def environment(target):
     """The environment compiler commands for ``target`` run in: for Android,
-    ZIG_LIBC names the NDK's system folders."""
+    ZIG_LIBC names the NDK's system folders; for Windows, _LINK_ gives
+    lld-link WINDOWS_LINK."""
     env = dict(os.environ)
+    env.pop("_LINK_", None)
+    if target.startswith("windows-"):
+        env["_LINK_"] = WINDOWS_LINK
     if target in NDK_TRIPLES:
         env["ZIG_LIBC"] = str(libc_file(target, android_sysroot(), ZIG_DIR / target / "libc.txt"))
     return env
@@ -477,8 +491,11 @@ def link_flags(target, config, strip=True):
                 # load only libraries aligned to them (Google Play requires
                 # it); zig's linker aligns x86 to 4 KB by default.
                 flags += ["-Wl,-z,max-page-size=16384"]
-        if config == "template_release" and strip:
-            flags += ["-s"]  # Strip symbols; on Windows this also stops a .pdb being written.
+        if strip and (config == "template_release" or target.startswith("windows-")):
+            # Strip symbols. A DLL holds none: without -s zig writes them to
+            # a .pdb beside it, which debug builds left in the project (and
+            # in the add-on); `gdnc build --symbols` writes one on purpose.
+            flags += ["-s"]
     return flags
 
 
@@ -608,6 +625,8 @@ def self_test():
     assert "-mfpmath=sse" in compile_flags("windows-x86_32", "template_debug") and "-msse4.2" in compile_flags("macos-x86_64", "template_debug")
     assert "-Wl,-x" in link_flags("macos-arm64", "template_release"), "macOS release libraries must drop local symbols"
     assert "-Wl,-x" not in link_flags("macos-arm64", "template_debug")
+    assert "-s" in link_flags("windows-x86_64", "template_debug") and "-s" not in link_flags("linux-x86_64", "template_debug")
+    assert environment("windows-x86_32")["_LINK_"] == WINDOWS_LINK and "_LINK_" not in environment("linux-x86_64")
     # A failed compile leaves no object (an empty one, newer than its
     # source, would be linked by the next build as up to date).
     objects = ZIG_DIR / "self-test-objects"

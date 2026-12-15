@@ -37,7 +37,8 @@ compiled in release with names stripped as above (so the same tests are
 set aside), against the interpreter in a release template. Release builds
 leave out the debug checks, on both sides, so this covers the code paths
 debug runs never take, and what a release build does after a runtime
-error. RELEASE_CRASHES, the tests that crash Godot's release interpreter,
+error. RELEASE_CRASHES, the tests that crash Godot's release interpreter
+(on Windows also WINDOWS_RELEASE_CRASHES),
 are set aside, and so is RELEASE_DIFFERS. Script errors are not compared:
 Godot's release interpreter reports none. The engine's own errors are (a
 constant a debug build refuses with an error when the script loads is
@@ -116,6 +117,20 @@ RELEASE_DIFFERS = {
 # Tests set aside on Windows (--target windows-*), never run there.
 WINDOWS_SET_ASIDE = {
     "res://gdnc/objects_by_pointer_freed.gd": "Godot's Windows build crashes (x86-64) or hangs (x86-32) passing a freed object to add_child(), interpreted too",
+}
+# Tests set aside in Windows release runs: Godot's release interpreter
+# divides typed ints by zero unchecked, which x86 traps (the process ends
+# with STATUS_INTEGER_DIVIDE_BY_ZERO); arm64 gives 0, so macOS runs them.
+# Debug runs compare them in full.
+INT_DIVISION = "Godot's release interpreter crashes on x86 dividing an int by zero"
+WINDOWS_RELEASE_CRASHES = {
+    "res://gdnc/inferred_locals.gd": INT_DIVISION,
+    "res://gdnc/int_vector_division.gd": INT_DIVISION,
+    "res://gdnc/operator_place_types.gd": INT_DIVISION,
+    "res://gdnc/untyped_numbers.gd": INT_DIVISION,
+    "res://gdnc/value_types.gd": INT_DIVISION,
+    "res://runtime/errors/division_by_zero.gd": INT_DIVISION,
+    "res://runtime/errors/modulo_by_zero.gd": INT_DIVISION,
 }
 # Tests whose results' bytes Windows does not compare, only their NaN-blind
 # hash (nan_blind.notest.gd): where two NaNs meet in a sum, Godot's Windows
@@ -436,7 +451,12 @@ def make_project(scripts=None):
             shutil.copytree(TESTS / sub, PROJECT / sub)
         # GDNC's own regression tests, in the same format.
         shutil.copytree(HERE / "gdnc", PROJECT / "gdnc")
-    # Importing generates .godot/, including the extension list and the global class cache.
+    # The extension list written first, as in a project opened before: when
+    # Godot 4.8's editor finds the test add-on during a small project's first
+    # import (a fuzz script being shrunk), it crashes registering its class.
+    (PROJECT / ".godot").mkdir()
+    (PROJECT / ".godot" / "extension_list.cfg").write_text(f"res://bin/gdnc.gdextension\nres://{TEST_ADDON}/{TEST_ADDON}.gdextension\n")
+    # Importing generates the rest of .godot/, including the global class cache.
     import_project(PROJECT)
 
 
@@ -603,7 +623,7 @@ def run_all(tests, target, strip_names=False, show_diff=False):
             results[test] = ("UNSUPPORTED", WINDOWS_SET_ASIDE[test] + " (set aside on Windows)")
             supported.remove(test)
     if getattr(target, "config", None) == "template_release":
-        set_aside = {**RELEASE_CRASHES, **RELEASE_DIFFERS}
+        set_aside = {**RELEASE_CRASHES, **RELEASE_DIFFERS, **(WINDOWS_RELEASE_CRASHES if target.name.startswith("windows-") else {})}
         for test in [test for test in supported if test in set_aside]:
             results[test] = ("UNSUPPORTED", set_aside[test] + " (set aside with --release)")
             supported.remove(test)
