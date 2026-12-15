@@ -5,8 +5,9 @@ links that into a native library that ships in place of the scripts. The
 game runs on stock Godot export templates, behaves the same as the
 interpreted game, and contains no `.gd` files.
 
-GDNC targets **Godot 4.8 stable**. Each GDNC release supports one Godot
-version.
+GDNC 1.0 targets **Godot 4.8 stable**.
+
+GDNC is now available in the Godot Asset Store: https://store.godotengine.org/asset/anomaleigh/gdnc
 
 ## Strengths
 
