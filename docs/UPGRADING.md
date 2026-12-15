@@ -43,7 +43,7 @@ Code, comments and tests never name a release: they derive it, or describe the f
 
 6. **Check the zig build flags.** `tools/zig_build.py` compiles godot-cpp without SCons, so its defines and flags (`compile_flags()`) must match `thirdparty/godot-cpp/tools/godotcpp.py` (the CPPDEFINES block after "Configuration of build targets") and `tools/common_compiler_flags.py`. Compare them, and update `compile_flags()` if godot-cpp changed. The bindings in `build/zig/gen` are regenerated automatically when the API files change.
 
-7. **Install the new export templates:** extract `templates/macos.zip` and `templates/version.txt` into `~/Library/Application Support/Godot/export_templates/<version>/`. Extract `templates/ios.zip`, `templates/visionos.zip`, `templates/linux_debug.x86_32`, `templates/linux_debug.arm32` and `templates/windows_{debug,release}_{x86_64,x86_32}{,_console}.exe` into the repository's `build/templates/` for `phase7_check.py` and `conformance.py --target ios-simulator` or `windows-<arch>`, then run `python3 tools/build_ios_simulator_template.py` (the official simulator library is x86-64 only).
+7. **Install the new export templates:** extract `templates/macos.zip` and `templates/version.txt` into `~/Library/Application Support/Godot/export_templates/<version>/`. Extract `templates/ios.zip`, `templates/visionos.zip`, `templates/linux_{debug,release}.{x86_64,arm64,x86_32,arm32}`, `templates/android_{debug,release}.apk` and `templates/windows_{debug,release}_{x86_64,x86_32}{,_console}.exe` into the repository's `build/templates/` for `phase7_check.py` and `conformance.py --target ios-simulator`, `android-arm64`, `linux-<arch>` or `windows-<arch>`, then run `python3 tools/build_ios_simulator_template.py` (the official simulator library is x86-64 only).
 
 8. **Run every check** (`python3 tools/regress.py --level full`, whose steps an upgrade can all break) and every tool's self-test. Start with the ones an upgrade breaks first:
 
@@ -218,6 +218,14 @@ functions taking Variants (`utility_check_*`: `variant_utility_checks()`
 in `bridge/src/gdnc_runtime.cpp`, and `numbers_pass_check()` in the
 emitter, which skips the checks typed numbers always pass). Bring each in line with the engine's
 change; the conformance suite covers their behaviour.
+
+**floori() of an int.** `floori()`, `ceili()` and `roundi()` take a float,
+so an int past 2^53 is rounded on the way; Godot's release builds for
+32-bit x86 Linux return it whole, as GCC leaves the conversion out there.
+`ROUNDS_INT_WHOLE` (`bridge/src/gdnc_runtime.h`) says where. It follows
+Godot's compiler, not its source, so `mirror_check.py` cannot see it
+change: run `conformance.py --target linux-x86_32 --release`
+(`tests/conformance/gdnc/large_int_rounding.gd`).
 
 **Vector, transform and colour maths.** Some operators and methods of
 vectors (float and integer), Transform3D, Basis, Rect2, AABB and Color use

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Where tools/conformance.py runs its tests: this machine, a Linux container
-or the iOS simulator.
+"""Where tools/conformance.py runs its tests: this machine, a Linux container,
+a Windows PC, the iOS simulator or an Android emulator.
 
 Each target builds the project's GDNC library from generated C++, prepares
 what runs it, and gives the command line that runs one test interpreted or
@@ -23,7 +23,9 @@ compiled (the runner's `-- <test> [--gdnc]`):
   compiled), built for the simulator and installed in a new simulator
   device. Needs Xcode, its iOS simulator, the iOS template
   (build/templates/ios.zip, extracted from Godot's export templates) and
-  an arm64 simulator engine library (simulator_template()).
+  the arm64 simulator engine libraries (simulator_template());
+- android-arm64: two Android apps (interpreted and compiled) made with
+  Godot's official template, on the one device adb sees (Android).
 
 Usage (through tools/conformance.py --target <name>), or
     python3 tools/test_targets.py --self-test
@@ -36,6 +38,7 @@ import re
 import selectors
 import struct
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -59,8 +62,9 @@ MACOS_TEMPLATE = Path.home() / "Library" / "Application Support" / "Godot" / "ex
 # library, which cannot run on an Apple silicon Mac without Rosetta 2. The
 # checks swap in one built from the pinned source for the arm64 simulator
 # (tools/build_ios_simulator_template.py); the device library stays official.
-SIMULATOR_ENGINE = TEMPLATES / "libgodot.ios.template_debug.arm64.simulator.a"
-SIMULATOR_SLICE = "libgodot.ios.debug.xcframework/ios-arm64_x86_64-simulator/libgodot.a"
+# By their place in the template.
+SIMULATOR_ENGINES = {f"libgodot.ios.{kind}.xcframework/ios-arm64_x86_64-simulator/libgodot.a": TEMPLATES / f"libgodot.ios.template_{kind}.arm64.simulator.a"
+                     for kind in ("debug", "release")}
 # How Godot runs in the simulator: with OpenGL, its only renderer there (no
 # Metal or Vulkan), and not --headless, under which Godot on iOS crashes in
 # its display code (DisplayServerAppleEmbedded::_update_hdr_output()).
@@ -81,20 +85,20 @@ SIMULATOR_SIGNING = ["CODE_SIGN_IDENTITY=-", "CODE_SIGN_STYLE=Manual", "DEVELOPM
 
 
 def simulator_template():
-    """The iOS template with the arm64 simulator engine library in place of
-    the official x86-64 one: build/templates/ios_arm64_simulator.zip."""
+    """The iOS template with the arm64 simulator engine libraries in place of
+    the official x86-64 ones: build/templates/ios_arm64_simulator.zip."""
     for needed, how in ((IOS_TEMPLATE, "extract templates/ios.zip from Godot's export templates there"),
-                        (SIMULATOR_ENGINE, "run tools/build_ios_simulator_template.py")):
+                        *((engine, "run tools/build_ios_simulator_template.py") for engine in SIMULATOR_ENGINES.values())):
         if not needed.exists():
             raise CheckFailed(f"{needed} is missing: {how}")
     out = TEMPLATES / "ios_arm64_simulator.zip"
-    if out.exists() and out.stat().st_mtime >= max(IOS_TEMPLATE.stat().st_mtime, SIMULATOR_ENGINE.stat().st_mtime):
+    if out.exists() and out.stat().st_mtime >= max(needed.stat().st_mtime for needed in (IOS_TEMPLATE, *SIMULATOR_ENGINES.values())):
         return out
     partial = out.with_suffix(".partial")
     with zipfile.ZipFile(IOS_TEMPLATE) as source, zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as target:
         for info in source.infolist():
-            if info.filename == SIMULATOR_SLICE:
-                target.write(SIMULATOR_ENGINE, SIMULATOR_SLICE)
+            if info.filename in SIMULATOR_ENGINES:
+                target.write(SIMULATOR_ENGINES[info.filename], info.filename)
             else:
                 target.writestr(info, source.read(info))
     partial.replace(out)
@@ -111,9 +115,9 @@ def simulator_run(device, bundle, launch, done, timeout, start=None):
     """Launch an app on a booted simulator device with ``launch`` (an
     `xcrun simctl launch` command line) and collect the lines Godot logs
     (os_log, subsystem ``bundle``) until ``done(lines)`` or the app ends;
-    then stop the app. Returns (lines, code): code 0 when ``done``, 1 when
-    the app ended first (a crash), and the errors Godot logged, as desktop
-    Godot writes them (desktop_error()). Returns (lines, errors, code).
+    then stop the app. Returns (lines, errors, code): the errors Godot
+    logged as desktop Godot writes them (desktop_error()), and code 0 when
+    ``done``, negative when the app ended first (a crash).
     Given ``start``, only the errors logged after that line count: the
     simulator's OpenGL driver fails some of the renderer's shaders at
     startup, sometimes. TimeoutExpired after ``timeout`` seconds."""
@@ -150,7 +154,7 @@ def simulator_run(device, bundle, launch, done, timeout, start=None):
                     if done(lines):
                         code = 0
             elif subprocess.run(["kill", "-0", str(pid)], capture_output=True).returncode != 0:
-                code = 1  # Simulator apps are processes of this Mac.
+                code = -signal.SIGABRT  # Simulator apps are processes of this Mac.
     finally:
         subprocess.run(["xcrun", "simctl", "terminate", device, bundle], capture_output=True)
         stream.terminate()
@@ -209,6 +213,7 @@ class Host:
     def __init__(self, project, config="template_debug"):
         self.project = project
         self.config = config  # template_release: both apps exported in release
+        self.export_flag = "--export-release" if config == "template_release" else "--export-debug"
         self.apps = {}
 
     def reference_files(self):
@@ -229,12 +234,12 @@ class Host:
         if not MACOS_TEMPLATE.exists():
             raise CheckFailed(f"{MACOS_TEMPLATE} is missing: install Godot's export templates (docs/UPGRADING.md step 7)")
         presets = [(index, f"macOS {kind}", features) for index, (kind, features) in enumerate((("interpreted", ""), ("compiled", "gdnc")))]
+        EXPORTS.mkdir(parents=True, exist_ok=True)  # macOS empties its temporary folder now and then.
         (self.project / "export_presets.cfg").write_text("".join(MACOS_PRESET.format(index=index, name=name, features=features) for index, name, features in presets))
         for (_, name, features), compiled in zip(presets, (False, True)):
             app = EXPORTS / f"Conformance-{self.config}-{'compiled' if compiled else 'interpreted'}.app"
             shutil.rmtree(app, ignore_errors=True)
-            export = "--export-release" if self.config == "template_release" else "--export-debug"
-            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), export, name, str(app)],
+            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), self.export_flag, name, str(app)],
                                       capture_output=True, text=True, timeout=600)
             binaries = list((app / "Contents" / "MacOS").glob("*"))
             if exported.returncode != 0 or not binaries:
@@ -269,12 +274,14 @@ class Linux(Host):
     timeout = 600  # Emulated architectures start Godot slowly.
     caches_interpreted = False
 
-    def __init__(self, project, target):
-        super().__init__(project)
+    def __init__(self, project, target, config="template_debug"):
+        super().__init__(project, config)
         self.name = self.target = target
         self.container = None
         self.arch = linux_check.ARCHITECTURES[target][0]
-        self.template = TEMPLATES / f"linux_debug.{self.arch}"
+        # What names this run's template and export folders.
+        self.build_type = "release" if config == "template_release" else "debug"
+        self.template = TEMPLATES / f"linux_{self.build_type}.{self.arch}"
 
     def build(self, emit_dir):
         try:
@@ -285,7 +292,7 @@ class Linux(Host):
 
     def export_folder(self, compiled):
         """Where an export goes: under linux_check.WORK, which the container mounts as /w."""
-        return linux_check.WORK / f"conformance-{self.arch}-{'compiled' if compiled else 'interpreted'}"
+        return linux_check.WORK / f"conformance-{self.arch}-{self.build_type}-{'compiled' if compiled else 'interpreted'}"
 
     def start(self):
         if subprocess.run(["docker", "info"], capture_output=True).returncode != 0:
@@ -299,7 +306,7 @@ class Linux(Host):
             folder = self.export_folder(compiled)
             shutil.rmtree(folder, ignore_errors=True)
             folder.mkdir(parents=True)
-            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), "--export-debug", f"Linux {kind}", str(folder / "game")],
+            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), self.export_flag, f"Linux {kind}", str(folder / "game")],
                                       capture_output=True, text=True, timeout=600)
             if exported.returncode != 0 or not (folder / "game").exists():
                 raise CheckFailed(f"the Linux {kind} export failed\n{exported.stdout[-3000:]}\n{exported.stderr[-3000:]}")
@@ -366,8 +373,7 @@ class Windows(Linux):
             for index, (kind, features) in enumerate((("interpreted", ""), ("compiled", "gdnc")))))
         for kind in ("interpreted", "compiled"):
             (folder / kind).mkdir(parents=True)
-            export = "--export-release" if self.config == "template_release" else "--export-debug"
-            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), export, f"Windows {kind}", str(folder / kind / "game.exe")],
+            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), self.export_flag, f"Windows {kind}", str(folder / kind / "game.exe")],
                                       capture_output=True, text=True, timeout=600)
             if exported.returncode != 0 or not (folder / kind / "game.exe").exists():
                 raise CheckFailed(f"the Windows {kind} export failed\n{exported.stdout[-3000:]}\n{exported.stderr[-3000:]}")
@@ -390,6 +396,122 @@ class Windows(Linux):
         (self.project / "export_presets.cfg").unlink(missing_ok=True)
 
 
+class Android(Host):
+    """The project as two Android apps (interpreted and compiled), exported
+    with Godot's official Android template, on the one device adb sees: an
+    emulator, or a device where `adb root` works. Godot's activity is not
+    exported, so only root can start it with a command line, and the
+    launcher's drops one. Needs ANDROID_HOME (platform-tools, build-tools
+    and the platform Godot's export asks for) and JAVA_HOME (a JDK)."""
+
+    name = "android-arm64"
+    timeout = 120
+    workers = 1  # One app in the foreground.
+    caches_interpreted = False
+
+    def __init__(self, project, config="template_debug"):
+        super().__init__(project, config)
+        build_type = "release" if config == "template_release" else "debug"
+        self.template = TEMPLATES / f"android_{build_type}.apk"
+        self.work = REPO / "build" / f"android-conformance-{build_type}"
+        self.adb = None
+
+    def build(self, emit_dir):
+        try:
+            zig_build.build(self.name, self.config, emit_dir, self.project / "bin" / zig_build.library_name(self.name, self.config))
+        except RuntimeError as error:
+            return False, str(error)
+        return True, ""
+
+    def package(self, compiled):
+        return f"org.gdnc.conformance.{'compiled' if compiled else 'interpreted'}"
+
+    def start(self):
+        sdk, java = os.environ.get("ANDROID_HOME"), os.environ.get("JAVA_HOME")
+        if not sdk or not java:
+            raise CheckFailed("set ANDROID_HOME and JAVA_HOME (the Android SDK and a JDK)")
+        if not self.template.exists():
+            raise CheckFailed(f"{self.template} is missing: extract templates/{self.template.name} from Godot's export templates there")
+        self.adb = str(Path(sdk) / "platform-tools" / "adb")
+        run_checked([self.adb, "root"])
+        run_checked([self.adb, "wait-for-device"])
+        if run_checked([self.adb, "shell", "id", "-u"]).strip() != "0":
+            raise CheckFailed("adb cannot run as root on this device: use an emulator image without Google Play")
+        # Android drops log lines when an app writes them faster than its log
+        # service reads (inline_methods.gd has 8,000 errors): let both queue
+        # more, until the device restarts. The service opens its socket anew.
+        run_checked([self.adb, "shell", "echo 100000000 > /proc/sys/net/core/wmem_default && echo 1000000 > /proc/sys/net/unix/max_dgram_qlen && setprop ctl.restart logd && sleep 2"])
+        run_checked([self.adb, "logcat", "-G", "64M"])
+        # Godot reads the SDK's and Java's folders from the editor settings
+        # only: the exports run with a home folder of their own, so the
+        # developer's settings stay as they are.
+        shutil.rmtree(self.work, ignore_errors=True)
+        home = self.work / "home"
+        settings = home / "Library" / "Application Support" / "Godot"
+        settings.mkdir(parents=True)
+        version = ".".join(godot_version.full_version().split(".")[:2])
+        (settings / f"editor_settings-{version}.tres").write_text(
+            f'[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "{sdk}"\nexport/android/java_sdk_path = "{java}"\n')
+        keystore = self.work / "test.keystore"
+        run_checked([str(Path(java) / "bin" / "keytool"), "-genkeypair", "-keystore", str(keystore), "-storepass", "android", "-keypass", "android",
+                     "-alias", "test", "-keyalg", "RSA", "-validity", "30", "-dname", "CN=GDNC test"])
+        env = {**os.environ, "HOME": str(home)}
+        for kind in ("DEBUG", "RELEASE"):
+            env |= {f"GODOT_ANDROID_KEYSTORE_{kind}_PATH": str(keystore), f"GODOT_ANDROID_KEYSTORE_{kind}_USER": "test", f"GODOT_ANDROID_KEYSTORE_{kind}_PASSWORD": "android"}
+        (self.project / "export_presets.cfg").write_text("".join(
+            ANDROID_PRESET.format(index=index, name=f"Android {kind}", features=features, template=self.template, package=self.package(compiled))
+            for index, (kind, features, compiled) in enumerate((("interpreted", "", False), ("compiled", "gdnc", True)))))
+        for compiled, kind in ((False, "interpreted"), (True, "compiled")):
+            apk = self.work / f"{kind}.apk"
+            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), self.export_flag, f"Android {kind}", str(apk)],
+                                      capture_output=True, text=True, timeout=600, env=env)
+            if exported.returncode != 0 or not apk.exists():
+                raise CheckFailed(f"the Android {kind} export failed\n{exported.stdout[-3000:]}\n{exported.stderr[-3000:]}")
+            run_checked([self.adb, "install", "-r", str(apk)])
+
+    def command(self, test, compiled, verbose=False):
+        arguments = ",".join(["--headless", *(["--verbose"] if verbose else []), "--", test])
+        return [self.adb, "shell", "am", "start", "-W", "-S", "-n", f"{self.package(compiled)}/com.godot.game.GodotApp", "--esa", "command_line_params", arguments]
+
+    def run(self, test, compiled, verbose=False):
+        """The test's output from the device's log, where Godot writes what
+        it prints (as information) and its errors (as errors), from the
+        runner's start marker on, read once the app has ended: it ends by
+        itself after quit(). There is no exit code: an app that ends before
+        the end marker crashed."""
+        run_checked([self.adb, "logcat", "-c"])
+        launched = run_checked(self.command(test, compiled, verbose))
+        if "Error" in launched:
+            raise CheckFailed(f"cannot start {self.package(compiled)}\n{launched}")
+        # On the device: one adb call instead of one per look. pidof fails once the app is gone.
+        waited = subprocess.run([self.adb, "shell", f"for i in $(seq {self.timeout * 10}); do pidof {self.package(compiled)} > /dev/null || exit 0; sleep 0.1; done; exit 1"])
+        log = subprocess.run([self.adb, "logcat", "-d", "-v", "brief", "godot:V", "*:S"], capture_output=True, text=True, errors="replace").stdout
+        subprocess.run([self.adb, "shell", "am", "force-stop", self.package(compiled)], capture_output=True)
+        output, errors, started, code = [], [], verbose, -signal.SIGABRT
+        for match in filter(None, map(LOGCAT_LINE.match, log.split("\n"))):
+            if match["text"] == START_MARKER and not verbose:
+                started = True
+            elif match["text"] == END_MARKER:
+                code = 0
+            elif started:
+                (errors if match["level"] == "E" else output).append(match["text"])
+        output, errors = ("".join(line + "\n" for line in lines) for lines in (output, errors))
+        if waited.returncode != 0:
+            raise subprocess.TimeoutExpired(test, self.timeout, output=output, stderr=errors)
+        return subprocess.CompletedProcess([], code, output, errors)
+
+    def stop(self):
+        if self.adb:
+            for compiled in (False, True):
+                subprocess.run([self.adb, "uninstall", self.package(compiled)], capture_output=True)
+        shutil.rmtree(self.work, ignore_errors=True)
+        (self.project / "export_presets.cfg").unlink(missing_ok=True)
+
+
+# `adb logcat -v brief`: "<level>/<tag>(<process>): <text>".
+LOGCAT_LINE = re.compile(r"(?P<level>[A-Z])/godot\s*\(\s*\d+\): (?P<text>[^\r\n]*)")
+
+
 class IOSSimulator(Host):
     """The project as an iOS app, in a simulator device of its own."""
 
@@ -405,18 +527,18 @@ class IOSSimulator(Host):
     timeout_retries = 2
     caches_interpreted = False
 
-    def __init__(self, project):
-        super().__init__(project)
+    def __init__(self, project, config="template_debug"):
+        super().__init__(project, config)
         self.work = REPO / "build" / "ios"
         self.device = None
 
     def build(self, emit_dir):
-        slice_library = self.work / "slice" / "libgdnc.ios.template_debug.dylib"
+        slice_library = self.work / "slice" / f"libgdnc.ios.{self.config}.dylib"
         try:
-            zig_build.build("ios-simulator-arm64", "template_debug", emit_dir, slice_library)
+            zig_build.build("ios-simulator-arm64", self.config, emit_dir, slice_library)
         except RuntimeError as error:
             return False, str(error)
-        write_xcframework(self.project / "bin" / "libgdnc.ios.template_debug.xcframework", {"ios-arm64-simulator": slice_library})
+        write_xcframework(self.project / "bin" / f"libgdnc.ios.{self.config}.xcframework", {"ios-arm64-simulator": slice_library})
         return True, ""
 
     def start(self):
@@ -437,16 +559,17 @@ class IOSSimulator(Host):
             export = self.work / name.replace(" ", "-")
             shutil.rmtree(export, ignore_errors=True)
             export.mkdir(parents=True)
-            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), "--export-debug", name, str(export / "conformance.ipa")],
+            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), self.export_flag, name, str(export / "conformance.ipa")],
                                       capture_output=True, text=True, timeout=600)
             projects = list(export.glob("*.xcodeproj"))
             if not projects:
                 raise CheckFailed(f"the {name} export wrote no Xcode project\n{exported.stdout[-3000:]}\n{exported.stderr[-3000:]}")
             derived = export / "derived"
+            configuration = "Release" if self.config == "template_release" else "Debug"
             built = subprocess.run(["xcodebuild", "-project", str(projects[0]), "-scheme", projects[0].stem, "-sdk", "iphonesimulator",
-                                    "-configuration", "Debug", "-derivedDataPath", str(derived), *SIMULATOR_SIGNING, "build"],
+                                    "-configuration", configuration, "-derivedDataPath", str(derived), *SIMULATOR_SIGNING, "ARCHS=arm64", "build"],
                                    capture_output=True, text=True, timeout=1800)
-            built_apps = list((derived / "Build" / "Products" / "Debug-iphonesimulator").glob("*.app"))
+            built_apps = list((derived / "Build" / "Products" / f"{configuration}-iphonesimulator").glob("*.app"))
             if built.returncode != 0 or not built_apps:
                 raise CheckFailed(f"xcodebuild {name} failed\n{(built.stdout + built.stderr)[-4000:]}")
             apps.append(built_apps[0])
@@ -534,6 +657,33 @@ gdnc/compile_scripts=false
 """
 
 
+# The Android target's exports, as the Linux target's.
+ANDROID_PRESET = """[preset.{index}]
+
+name="{name}"
+platform="Android"
+runnable=false
+custom_features="{features}"
+export_filter="all_resources"
+include_filter="*"
+exclude_filter="*.so,gdnc_test_addon/*"
+export_path=""
+script_export_mode=0
+
+[preset.{index}.options]
+
+custom_template/debug="{template}"
+custom_template/release="{template}"
+architectures/armeabi-v7a=false
+architectures/arm64-v8a=true
+architectures/x86=false
+architectures/x86_64=false
+package/unique_name="{package}"
+gdnc/compile_scripts=false
+
+"""
+
+
 # The Windows target's exports, as the Linux target's. The console wrapper
 # (game.console.exe) lets the games be run by hand in a terminal too.
 WINDOWS_PRESET = """[preset.{index}]
@@ -590,7 +740,8 @@ icons/icon_1024x1024="{icon}"
 
 
 def run_checked(command):
-    result = subprocess.run(command, capture_output=True, text=True)
+    # Apple's simulator service can hang for hours; no command here needs 15 minutes.
+    result = subprocess.run(command, capture_output=True, text=True, timeout=900)
     if result.returncode != 0:
         raise CheckFailed(f"{' '.join(command)} failed\n{result.stdout}{result.stderr}")
     return result.stdout
@@ -649,22 +800,22 @@ def write_xcframework(path, libraries):
         plistlib.dump({"AvailableLibraries": entries, "CFBundlePackageType": "XFWK", "XCFrameworkFormatVersion": "1.0"}, f)
 
 
-TARGETS = ("host", "ios-simulator", *linux_check.ARCHITECTURES, "windows-x86_64", "windows-x86_32")
+TARGETS = ("host", "ios-simulator", "android-arm64", *linux_check.ARCHITECTURES, "windows-x86_64", "windows-x86_32")
 WINDOWS_BUNDLE = REPO / "build" / "windows"
 
 
 def target(name, project, release=False):
-    """The target called ``name`` (one of TARGETS) for ``project``; in release on the host and Windows only."""
+    """The target called ``name`` (one of TARGETS) for ``project``; in release anywhere but the iOS simulator."""
     config = "template_release" if release else "template_debug"
     if name == "host":
         return Host(project, config)
     if name.startswith("windows-"):
         return Windows(project, name, config)
-    if release:
-        raise CheckFailed("release builds run on the host and Windows targets only")
     if name == "ios-simulator":
-        return IOSSimulator(project)
-    return Linux(project, name)
+        return IOSSimulator(project, config)
+    if name == "android-arm64":
+        return Android(project, config)
+    return Linux(project, name, config)
 
 
 def self_test():
@@ -681,18 +832,24 @@ def self_test():
         assert (Path(tmp) / "a.xcframework" / "ios-arm64-simulator" / "lib.dylib").exists()
     linux = target("linux-arm32", Path("/p"))
     linux.container = "c"
-    assert linux.command("res://t.gd", True) == ["docker", "exec", "c", "/w/conformance-arm32-compiled/game", "--headless", "--", "res://t.gd"]
-    assert linux.command("res://t.gd", False)[3] == "/w/conformance-arm32-interpreted/game"
+    assert linux.command("res://t.gd", True) == ["docker", "exec", "c", "/w/conformance-arm32-debug-compiled/game", "--headless", "--", "res://t.gd"]
+    assert linux.command("res://t.gd", False)[3] == "/w/conformance-arm32-debug-interpreted/game"
+    released = target("linux-x86_64", Path("/p"), release=True)
+    assert released.config == "template_release" and released.template.name == "linux_release.x86_64", released.template
+    assert released.export_flag == "--export-release" and released.export_folder(True).name == "conformance-x86_64-release-compiled"
+    android = target("android-arm64", Path("/p"), release=True)
+    android.adb = "adb"
+    assert android.config == "template_release" and android.template.name == "android_release.apk", android.template
+    assert android.command("res://t.gd", True)[-3:] == ["--esa", "command_line_params", "--headless,--,res://t.gd"]
+    match = LOGCAT_LINE.match("E/godot   ( 4711): ERROR: a: b\r")
+    assert match and (match["level"], match["text"]) == ("E", "ERROR: a: b"), match
     windows = target("windows-x86_32", Path("/p"))
     assert windows.template.name == "windows_debug_x86_32.exe" and windows.results_file.name == "results-x86_32.json"
     released = target("windows-x86_64", Path("/p"), release=True)
     assert released.config == "template_release" and released.template.name == "windows_release_x86_64.exe", released.template
     assert released.folder_name == "x86_64-release" and released.results_file.name == "results-x86_64-release.json"
-    try:
-        target("linux-arm32", Path("/p"), release=True)
-        raise AssertionError("a release Linux target must be refused")
-    except CheckFailed:
-        pass
+    released = target("ios-simulator", Path("/p"), release=True)
+    assert released.config == "template_release" and released.export_flag == "--export-release"
     windows.recorded = {"timeout": 60, "results": {"res://t.gd": {"interpreted": {"code": 0, "stdout": "a\n", "stderr": ""}, "compiled": {"code": None}}}}
     assert windows.run("res://t.gd", False).stdout == "a\n"
     try:

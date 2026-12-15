@@ -28,8 +28,8 @@ static variables and functions of the script.
 The full regression runs a fixed set (--seed 1 --count 200), so it always
 checks the same scripts, here and on 32-bit Linux; --minutes runs new seeds
 until the time is up. --target runs the scripts elsewhere, as
-tools/conformance.py does (tools/test_targets.py): debug runs only, as
-release builds run on this machine only.
+tools/conformance.py does (tools/test_targets.py): debug runs only, as the
+scripts divide by zero, which crashes Godot's release interpreter on x86.
 
 Usage:
     python3 tools/fuzz.py [--seed N] [--count N] [--only I] [--no-release] [--target T] [--keep]

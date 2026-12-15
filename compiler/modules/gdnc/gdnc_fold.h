@@ -101,6 +101,11 @@ Variant replay_fold(const Ref<Fold> &p_fold, bool &r_valid);
 // (gdnc_debug_checks.gen.h).
 bool is_debug_check(const char *p_file, int p_line);
 
+// floori(), ceili() and roundi(): the runtime's own take an int or a Variant
+// as it is (gdnc::utility in bridge/src/gdnc_runtime.h), since converting an
+// int to their float parameter first loses what one platform's engine keeps.
+bool rounds_to_int(const StringName &p_function);
+
 // One line describing `p_fold`, for `gdnc dump` and comments in generated code.
 String fold_to_text(const Ref<Fold> &p_fold);
 

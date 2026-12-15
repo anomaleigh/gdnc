@@ -1,9 +1,9 @@
 # For the inline_* tests: a value's bytes, every float exactly as
 # var_to_bytes() writes it, except that every NaN is the same marker,
-# whatever its sign. Godot's Windows build orders some sums otherwise than
-# compiled code does, which only a NaN's sign shows (requirements.md, the
-# sign of a NaN); there the tests compare these bytes, so every other bit
-# is still checked.
+# whatever its sign. Godot's Windows and x86-64 Linux builds order some sums
+# otherwise than compiled code does, which only a NaN's sign shows
+# (requirements.md, the sign of a NaN); there the tests compare these bytes,
+# so every other bit is still checked.
 
 const COMPONENTS := {TYPE_VECTOR2: 2, TYPE_VECTOR3: 3, TYPE_VECTOR4: 4, TYPE_QUATERNION: 4, TYPE_COLOR: 4}
 const ROWS := {TYPE_BASIS: 3, TYPE_TRANSFORM2D: 3, TYPE_PROJECTION: 4}

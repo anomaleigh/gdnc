@@ -411,6 +411,10 @@ String ScriptEmitter::fold_expr(const Ref<Fold> &p_fold) {
 			// Each argument as the function's pointer call takes it, converted
 			// as Variant::call_utility_function() converts it (VariantCaster).
 			const StringName &name = p_fold->name;
+			if (rounds_to_int(name)) {
+				expr = vformat("Variant(gdnc::utility::%s(%s))", name, list);
+				break;
+			}
 			const bool vararg = Variant::is_utility_function_vararg(name);
 			for (int i = 0; i < args.size(); i++) {
 				const Variant::Type type = vararg ? Variant::NIL : Variant::get_utility_function_argument_type(name, i);
@@ -1001,7 +1005,9 @@ String ScriptEmitter::utility_callable(const StringName &p_name) {
 				types.push_back(type_enum(Variant::get_utility_function_argument_type(p_name, i)));
 				arguments.push_back(vformat("*p_args[%d]", i));
 			}
-			const String call = p_name == StringName("is_instance_valid") ? String("gdnc::is_instance_valid(*p_args[0])") : vformat("UtilityFunctions::%s(%s)", godot_cpp_identifier(p_name), String(", ").join(arguments));
+			const String call = p_name == StringName("is_instance_valid") ? String("gdnc::is_instance_valid(*p_args[0])")
+					: rounds_to_int(p_name) ? vformat("gdnc::utility::%s(*p_args[0])", p_name)
+					: vformat("UtilityFunctions::%s(%s)", godot_cpp_identifier(p_name), String(", ").join(arguments));
 			body = vformat("static const Variant::Type types[] = { %s }; if (!gdnc::check_utility_call(%s, p_args, p_argc, types, %d, r_ret, r_error)) { return; } %s",
 					types.is_empty() ? String("Variant::NIL") : String(", ").join(types), c_string(p_name), argc,
 					Variant::has_utility_function_return_value(p_name) ? vformat("r_ret = %s;", call) : vformat("%s; r_ret = Variant();", call));

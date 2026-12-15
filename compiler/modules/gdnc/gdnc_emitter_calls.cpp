@@ -455,6 +455,10 @@ bool ScriptEmitter::emit_inline_utility(const IROp &p_op, const String &p_name, 
 	for (int i = 0; i < args.size(); i++) {
 		const Kind parameter = kind_of_builtin(Variant::get_utility_function_argument_type(name, i));
 		const Kind argument = kind_of(args[i].type);
+		if (rounds_to_int(name) && (argument == Kind::INT || (p_untyped && argument == Kind::VARIANT))) {
+			values.push_back(vformat(argument == Kind::INT ? "int64_t(%s)" : "gdnc::as_variant(%s)", read(args[i])));
+			continue;
+		}
 		if (argument == Kind::INT && parameter == Kind::FLOAT) {
 			// The call with Variants converts it so (VariantCaster<double>).
 			values.push_back(vformat("double(%s)", read(args[i])));

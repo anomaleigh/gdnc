@@ -229,6 +229,10 @@ bool run_with_progress(const String &p_title, bool p_exclusive, const std::funct
 	Control *base = EditorInterface::get_singleton()->get_base_control();
 	const double scale = EditorInterface::get_singleton()->get_editor_scale();
 	Window *window = memnew(Window);
+	// As Godot's dialogs: shown only at its full size. Resized while shown, an
+	// X11 window stays at 100x100: Godot reads the size back before the window
+	// manager has changed it, and asks for that.
+	window->set_visible(false);
 	window->set_title("GDNC");
 	window->set_flag(Window::FLAG_RESIZE_DISABLED, true);
 	window->set_flag(Window::FLAG_BORDERLESS, true); // As ProgressDialog: no close or minimise button.

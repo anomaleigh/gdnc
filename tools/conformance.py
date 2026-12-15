@@ -38,18 +38,19 @@ set aside), against the interpreter in a release template. Release builds
 leave out the debug checks, on both sides, so this covers the code paths
 debug runs never take, and what a release build does after a runtime
 error. RELEASE_CRASHES, the tests that crash Godot's release interpreter
-(on Windows also WINDOWS_RELEASE_CRASHES),
+(on x86 also X86_RELEASE_CRASHES),
 are set aside, and so is RELEASE_DIFFERS. Script errors are not compared:
 Godot's release interpreter reports none. The engine's own errors are (a
 constant a debug build refuses with an error when the script loads is
 computed silently in release).
 
 With --target the tests run elsewhere (tools/test_targets.py): in a Linux
-container of another architecture, in the iOS simulator, or on a Windows PC
+container of another architecture, in the iOS simulator, in an Android
+emulator, or on a Windows PC
 (a bundle the first run writes, run there by hand, whose results the second
 run compares). Both runs, the reference included, happen there; the
-results are compared with the same baseline. --release works there too: on
-Windows its bundle goes beside the debug one (build/windows/<arch>-release),
+results are compared with the same baseline. --release works there too:
+on Windows its bundle goes beside the debug one (build/windows/<arch>-release),
 and one run_tests.py runs both.
 
 Usage:
@@ -114,16 +115,18 @@ RELEASE_DIFFERS = {
     "res://gdnc/inferred_call_arguments.gd": TYPED_SLOT,
     "res://gdnc/native_array_edges.gd": TYPED_SLOT,
 }
-# Tests set aside on Windows (--target windows-*), never run there.
-WINDOWS_SET_ASIDE = {
-    "res://gdnc/objects_by_pointer_freed.gd": "Godot's Windows build crashes (x86-64) or hangs (x86-32) passing a freed object to add_child(), interpreted too",
+# Tests set aside on Windows and Android, never run there.
+GODOT_CRASHES_TARGETS = ("windows-", "android-")
+GODOT_CRASHES = {
+    "res://gdnc/objects_by_pointer_freed.gd": "Godot crashes (on 32-bit Windows, hangs) passing a freed object to add_child(), interpreted too",
 }
-# Tests set aside in Windows release runs: Godot's release interpreter
-# divides typed ints by zero unchecked, which x86 traps (the process ends
-# with STATUS_INTEGER_DIVIDE_BY_ZERO); arm64 gives 0, so macOS runs them.
+# Tests set aside in x86 release runs (Windows and Linux): Godot's release
+# interpreter divides typed ints by zero unchecked, which x86 traps (the
+# process ends with STATUS_INTEGER_DIVIDE_BY_ZERO or SIGFPE); arm64 gives 0,
+# so macOS and arm64 Linux run them.
 # Debug runs compare them in full.
 INT_DIVISION = "Godot's release interpreter crashes on x86 dividing an int by zero"
-WINDOWS_RELEASE_CRASHES = {
+X86_RELEASE_CRASHES = {
     "res://gdnc/inferred_locals.gd": INT_DIVISION,
     "res://gdnc/int_vector_division.gd": INT_DIVISION,
     "res://gdnc/operator_place_types.gd": INT_DIVISION,
@@ -132,10 +135,12 @@ WINDOWS_RELEASE_CRASHES = {
     "res://runtime/errors/division_by_zero.gd": INT_DIVISION,
     "res://runtime/errors/modulo_by_zero.gd": INT_DIVISION,
 }
-# Tests whose results' bytes Windows does not compare, only their NaN-blind
-# hash (nan_blind.notest.gd): where two NaNs meet in a sum, Godot's Windows
-# build keeps the other one's sign (requirements.md, the sign of a NaN).
-WINDOWS_NAN_BLIND = {"res://gdnc/inline_math.gd", "res://gdnc/inline_methods.gd", "res://gdnc/inline_operators.gd"}
+# Tests whose results' bytes Windows and x86-64 Linux do not compare, only
+# their NaN-blind hash (nan_blind.notest.gd): where two NaNs meet in a sum,
+# Godot's builds there may keep the other one's sign (requirements.md, the
+# sign of a NaN).
+NAN_BLIND_TARGETS = ("windows-x86_64", "windows-x86_32", "linux-x86_64")
+NAN_BLIND = {"res://gdnc/inline_math.gd", "res://gdnc/inline_methods.gd", "res://gdnc/inline_operators.gd"}
 BYTES_HASH = re.compile(r"(?m)^\d+ bytes, sha256 \w+\n")
 RUNNER = "res://runner.gd"
 # Registered by make_project(), so loaded by every run, compiled or not.
@@ -618,12 +623,12 @@ def run_all(tests, target, strip_names=False, show_diff=False):
 
     # Prove the compiled runs really are compiled: without the bridge, they
     # would silently run the interpreter and every test would pass.
-    if target.name.startswith("windows-"):
-        for test in [test for test in supported if test in WINDOWS_SET_ASIDE]:
-            results[test] = ("UNSUPPORTED", WINDOWS_SET_ASIDE[test] + " (set aside on Windows)")
+    if target.name.startswith(GODOT_CRASHES_TARGETS):
+        for test in [test for test in supported if test in GODOT_CRASHES]:
+            results[test] = ("UNSUPPORTED", GODOT_CRASHES[test] + " (set aside on this target)")
             supported.remove(test)
     if getattr(target, "config", None) == "template_release":
-        set_aside = {**RELEASE_CRASHES, **RELEASE_DIFFERS, **(WINDOWS_RELEASE_CRASHES if target.name.startswith("windows-") else {})}
+        set_aside = {**RELEASE_CRASHES, **RELEASE_DIFFERS, **(X86_RELEASE_CRASHES if "-x86_" in target.name else {})}
         for test in [test for test in supported if test in set_aside]:
             results[test] = ("UNSUPPORTED", set_aside[test] + " (set aside with --release)")
             supported.remove(test)
@@ -660,7 +665,7 @@ def run_all(tests, target, strip_names=False, show_diff=False):
             if interpreted is None:
                 return test, ("FAIL", "interpreted run timed out")
             compiled = run_test(target, test, compiled=True)
-            if target.name.startswith("windows-") and test in WINDOWS_NAN_BLIND:
+            if target.name in NAN_BLIND_TARGETS and test in NAN_BLIND:
                 interpreted, compiled = (run if run is None else subprocess.CompletedProcess(run.args, run.returncode, BYTES_HASH.sub("", run.stdout), run.stderr)
                                          for run in (interpreted, compiled))
             release = getattr(target, "config", None) == "template_release"
@@ -799,7 +804,7 @@ def main():
     parser.add_argument("--only", help="run only tests matching this glob, e.g. 'res://runtime/features/for_*'")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--strip-names", action="store_true", help="compile with release name stripping")
-    parser.add_argument("--release", action="store_true", help="release exports, names stripped (host and Windows only)")
+    parser.add_argument("--release", action="store_true", help="release exports, names stripped")
     parser.add_argument("--diff", action="store_true", help="print how each failing test's runs differ")
     parser.add_argument("--target", choices=test_targets.TARGETS, default="host", help="where the tests run (tools/test_targets.py)")
     args = parser.parse_args()
@@ -810,7 +815,7 @@ def main():
     if args.target != "host" or args.release:
         # Its own folders, so targets can run at the same time (tools/regress.py).
         global PROJECT, EMIT_DIR, INTERPRETED_CACHE
-        work = REPO / "build" / ("conformance-release" if args.release else f"conformance-{args.target}")
+        work = REPO / "build" / ("conformance" + (f"-{args.target}" if args.target != "host" else "") + ("-release" if args.release else ""))
         PROJECT, EMIT_DIR, INTERPRETED_CACHE = work / "project", work / "emit", work / "interpreted"
     try:
         make_project()
@@ -831,10 +836,10 @@ def main():
     counts = {status: sum(1 for s, _ in results.values() if s == status) for status in ("PASS", "FAIL", "UNSUPPORTED")}
     print(f"pass {counts['PASS']} / fail {counts['FAIL']} / unsupported {counts['UNSUPPORTED']} of {len(results)}")
 
-    if args.strip_names or args.target.startswith("windows-"):
+    if args.strip_names or args.target.startswith(GODOT_CRASHES_TARGETS):
         # Compared with the baseline, without the tests set aside.
         args.update = False
-        results = {test: result for test, result in results.items() if not (result[1] or "").endswith(("(set aside with --strip-names)", "(set aside with --release)", "(set aside on Windows)"))}
+        results = {test: result for test, result in results.items() if not (result[1] or "").endswith(("(set aside with --strip-names)", "(set aside with --release)", "(set aside on this target)"))}
     if args.update and not args.only:
         BASELINE.write_text(text)
         print(f"wrote {BASELINE.relative_to(REPO)}")
@@ -843,7 +848,7 @@ def main():
         print("note: --update is ignored with --only (the baseline covers every test)")
     old = parse_results(BASELINE.read_text()) if BASELINE.exists() else {}
     if not args.only and not args.strip_names:
-        missing = missing_from_results(old, set(results) | (set(WINDOWS_SET_ASIDE) if args.target.startswith("windows-") else set()))
+        missing = missing_from_results(old, set(results) | (set(GODOT_CRASHES) if args.target.startswith(GODOT_CRASHES_TARGETS) else set()))
         if missing:
             print("FAIL baseline tests that passed were not run:\n  " + "\n  ".join(missing))
             return 1

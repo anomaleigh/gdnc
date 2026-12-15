@@ -5,6 +5,28 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc4.5.2 for Godot 4.8 (2026-12-15)
+
+### Fixed
+
+- **32-bit x86 Linux release exports use the fast path for
+  objects.** There GDNC did not find where the engine keeps an object's ID,
+  so methods returning objects, and `self` used as a value, went through
+  slower engine calls. Games behaved correctly; debug exports and other
+  platforms were not affected.
+- **`floori()`, `ceili()` and `roundi()` of very large ints match Godot
+  everywhere.** Given a constant at the top of int's range (such as
+  `floori(9223372036854775807)`), a game built on an ARM machine had ARM's
+  result on x86 too. And 32-bit x86 Linux release exports rounded ints
+  past 2^53, which Godot's release build returns unchanged there.
+- **The progress window has its full size on Linux.** Exports and Run
+  Compiled showed it as a tiny square with one letter in it, whatever the
+  screen's resolution. Reported by antzGames (github).
+
+### Changed
+
+- The dialog offering to update the add-on is shorter.
+
 ## 1.0.0-rc4.5.1 for Godot 4.8 (2026-12-15)
 
 ### Fixed

@@ -3463,6 +3463,34 @@ inline int64_t roundi(double p_x) {
 	return float_to_int(std::round(p_x));
 #endif
 }
+// floori(), ceili() and roundi() given an int. The engine converts it to a
+// float, which rounds it past 2^53; but Godot's release builds for 32-bit
+// x86 Linux give it back whole, as GCC leaves the conversion out there
+// (docs/UPGRADING.md, "floori() of an int").
+#if defined(__i386__) && defined(__linux__) && !defined(__ANDROID__) && !defined(DEBUG_ENABLED)
+inline constexpr bool ROUNDS_INT_WHOLE = true;
+#else
+inline constexpr bool ROUNDS_INT_WHOLE = false;
+#endif
+inline int64_t floori(int64_t p_x) {
+	return ROUNDS_INT_WHOLE ? p_x : floori(double(p_x));
+}
+inline int64_t ceili(int64_t p_x) {
+	return ROUNDS_INT_WHOLE ? p_x : ceili(double(p_x));
+}
+inline int64_t roundi(int64_t p_x) {
+	return ROUNDS_INT_WHOLE ? p_x : roundi(double(p_x));
+}
+// Given an untyped value, converted as the engine's call converts it.
+inline int64_t floori(const godot::Variant &p_x) {
+	return ROUNDS_INT_WHOLE && type_of(p_x) == godot::Variant::INT ? to_int(p_x) : floori(to_float(p_x));
+}
+inline int64_t ceili(const godot::Variant &p_x) {
+	return ROUNDS_INT_WHOLE && type_of(p_x) == godot::Variant::INT ? to_int(p_x) : ceili(to_float(p_x));
+}
+inline int64_t roundi(const godot::Variant &p_x) {
+	return ROUNDS_INT_WHOLE && type_of(p_x) == godot::Variant::INT ? to_int(p_x) : roundi(to_float(p_x));
+}
 // By zero, the engine's call, for its error message.
 int64_t posmod_engine(int64_t p_x, int64_t p_y);
 inline int64_t posmod(int64_t p_x, int64_t p_y) {

@@ -9,7 +9,7 @@
 const NanBlind := preload("res://gdnc/nan_blind.notest.gd")
 
 var bytes := PackedByteArray()
-# The same, with every NaN alike (nan_blind.notest.gd): what Windows compares.
+# The same, with every NaN alike (nan_blind.notest.gd): what some targets compare.
 var nan_blind := PackedByteArray()
 
 

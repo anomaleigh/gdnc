@@ -124,9 +124,7 @@ void GDNCEditorPlugin::offer_addon_update() {
 	ConfirmationDialog *dialog = memnew(ConfirmationDialog);
 	dialog->set_title("GDNC Update");
 	dialog->set_text("A new version of GDNC is ready.\n"
-					 "Update the GDNC addon in this project now? The editor will restart.\n\n"
-					 "This replaces the addon's files in the project, so commit them first\n"
-					 "if you use version control.");
+					 "Update the GDNC addon in this project now? The editor will restart.");
 	dialog->set_ok_button_text("Update and Restart");
 	dialog->set_cancel_button_text("Later");
 	dialog->connect("confirmed", callable_mp(this, &GDNCEditorPlugin::update_addon));

@@ -5,9 +5,13 @@ links that into a native library that ships in place of the scripts. The
 game runs on stock Godot export templates, behaves the same as the
 interpreted game, and contains no `.gd` files.
 
-GDNC 1.0 targets **Godot 4.8 stable**.
+GDNC 1.0 targets Godot 4.8 stable.
 
-GDNC is now available in the Godot Asset Store: https://store.godotengine.org/asset/anomaleigh/gdnc
+**GDNC is now available in the Godot Asset Store**: https://store.godotengine.org/asset/anomaleigh/gdnc
+
+1. Open the Asset Store tab, search for "GDNC" and open it.
+2. Click Download, then Install. Keep the default options, so the files go into addons/gdnc.
+3. Restart the editor (Project > Reload Current Project).
 
 ## Strengths
 
@@ -80,8 +84,8 @@ inspector call them `GDNCScript` (and a coroutine's state
 the engine's type check would refuse a compiled script. In a few places
 GDScript behaves differently in the editor than in exported games;
 compiled exports behave like interpreted exports, not like the editor
-(requirements.md, editor-only GDScript semantics). On Windows, the sign
-of a NaN can differ where two NaNs meet in a sum, which only binary
+(requirements.md, editor-only GDScript semantics). On Windows and x86-64
+Linux, the sign of a NaN can differ where two NaNs meet in a sum, which only binary
 serialisation can see (requirements.md, the sign of a NaN). In release
 builds, code that carries on after an error can find `0` where the
 interpreter leaves null (requirements.md, a failed step's value in release
@@ -165,47 +169,57 @@ It includes code from [Godot](https://godotengine.org) and
 
 Every platform Godot's official export templates support. "Run here" means a
 compiled export was run there and matched the interpreted game; the
-conformance suite (Godot's GDScript tests and GDNC's) passes where a count
-is given, each test compared between a compiled and an interpreted export
-made with Godot's official template. Checked against Godot 4.8 stable on
-2026-12-14 (570 tests; Windows 572 tests; the iOS simulator on 2026-12-12,
-546 tests).
+conformance suite (Godot's GDScript tests and GDNC's) was run where a count
+is given, in debug and in release exports: the tests that matched, of all
+there were then. Each is compared between a compiled and an interpreted
+export made with Godot's official template (in the iOS simulator, with
+Godot's engine built for it from the same source). No test failed; the rest
+are set aside, as explained below. Checked against Godot 4.8 stable on
+2026-12-14 and 2026-12-15.
 
-| Platform | Architecture | Built | Run here | Conformance | Status |
-| --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 570/570 | done |
-| macOS | x86-64 | yes | no (needs Rosetta 2) | — | built only |
-| macOS | universal | yes | yes (arm64 slice) | — | done |
-| Linux | x86-64 | yes | yes (Docker) | — | done |
-| Linux | arm64 | yes | yes (Docker) | — | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 570/570 | done |
-| Linux | arm32 | yes | yes (Docker, emulated) | 570/570 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 571/572 | done |
-| Windows | arm64 | yes | not yet | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 571/572 | done |
-| Android | arm64, arm32, x86-64, x86 | yes | no (no emulator installed) | — | built only |
-| iOS | arm64 | device and simulator | yes (simulator) | 546/546 | done |
-| visionOS | arm64 | device | no (no simulator installed) | — | built only |
+| Platform | Architecture | Built | Run here | Debug conformance | Release conformance | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| macOS | arm64 | yes | yes | 573/573 | 500/573 | done |
+| macOS | x86-64 | yes | no (needs Rosetta 2) | — | — | built only |
+| macOS | universal | yes | yes (arm64 slice) | — | — | done |
+| Linux | x86-64 | yes | yes (Docker) | — | 492/572 | done |
+| Linux | arm64 | yes | yes (Docker) | — | 499/572 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 570/570 | 493/573 | done |
+| Linux | arm32 | yes | yes (Docker, emulated) | 570/570 | 499/572 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 572/573 | 492/573 | done |
+| Windows | arm64 | yes | not yet | — | — | built only |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 572/573 | 492/573 | done |
+| Android | arm64 | yes | yes (emulator, Android 15) | 572/573 | 499/573 | done |
+| Android | arm32, x86-64, x86 | yes | no | — | — | built only |
+| iOS | arm64 | device and simulator | yes (simulator) | 573/573 | 500/573 | done |
+| visionOS | arm64 | device | no (no simulator installed) | — | — | built only |
 
 "Built only" means the GDNC library is checked for its format,
 architecture and dependencies (`tools/phase5_check.py`,
-`tools/phase7_check.py`; for Android the library `gdnc build` writes, as an
-Android export needs the Android SDK), but nothing ran it. Running those
-builds needs the platform: a Windows arm64 PC, an
-Android device or emulator, an Intel Mac, a Vision Pro or its simulator.
+`tools/phase7_check.py`; for Android the library `gdnc build` writes), but
+nothing ran it. Running those builds needs the platform: a Windows arm64 PC,
+an Android device of that architecture, an Intel Mac, a Vision Pro or its
+simulator. No phone or tablet has run the tests: Android and iOS ran in an
+emulator and a simulator.
 
-On Windows, `objects_by_pointer_freed.gd` is set aside: passing a freed object
-to `add_child()` crashes Godot's own Windows build, interpreted too. There
-the inline maths tests compare results with every NaN alike, as Godot's
-Windows build can give a NaN another sign (requirements.md, the sign of a
-NaN).
+Release exports set more tests aside: 61 list or compute names at run time,
+which release name stripping changes ([docs/exporting.md](docs/exporting.md));
+after the error in 9, Godot's release interpreter leaves a value of another
+type in a typed variable, which compiled code cannot hold; and 3 crash that
+interpreter (10 on x86, where dividing an int by zero crashes it too).
+
+On Windows and Android, `objects_by_pointer_freed.gd` is set aside: passing a
+freed object to `add_child()` crashes Godot's own builds there, interpreted
+too. On Windows and on x86-64 Linux the inline maths tests compare results
+with every NaN alike, as Godot's builds can give a NaN another sign
+(requirements.md, the sign of a NaN).
 
 ## Special Thanks
 
 [AntzGames](https://youtube.com/@AntzGames) for his invaluable help, testing
 and feedback during the development of gdnc.
 
-## AI-Assisted Development
+## Additional Information
 
 GDNC was developed with the assistance of Claude (Anthropic), used as an
 agentic AI development partner throughout the project. Claude contributed

@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 import zipfile
@@ -263,8 +264,12 @@ def prune_zig_cache(cache=None, build_dir=None):
     compiler/tools/gdnc_cli.gd prunes a project's cache the same way."""
     cache = Path(cache or ZIG_CACHE)
     build_dir = str(build_dir or REPO)
+    # Android's runtimes name the NDK's headers, which are not a build's.
+    # Dropped for those, libunwind.a was built again, from the one object
+    # whose manifest names no header and so had outlived it.
+    sysroots = str(Path(build_dir) / "build" / "android") + "/"
     for manifest in (cache / "h").glob("*"):
-        if build_dir in manifest.read_text(errors="replace"):
+        if build_dir in manifest.read_text(errors="replace").replace(sysroots, ""):
             manifest.unlink()
     for entry in (cache / "o").glob("*"):
         # A start object's manifest outlives a pruned entry, and zig then
@@ -641,6 +646,14 @@ def self_test():
         pass
     assert not object_path(broken, objects).exists(), "a failed compile left its object"
     shutil.rmtree(objects)
+    # Pruning drops a build's manifests, not those of Android's runtimes.
+    with tempfile.TemporaryDirectory() as cache:
+        for folder in ("h", "o"):
+            (Path(cache) / folder).mkdir()
+        (Path(cache) / "h" / "runtime").write_text("/repo/build/android/ndk-1/include/stdint.h")
+        (Path(cache) / "h" / "build").write_text("/repo/build/android/ndk-1/include/stdint.h\n/repo/bridge/src/a.cpp")
+        prune_zig_cache(cache, "/repo")
+        assert [manifest.name for manifest in (Path(cache) / "h").iterdir()] == ["runtime"]
     print("PASS self-test")
 
 

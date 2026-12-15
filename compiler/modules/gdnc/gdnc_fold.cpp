@@ -198,6 +198,16 @@ bool cpu_dependent(const Variant &p_result, const Vector<Variant> &p_args) {
 	return makes_nan(p_result, p_args) || converts_out_of_range(p_result.get_type(), p_args);
 }
 
+// Whether rounding_function(int) differs between machines: the int becomes
+// a float first, which past 2^53 may round it, past int's range too.
+bool rounds_large_int(const StringName &p_function, const Vector<Variant> &p_args) {
+	if (!rounds_to_int(p_function) || p_args.size() != 1 || p_args[0].get_type() != Variant::INT) {
+		return false;
+	}
+	const int64_t value = p_args[0];
+	return value > (INT64_C(1) << 53) || value < -(INT64_C(1) << 53);
+}
+
 // Color's OKHSL components come from the math library (powf(), cbrtf(),
 // atan2f() in ok_color::srgb_to_okhsl()). Its 8-bit components, which
 // convert a NaN component to int32 (Color::get_r8(): CLAMP() passes a NaN
@@ -593,7 +603,7 @@ struct Builder {
 			Vector<Variant> values;
 			r_device = build_all(p_call->arguments, fold->args, values);
 			note_debug_check(fold, values, r_device);
-			r_device = r_device || fold->debug_check || uses_math_library(name) || (name == StringName("lerp") && lerp_uses_math_library(values)) || (p_call->is_constant && cpu_dependent(p_call->reduced_value, values));
+			r_device = r_device || fold->debug_check || uses_math_library(name) || (name == StringName("lerp") && lerp_uses_math_library(values)) || rounds_large_int(name, values) || (p_call->is_constant && cpu_dependent(p_call->reduced_value, values));
 			return fold;
 		}
 		return p_call->is_constant ? value_fold(p_call->reduced_value) : Ref<Fold>();
@@ -921,6 +931,10 @@ Variant replay_step(const Ref<Fold> &p_fold, const Vector<Variant> &p_args, bool
 }
 
 } // namespace
+
+bool rounds_to_int(const StringName &p_function) {
+	return p_function == StringName("floori") || p_function == StringName("ceili") || p_function == StringName("roundi");
+}
 
 bool is_debug_check(const char *p_file, int p_line) {
 	if (p_file == nullptr) {

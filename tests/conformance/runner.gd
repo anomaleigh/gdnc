@@ -28,10 +28,11 @@ func _ready() -> void:
 	for arg: String in OS.get_cmdline_user_args():
 		if not arg.begins_with("--"):
 			test = arg
-	# On iOS the engine's own messages (an OpenGL shader dump in the
-	# simulator) share the log with the test's: tools/test_targets.py reads
-	# the output between this line and the one after the test.
-	if OS.get_name() == "iOS":
+	# On iOS and Android the engine's own messages (an OpenGL shader dump in
+	# the simulator) share the log with the test's: tools/test_targets.py
+	# reads the output between this line and the one after the test.
+	var shared_log := OS.get_name() in ["iOS", "Android"]
+	if shared_log:
 		print("GDNC: test start")
 	# Release builds print engine errors without their code (conformance.py
 	# compares no errors there). The iOS log has both parts already, and
@@ -51,6 +52,6 @@ func _ready() -> void:
 	for line: String in errors.lines:
 		print(line)
 	# An iOS app keeps running after quit().
-	if OS.get_name() == "iOS":
+	if shared_log:
 		print("GDNC: test done")
 	get_tree().quit()

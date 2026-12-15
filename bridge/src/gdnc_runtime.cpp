@@ -2367,7 +2367,8 @@ static void find_object_id_offset() {
 	second.instantiate();
 	const GDExtensionObjectPtr objects[] = { Engine::get_singleton()->_owner, first->_owner, second->_owner };
 	int32_t found = -1;
-	for (int32_t offset = 8; offset + 8 <= refcount_offset; offset += 8) {
+	// By 4: 32-bit x86 Linux aligns 64-bit members to 4 bytes only.
+	for (int32_t offset = 8; offset + 8 <= refcount_offset; offset += 4) {
 		bool matches = true;
 		for (const GDExtensionObjectPtr object : objects) {
 			uint64_t word;

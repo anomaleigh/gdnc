@@ -200,6 +200,7 @@ PASS res://gdnc/iterator_call_lines.gd
 PASS res://gdnc/lambda_call_checks.gd
 PASS res://gdnc/lambda_lifetimes.gd
 PASS res://gdnc/lambdas.gd
+PASS res://gdnc/large_int_rounding.gd
 PASS res://gdnc/late_singletons.gd
 PASS res://gdnc/leaked_at_exit.gd
 PASS res://gdnc/len_values.gd
