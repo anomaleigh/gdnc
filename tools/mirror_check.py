@@ -208,6 +208,11 @@ MIRRORS = [
     ("string_append_utf32", "core/string/ustring.cpp", "block", r"^Error String::append_utf32\(const Span<char32_t> &p_cstr\)", f"{RUNTIME_CPP}: string_character()"),
     ("string_append_utf32_unchecked", "core/string/ustring.cpp", "block", r"^void String::append_utf32_unchecked\(", f"{RUNTIME_CPP}: string_character()"),
     ("interface_string_new_utf32_len", "core/extension/gdextension_interface.cpp", "block", r"^static void gdextension_string_new_with_utf32_chars_and_len\(", f"{RUNTIME_CPP}: string_character()"),
+    # An Array, Dictionary or NodePath result written over null data (ResultSlot; find_empty_results()).
+    ("engine_array__ref", "core/variant/array.cpp", "block", r"^void Array::_ref\(", f"{RUNTIME_H}: ResultSlot"),
+    ("engine_array__unref", "core/variant/array.cpp", "block", r"^void Array::_unref\(", f"{RUNTIME_H}: ResultSlot"),
+    ("engine_dictionary__ref", "core/variant/dictionary.cpp", "block", r"^void Dictionary::_ref\(", f"{RUNTIME_H}: ResultSlot"),
+    ("engine_nodepath_assign", "core/string/node_path.cpp", "block", r"^void NodePath::operator=\(const NodePath &p_path\)", f"{RUNTIME_H}: ResultSlot"),
     # `x in array` scanned natively (array_has(); hash_compare and the comparator are the dictionary_ entries above).
     ("array_find", "core/variant/array.cpp", "block", r"^int Array::find\(const Variant &p_value", f"{RUNTIME_H}: array_has()"),
     ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"{RUNTIME_H}: array_has(); {EMITTER}: emit_value_operator(); bridge/src/gdnc_runtime.cpp: packed_find(), evaluate_at_place()"),
@@ -304,6 +309,16 @@ MIRRORS = [
     ("engine_editorfilesystem__find_file", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystem::_find_file\(", "bridge/src/gdnc_export_files.cpp: find_dependencies()"),
     ("engine_projectsettings_project_data_dir_name", "core/config/project_settings.cpp", "lines:2", r'bool use_hidden_directory = GLOBAL_GET\("application/config/use_hidden_project_data_directory"\);', "bridge/src/gdnc_export_files.cpp: should_skip_directory()"),
     ("engine_editorexportplatform__get_filtered_cache", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_get_filtered_cache\(", "bridge/src/gdnc_export_plugin.h"),
+    # Which file an export takes the engine from.
+    *[(f"export_template_{name}", file, selector, pattern, "bridge/src/gdnc_export_template.cpp: export_template()") for name, file, selector, pattern in (
+        ("linux", "platform/linuxbsd/export/export_plugin.cpp", "block", r"^String EditorExportPlatformLinuxBSD::get_template_file_name\("),
+        ("windows", "platform/windows/export/export_plugin.cpp", "block", r"^String EditorExportPlatformWindows::get_template_file_name\("),
+        ("web", "platform/web/export/export_plugin.h", "block", r"^\tString _get_template_name\("),
+        ("macos", "platform/macos/export/export_plugin.cpp", "lines:10", r'^\t\tsrc_pkg_name = p_preset->get\("custom_template/debug"\);'),
+        ("apple_embedded", "editor/export/editor_export_platform_apple_embedded.cpp", "lines:10", r'^\t\tsrc_pkg_name = p_preset->get\("custom_template/debug"\);'),
+        ("android", "platform/android/export/export_plugin.cpp", "lines:12", r'^\t\tsrc_apk = p_preset->get\("custom_template/debug"\);'),
+        ("android_build", "editor/export/export_template_manager.cpp", "block", r"^String ExportTemplateManager::get_android_build_directory\("),
+        ("android_libs", "platform/android/java/app/build.gradle", "lines:2", r"debugImplementation fileTree\(dir: 'libs/debug'"))],
     ("engine_editorexportplugin_add_file", "editor/export/editor_export_plugin.cpp", "block", r"^\S[^;]*\bEditorExportPlugin::add_file\(", "bridge/src/gdnc_export_plugin.cpp"),
     ("engine_enginedebugger_script_debug", "core/core_bind.cpp", "block", r"^\S[^;]*\bEngineDebugger::script_debug\(", "bridge/src/gdnc_debugger.h"),
     ("engine_gdscript__create_instance", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::_create_instance\(", "bridge/src/class_info.h; bridge/src/gdnc_instance.cpp"),
@@ -331,6 +346,17 @@ MIRRORS = [
       for name in ("floor", "ceil", "round", "snapped", "lerp", "wrap", "weakref")],
     # Which library of a .gdextension a game loads, and which an export ships.
     ("gdextension_find_extension_library", "core/extension/gdextension_library_loader.cpp", "block", r"^String GDExtensionLibraryLoader::find_extension_library\(", "bridge/src/gdnc_toolchain.cpp: library_path()"),
+    # A web game linked into its engine: the template is read after _export_begin(), setting an option asks for the
+    # overrides again, and an extension that excludes web_noextensions is skipped by the export and by the game.
+    ("web_export_project", "platform/web/export/export_plugin.cpp", "lines:90", r"^Error EditorExportPlatformWeb::export_project\(", "bridge/src/gdnc_export_plugin.cpp: set_linked_template(), _get_export_options_overrides()"),
+    ("export_preset_set", "editor/export/editor_export_preset.cpp", "block", r"^bool EditorExportPreset::_set\(", "bridge/src/gdnc_export_plugin.cpp: set_linked_template()"),
+    ("export_preset_update_value_overrides", "editor/export/editor_export_preset.cpp", "block", r"^void EditorExportPreset::update_value_overrides\(", "bridge/src/gdnc_export_plugin.cpp: set_linked_template()"),
+    ("gdextension_export_exclude_tags", "editor/export/gdextension_export_plugin.h", "lines:7", r"^\tif \(exclude_tags\.size\(\)\) \{", "tools/package_addon.py: the addon's exclude_tags"),
+    ("gdextension_load_exclude_tags", "core/extension/gdextension_library_loader.cpp", "lines:7", r"^\tif \(exclude_tags\.size\(\)\) \{", "tools/package_addon.py: the addon's exclude_tags"),
+    ("web_noextensions_feature", "platform/web/os_web.cpp", "lines:14", r'^\tif \(p_feature == "web_extensions"\) \{', "tools/package_addon.py: the addon's exclude_tags"),
+    ("gdextension_manager_load_extension_from_function", "core/extension/gdextension_manager.cpp", "block", r"^\S[^;]*\bGDExtensionManager::load_extension_from_function\(", "bridge/web_engine/gdnc_linked/register_types.cpp"),
+    # How the standard template's godot.js is put together.
+    ("web_template_scripts", "platform/web/SCsub", "lines:20", r"^js_engine = env\.CreateEngineFile\(", "compiler/tools/gdnc_cli.gd: _link_web_template(); tools/zig_build.py: link_web_template()"),
     # Whether Play starts the main scene at once (Run Compiled refuses where it would not).
     ("editor_ensure_main_scene", "editor/editor_node.cpp", "block", r"^bool EditorNode::ensure_main_scene\(", "bridge/src/gdnc_editor_plugin.cpp: main_scene_problem()"),
     ("gdextension_export_all_archs", "editor/export/gdextension_export_plugin.h", "lines:10", r"^\tHashSet<String> all_archs;$", "bridge/src/gdnc_toolchain.cpp: export_features()"),
@@ -495,6 +521,14 @@ MIRRORS = [
     # godot-cpp's renaming of engine identifiers that are C++ keywords (a path from thirdparty/godot).
     ("godot_cpp_escape_identifier", "../godot-cpp/binding_generator.py", "lines:21", r"^def escape_identifier\(",
      "compiler/modules/gdnc/gdnc_emitter.cpp: godot_cpp_identifier()"),
+    # How godot-cpp makes an extension class's object, for a coroutine's state.
+    ("godot_cpp_wrapped_constructor", "../godot-cpp/src/classes/wrapped.cpp", "block", r"^Wrapped::Wrapped\(const StringName &p_godot_class\)", "bridge/src/gdnc_coroutine.cpp: GDNCFunctionState::make()"),
+    ("godot_cpp_wrapped_postinitialize", "../godot-cpp/src/classes/wrapped.cpp", "block", r"^void Wrapped::_postinitialize\(", "bridge/src/gdnc_coroutine.cpp: GDNCFunctionState::make()"),
+    # Which engine classes Godot's export templates lack, by platform.
+    *[(f"can_build_{module}", f"modules/{module}/config.py", f"lines:{lines}", r"^def can_build\(", "compiler/modules/gdnc/gdnc_compiler.cpp: platform_group()")
+      for module, lines in (("openxr", 6), ("webxr", 6), ("lightmapper_rd", 2), ("texture_streaming", 2))],
+    ("register_rendering_device_classes", "servers/register_server_types.cpp", "lines:30", r"^\tGDREGISTER_ABSTRACT_CLASS\(RenderingDevice\);", "compiler/modules/gdnc/gdnc_compiler.cpp: platform_group()"),
+    ("register_rendering_device_textures", "scene/register_scene_types.cpp", "lines:8", r"^\tGDREGISTER_CLASS\(Texture2DRD\);", "compiler/modules/gdnc/gdnc_compiler.cpp: platform_group()"),
     # Whole files: vector, transform, AABB and colour maths computed with godot-cpp's copy (which must
     # still be the engine's code), and GDScript's own utility functions,
     # ported because extensions cannot call into the GDScript module.
@@ -548,8 +582,9 @@ NOT_COPIES = {
     "ProjectSettings::get_project_data_path": "watched as engine_projectsettings_project_data_dir_name",
     "ResourceLoader::get_resource_type": "not offered to extensions: the editor's recorded type is used (gdnc_export_files.cpp)",
     "Array::size": "called",
-    "VariantInternal::initialize": "named as how the interpreter makes a call's result; GDNC calls the engine's own constructor (construct_empty())",
+    "VariantInternal::initialize": "named as how the interpreter makes a call's result; GDNC makes it with the engine's own constructor (construct_empty()) or as null data (ResultSlot)",
     "Object::cast_to": "called",
+    "RefCounted::get_class_static": "called",
     "String::utf8": "called",
     "FileAccess::get_open_error": "called",
     "TLSOptions::client": "called",

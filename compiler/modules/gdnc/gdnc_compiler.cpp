@@ -491,8 +491,37 @@ namespace {
 // singletons, which export templates never register (ClassDB's API_EDITOR
 // and API_EDITOR_EXTENSION); the .gdextension path of an add-on's classes
 // and singletons (API_EXTENSION), which a platform its library does not
-// support lacks; or an empty string.
+// support lacks; the engine module or renderer of a class some platforms'
+// export templates are built without (platform_group()); or an empty string.
 const char *const EDITOR_GROUP = "editor";
+
+// The engine's own classes that Godot's export templates lack, on every
+// platform (LightmapperRD, the editor's light baker, though ClassDB has it as
+// API_CORE) or on some: OpenXR on the web, iOS and visionOS; WebXR on
+// visionOS; what needs a RenderingDevice on the web. An engine has all of a
+// group or none of it. Compared with the official templates of every
+// platform; mirror_check.py watches what decides it (docs/UPGRADING.md).
+String platform_group(const StringName &p_class) {
+	static const HashSet<StringName> rendering_device = {
+		"FramebufferCacheRD", "RDAccelerationStructureGeometry", "RDAccelerationStructureInstance", "RDAttachmentFormat", "RDFramebufferPass",
+		"RDHitGroup", "RDPipelineColorBlendState", "RDPipelineColorBlendStateAttachment", "RDPipelineDepthStencilState",
+		"RDPipelineMultisampleState", "RDPipelineRasterizationState", "RDPipelineShader", "RDPipelineSpecializationConstant",
+		"RDSamplerState", "RDShaderFile", "RDShaderSPIRV", "RDShaderSource", "RDTextureFormat", "RDTextureView", "RDUniform",
+		"RDVertexAttribute", "RenderDataRD", "RenderSceneBuffersRD", "RenderSceneDataRD", "RenderingDevice", "Texture2DArrayRD",
+		"Texture2DRD", "Texture3DRD", "TextureCubemapArrayRD", "TextureCubemapRD", "TextureLayeredRD", "TextureStreaming",
+		"UniformSetCacheRD"
+	};
+	if (p_class == SNAME("LightmapperRD")) {
+		return EDITOR_GROUP;
+	}
+	if (p_class == SNAME("WebXRInterface")) {
+		return "webxr";
+	}
+	if (String(p_class).begins_with("OpenXR")) {
+		return "openxr";
+	}
+	return rendering_device.has(p_class) ? "rendering_device" : "";
+}
 
 String missing_group(const StringName &p_name) {
 	StringName class_name = p_name;
@@ -508,6 +537,9 @@ String missing_group(const StringName &p_name) {
 		return EDITOR_GROUP;
 	}
 	const ClassDB::ClassInfo *info = ClassDB::classes.getptr(class_name);
+	if (api == ClassDB::API_CORE) {
+		return platform_group(class_name);
+	}
 	if (api != ClassDB::API_EXTENSION || info == nullptr || info->gdextension == nullptr || info->gdextension->library == nullptr) {
 		return String();
 	}
@@ -515,7 +547,7 @@ String missing_group(const StringName &p_name) {
 }
 
 // What the analysis below hides: the editor's names, and those of the
-// add-ons in hidden_groups (every add-on's while it is null); and the hidden
+// other groups in hidden_groups (every group's while it is null); and the hidden
 // names it met, with their groups.
 const HashSet<String> *hidden_groups = nullptr;
 HashMap<StringName, String> *hidden_named = nullptr;
@@ -531,7 +563,7 @@ bool hidden_name(const StringName &p_class) {
 }
 
 // Whether the script `p_path` fails GDScript's analysis with the editor's
-// names and those of the add-ons in `p_groups` (all of them if null)
+// names and those of the other groups in `p_groups` (all of them if null)
 // missing; `r_named`: the hidden names the analysis met; `r_errors`: each
 // error GDScript::reload() prints, as its line, a record separator (\x1e)
 // and its message, separated by group separators (\x1d).
@@ -565,15 +597,15 @@ bool fails_analysis(const String &p_path, const HashSet<String> *p_groups, HashM
 	return true;
 }
 
-// More add-ons than this named by one script get no entry for each set of
+// More groups (add-ons and platform_group()'s) than this named by one script get no entry for each set of
 // them missing, only for all of them.
-// shortcut: a script naming over 4 add-ons, some missing where it runs, loads
+// shortcut: a script naming over 4 groups, some missing where it runs, loads
 // as if none were; upgrade if a game ever names that many in one script.
 constexpr int MAX_ADDON_SETS = 4;
 
 // How the script `p_path` fails to load in an exported game whose engine
-// lacks the editor's classes and some add-ons': GDScript's analyser run as
-// there (engine patch 0006), once for each set of the add-ons it names
+// lacks the editor's classes and some add-ons' or platform_group()'s: GDScript's analyser run as
+// there (engine patch 0006), once for each set of those groups it names
 // missing (each loads whole or not at all). load_errors entries
 // (gdnc_ir.h): "P", the missing names the script names, comma-separated, a
 // unit separator (\x1f), then the errors (fails_analysis()); none for a set

@@ -38,6 +38,8 @@ class GDNCFunctionState : public godot::RefCounted {
 		FINISHED, // That state's function went on past it, or returned.
 		GONE, // Cleared, or running.
 	};
+	explicit GDNCFunctionState(godot::GodotObject *p_object) :
+			godot::RefCounted(p_object) {}
 	Claim claim_frame(uint32_t p_suspension, gdnc::CoroutineFrame *&r_frame, const char *&r_function, const char *&r_path, int &r_line);
 	// The frame finished with: `frame` cleared, before it is freed.
 	void drop_frame();
@@ -46,6 +48,11 @@ protected:
 	static void _bind_methods();
 
 public:
+	GDNCFunctionState() = default;
+	// As memnew(GDNCFunctionState), without the class name godot-cpp makes
+	// and the cast it checks for each: every await that waits makes one.
+	// It has one reference, the caller's: a Ref made of it adds another.
+	static GDNCFunctionState *make();
 	~GDNCFunctionState();
 
 	void set_frame(gdnc::CoroutineFrame *p_frame) { frame = p_frame; }

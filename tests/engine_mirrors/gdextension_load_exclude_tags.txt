@@ -1,0 +1,7 @@
+	if (exclude_tags.size()) {
+		for (const String &tag : exclude_tags) {
+			if (match_all_tags(tag.split(".", false), has_tag)) {
+				return ERR_SKIP;
+			}
+		}
+	}

@@ -43,7 +43,7 @@ Code, comments and tests never name a release: they derive it, or describe the f
 
 6. **Check the zig build flags.** `tools/zig_build.py` compiles godot-cpp without SCons, so its defines and flags (`compile_flags()`) must match `thirdparty/godot-cpp/tools/godotcpp.py` (the CPPDEFINES block after "Configuration of build targets") and `tools/common_compiler_flags.py`. Compare them, and update `compile_flags()` if godot-cpp changed. The bindings in `build/zig/gen` are regenerated automatically when the API files change.
 
-7. **Install the new export templates:** extract `templates/macos.zip` and `templates/version.txt` into `~/Library/Application Support/Godot/export_templates/<version>/`. Extract `templates/ios.zip`, `templates/visionos.zip`, `templates/linux_{debug,release}.{x86_64,arm64,x86_32,arm32}`, `templates/android_{debug,release}.apk` and `templates/windows_{debug,release}_{x86_64,x86_32}{,_console}.exe` into the repository's `build/templates/` for `phase7_check.py` and `conformance.py --target ios-simulator`, `android-arm64`, `linux-<arch>` or `windows-<arch>`, then run `python3 tools/build_ios_simulator_template.py` (the official simulator library is x86-64 only).
+7. **Install the new export templates:** extract `templates/macos.zip` and `templates/version.txt` into `~/Library/Application Support/Godot/export_templates/<version>/`. Extract `templates/ios.zip`, `templates/visionos.zip`, `templates/linux_{debug,release}.{x86_64,arm64,x86_32,arm32}`, `templates/android_{debug,release}.apk` and `templates/windows_{debug,release}_{x86_64,x86_32}{,_console}.exe` into the repository's `build/templates/` for `phase7_check.py` and `conformance.py --target ios-simulator`, `android-arm64`, `linux-<arch>` or `windows-<arch>`, then run `python3 tools/build_ios_simulator_template.py` (the official simulator library is x86-64 only). For the web, extract `templates/web_{release,nothreads_release}.zip` and `templates/web_dlink{,_nothreads}_{debug,release}.zip` into `build/web-spike/templates/`, and install the Emscripten version the new Godot pins (`python3 -c 'import sys; sys.path.insert(0, "tools"); import zig_build; print(zig_build.emscripten_version())'`) as an emsdk in `build/web-spike/emsdk`; `docs/exporting.md` names the version too. The engine web exports link into is then rebuilt by the first `conformance.py --target web --release`, `web_bench.py` or `package_toolchain.py` for a web target (`tools/build_web_engine.py`, several minutes the first time): it compiles the new Godot with GDNC's module (`bridge/web_engine/`) and takes the link flags from Godot's own build, so a change in how Godot builds for the web is picked up or fails there.
 
 8. **Run every check** (`python3 tools/regress.py --level full`, whose steps an upgrade can all break) and every tool's self-test. Start with the ones an upgrade breaks first:
 
@@ -152,6 +152,17 @@ class, and from the global constants an identifier can name
 (`GDScriptLanguage::init()` adds one for every class). On every upgrade,
 check that it still does: a new direct `ClassDB::class_exists()` or global
 lookup in `modules/gdscript/` would bypass the hook.
+The engine's own classes that only some platforms' export templates have
+are listed in `platform_group()` (`gdnc_compiler.cpp`): OpenXR, WebXR, and
+what needs a `RenderingDevice`. `mirror_check.py` watches the modules'
+`can_build()` and the two blocks registering the rendering device's
+classes. On every upgrade, also compare the new templates with the editor:
+export a script that prints each `core` class of `extension_api.json`
+`ClassDB.class_exists()` denies, for the web, where most are missing, and
+search the iOS and visionOS templates' `libgodot.a` for the names. A class
+missing in one and not listed needs a line there;
+`res://gdnc/platform_classes.gd` compares one of each group with an
+interpreted export.
 The compiled script prints the errors `GDScript::reload()` and
 `ResourceFormatLoaderGDScript::load()` print (`fails_to_load_here()` in
 `bridge/src/class_info.cpp`, which names that loader's line: update it if
@@ -187,6 +198,20 @@ export. A preload whose loading may load the script itself (the scene
 whose root has it) stays loaded on first use (`keep_acyclic_preloads()`):
 GDScript takes the copy the outer load is filling, which the extension
 API lacks.
+
+## The web engine games link into
+
+Release web exports rest on five things Godot does, each watched by
+`mirror_check.py`: an extension can be loaded from a function in the engine
+itself (`gdextension_manager_load_extension_from_function`); one whose
+`exclude_tags` match the running engine is skipped, by the exporter and by
+the game (`gdextension_*_exclude_tags`, `web_noextensions_feature`); an export
+plugin's options override the preset's, and are read again when one is set
+(`export_preset_*`); the web exporter takes its engine from the template zip
+(`web_export_project`); and which scripts that zip holds
+(`web_template_scripts`). `phase7_check.py --only-web` runs both methods and
+the cases that fall back from one to the other, and `conformance.py --target
+web --release` the tests on the linked engine.
 
 ## Code that mirrors the engine
 
@@ -531,6 +556,14 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   the engine's operator writes into the target's String, and a target
   holding anything else is first made an empty String in place, a null
   data pointer (`CowData` in `core/templates/cowdata.h`, as `String()`).
+- **Array, Dictionary and NodePath results** (`gdnc::ResultSlot`,
+  `find_empty_results()`; `heap_results.gd`, `heap_results_unwritten.gd`):
+  an engine method writes its result over null data, not over an empty
+  value made for it, as `Array::_ref()` and `Dictionary::_ref()` release
+  only what is there and an empty NodePath is null. `mirror_check.py`:
+  `engine_array__ref`, `engine_array__unref`, `engine_dictionary__ref`,
+  `engine_nodepath_assign`. The check at start-up calls `duplicate()` by
+  its hash, from the Array and Dictionary entries of `extension_api.json`.
 - **A StringName's text** (`name_characters()`, `assign_name_text()`,
   `find_name_string()`; `textual_constructors.gd`, `string_in.gd`): the
   String `StringName::_Data` keeps as `name`, which `string()` returns

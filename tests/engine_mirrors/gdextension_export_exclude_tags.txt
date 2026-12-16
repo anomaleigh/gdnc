@@ -1,0 +1,7 @@
+	if (exclude_tags.size()) {
+		for (const String &tag : exclude_tags) {
+			if (GDExtensionLibraryLoader::match_all_tags(tag.split(".", false), has_tag)) {
+				return; // We can't skip() since the .gdextension file is referenced in the project settings.
+			}
+		}
+	}

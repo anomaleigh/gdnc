@@ -2391,6 +2391,7 @@ int32_t packed_refcount_offset = -1;
 
 bool empty_string_is_zero = false;
 bool empty_packed_is_zero = false;
+bool empty_result_native = false;
 
 // Whether a default-constructed `A` is zero bytes.
 template <typename A>
@@ -2968,6 +2969,41 @@ static void find_name_string() {
 	}
 }
 
+// Sets empty_result_native: the engine's own duplicate() of an Array and of
+// a Dictionary, written over null ones as ResultSlot leaves them, must read
+// back whole.
+static void find_empty_results() {
+	empty_result_native = false;
+	if (!internal_inline_native || !empty_is_zero<NodePath>()) {
+		return;
+	}
+	const GDExtensionPtrBuiltInMethod duplicate_array = godot::internal::get_builtin_method(GDEXTENSION_VARIANT_TYPE_ARRAY, "duplicate", 636440122);
+	const GDExtensionPtrBuiltInMethod duplicate_dictionary = godot::internal::get_builtin_method(GDEXTENSION_VARIANT_TYPE_DICTIONARY, "duplicate", 830099069);
+	if (duplicate_array == nullptr || duplicate_dictionary == nullptr) {
+		return;
+	}
+	Array array;
+	array.push_back(7);
+	Dictionary dictionary;
+	dictionary[7] = 8;
+	const GDExtensionBool deep = false;
+	const GDExtensionConstTypePtr args[] = { &deep };
+	LocalVariant results[2];
+	const int32_t types[] = { Variant::ARRAY, Variant::DICTIONARY };
+	for (int i = 0; i < 2; i++) {
+		std::memcpy(results[i].get()._native_ptr(), &types[i], sizeof(types[i]));
+	}
+	duplicate_array(array._native_ptr(), args, internal_pointer<Array>(results[0].get()), 1);
+	duplicate_dictionary(dictionary._native_ptr(), args, internal_pointer<Dictionary>(results[1].get()), 1);
+	for (LocalVariant &result : results) {
+		if (held_pointer(result.get()) == nullptr) {
+			write_nil(result.get());
+			return;
+		}
+	}
+	empty_result_native = *internal_pointer<Array>(results[0].get()) == array && *internal_pointer<Dictionary>(results[1].get()) == dictionary;
+}
+
 bool check_variant_layout() {
 	// An int and a float, read back through the engine's own accessors.
 	const int64_t number = INT64_C(0x123456789abcdef);
@@ -3003,6 +3039,7 @@ bool check_variant_layout() {
 			empty_is_zero<PackedFloat32Array>() && empty_is_zero<PackedFloat64Array>() && empty_is_zero<PackedStringArray>() &&
 			empty_is_zero<PackedVector2Array>() && empty_is_zero<PackedVector3Array>() && empty_is_zero<PackedColorArray>() &&
 			empty_is_zero<PackedVector4Array>();
+	find_empty_results();
 	return true;
 }
 

@@ -46,6 +46,8 @@ namespace gdnc {
 
 static const char *const PATH_SETTING = "gdnc/toolchain/path";
 static const char *const URL_SETTING = "gdnc/toolchain/download_url";
+// The emsdk folder web exports build with (gdnc_cli.gd, _find_emscripten()).
+static const char *const EMSCRIPTEN_SETTING = "gdnc/web/emscripten_path";
 // Each Godot version has a release, godot-<version>, holding the newest
 // packs for it (.github/workflows/release.yml; requirements.md §10,
 // versioning policy). The download URL setting is empty by default, which
@@ -150,6 +152,9 @@ String target_for(const String &p_os, const String &p_arch) {
 	if (p_os == "Android" && (p_arch == "arm64" || p_arch == "arm32" || p_arch == "x86_64" || p_arch == "x86_32")) {
 		return "android-" + p_arch;
 	}
+	if (p_os == "Web" && (p_arch == "threads" || p_arch == "nothreads")) {
+		return "web-" + p_arch;
+	}
 	// One .xcframework, for devices and simulators.
 	if ((p_os == "iOS" || p_os == "visionOS") && p_arch == "arm64") {
 		return p_os.to_lower();
@@ -243,17 +248,15 @@ void register_toolchain_settings() {
 		}
 	}
 	const Ref<EditorSettings> editor_settings = settings();
-	const char *const names[] = { PATH_SETTING, URL_SETTING };
-	const char *const defaults[] = { "", "" };
-	for (int i = 0; i < 2; i++) {
-		if (!editor_settings->has_setting(names[i])) {
-			editor_settings->set_setting(names[i], defaults[i]);
+	for (const char *name : { PATH_SETTING, URL_SETTING, EMSCRIPTEN_SETTING }) {
+		if (!editor_settings->has_setting(name)) {
+			editor_settings->set_setting(name, "");
 		}
-		editor_settings->set_initial_value(names[i], defaults[i], false);
+		editor_settings->set_initial_value(name, "", false);
 		Dictionary info;
-		info["name"] = names[i];
+		info["name"] = name;
 		info["type"] = Variant::STRING;
-		info["hint"] = i == 0 ? PROPERTY_HINT_GLOBAL_DIR : PROPERTY_HINT_NONE;
+		info["hint"] = name == URL_SETTING ? PROPERTY_HINT_NONE : PROPERTY_HINT_GLOBAL_DIR;
 		editor_settings->add_property_info(info);
 	}
 }
@@ -1256,6 +1259,10 @@ bool build_library(const String &p_toolchain, const String &p_target, const Stri
 		args.append_array({ "--symbols", p_symbols });
 	}
 	args.append_array(p_options);
+	const String emscripten = settings()->get_setting(EMSCRIPTEN_SETTING);
+	if (p_target.begins_with("web-") && !emscripten.is_empty()) {
+		args.append_array({ "--emscripten", emscripten });
+	}
 	// Cancel (the progress window) makes the file: the build stops between
 	// compiler runs, rather than being killed while they write the cache
 	// (run_compiler() ends it only if it does not stop).
@@ -1312,28 +1319,59 @@ String extension_file() {
 	return String();
 }
 
+// The library the .gdextension `p_config` names for a game with the features
+// `p_has_feature`, or empty. As GDExtensionLibraryLoader::find_extension_library():
+// the key with the most dot-separated tags, all of them features.
+static String library_in(const Ref<ConfigFile> &p_config, const HasFeature &p_has_feature) {
+	String library;
+	int64_t best = 0;
+	const PackedStringArray keys = p_config->has_section("libraries") ? p_config->get_section_keys("libraries") : PackedStringArray();
+	for (const String &key : keys) {
+		const PackedStringArray tags = key.split(".");
+		bool met = true;
+		for (const String &tag : tags) {
+			met = met && p_has_feature(tag.strip_edges());
+		}
+		if (met && tags.size() > best) {
+			library = p_config->get_value("libraries", key);
+			best = tags.size();
+		}
+	}
+	return library;
+}
+
+bool links_into_web_engine(const HasFeature &p_has_feature, bool p_extensions) {
+	const String own = extension_file();
+	Ref<ConfigFile> config;
+	config.instantiate();
+	if (own.is_empty() || config->load(own) != OK || !PackedStringArray(config->get_value("configuration", "exclude_tags", PackedStringArray())).has("web_noextensions")) {
+		return false; // One from an older addon: Godot would look for a library beside the game.
+	}
+	if (!p_extensions) {
+		return true;
+	}
+	// The project's extensions, as the editor lists them for the game: those
+	// with no library for this editor too.
+	const bool hidden = ProjectSettings::get_singleton()->get_setting("application/config/use_hidden_project_data_directory", true);
+	const String list = FileAccess::get_file_as_string(hidden ? "res://.godot/extension_list.cfg" : "res://godot/extension_list.cfg");
+	for (const String &line : list.split("\n", false)) {
+		const String extension = line.strip_edges();
+		Ref<ConfigFile> other;
+		other.instantiate();
+		if (!extension.is_empty() && extension != own && (other->load(extension) != OK || !library_in(other, p_has_feature).is_empty())) {
+			return false;
+		}
+	}
+	return true;
+}
+
 String library_path(const HasFeature &p_has_feature, String &r_error) {
 	const String extension = extension_file();
 	if (!extension.is_empty()) {
 		Ref<ConfigFile> config;
 		config.instantiate();
 		config->load(extension);
-		// As GDExtensionLibraryLoader::find_extension_library(): the key
-		// with the most dot-separated tags, all of them features.
-		String library;
-		int64_t best = 0;
-		const PackedStringArray keys = config->has_section("libraries") ? config->get_section_keys("libraries") : PackedStringArray();
-		for (const String &key : keys) {
-			const PackedStringArray tags = key.split(".");
-			bool met = true;
-			for (const String &tag : tags) {
-				met = met && p_has_feature(tag.strip_edges());
-			}
-			if (met && tags.size() > best) {
-				library = config->get_value("libraries", key);
-				best = tags.size();
-			}
-		}
+		const String library = library_in(config, p_has_feature);
 		if (library.is_empty()) {
 			r_error = extension + String(" lists no library for this build.");
 			return String();
@@ -1359,6 +1397,7 @@ static PackedStringArray export_library_lines(const String &p_folder) {
 		{ "android", "arm64 arm32 x86_64 x86_32", ".so" },
 		{ "ios", "", ".xcframework" },
 		{ "visionos", "", ".xcframework" },
+		{ "web", "threads nothreads", ".wasm" }, // Always wasm32; the thread modes are feature tags too.
 	};
 	PackedStringArray lines;
 	for (const auto &platform : PLATFORMS) {

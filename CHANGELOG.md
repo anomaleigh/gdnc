@@ -5,6 +5,54 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc5 for Godot 4.8 (2026-12-16)
+
+### Added
+
+- **Web exports.** Games export compiled for the web through Godot's normal
+  Export button, with or without threads. A release export links the
+  compiled scripts into Godot's web engine: a real game's
+  computer-against-computer matches run 5.3× faster than interpreted. Debug
+  exports, and games that use another GDExtension on the web, ship them beside
+  the engine instead and need Extensions Support on in the preset; there the
+  same matches run 4.4× faster in a release export. You install Emscripten
+  yourself, in the version Godot's templates are built with
+  ([how](docs/exporting.md#web-exports),
+  [figures](docs/benchmarks.md#web-exports)).
+- **An export to a template of another Godot build is refused.** A compiled
+  game is made for the exact Godot the editor is, and could crash on
+  another, such as a custom template built from other sources. The export
+  now fails and says so. Godot's official templates are not affected; a
+  template you build yourself must come from a git checkout of the
+  editor's commit ([more](docs/exporting.md#export-templates)).
+
+### Changed
+
+- **Engine methods and properties that return an Array, a Dictionary or a
+  NodePath are faster.** The engine now writes such a result straight into
+  place, with no empty value made and thrown away first. The benchmark of
+  these results takes about 21 % less time on macOS, and about the same
+  less on the web.
+- **`await` on a signal is faster**, by about 5 % on macOS and on the web:
+  each wait sets up its state with less work.
+- **Untyped variables holding an object are faster to use.** After
+  `var enemy = Enemy.new()`, `var sprite = get_node("Sprite")` or
+  `var body = other as Node2D`, the object's properties and its script's
+  variables are read and written directly, as with `var enemy := ...`. The
+  benchmark of such a loop takes 43 % less time on macOS, and runs about
+  1.8× as fast on the web.
+- **Methods called by name on untyped objects are faster** where the object
+  is reference-counted or `self`: calls to Object's own methods take about
+  7 % less time on macOS, the cheapest up to 16 %.
+
+### Fixed
+
+- **A script naming an engine class the game's platform lacks fails to load,
+  as in Godot.** Godot's iOS and visionOS export templates have no OpenXR
+  classes, visionOS's has no `WebXRInterface`, and none has `LightmapperRD`.
+  Interpreted, a script naming one fails to load there with a parse error;
+  compiled, it loaded and ran, with null for what was missing.
+
 ## 1.0.0-rc4.5.2 for Godot 4.8 (2026-12-15)
 
 ### Fixed

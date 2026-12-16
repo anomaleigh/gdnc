@@ -45,7 +45,8 @@ namespace gdnc {
 
 // A `gdnc build` target for an OS name as Godot reports it ("macOS",
 // "Linux", "Windows", "Android", "iOS", "visionOS") and an architecture ("arm64",
-// "x86_64", "x86_32", "arm32", or "universal" for macOS). Empty if GDNC
+// "x86_64", "x86_32", "arm32", or "universal" for macOS), or "Web" and
+// "threads" or "nothreads". Empty if GDNC
 // cannot build for it.
 godot::String target_for(const godot::String &p_os, const godot::String &p_arch);
 
@@ -139,6 +140,13 @@ godot::String extension_file();
 // (GDExtensionLibraryLoader::find_extension_library()), or empty (with
 // r_error) if there is none.
 godot::String library_path(const HasFeature &p_has_feature, godot::String &r_error);
+
+// Whether a release web game with the features `p_has_feature` can have GDNC
+// linked into its engine (tools/build_web_engine.py): GDNC's .gdextension
+// says to skip it there, and, if the preset has Extensions Support on
+// (`p_extensions`), no other extension of the project has a web library for
+// the game, which an engine without it would not load.
+bool links_into_web_engine(const HasFeature &p_has_feature, bool p_extensions);
 
 // Adds to the project's GDNC .gdextension, at the end of its [libraries]
 // section, the line for each export library it lacks (the editor's are

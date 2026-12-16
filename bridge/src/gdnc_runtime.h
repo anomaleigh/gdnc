@@ -234,12 +234,6 @@ bool call_script_static(const godot::Variant &p_base, const godot::StringName &p
 // Returns false, changing nothing, if `p_base` is not a compiled script
 // or has no function `p_method`.
 bool call_held_script_function(const godot::Variant &p_base, const godot::StringName &p_method, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error);
-inline bool is_ref_counted(const godot::Variant &p_value);
-// A script is reference-counted: any other value (a node) is ruled out
-// with no call, as these names are common on objects (`get`, `call`).
-inline bool call_script_function(const godot::Variant &p_base, const godot::StringName &p_method, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error) {
-	return is_ref_counted(p_base) && call_held_script_function(p_base, p_method, p_args, p_argc, r_ret, r_error);
-}
 
 // The same call with native arguments and result (int64_t, double, bool,
 // Vector2...), for a method whose argument and return types are all of
@@ -874,14 +868,12 @@ struct InstanceLookup {
 	std::atomic<bool> callbacks_native{ false };
 };
 extern InstanceLookup instance_lookup;
+// The info table of the instance a compiled script itself carries (GDNCScript::set_compiled_class()).
+[[gnu::visibility("hidden")]] extern const GDExtensionScriptInstanceInfo3 held_script_info;
 
-// `p_object`'s GDNC instance data, with Object::script_instance at
-// `p_script_instance_offset`, or null if it has none. Null too for the
-// instances of classes with _validate_property(), rare, made with another
-// info table so that the common case stays one comparison: compiled code
-// then takes the engine's way, and native_instance_data() in
-// gdnc_instance.cpp finds them.
-inline InstanceHead *native_instance_head(GDExtensionObjectPtr p_object, int32_t p_script_instance_offset) {
+// The data of `p_object`'s script instance, with Object::script_instance at
+// `p_script_instance_offset`, or null if it has none made with `p_info`.
+inline void *script_instance_data(GDExtensionObjectPtr p_object, int32_t p_script_instance_offset, const void *p_info) {
 	const uint8_t *script_instance;
 	std::memcpy(&script_instance, static_cast<const uint8_t *>(p_object) + p_script_instance_offset, sizeof(script_instance));
 	if (script_instance == nullptr) {
@@ -889,12 +881,21 @@ inline InstanceHead *native_instance_head(GDExtensionObjectPtr p_object, int32_t
 	}
 	const void *info;
 	std::memcpy(&info, script_instance + instance_lookup.native_info_offset, sizeof(info));
-	if (info != instance_lookup.info) {
+	if (info != p_info) {
 		return nullptr;
 	}
-	InstanceHead *head;
-	std::memcpy(&head, script_instance + instance_lookup.instance_data_offset, sizeof(head));
-	return head;
+	void *data;
+	std::memcpy(&data, script_instance + instance_lookup.instance_data_offset, sizeof(data));
+	return data;
+}
+
+// `p_object`'s GDNC instance data, or null if it has none. Null too for the
+// instances of classes with _validate_property(), rare, made with another
+// info table so that the common case stays one comparison: compiled code
+// then takes the engine's way, and native_instance_data() in
+// gdnc_instance.cpp finds them.
+inline InstanceHead *native_instance_head(GDExtensionObjectPtr p_object, int32_t p_script_instance_offset) {
+	return static_cast<InstanceHead *>(script_instance_data(p_object, p_script_instance_offset, instance_lookup.info));
 }
 
 void *instance_storage(GDExtensionObjectPtr p_object); // gdnc_instance.h
@@ -949,6 +950,21 @@ inline InstanceHead *compiled_head(const godot::Variant &p_value) {
 inline bool call_named(const godot::Variant &p_base, const godot::StringName &p_name, const godot::Variant **p_args, int p_argument_count, godot::Variant &r_return, GDExtensionCallError &r_error) {
 	InstanceHead *head = compiled_head(p_base);
 	return head != nullptr && call_member_named(head, p_name, p_args, p_argument_count, r_return, r_error);
+}
+
+// call_held_script_function(), with every value that holds no compiled
+// script ruled out with no call, as these names are common on objects
+// (`get`, `call`): a script is reference-counted (a node is not), and
+// carries an instance of its own.
+inline bool call_script_function(const godot::Variant &p_base, const godot::StringName &p_method, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error) {
+	if (!is_ref_counted(p_base)) {
+		return false;
+	}
+	const int32_t offset = instance_lookup.script_instance_offset.load(std::memory_order_acquire);
+	if (offset >= 0 && script_instance_data(held_object(p_base), offset, &held_script_info) == nullptr) {
+		return false;
+	}
+	return call_held_script_function(p_base, p_method, p_args, p_argc, r_ret, r_error);
 }
 
 inline int64_t to_int(const godot::Variant &p_value);
@@ -2066,6 +2082,53 @@ inline void construct_empty(godot::Variant &r_target, godot::Variant::Type p_typ
 	GDExtensionCallError error;
 	godot::gdextension_interface::variant_construct(static_cast<GDExtensionVariantType>(p_type), r_target._native_ptr(), nullptr, 0, &error);
 }
+
+// Whether an engine method writes an Array or Dictionary result over a null
+// one, and a NodePath over zero bytes, as over an empty value it made
+// (find_empty_results()).
+[[gnu::visibility("hidden")]] extern bool empty_result_native;
+
+// Where a method writes its Array, Dictionary or NodePath result: a Variant
+// of `p_type`, as the interpreter makes a call's result
+// (VariantInternal::initialize()), but with no empty Array or Dictionary
+// made for the method to release. Array::_ref() and Dictionary::_ref()
+// release only what is there, and an empty NodePath is null anyway.
+class ResultSlot {
+	LocalVariant value;
+
+	// Null data: an Array or Dictionary nothing was written to, which no
+	// other code may see, or an empty NodePath, which holds nothing.
+	bool is_unwritten() const { return empty_result_native && held_pointer(value.get()) == nullptr; }
+
+public:
+	explicit ResultSlot(godot::Variant::Type p_type) {
+		if (empty_result_native) {
+			const int32_t type = p_type; // Over LocalVariant's zero bytes.
+			std::memcpy(value.get()._native_ptr(), &type, sizeof(type));
+		} else {
+			construct_empty(value.get(), p_type);
+		}
+	}
+	~ResultSlot() {
+		if (is_unwritten()) {
+			write_nil(value.get());
+		}
+	}
+	ResultSlot(const ResultSlot &) = delete;
+	ResultSlot &operator=(const ResultSlot &) = delete;
+
+	godot::Variant &get() { return value.get(); }
+	// The result, to move on: an empty value where the method wrote none
+	// (a call that failed, in a release build).
+	godot::Variant &taken() {
+		if (is_unwritten()) [[unlikely]] {
+			const godot::Variant::Type type = type_of(value.get());
+			write_nil(value.get());
+			construct_empty(value.get(), type);
+		}
+		return value.get();
+	}
+};
 
 // Takes the reference a copy of `p_value` holds, natively, as the engine's
 // copy would; false if only the engine can (the value is then untouched).

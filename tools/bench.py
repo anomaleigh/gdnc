@@ -39,6 +39,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -125,10 +126,16 @@ def export_apps(project, work, out_name, other_template=None, other_toolchain=No
     if other_toolchain:
         presets = presets.replace("gdnc/compile_scripts=false", "gdnc/compile_scripts=true")
     if other_template:
-        presets = presets.replace("gdnc/compile_scripts=false", f'gdnc/compile_scripts=true\ncustom_template/release="{other_template}"')
+        presets = presets.replace("gdnc/compile_scripts=false", f'gdnc/compile_scripts=true\ncustom_template/release="{work / "other_template.zip"}"')
     shutil.rmtree(work, ignore_errors=True)
     shutil.copytree(project, work, ignore=shutil.ignore_patterns(".godot", "*.dylib", "*.dSYM", "export_presets.cfg"))
     (work / "export_presets.cfg").write_text(presets)
+    if other_template:
+        # GDNC refuses another Godot's template (bridge/src/gdnc_export_template.h),
+        # so this copy names the editor's commit too.
+        shutil.copy2(other_template, work / "other_template.zip")
+        with zipfile.ZipFile(work / "other_template.zip", "a") as archive:
+            archive.writestr("macos_template.app/Contents/Resources/godot_commit.txt", godot_version.commit())
     toolchain = package(link_zig=True, targets=["macos-arm64"])
     env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
     import_project(work)

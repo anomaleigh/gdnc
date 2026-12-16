@@ -53,7 +53,7 @@ object_method_call_node_t 1.17  # as object_implicit_get_class_u
 object_method_call_self_t 1.09  # as object_implicit_get_class_u
 object_method_cancel_free_counted_u 1.26  # as object_method_cancel_free_node_u
 object_method_cancel_free_node_u 1.42  # untyped call by name on an object: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself), after the native look for a compiled method (call_named()); the method itself does little (verified 12-13)
-object_method_cancel_free_self_u 1.05  # as object_method_cancel_free_node_u
+object_method_cancel_free_self_u 1.29  # as object_method_cancel_free_node_u; 1.01-1.29x from run to run (12-16)
 object_method_get_class_counted_t 2.48  # a RefCounted value may be a compiled script or coroutine state, which show as GDScript and GDScriptFunctionState (gdnc::reflect_call()): telling them apart is the engine's instance-binding lookup (an interface call, under a lock), then the call itself; the interpreter's call makes no lookup (verified 12-13)
 object_method_get_class_counted_u 1.15  # as object_method_get_class_counted_t
 object_method_get_class_node_t 1.29  # as object_implicit_get_class_u
@@ -67,6 +67,7 @@ object_method_get_signal_list_self_t 1.06  # as object_method_has_signal_self_t
 object_method_get_signal_list_self_u 1.06  # as object_method_has_signal_self_t
 object_method_has_signal_self_t 1.79  # the engine asks the compiled script through ScriptExtension's virtual call (Object::has_signal() -> has_script_signal(), get_method_list()/get_signal_list() -> GDNCScript's lists), where GDScript answers in the engine (verified 12-13)
 object_method_has_signal_self_u 1.53  # as object_method_has_signal_self_t
+object_method_has_user_signal_self_u 1.06  # as object_method_cancel_free_node_u (12-16: the same without the look for a held script's function)
 object_method_is_class_counted_t 1.28  # as object_implicit_get_class_u
 object_method_is_class_counted_u 1.09  # as object_method_cancel_free_node_u
 object_method_is_class_node_u 1.04  # as object_method_cancel_free_node_u
@@ -74,6 +75,7 @@ object_method_is_class_self_t 1.38  # as object_implicit_get_class_u
 object_method_is_class_self_u 1.18  # as object_method_cancel_free_node_u
 object_method_notify_property_list_changed_counted_u 1.04  # as object_method_cancel_free_node_u
 object_method_notify_property_list_changed_node_u 1.17  # as object_method_cancel_free_node_u
+object_method_notify_property_list_changed_self_u 1.18  # as object_method_cancel_free_node_u (12-16: the same without the look for a held script's function)
 object_method_remove_meta_node_u 1.07  # as object_method_cancel_free_node_u
 object_method_remove_meta_self_u 1.13  # as object_method_cancel_free_node_u
 object_method_set_block_signals_counted_u 1.14  # as object_method_cancel_free_node_u
@@ -83,6 +85,8 @@ object_method_set_indexed_node_u 1.06  # as object_method_cancel_free_node_u
 object_method_set_message_translation_counted_u 1.20  # as object_method_cancel_free_node_u
 object_method_set_message_translation_node_u 1.12  # as object_method_cancel_free_node_u
 object_method_set_message_translation_self_u 1.13  # as object_method_cancel_free_node_u
+object_method_set_self_u 1.06  # as object_method_cancel_free_node_u; 0.98-1.06x from run to run (12-16)
+object_method_set_meta_self_u 1.06  # as object_method_cancel_free_node_u (12-16: the same without the look for a held script's function)
 object_method_set_translation_domain_self_u 1.11  # as object_method_cancel_free_node_u
 object_method_tr_counted_t 1.04  # as object_implicit_get_class_u
 object_op_StringName_in_counted_t 1.14  # as object_op_StringName_in_node_t

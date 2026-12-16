@@ -534,6 +534,14 @@ class ScriptEmitter {
 	bool operator_runs_script(const IROp &p_op) const;
 	bool operator_reports_engine_error(const IROp &p_op) const;
 	void infer_local_types();
+	// The untyped locals that only ever hold an object of one type, or null:
+	// slot -> type (find_object_locals()). They stay Variants, read and
+	// written as untyped ones; only their members and properties are looked
+	// up as on a value of that type (object_type()).
+	HashMap<uint32_t, GDScriptDataType> object_locals;
+	void find_object_locals();
+	bool makes_object_of_type(const IROp &p_op) const;
+	GDScriptDataType object_type(const IRAddress &p_address) const;
 	String index_failure(const String &p_base, const String &p_index, const IRAddress &p_value, bool p_set);
 	bool emit_value_index(const IRAddress &p_base, const IRAddress &p_index, const IRAddress &p_value, bool p_set);
 	bool emit_keyed(const IROp &p_op, bool p_set);

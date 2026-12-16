@@ -3,7 +3,8 @@
 # (owner), null values, values of a subclass of the property's class, the
 # reference counts left (a Ref getter's reference passes to the value), an
 # owner's own properties (self), an object whose script has _get/_set, and
-# a freed object written (the lookup reports it).
+# a freed object for a typed parameter. One written to a property:
+# object_property_freed.gd.
 extends Node
 
 
@@ -78,8 +79,6 @@ func test():
 
 	var gone := Node.new()
 	gone.free()
-	set_freed(child, gone)
-	print(child.owner == parent)
 	adopt_freed(own, gone)
 	print(own.owner == parent)
 
@@ -88,12 +87,6 @@ func test():
 	sprite.free()
 	parent.free()
 	print("end")
-
-
-# Untyped, so the error is the property's, not the call's.
-func set_freed(p_node: Node, p_owner):
-	p_node.owner = p_owner # Runtime error: freed instance.
-	print("not reached")
 
 
 # A freed object for a typed parameter: the call's error, which ends only

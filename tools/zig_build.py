@@ -21,6 +21,7 @@ Delete build/zig if in doubt.
 import argparse
 import contextlib
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -90,6 +91,12 @@ TARGETS = {
     "android-arm32": ("arm-linux-androideabi.24", "android", ".arm32.so", ANDROID_DEFINES, ["-mcpu=generic+v7a+neon"]),
     "android-x86_64": ("x86_64-linux-android.24", "android", ".x86_64.so", ANDROID_DEFINES, X86_64),
     "android-x86_32": ("x86-linux-android.24", "android", ".x86_32.so", ANDROID_DEFINES, ["-march=i686", *X86_32]),
+    # Emscripten side modules, which zig cannot build (emscripten()): one for
+    # each kind of Godot web template, as code built without threads cannot
+    # be linked with code built for them. SIMD as the engine is built
+    # (platform/web/detect.py).
+    "web-nothreads": ("wasm32-unknown-emscripten", "web", ".nothreads.wasm", ["WEB_ENABLED", "UNIX_ENABLED"], ["-msimd128"]),
+    "web-threads": ("wasm32-unknown-emscripten", "web", ".threads.wasm", ["WEB_ENABLED", "UNIX_ENABLED"], ["-msimd128", "-pthread"]),
 }
 
 # The NDK's name for each Android target's system folders.
@@ -111,6 +118,14 @@ SDKS = {
 }
 
 CONFIGS = ("template_debug", "template_release")
+# A web release build whose code is linked into the engine itself rather than
+# loaded beside it (tools/build_web_engine.py).
+LINKED = "linked"
+
+
+def configs(target):
+    """The kinds of build ``target`` has."""
+    return (*CONFIGS, LINKED) if is_web(target) else CONFIGS
 
 
 def library_name(target, config):
@@ -127,7 +142,7 @@ def library_name(target, config):
 def bits(target):
     """The target's word size: godot-cpp's bindings differ for 32-bit builds
     (the sizes of the engine's types, extension_api.json's builtin_class_sizes)."""
-    return 32 if target.endswith(("x86_32", "arm32")) else 64
+    return 32 if target.endswith(("x86_32", "arm32")) or is_web(target) else 64
 
 
 def gen_dir(target):
@@ -140,8 +155,42 @@ def is_mach_o(target):
     return TARGETS[target][1] in ("macos", "ios", "visionos")
 
 
+def is_web(target):
+    """Emscripten side modules (wasm32)."""
+    return TARGETS[target][1] == "web"
+
+
+def emscripten_version():
+    """The Emscripten version Godot's official web templates are built with.
+
+    A side module must be built with the same one: Emscripten keeps no
+    stable ABI between versions.
+    """
+    workflow = (REPO / "thirdparty" / "godot" / ".github" / "workflows" / "web_builds.yml").read_text()
+    return re.search(r"EM_VERSION: ([\d.]+)", workflow).group(1)
+
+
+def emscripten():
+    """The command that runs em++, from the emsdk folder EMSDK names or the
+    development one (build/web-spike/emsdk). Run through the emsdk's own
+    Python, as compiler/tools/gdnc_cli.gd does (_emscripten_in())."""
+    emsdk = Path(os.environ.get("EMSDK") or REPO / "build" / "web-spike" / "emsdk")
+    script = emsdk / "upstream" / "emscripten" / "em++.py"
+    if not script.exists():
+        raise RuntimeError(f"no Emscripten in {emsdk}: install emsdk {emscripten_version()} there, or set EMSDK to its folder")
+    version = json.loads((script.parent / "emscripten-version.txt").read_text())
+    if version != emscripten_version():
+        raise RuntimeError(f"{emsdk} holds Emscripten {version}; Godot's web templates need {emscripten_version()}")
+    pythons = [*(emsdk / "python").glob("*/bin/python3"), *(emsdk / "python").glob("*/python.exe")]
+    # The newest, by number: an updated emsdk keeps its older ones.
+    python = max(pythons, key=lambda path: [int(n) for n in re.findall(r"\d+", path.relative_to(emsdk / "python").parts[0])], default=sys.executable)
+    return [str(python), "-E", str(script)]
+
+
 def compiler(target):
-    """The C++ compiler command for ``target``: zig, or Xcode's clang for its SDK."""
+    """The C++ compiler command for ``target``: zig, Xcode's clang for its SDK, or Emscripten."""
+    if is_web(target):
+        return emscripten()
     return ["xcrun", "--sdk", SDKS[target], "clang++"] if target in SDKS else ["zig", "c++"]
 
 
@@ -293,11 +342,12 @@ def compile_flags(target, config):
     tools/common_compiler_flags.py on Godot upgrades (docs/UPGRADING.md).
     """
     triple, _, _, platform_defines, platform_flags = TARGETS[target]
-    defines = ["GDEXTENSION", "THREADS_ENABLED", "NDEBUG", *platform_defines]
+    defines = ["GDEXTENSION", *([] if target == "web-nothreads" else ["THREADS_ENABLED"]), "NDEBUG", *platform_defines]
     if config == "template_debug":
         defines.append("DEBUG_ENABLED")
     flags = [
-        "-target", triple,
+        # em++ has one target, and as thirdparty/godot-cpp/tools/web.py.
+        *([*([] if config == LINKED else ["-sSIDE_MODULE=2"]), "-sSUPPORT_LONGJMP=wasm"] if is_web(target) else ["-target", triple]),
         "-std=c++17",
         "-fno-exceptions",
         "-fvisibility=hidden",
@@ -316,7 +366,7 @@ def compile_flags(target, config):
         "-O2" if config == "template_debug" else "-O3",
         *platform_flags,
     ]
-    if not target.startswith("windows-"):
+    if not target.startswith("windows-") and config != LINKED:
         flags.append("-fPIC")
     return flags + [f"-D{define}" for define in defines] + include_flags(target)
 
@@ -393,8 +443,8 @@ def build(target, config, compiled, out, debug_info=False):
     """
     if target not in TARGETS or config not in CONFIGS:
         raise ValueError(f"unknown target or config: {target} {config}")
-    if debug_info and target.startswith("windows-"):
-        raise ValueError("separate debug info is not supported for Windows yet")
+    if debug_info and (target.startswith("windows-") or is_web(target)):
+        raise ValueError("separate debug info is not supported for Windows and the web yet")
     with build_lock():
         generate_bindings(bits(target))
         obj_dir = ZIG_DIR / target / config / ("obj-debuginfo" if debug_info else "obj")
@@ -474,6 +524,19 @@ def link_flags(target, config, strip=True):
 
     `gdnc build` reads these from the toolchain bundle (tools/package_toolchain.py).
     """
+    if config == LINKED:
+        # The rest are the engine's own, which its pieces bring
+        # (tools/build_web_engine.py, LINK_FLAGS). -Os as the engine is
+        # linked: at -O3 binaryen would work on the whole engine again.
+        return ["-Os", "-Wl,-s"]
+    if is_web(target):
+        # Godot's own side module exports as little (SIDE_MODULE=2: only what
+        # entry_link_flags() names). The output's kind is given, as em++ would
+        # guess it from the name, which an export ends in .new. em++ leaves
+        # out the symbol names unless -g asks for them. Debug links at the
+        # level debug code is compiled at: -O3 takes 7 s more on a real game.
+        return ["-sSIDE_MODULE=2", "-sSUPPORT_LONGJMP=wasm", "--oformat=wasm", "-O2" if config == "template_debug" else "-O3",
+                *(["-pthread"] if target == "web-threads" else [])]
     flags = ["-target", TARGETS[target][0], "-shared"]
     if is_mach_o(target):
         flags += ["-Wl,-dead_strip"]
@@ -511,6 +574,8 @@ def entry_link_flags(target):
     the linker would leave its archive member out. Mach-O and x86-32 PE
     symbols carry a leading underscore; ELF and other PE symbols do not.
     """
+    if is_web(target):
+        return ["-sEXPORTED_FUNCTIONS=_gdnc_library_init"]
     symbol = "_gdnc_library_init" if is_mach_o(target) or target == "windows-x86_32" else "gdnc_library_init"
     return [f"-Wl,-u,{symbol}"]
 
@@ -520,6 +585,8 @@ def link(target, config, objects, obj_dir, out, debug_info=False):
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     link = [*compiler(target), *link_flags(target, config, strip=not debug_info), "-o", str(out)]
+    if is_web(target):
+        link += entry_link_flags(target)  # Also what exports it there.
     if target.startswith("windows-"):
         # Name the import library after the DLL; zig would name it after an object file.
         link += [f"-Wl,--out-implib,{out.with_suffix('.lib')}"]
@@ -546,6 +613,30 @@ def link(target, config, objects, obj_dir, out, debug_info=False):
         split_debug_info(out)
     if is_mach_o(target):
         ensure_adhoc_signature(out)
+
+
+def link_web_template(target, compiled, engine, template, out):
+    """Link the code in ``compiled`` and the module into the web engine in the
+    folder ``engine`` (tools/build_web_engine.py), and write ``out``: the
+    standard web template ``template`` with that engine in place of its own.
+    As `gdnc build --web-template` does (compiler/tools/gdnc_cli.gd)."""
+    engine = Path(engine).resolve()
+    with build_lock(), tempfile.TemporaryDirectory(prefix="gdnc-web-link-") as folder:
+        generate_bindings(bits(target))
+        obj_dir = ZIG_DIR / target / LINKED / "obj"
+        objects = compile_objects(target, LINKED, sources(target, compiled), obj_dir)
+        response = obj_dir / "objects.rsp"
+        response.write_text("\n".join(str(obj) for obj in objects))
+        flags = [flag.replace("{engine}", str(engine)) for flag in (engine / "LINK_FLAGS").read_text().splitlines()]
+        ok, output = run([*compiler(target), *link_flags(target, LINKED), f"@{response}", "-Wl,--whole-archive", str(engine / "engine.a"), "-Wl,--no-whole-archive",
+                          *flags, "-o", f"{folder}/godot.js"], environment(target))
+        if not ok:
+            raise RuntimeError(f"link failed:\n{output[-4000:]}")
+        linked = {"godot.js": (Path(folder) / "godot.js").read_bytes() + b"\n" + (engine / "engine.js").read_bytes(),
+                  "godot.wasm": (Path(folder) / "godot.wasm").read_bytes()}
+    with zipfile.ZipFile(template) as source, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as made:
+        for name in source.namelist():
+            made.writestr(name, linked.get(name) or source.read(name))
 
 
 def runtime_sources(target):
@@ -600,7 +691,7 @@ def ensure_adhoc_signature(library):
 def self_test():
     """Check the target table and the include paths that exist before any build."""
     assert set(SDKS) <= set(TARGETS), SDKS
-    assert {target.split("-")[0] for target in TARGETS} == {"macos", "linux", "windows", "ios", "visionos", "android"}, TARGETS
+    assert {target.split("-")[0] for target in TARGETS} == {"macos", "linux", "windows", "ios", "visionos", "android", "web"}, TARGETS
     assert set(NDK_TRIPLES) == {target for target in TARGETS if target.startswith("android-")}
     assert re.fullmatch(r"\d+\.\d+\.\d+", ndk_version()), ndk_version()
     libc = libc_file("android-arm32", "/sysroot", ZIG_DIR / "self-test-libc.txt").read_text().replace("\\", "/")
@@ -621,6 +712,13 @@ def self_test():
     assert gen_dir("linux-x86_32") != gen_dir("linux-x86_64") and gen_dir("windows-arm64") == GEN_DIR
     assert compiler("ios-simulator-arm64")[:3] == ["xcrun", "--sdk", "iphonesimulator"] and compiler("linux-arm32") == ["zig", "c++"]
     assert "-fPIC" not in compile_flags("windows-arm64", "template_debug")
+    assert re.fullmatch(r"\d+\.\d+\.\d+", emscripten_version()), emscripten_version()
+    assert "-DTHREADS_ENABLED" in compile_flags("web-threads", "template_debug") and "-DTHREADS_ENABLED" not in compile_flags("web-nothreads", "template_debug")
+    assert "-target" not in compile_flags("web-threads", "template_release") and bits("web-nothreads") == 32
+    linked = compile_flags("web-nothreads", LINKED)
+    assert "-fPIC" not in linked and "-sSIDE_MODULE=2" not in linked and "-O3" in linked, linked
+    assert configs("web-threads")[-1] == LINKED and configs("macos-arm64") == CONFIGS
+    assert "-O2" in link_flags("web-threads", "template_debug") and "-O3" in link_flags("web-threads", "template_release")
     assert entry_link_flags("ios-arm64") == entry_link_flags("windows-x86_32") == ["-Wl,-u,_gdnc_library_init"]
     assert entry_link_flags("windows-arm64") == ["-Wl,-u,gdnc_library_init"]
     debug = compile_flags("linux-x86_64", "template_debug")

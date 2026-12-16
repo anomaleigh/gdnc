@@ -3,6 +3,7 @@
 #include "gdnc_export_build.h"
 
 #include "class_info.h"
+#include "gdnc_export_template.h"
 #include "gdnc_progress.h"
 #include "gdnc_toolchain.h"
 
@@ -65,7 +66,11 @@ static void remove_unshipped_symbols(const String &p_root, const String &p_curre
 
 void compile_scripts(ExportContext &p_context) {
 	PackedStringArray libraries;
-	for (int64_t i = 0; i < p_context.targets.size(); i++) {
+	if (!p_context.linked_template.is_empty()) {
+		libraries.push_back(p_context.linked_template);
+		p_context.build_options.append_array({ "--web-template", p_context.export_template });
+	}
+	for (int64_t i = libraries.size(); i < p_context.targets.size(); i++) {
 		const HasFeature features = export_features(p_context.features, p_context.archs[i]);
 		String library = library_path(features, p_context.error);
 		if (library.is_empty()) {
@@ -86,6 +91,11 @@ void compile_scripts(ExportContext &p_context) {
 			p_context.error = library_folder_error(libraries[libraries.size() - 1]);
 			return;
 		}
+	}
+	set_progress("Checking the export template");
+	p_context.error = template_error(p_context.export_template);
+	if (!p_context.error.is_empty()) {
+		return;
 	}
 	const String fingerprint = key_fingerprint(p_context.key);
 	// Symbol files, keyed by the build's fingerprint, stay in the project

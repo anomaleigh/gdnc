@@ -27,27 +27,40 @@ scripts. Checks:
   holds a device and a simulator slice. Godot's visionOS template has no
   simulator engine library, and no visionOS simulator is installed, so it
   neither builds for nor runs in the simulator.
+- web: exports with and without threads run in headless Chrome and print the
+  expected output, debug and release, with no emsdk_env variables set (an
+  editor started from the desktop has none), after one with an emsdk since
+  moved, holding an older Python too. Without Extensions Support,
+  and with no Emscripten or another version, an export fails saying so and
+  leaves no library.
+- templates: on every platform, an export to a template not built from the
+  editor's Godot commit is refused, one whose template is gets past that.
 
-Needs Docker, Xcode with its iOS simulator, and from Godot's export
+Needs an emsdk with the Emscripten version Godot pins (EMSDK, or
+build/web-spike/emsdk), Chrome, Godot's web_dlink templates
+(tools/test_targets.py, Web), Docker, Xcode with its iOS simulator, and from Godot's export
 templates, in build/templates/: ios.zip, visionos.zip, linux_debug.x86_32
 and linux_debug.arm32; and an arm64 simulator engine library
 (tools/build_ios_simulator_template.py): the official one is x86-64 only.
 
 Usage:
-    python3 tools/phase7_check.py [--skip-linux] [--skip-apple]
+    python3 tools/phase7_check.py [--skip-linux] [--skip-apple] [--only-web]
 """
 
 import argparse
 import json
 import os
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import godot_version  # noqa: E402
 import package_addon  # noqa: E402
 import test_targets  # noqa: E402
 import zig_build  # noqa: E402
@@ -58,6 +71,9 @@ from phase6_check import gdnc_build  # noqa: E402
 from spike1_check import EXPORTS, GODOT, CheckFailed, app_binary, expect_no_sources, expect_output, remove_exports, run, import_project  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
+# What an export says when its game is linked into the web engine.
+LINKED_LINE = "GDNC: the game's scripts are linked into the web engine"
+WEB_TARGETS = tuple(target for target in zig_build.TARGETS if zig_build.is_web(target))
 WORK = REPO / "build" / "phase7"
 PROJECT = WORK / "phase3"
 OUT = EXPORTS / "phase7"
@@ -112,23 +128,35 @@ def presets():
         entries.append((name, name, f'custom_template/debug="{template}"\ncustom_template/release="{template}"\n'
                         f'application/app_store_team_id="ABCDE12345"\napplication/bundle_identifier="org.gdnc.phase7"\napplication/export_project_only=true\n'
                         f'icons/icon_1024x1024="{WORK / "icon.png"}"'))
+    for threads in (True, False):
+        for extensions in (True, False):
+            template = test_targets.WEB_TEMPLATES / f"web{'_dlink' if extensions else ''}{'' if threads else '_nothreads'}"
+            entries.append((f"Web {'threads' if threads else 'nothreads'}{'' if extensions else ' plain'}", "Web",
+                            f'custom_template/debug="{template}_debug.zip"\ncustom_template/release="{template}_release.zip"\n'
+                            f'variant/extensions_support={str(extensions).lower()}\nvariant/thread_support={str(threads).lower()}\n'
+                            f'vram_texture_compression/for_desktop=true\nhtml/export_icon=false\nhtml/custom_html_shell="{WORK / "shell.html"}"'))
+    # Godot's own installed templates: a release export links the game into
+    # the engine, whether or not Extensions Support is on.
+    for mode, extensions in (("threads", True), ("nothreads", False)):
+        entries.append((f"Web {mode} linked", "Web",
+                        f'variant/extensions_support={str(extensions).lower()}\nvariant/thread_support={str(mode == "threads").lower()}\n'
+                        f'vram_texture_compression/for_desktop=true\nhtml/export_icon=false\nhtml/custom_html_shell="{WORK / "shell.html"}"\n'
+                        f'progressive_web_app/enabled={str(extensions).lower()}'))
     return "".join(PRESET.format(index=index, name=name, platform=platform, options=options)
                    for index, (name, platform, options) in enumerate(entries))
 
 
-def setup():
-    """The bundle, and the project copy with its presets and GDNC installed as the addon a release publishes."""
-    toolchain = package(link_zig=True, targets=list(zig_build.TARGETS))
+def setup(only_web=False):
+    """The bundle, and the project copy with its presets and GDNC installed
+    as the addon a release publishes (with ``only_web``, for this Mac's
+    editor and web exports only)."""
+    toolchain = package(link_zig=True, targets=["macos-arm64", *WEB_TARGETS] if only_web else list(zig_build.TARGETS))
     shutil.rmtree(WORK, ignore_errors=True)
     shutil.copytree(PHASE3, PROJECT, ignore=shutil.ignore_patterns("bin", "build", ".godot", "export_presets.cfg"))
-    package_addon.build(toolchain, PROJECT)
-    # The Windows exporter checks its template's architecture, so the
-    # placeholders are real (empty) programs.
-    (WORK / "empty.c").write_text("int main(void) { return 0; }\n")
+    package_addon.build(toolchain, PROJECT, [("macos-arm64", "macos", None, ".dylib")] if only_web else package_addon.EDITOR_HOSTS)
+    (WORK / "shell.html").write_text(test_targets.WEB_SHELL)
     for arch, triple in (("arm64", "aarch64-windows-gnu"), ("x86_32", "x86-windows-gnu")):
-        built = run(["zig", "cc", "-target", triple, str(WORK / "empty.c"), "-o", str(WORK / f"windows_template.{arch}.exe")])
-        if built.returncode != 0:
-            raise CheckFailed(f"setup: cannot build the Windows {arch} placeholder template\n{built.stderr}")
+        test_targets.build_windows_template(triple, WORK / f"windows_template.{arch}.exe")
     test_targets.write_icon(WORK / "icon.png")
     (PROJECT / "export_presets.cfg").write_text(presets())
     import_project(PROJECT)
@@ -377,6 +405,194 @@ def check_apple_embedded(toolchain, name, platform, sdks, run_in_simulator):
     print(f"PASS {name.lower()}", flush=True)
 
 
+def web_environment(toolchain, **variables):
+    """The environment of an editor started from the desktop: no emsdk variables, and no em++ on PATH."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("EMSDK", "EM_"))}
+    env["PATH"] = os.pathsep.join(folder for folder in env["PATH"].split(os.pathsep) if not (Path(folder) / "em++").exists())
+    return dict(env, GDNC_TOOLCHAIN=str(toolchain), **variables)
+
+
+def export_linked(mode, folder, home, toolchain):
+    """A release web export with Godot's own templates: the game in the
+    engine itself, no library beside it, and the project left as it was."""
+    out = folder / f"{mode}-linked" / "index.html"
+    out.parent.mkdir(parents=True)
+    before = (PROJECT / "export_presets.cfg").read_text()
+    result = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--export-release", f"Web {mode} linked", str(out)],
+                            capture_output=True, text=True, timeout=1800, env=web_environment(toolchain, HOME=str(home)))
+    shipped = sorted(path.name for path in out.parent.iterdir())
+    if result.returncode != 0 or LINKED_LINE not in result.stdout or any(name.endswith(".wasm") and name != "index.wasm" for name in shipped):
+        raise CheckFailed(f"web {mode} linked: the game is not linked into the engine; the export ships {shipped}\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
+    # An installed web app waits for every file its worker lists.
+    worker = out.parent / "index.service.worker.js"
+    if worker.exists() and "side.wasm" in worker.read_text():
+        raise CheckFailed(f"web {mode} linked: the service worker waits for a library the export does not ship")
+    if (PROJECT / "export_presets.cfg").read_text() != before:
+        raise CheckFailed(f"web {mode} linked: the export changed the project's export_presets.cfg")
+    if (PROJECT / ".godot" / "gdnc" / "web_template.zip").exists():
+        raise CheckFailed(f"web {mode} linked: the export left its engine in the project")
+    expect_no_sources(out.with_suffix(".pck"))
+
+
+def check_web_fallback(home, toolchain):
+    """Beside another extension's web library, a release export ships GDNC's
+    library too, with the engine that loads both."""
+    other = PROJECT / "other"
+    other.mkdir()
+    (other / "other.wasm").write_bytes(b"\0asm\1\0\0\0")
+    (other / "other.gdextension").write_text('[configuration]\n\nentry_symbol = "other_init"\ncompatibility_minimum = "4.1"\n\n[libraries]\n\nweb.release = "res://other/other.wasm"\n')
+    listed = PROJECT / ".godot" / "extension_list.cfg"
+    before = listed.read_text()
+    listed.write_text(before.rstrip("\n") + "\nres://other/other.gdextension\n")
+    out = OUT / "web-fallback" / "index.html"
+    out.parent.mkdir(parents=True)
+    try:
+        result = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--export-release", "Web threads linked", str(out)],
+                                capture_output=True, text=True, timeout=1800, env=web_environment(toolchain, HOME=str(home)))
+    finally:
+        shutil.rmtree(other)
+        listed.write_text(before)
+    library = zig_build.library_name("web-threads", "template_release")
+    shipped = sorted(path.name for path in out.parent.iterdir())
+    if LINKED_LINE in result.stdout or not {library, "other.wasm", "index.side.wasm"} <= set(shipped):
+        raise CheckFailed(f"web, another extension's library: the export ships {shipped}\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
+    print("PASS web beside another extension's library", flush=True)
+
+
+def check_web(toolchain):
+    """Web exports run compiled in headless Chrome, and one that cannot work says why."""
+    emsdk = Path(zig_build.emscripten()[-1]).parents[2]
+    export_web = lambda preset, flag, path, env: subprocess.run([GODOT, "--headless", "--path", str(PROJECT), flag, preset, str(path)],
+                                                                capture_output=True, text=True, timeout=1800, env=env)
+    pages = test_targets.target("web", PROJECT)
+    pages.work = OUT / "web"
+    cases = [(mode, config) for mode in ("threads", "nothreads") for config in ("debug", "release")]
+    # An editor whose settings, not its environment, name the emsdk.
+    home = WORK / "home"
+    data = home / "Library" / "Application Support" / "Godot"
+    data.mkdir(parents=True)
+    version = ".".join(godot_version.full_version().split(".")[:2])
+    (data / f"editor_settings-{version}.tres").write_text(f'[gd_resource type="EditorSettings" format=3]\n\n[resource]\ngdnc/web/emscripten_path = "{emsdk}"\n')
+    # ... and which has Godot's web templates installed.
+    templates = data / "export_templates" / godot_version.full_version()
+    templates.mkdir(parents=True)
+    for template in test_targets.WEB_TEMPLATES.glob("web*.zip"):
+        (templates / template.name).symlink_to(template)
+    # An emsdk that then goes elsewhere, with the Python of an older release
+    # in it too: the first case below builds with another, over its cache.
+    moved = WORK / "moved-emsdk"
+    subprocess.run(["cp", "-Rc", str(emsdk), str(moved)], check=True)
+    old_python = moved / "python" / "3.9.2_64bit" / "bin" / "python3"
+    old_python.parent.mkdir(parents=True)
+    old_python.write_text("#!/bin/sh\nexit 1\n")
+    old_python.chmod(0o755)
+    out = OUT / "web-moved" / "index.html"
+    out.parent.mkdir(parents=True)
+    result = export_web("Web threads", "--export-debug", out, web_environment(toolchain, EMSDK=str(moved)))
+    shutil.rmtree(moved)
+    if result.returncode != 0 or "Couldn't open directory" in result.stdout + result.stderr:
+        raise CheckFailed(f"web: the export with an emsdk of two Pythons failed, or printed errors\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
+    for mode, config in cases:
+        out = pages.work / f"{mode}-{config}" / "index.html"
+        out.parent.mkdir(parents=True)
+        result = export_web(f"Web {mode}", f"--export-{config}", out, web_environment(toolchain, **({"EMSDK": str(emsdk)} if mode == "threads" else {"HOME": str(home)})))
+        if result.returncode != 0 or f"GDNC: compiled scripts for web-{mode}" not in result.stdout:
+            raise CheckFailed(f"web {mode} {config}: export failed\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
+        if not (out.parent / zig_build.library_name(f"web-{mode}", f"template_{config}")).exists():
+            raise CheckFailed(f"web {mode} {config}: the export ships {sorted(path.name for path in out.parent.iterdir())}")
+        expect_no_sources(out.with_suffix(".pck"))
+    for mode in ("threads", "nothreads"):
+        export_linked(mode, pages.work, home, toolchain)
+        cases.append((mode, "linked"))
+    check_web_fallback(home, toolchain)
+    pages.browse()
+    try:
+        for mode, config in cases:
+            label = f"web {mode} {config}"
+            verbose = pages.load(label, pages.url(f"{mode}-{config}", ["--verbose"]))
+            if "GDNC: bridge active" not in verbose.stdout:
+                raise CheckFailed(f"{label}: the page does not run compiled\n{verbose.stdout[-2000:]}\n{verbose.stderr[-2000:]}")
+            game = pages.load(label, pages.url(f"{mode}-{config}", []))
+            # Godot's web builds introduce themselves before the game's first line.
+            game.stdout = re.sub(r"(?m)^Build configuration: Emscripten .*\n", "", game.stdout, count=1)
+            expect_output(label, game, project=PROJECT)
+            expect_clean(label, game)
+            print(f"PASS {label}", flush=True)
+    finally:
+        pages.stop()
+        (PROJECT / "export_presets.cfg").write_text(presets())  # stop() removes the project's.
+    # Another version: an em++.py that only reports it.
+    other = WORK / "other-emsdk" / "upstream" / "emscripten"
+    other.mkdir(parents=True)
+    (other / "em++.py").write_text('print("emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 1.2.3 (0)")\n')
+    version = zig_build.emscripten_version()
+    refusals = [
+        ("no extensions", "Web threads plain", {"EMSDK": str(emsdk)}, "needs Extensions Support"),
+        ("no Emscripten", "Web threads", {}, f"need Emscripten {version}, the version Godot's web templates are built with, but none was found"),
+        ("an empty emsdk", "Web threads", {"EMSDK": str(WORK)}, f"{WORK} (from the environment variable EMSDK) holds no Emscripten"),
+        ("another version", "Web threads", {"EMSDK": str(other.parents[1])}, "(from the environment variable EMSDK) is version 1.2.3"),
+    ]
+    for label, preset, variables, message in refusals:
+        out = OUT / "web-refused" / "index.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        result = export_web(preset, "--export-debug", out, web_environment(toolchain, **variables))
+        if result.returncode == 0 or message not in result.stderr:
+            raise CheckFailed(f"web, {label}: expected a failed export saying \"{message}\", got exit code {result.returncode}\n{result.stdout[-2000:]}\n{result.stderr[-3000:]}")
+    if (ADDON_BIN / zig_build.library_name("web-threads", "template_debug")).exists():
+        raise CheckFailed("web: a refused export left the library of an earlier one")
+    print("PASS web refusals", flush=True)
+
+
+def check_templates():
+    """An export is refused if its template, Godot's installed one or the
+    preset's own, was not built from the editor's Godot commit. The templates
+    are stand-ins, with and without the commit, and no toolchain is there, so
+    an export whose template passes fails at that instead. Only packs are
+    exported (release): no platform's SDK is needed."""
+    home = WORK / "templates-home"
+    installed = home / "Library" / "Application Support" / "Godot" / "export_templates" / godot_version.full_version()
+    gradle = PROJECT / "gradle" / "build" / "libs" / "release" / "godot-lib.template_release.aar"
+    own = WORK / "own template.exe"
+    cases = [
+        ("Linux", 'binary_format/architecture="arm64"', installed / "linux_release.arm64", None),
+        ("Windows Desktop", 'binary_format/architecture="x86_64"', installed / "windows_release_x86_64.exe", None),
+        ("Windows Desktop", f'binary_format/architecture="x86_64"\ncustom_template/release=" {own}"', own, None),
+        ("macOS", 'binary_format/architecture="arm64"', installed / "macos.zip", "macos_template.app/Contents/MacOS/godot_macos_release.arm64"),
+        ("iOS", "", installed / "ios.zip", "libgodot.ios.release.xcframework/ios-arm64/libgodot.a"),
+        ("visionOS", "", installed / "visionos.zip", "libgodot.visionos.release.xcframework/xros-arm64/libgodot.a"),
+        ("Android", "", installed / "android_release.apk", "lib/arm64-v8a/libgodot_android.so"),
+        ("Android", 'gradle_build/use_gradle_build=true\ngradle_build/gradle_build_directory="res://gradle"', gradle, "jni/arm64-v8a/libgodot_android.so"),
+        ("Web", "variant/extensions_support=true\nvariant/thread_support=true", installed / "web_dlink_release.zip", "godot.side.wasm"),
+        ("Web", "variant/extensions_support=true\nvariant/thread_support=false", installed / "web_dlink_nothreads_release.zip", "godot.side.wasm"),
+    ]
+    (PROJECT / "export_presets.cfg").write_text("".join(PRESET.format(index=index, name=index, platform=platform, options=options)
+                                                        for index, (platform, options, _, _) in enumerate(cases)))
+    toolchain = WORK / "no-toolchain"
+    refusal = "was not built from the same Godot commit as this editor"
+    try:
+        for index, (platform, _, template, member) in enumerate(cases):
+            template.parent.mkdir(parents=True, exist_ok=True)
+            # A template that is missing is Godot's to report.
+            for state, commit in (("missing", None), ("another commit's", "0" * 40), ("right", godot_version.commit())):
+                engine = b"\0" * 5000 + (commit or "").encode() + b"\0" * 5000
+                if commit and member:
+                    with zipfile.ZipFile(template, "w", zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr("first.txt", "not the engine")
+                        archive.writestr(member, engine)
+                elif commit:
+                    template.write_bytes(engine)
+                result = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--export-pack", str(index), str(WORK / "refused.pck")],
+                                        capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS, env=dict(os.environ, HOME=str(home), GDNC_TOOLCHAIN=str(toolchain)))
+                label = f"templates: {platform}, {template.name} {state}"
+                expected = f"{template.name} {refusal}" if state == "another commit's" else f"{toolchain} (from GDNC_TOOLCHAIN"
+                if result.returncode == 0 or expected not in result.stderr or (refusal in result.stderr) != (state == "another commit's"):
+                    raise CheckFailed(f"{label}: expected a failed export saying \"{expected}\", got exit code {result.returncode}\n{result.stdout[-2000:]}\n{result.stderr[-3000:]}")
+            template.unlink()
+    finally:
+        (PROJECT / "export_presets.cfg").write_text(presets())
+    print("PASS templates", flush=True)
+
+
 def check_addon(editor_libraries):
     """Exports never touch the libraries the editor and the games it runs load
     (feature tags editor_hint, editor_runtime), and the project still plays
@@ -400,14 +616,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--skip-linux", action="store_true", help="skip the Docker runs")
     parser.add_argument("--skip-apple", action="store_true", help="skip the iOS and visionOS exports")
+    parser.add_argument("--only-web", action="store_true", help="only the web exports")
     args = parser.parse_args()
     try:
-        toolchain = setup()
+        toolchain = setup(args.only_web)
+        check_templates()
+        if args.only_web:
+            check_web(toolchain)
+            return 0
         editor_libraries = {path: path.read_bytes() for path in ADDON_BIN.glob("libgdnc.*.editor*")}
         check_universal(toolchain)
         check_macos_x86_64(toolchain)
         check_windows(toolchain)
         check_android(toolchain)
+        check_web(toolchain)
         if not args.skip_linux:
             check_linux_32(toolchain)
         if not args.skip_apple:

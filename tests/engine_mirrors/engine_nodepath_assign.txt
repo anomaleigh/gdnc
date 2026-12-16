@@ -1,0 +1,11 @@
+void NodePath::operator=(const NodePath &p_path) {
+	if (this == &p_path) {
+		return;
+	}
+
+	unref();
+
+	if (p_path.data && p_path.data->refcount.ref()) {
+		data = p_path.data;
+	}
+}

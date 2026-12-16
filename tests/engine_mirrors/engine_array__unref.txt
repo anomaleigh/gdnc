@@ -1,0 +1,11 @@
+void Array::_unref() const {
+	if (!_p) {
+		return;
+	}
+
+	if (_p->refcount.unref()) {
+		memdelete(_p->read_only);
+		memdelete(_p);
+	}
+	_p = nullptr;
+}

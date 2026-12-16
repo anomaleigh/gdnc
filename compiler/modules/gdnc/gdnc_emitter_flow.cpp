@@ -1740,6 +1740,78 @@ void ScriptEmitter::infer_local_types() {
 	function = &inferred_function;
 }
 
+// Finds object_locals: `var e = Enemy.new()`, `var child = get_child(0)`.
+// A local qualifies if every op that gives it a value assigns null or the
+// result of an op that cannot give an object of another class: new(), an
+// engine method or a cast, all of one type. A typed variable's value does
+// not: a release build goes on after a failed check with the wrong object
+// in it (ASSIGN_TYPED_NATIVE), on which an engine getter called directly
+// could crash, where the lookup by name reports an error. Nor does a script
+// function's, which an override may declare with another type.
+void ScriptEmitter::find_object_locals() {
+	object_locals.clear();
+	HashSet<uint32_t> refused;
+	for (const IRVariable &local : function->locals) {
+		if (local.type.has_type() || int(local.slot) == function->rest_slot) {
+			refused.insert(local.slot); // A slot two variables share must be untyped for both.
+		}
+	}
+	HashMap<uint32_t, int> made_by; // Temporary slot -> the last op writing it.
+	for (int i = 0; i < function->ops.size(); i++) {
+		const IROp &op = function->ops[i];
+		// These change the object, not the variable, or make it null.
+		if (op.op == StringName("set") || op.op == StringName("set_named") || op.op == StringName("assign_null") || op.op == StringName("clear_address")) {
+			continue;
+		}
+		for (const IRField &field : op.fields) {
+			const String key = field.key;
+			if (field.kind != IRField::ADDRESS || (key != "target" && key != "variable")) {
+				continue;
+			}
+			const uint32_t slot = field.address.slot;
+			if (field.address.mode == Address::TEMPORARY) {
+				made_by[slot] = i;
+			}
+			if (field.address.mode != Address::LOCAL_VARIABLE || refused.has(slot)) {
+				continue;
+			}
+			GDScriptDataType type;
+			if (op.op == StringName("assign")) {
+				const IRAddress &source = address(op, "source");
+				if (source.type.kind == GDScriptDataType::BUILTIN && source.type.builtin_type == Variant::NIL) {
+					continue;
+				}
+				const int *maker = source.mode == Address::TEMPORARY ? made_by.getptr(source.slot) : nullptr;
+				if (maker != nullptr && makes_object_of_type(function->ops[*maker])) {
+					type = source.type;
+				}
+			}
+			const GDScriptDataType *held = object_locals.getptr(slot);
+			// The script too: == takes two scripts with no reference held for one.
+			if (engine_class_of(type) == StringName() || (held != nullptr && (*held != type || held->script_type != type.script_type))) {
+				refused.insert(slot);
+				object_locals.erase(slot);
+			} else {
+				object_locals[slot] = type;
+			}
+		}
+	}
+}
+
+// Whether the object `p_op` gives is null or of its target's type, in a
+// release build too.
+bool ScriptEmitter::makes_object_of_type(const IROp &p_op) const {
+	return p_op.op == StringName("cast") || p_op.op == StringName("call_method_bind") || p_op.op == StringName("call_method_bind_validated") ||
+			(p_op.op == StringName("call") && native_class_name(address(p_op, "base")) != StringName() && text(p_op, "function") == "new");
+}
+
+// The type of the object `p_address` holds, or null: its own, or the one
+// found for an untyped local.
+GDScriptDataType ScriptEmitter::object_type(const IRAddress &p_address) const {
+	const GDScriptDataType *held = p_address.mode == Address::LOCAL_VARIABLE && !p_address.type.has_type() ? object_locals.getptr(p_address.slot) : nullptr;
+	return held != nullptr ? *held : p_address.type;
+}
+
 String ScriptEmitter::variable_suffix(Address::AddressMode p_mode, uint32_t p_slot, Kind p_kind) const {
 	return p_mode == Address::LOCAL_VARIABLE && native_arrays.has(p_slot) ? String("a") : kind_suffix(p_kind);
 }

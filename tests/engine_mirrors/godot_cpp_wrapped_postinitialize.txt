@@ -1,0 +1,13 @@
+void Wrapped::_postinitialize() {
+#if GODOT_VERSION_MINOR >= 4
+	Object *obj = dynamic_cast<Object *>(this);
+	if (obj) {
+		obj->notification(Object::NOTIFICATION_POSTINITIALIZE);
+	}
+#else
+	// Only send NOTIFICATION_POSTINITIALIZE for extension classes.
+	if (_is_extension_class()) {
+		_notificationv(Object::NOTIFICATION_POSTINITIALIZE);
+	}
+#endif // GODOT_VERSION_MINOR >= 4
+}

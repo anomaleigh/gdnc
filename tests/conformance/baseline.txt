@@ -167,6 +167,7 @@ PASS res://gdnc/generic_for_loops.gd
 PASS res://gdnc/generic_packed_equality.gd
 PASS res://gdnc/heap_ptrcall.gd
 PASS res://gdnc/heap_results.gd
+PASS res://gdnc/heap_results_unwritten.gd
 PASS res://gdnc/hook_result_errors.gd
 PASS res://gdnc/in_freed_object.gd
 PASS res://gdnc/indexed_access.gd
@@ -234,8 +235,10 @@ PASS res://gdnc/new_virtual_base.gd
 PASS res://gdnc/node_path_constants.gd
 PASS res://gdnc/null_comparisons.gd
 PASS res://gdnc/object_equality.gd
+PASS res://gdnc/object_locals.gd
 PASS res://gdnc/object_member_sets.gd
 PASS res://gdnc/object_properties.gd
+PASS res://gdnc/object_property_freed.gd
 PASS res://gdnc/object_results_ptrcall.gd
 PASS res://gdnc/objects_by_pointer.gd
 PASS res://gdnc/objects_by_pointer_freed.gd
@@ -250,6 +253,7 @@ PASS res://gdnc/packed_method_results.gd
 PASS res://gdnc/packed_string_array_moves.gd
 PASS res://gdnc/packed_string_reads.gd
 PASS res://gdnc/packed_string_writes.gd
+PASS res://gdnc/platform_classes.gd
 PASS res://gdnc/pointer_call_defaults.gd
 PASS res://gdnc/preload_order.gd
 PASS res://gdnc/property_by_name.gd

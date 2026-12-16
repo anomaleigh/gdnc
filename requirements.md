@@ -15,7 +15,7 @@ GDNC is an independent GDScript compiler plus a Godot editor plugin. It compiles
 Compile ordinary GDScript into native code so that exported games:
 
 - contain no original GDScript source, and
-- run script code faster than the interpreter, and never slower.
+- run script code faster than the interpreter, and never slower (the web aside, §6).
 
 ## 1.2 Essential requirements
 
@@ -24,14 +24,14 @@ Compile ordinary GDScript into native code so that exported games:
 | R1  | Users need no custom Godot engine, editor or export templates               | Essential |
 | R2  | No Java or other external runtime dependency in the shipped game            | Essential |
 | R3  | Original GDScript source is not shipped in exports                          | Essential |
-| R4  | Script execution is measurably faster than the interpreter, typed or untyped, and never slower | High |
+| R4  | Script execution is measurably faster than the interpreter, typed or untyped, and never slower (the web aside, §6) | High |
 | R5  | All-or-nothing: every runtime script in an export is compiled (see §2)      | Essential |
 
 ## 1.3 Further objectives
 
 - Target one pinned Godot release at a time, moving to each new release as it ships (§4.4).
 - Work with existing projects without restructuring them.
-- Support every platform Godot's own export templates support, as far as the platform allows (Phase 7): Windows, Linux, macOS, Android, iOS and visionOS.
+- Support every platform Godot's own export templates support, as far as the platform allows (Phase 7): Windows, Linux, macOS, Android, iOS, visionOS and the web.
 - Integrate with the Godot editor.
 - Support automated command-line compilation (CI).
 - Report compiler errors against the original `.gd` file and line.
@@ -40,7 +40,6 @@ Compile ordinary GDScript into native code so that exported games:
 
 - Mixing compiled and interpreted scripts in one export.
 - Console platforms. Godot ships no console export templates; console ports use the platform holders' SDKs, which are under NDA.
-- Web exports (out of scope for now, decided 2026-11-27). Godot supports GDExtensions on web, but only as Emscripten side modules, which need a separate toolchain and make downloads larger.
 - Running `@tool` scripts compiled inside the editor (the editor always runs them interpreted; exports compile them like any other script).
 - Mods extending or overriding compiled classes (permanent non-goal; mods use a game-defined API instead, see §7.1).
 - Supporting several Godot minor versions at once.
@@ -78,7 +77,7 @@ Scripts the game creates at run time from source (`GDScript.new()`, `source_code
 
 **Constants whose folded value depends on the machine.** Godot folds constant expressions when it compiles a script, which the interpreter does on the player's device. Some values depend on the machine: a math function's last bit comes from the platform's math library (`sin()`, `pow()`, `**`, `ease()`, constructors taking an angle, `lerp()` of rotations), a NaN made by an invalid operation (`inf - inf`) takes its sign from the CPU (x86 sets it, ARM does not), and a float converted to an int out of range gives what the CPU gives (x86 the lowest int, ARM the nearest one). Compiled code computes these on the device too, with the engine calls Godot's analyser makes, so they match the interpreter on every machine, whatever machine built the game. (Decided 2026-12-06: before, compiled code held the build machine's values.)
 
-**Scripts naming the editor's or a missing add-on's classes.** Export templates have no editor classes (`EditorInterface`, `EditorPlugin`...), and a GDExtension with no library for the platform exported to has none of its classes or singletons there, so in such a game a script that names one fails to load: GDScript's analyser prints its errors and `load()` returns a script that cannot be instantiated, while a game run from the editor, which has them, loads it. A script that depends on one that fails (a `preload()`, its `class_name`) fails in turn, "Failed to compile depended scripts.", with its static variables at their defaults and its static initialiser not run. Compiled games do the same, with the same errors: the compiler analyses each script again with the editor's classes hidden, and with each set of the add-ons' classes hidden (engine patch 0006), and the compiled script fails to load with the errors for the classes its engine lacks. Known limits: methods and properties the editor adds to ordinary classes are not hidden; nor is a class named in `@export_node_path`; a script naming more than four add-ons fails where all of them are missing, but loads where only some are.
+**Scripts naming the editor's, a missing add-on's or another platform's classes.** Export templates have no editor classes (`EditorInterface`, `EditorPlugin`...), some lack engine classes others have (OpenXR's on the web, iOS and visionOS; `RenderingDevice` and what needs it on the web), and a GDExtension with no library for the platform exported to has none of its classes or singletons there, so in such a game a script that names one fails to load: GDScript's analyser prints its errors and `load()` returns a script that cannot be instantiated, while a game run from the editor, which has them, loads it. A script that depends on one that fails (a `preload()`, its `class_name`) fails in turn, "Failed to compile depended scripts.", with its static variables at their defaults and its static initialiser not run. Compiled games do the same, with the same errors: the compiler analyses each script again with the editor's classes hidden, and with each set of the add-ons' and those platform-dependent classes hidden (engine patch 0006), and the compiled script fails to load with the errors for the classes its engine lacks. Known limits: methods and properties the editor adds to ordinary classes are not hidden; nor is a class named in `@export_node_path`; a script naming more than four of those groups (an add-on, or OpenXR...) fails where all of them are missing, but loads where only some are.
 
 **Known difference: new source for a project script.** Setting a project script's `script/source` property makes GDScript reload it from that text, compiling new code in the running game, which a compiled game has no compiler to do. GDNC keeps the text (the script returns it, as after setting `source_code`, which does not reload) and reloads the script as it is: the same code, its static variables started again.
 
@@ -161,7 +160,7 @@ Godot's GDScript parser and analyser are internal engine code that depends heavi
 
 **D3. Toolchain and cross-compilation.**
 
-- *Decided:* bundle `zig cc` (Clang-based) as the build-time toolchain. It cross-compiles Windows, Linux, macOS and Android binaries from any host; iOS and visionOS build with Xcode's clang on a Mac (zig's C++ headers clash with their SDKs). It is a build-time tool only, so R2 is unaffected.
+- *Decided:* bundle `zig cc` (Clang-based) as the build-time toolchain. It cross-compiles Windows, Linux, macOS and Android binaries from any host; iOS and visionOS build with Xcode's clang on a Mac (zig's C++ headers clash with their SDKs), and the web with Emscripten (zig cannot build its side modules). It is a build-time tool only, so R2 is unaffected.
 - Signing: see §8.6. Games are signed by their developers through Godot's normal export; GDNC only signs its own `gdnc` tool and toolchain for release.
 
 ## 4.2 Languages and build
@@ -262,6 +261,8 @@ Known differences that remain, because the engine gives an extension no way to m
 
 Compiled code gains most where the compiler knows types and call targets in advance, but it must never be slower than the interpreter anywhere, typed or untyped. The design maximises that knowledge, makes the untyped paths fast too, and is honest about where gains are smaller.
 
+**The web is the one exception** (decided 2026-12-15). Calls into the engine cost more in WebAssembly, so the guarantee does not cover code that does little but call the engine. Since 2026-12-16 release exports link the game into the engine, which makes those calls cheaper than with the library beside it, a module of its own. Real games still gain several times over. `docs/benchmarks.md` has the figures; a change must not make them worse.
+
 ## 6.1 Typed-first code generation
 
 - Code generation is designed around **native typed values, with Variant as the fallback**, not the other way round. This must be built in from Phase 2; it is hard to add later.
@@ -301,7 +302,7 @@ Expected outcome, stated honestly to users:
 - Typed code doing heavy computation: the largest gains.
 - Untyped logic: clear gains, smaller than typed code's.
 - Code that mostly calls the engine: smaller gains, since the engine's own work dominates.
-- Nothing slower than interpreted. The README and `docs/benchmarks.md` give the measured figures.
+- Nothing slower than interpreted (the web aside). The README and `docs/benchmarks.md` give the measured figures.
 
 Required tooling:
 
@@ -366,12 +367,12 @@ Goal: apart from installing it, a developer should barely notice GDNC is there.
 - Export presets gain **Compile Scripts** (`gdnc/compile_scripts`, on by default), the release options of §7 and §7.1, and **Keep Symbols** (`gdnc/keep_symbols`) (docs/exporting.md).
 - Debug or release follows the preset's existing "Export With Debug" setting.
 - Pipeline per preset: Compile → Link → Strip → Package. While it downloads and compiles, a small GDNC window shows the step and the time taken, and the editor stays responsive (Godot gives plugins no steps in its own export dialog); the export log shows each step too.
-- Windows, Linux, macOS and Android builds can be made from one machine (D3); iOS and visionOS need a Mac with Xcode.
+- Windows, Linux, macOS and Android builds can be made from one machine (D3); iOS and visionOS need a Mac with Xcode, and the web needs Emscripten.
 - **Incremental builds:** unchanged scripts are cached in `.godot/gdnc/`, so repeat exports are fast.
 
 **Exported game contains:**
 
-- One GDExtension library per platform (`.dll` / `.so` / `.dylib`, or an `.xcframework` for iOS and visionOS): the runtime bridge and the compiled scripts linked together.
+- One GDExtension library per platform (`.dll` / `.so` / `.dylib` / `.wasm`, or an `.xcframework` for iOS and visionOS): the runtime bridge and the compiled scripts linked together.
 - Scenes, resources and assets (unchanged; their `.gd` references resolve via the bridge's loader).
 - No `.gd` files.
 
@@ -500,10 +501,11 @@ GDNC should export wherever Godot does:
 - **Android** (arm64, arm32, x86-64, x86). Standalone XR headsets (Meta Quest, Pico and others) are Android exports with OpenXR, so this covers them.
 - **iOS** (arm64). GDExtensions on iOS are static frameworks linked by Xcode; Godot's iOS export already requires Xcode on a Mac.
 - **visionOS** (Apple Vision Pro), Godot's own export platform for it, built as for iOS.
+- **Web**, with and without threads (added 2026-12-15). A GDExtension there is an Emscripten side module, which zig cannot build, and must be built with the Emscripten version Godot's templates were. Developers install that themselves (`docs/exporting.md`): GDNC ships its web runtime prebuilt, but not Emscripten. A release export links the library into Godot's web engine, which GDNC ships ready to link. Where it cannot (debug exports, another GDExtension in the game, a custom template), the library is a side module, which needs Godot's template with Extensions Support; an export to the other is then refused.
 
-PC VR needs nothing more: it is a Windows or Linux export with OpenXR. Web exports stay out of scope (§1.4).
+PC VR needs nothing more: it is a Windows or Linux export with OpenXR.
 
-Each platform is done when the conformance suite passes on it (on a device, simulator or emulator) and an export runs there.
+Each platform is done when the conformance suite passes on it (on a device, simulator, emulator or, for the web, a browser) and an export runs there.
 
 **Editor-only GDScript semantics.** Some GDScript behaviour exists only in editor builds (`#ifdef TOOLS_ENABLED`), so an interpreted game can behave one way in the editor and another once exported. Compiled exports must match exported games, since GDNC's promise is that compiled behaves like interpreted for the game that ships. The conformance suite therefore compares against exported games, not the editor.
 

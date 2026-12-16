@@ -94,8 +94,8 @@ def gdextension(bridge="", godot="4.8"):
     return "\n".join(lines) + "\n"
 
 
-def build(toolchain, out):
-    """Write the addon folder to ``out``/addons/gdnc."""
+def build(toolchain, out, hosts=EDITOR_HOSTS):
+    """Write the addon folder to ``out``/addons/gdnc, with the libraries of ``hosts``."""
     addon = out / "addons" / "gdnc"
     shutil.rmtree(out / "addons", ignore_errors=True)
     (addon / "bin").mkdir(parents=True)
@@ -108,7 +108,7 @@ def build(toolchain, out):
     gdnc = toolchain / ("gdnc.exe" if sys.platform == "win32" else "gdnc")
     with tempfile.TemporaryDirectory() as empty:
         (Path(empty) / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="gdnc-addon"\n')
-        for target, platform, arch, suffix in EDITOR_HOSTS:
+        for target, platform, arch, suffix in hosts:
             library = addon / "bin" / file_name(platform, "editor", arch, suffix)
             result = subprocess.run([str(gdnc), "--headless", "--path", empty, "--script", str(toolchain / "gdnc_cli.gd"), "--",
                                      "build", "--toolchain", str(toolchain), "--target", target, "--config", "template_debug", str(library)],
@@ -128,6 +128,8 @@ def self_test():
     assert 'linux.editor_runtime.arm64 = "res://addons/gdnc/bin/libgdnc.linux.editor_runtime.arm64.so"' in text
     assert ".template." not in text, "the Asset Library refuses a .gdextension naming files the download lacks"
     assert 'entry_symbol = "gdnc_library_init"' in text
+    # A web engine with GDNC linked in has no library to load (bridge/web_engine/gdnc_linked).
+    assert 'exclude_tags = ["web_noextensions"]' in text
     assert "res://bin/" not in text
     # The addon zip is written inside the folder it zips, over an earlier one.
     with tempfile.TemporaryDirectory() as folder:

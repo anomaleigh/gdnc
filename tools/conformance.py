@@ -38,7 +38,7 @@ set aside), against the interpreter in a release template. Release builds
 leave out the debug checks, on both sides, so this covers the code paths
 debug runs never take, and what a release build does after a runtime
 error. RELEASE_CRASHES, the tests that crash Godot's release interpreter
-(on x86 also X86_RELEASE_CRASHES),
+(on x86 and the web also INT_DIVISION_CRASHES),
 are set aside, and so is RELEASE_DIFFERS. Script errors are not compared:
 Godot's release interpreter reports none. The engine's own errors are (a
 constant a debug build refuses with an error when the script loads is
@@ -46,7 +46,8 @@ computed silently in release).
 
 With --target the tests run elsewhere (tools/test_targets.py): in a Linux
 container of another architecture, in the iOS simulator, in an Android
-emulator, or on a Windows PC
+emulator, in headless Chrome (web exports, with and without threads;
+an emsdk in EMSDK or build/web-spike/emsdk), or on a Windows PC
 (a bundle the first run writes, run there by hand, whose results the second
 run compares). Both runs, the reference included, happen there; the
 results are compared with the same baseline. --release works there too:
@@ -120,13 +121,37 @@ GODOT_CRASHES_TARGETS = ("windows-", "android-")
 GODOT_CRASHES = {
     "res://gdnc/objects_by_pointer_freed.gd": "Godot crashes (on 32-bit Windows, hangs) passing a freed object to add_child(), interpreted too",
 }
-# Tests set aside in x86 release runs (Windows and Linux): Godot's release
+# Tests set aside on the web (tools/test_targets.py, Web), and on the web
+# build without threads, Godot's default for web exports.
+WEB_SET_ASIDE = {
+    "res://gdnc/objects_by_pointer_freed.gd": "Godot's web build traps passing a freed object to add_child(), interpreted too: "
+                                              "the engine reads the freed object's class (VariantObjectClassChecker)",
+    "res://gdnc/object_property_freed.gd": "Godot's web build gives either of two errors writing a freed object to an object property, interpreted too, "
+                                           "by what its memory holds then (VariantObjectClassChecker)",
+}
+WEB_NOTHREADS_SET_ASIDE = {
+    "res://gdnc/autoload_access_thread.gd": "needs threads",
+    "res://gdnc/native_class_value_threads.gd": "needs threads",
+}
+
+
+def set_aside_on(target):
+    """{test: reason} for the tests ``target`` (a TARGETS name) sets aside."""
+    tests = {}
+    if target.startswith(GODOT_CRASHES_TARGETS):
+        tests = GODOT_CRASHES
+    elif target.startswith("web"):
+        tests = {**WEB_SET_ASIDE, **(WEB_NOTHREADS_SET_ASIDE if target in ("web", "web-side") else {})}
+    return {test: reason + " (set aside on this target)" for test, reason in tests.items()}
+
+
+# Tests set aside in x86 (Windows and Linux) and web release runs: Godot's release
 # interpreter divides typed ints by zero unchecked, which x86 traps (the
-# process ends with STATUS_INTEGER_DIVIDE_BY_ZERO or SIGFPE); arm64 gives 0,
-# so macOS and arm64 Linux run them.
+# process ends with STATUS_INTEGER_DIVIDE_BY_ZERO or SIGFPE), as does
+# WebAssembly; arm64 gives 0, so macOS and arm64 Linux run them.
 # Debug runs compare them in full.
-INT_DIVISION = "Godot's release interpreter crashes on x86 dividing an int by zero"
-X86_RELEASE_CRASHES = {
+INT_DIVISION = "Godot's release interpreter crashes on x86 and the web dividing an int by zero"
+INT_DIVISION_CRASHES = {
     "res://gdnc/inferred_locals.gd": INT_DIVISION,
     "res://gdnc/int_vector_division.gd": INT_DIVISION,
     "res://gdnc/operator_place_types.gd": INT_DIVISION,
@@ -623,12 +648,12 @@ def run_all(tests, target, strip_names=False, show_diff=False):
 
     # Prove the compiled runs really are compiled: without the bridge, they
     # would silently run the interpreter and every test would pass.
-    if target.name.startswith(GODOT_CRASHES_TARGETS):
-        for test in [test for test in supported if test in GODOT_CRASHES]:
-            results[test] = ("UNSUPPORTED", GODOT_CRASHES[test] + " (set aside on this target)")
+    for test, reason in set_aside_on(target.name).items():
+        if test in supported:
+            results[test] = ("UNSUPPORTED", reason)
             supported.remove(test)
     if getattr(target, "config", None) == "template_release":
-        set_aside = {**RELEASE_CRASHES, **RELEASE_DIFFERS, **(X86_RELEASE_CRASHES if "-x86_" in target.name else {})}
+        set_aside = {**RELEASE_CRASHES, **RELEASE_DIFFERS, **(INT_DIVISION_CRASHES if "-x86_" in target.name or target.name.startswith("web") else {})}
         for test in [test for test in supported if test in set_aside]:
             results[test] = ("UNSUPPORTED", set_aside[test] + " (set aside with --release)")
             supported.remove(test)
@@ -705,6 +730,9 @@ def utility_coverage():
 
 def self_test():
     """Check the parts that need no Godot."""
+    assert set_aside_on("web-side") == set_aside_on("web") and set_aside_on("web-threads-side") == set_aside_on("web-threads")
+    assert "res://gdnc/autoload_access_thread.gd" in set_aside_on("web") and "res://gdnc/autoload_access_thread.gd" not in set_aside_on("web-threads")
+    assert set(set_aside_on("windows-x86_32")) == set(set_aside_on("android-arm64")) == set(GODOT_CRASHES) and not set_aside_on("host")
     assert BYTES_HASH.sub("", "a\n9066100 bytes, sha256 811f69c7\nNaN-blind sha256 99\n") == "a\nNaN-blind sha256 99\n"
     missing = utility_coverage()
     assert not missing, f"new GDScript utility functions to port to bridge/src/gdnc_utility.cpp: {missing}"
@@ -836,7 +864,7 @@ def main():
     counts = {status: sum(1 for s, _ in results.values() if s == status) for status in ("PASS", "FAIL", "UNSUPPORTED")}
     print(f"pass {counts['PASS']} / fail {counts['FAIL']} / unsupported {counts['UNSUPPORTED']} of {len(results)}")
 
-    if args.strip_names or args.target.startswith(GODOT_CRASHES_TARGETS):
+    if args.strip_names or set_aside_on(args.target):
         # Compared with the baseline, without the tests set aside.
         args.update = False
         results = {test: result for test, result in results.items() if not (result[1] or "").endswith(("(set aside with --strip-names)", "(set aside with --release)", "(set aside on this target)"))}
@@ -848,7 +876,7 @@ def main():
         print("note: --update is ignored with --only (the baseline covers every test)")
     old = parse_results(BASELINE.read_text()) if BASELINE.exists() else {}
     if not args.only and not args.strip_names:
-        missing = missing_from_results(old, set(results) | (set(GODOT_CRASHES) if args.target.startswith(GODOT_CRASHES_TARGETS) else set()))
+        missing = missing_from_results(old, set(results) | set(set_aside_on(args.target)))
         if missing:
             print("FAIL baseline tests that passed were not run:\n  " + "\n  ".join(missing))
             return 1

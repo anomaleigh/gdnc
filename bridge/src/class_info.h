@@ -187,7 +187,7 @@ struct ClassInfo {
 	// message, UTF-8): printed when it loads
 	// (GDNCLoader::_load()). Typically a call with constant arguments
 	// Godot folds that fails, such as posmod(5, 0). "P" entries, for a
-	// script naming editor or add-on classes or singletons, one for each set
+	// script naming classes or singletons a game's engine may lack, one for each set
 	// of them missing where its analysis fails: the names, comma-separated,
 	// \x1f, then the analyser's errors where they are missing, each its
 	// line, \x1e and its message, separated by \x1d (fails_to_load_here()).
@@ -412,7 +412,8 @@ void fail_dependent(const CompiledClass *p_compiled, const godot::String &p_path
 
 // Whether the script `p_compiled` fails to load in this engine, as
 // GDScript fails a script naming a class or singleton it lacks (an editor
-// class, in an export template; an add-on's, where its library is missing):
+// class, in an export template; an add-on's, where its library is missing;
+// one of the engine's own the platform's templates are built without):
 // if so, returns true, having printed, as `p_print` says,
 // GDScript::reload()'s errors for `p_path` (a compile), and the loader's (a
 // compile by the resource loader).

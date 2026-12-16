@@ -258,10 +258,11 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 // with, read and set in place by emit_compiled_member() (none with a
 // setter or getter), and in `r_declared` the script declaring the type.
 const IRMember *ScriptEmitter::compiled_member(const IRAddress &p_base, const StringName &p_name, int &r_declared) const {
-	if (p_base.mode == Address::SELF || (p_base.type.kind != GDScriptDataType::SCRIPT && p_base.type.kind != GDScriptDataType::GDSCRIPT)) {
+	const GDScriptDataType type = object_type(p_base);
+	if (p_base.mode == Address::SELF || (type.kind != GDScriptDataType::SCRIPT && type.kind != GDScriptDataType::GDSCRIPT)) {
 		return nullptr;
 	}
-	r_declared = script_type_index(p_base.type);
+	r_declared = script_type_index(type);
 	if (r_declared < 0) {
 		return nullptr;
 	}
@@ -368,7 +369,7 @@ bool ScriptEmitter::emit_object_named(const IROp &p_op, bool p_set) {
 	}
 	const String name = text(p_op, "name");
 	const IRAddress &object = address(p_op, p_set ? "target" : "source");
-	const StringName class_name = engine_class_of(object.type);
+	const StringName class_name = engine_class_of(object_type(object));
 	String object_pointer = vformat("gdnc::validated_object(gdnc::as_variant(%s))", read(object));
 	// A get and then a set of the same object on one line (`node.position
 	// += v`), with only native arithmetic between: the set reuses the
@@ -418,8 +419,8 @@ bool ScriptEmitter::emit_untyped_field(const IROp &p_op) {
 	const IRAddress &base = address(p_op, "source");
 	const IRAddress &target = address(p_op, "target");
 	const StringName name = text(p_op, "name");
-	if (base.type.has_type()) {
-		return false; // A typed value's fields and properties have their own paths.
+	if (object_type(base).has_type()) {
+		return false; // A typed value's fields and properties have their own paths, an object's too.
 	}
 	const Kind target_kind = kind_of(target.type);
 	Vector<Variant::Type> types;

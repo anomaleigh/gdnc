@@ -6,7 +6,7 @@ fully compiled game. No `.gd` file ships (requirements.md §8.3).
 
 ## What happens in an export
 
-Every export preset (macOS, Linux, Windows, Android, iOS, visionOS) gains a
+Every export preset (macOS, Linux, Windows, Android, iOS, visionOS, Web) gains a
 **GDNC** group of options.
 The main one, **Compile Scripts** (`gdnc/compile_scripts`), is on by
 default; the others are below. With it on, the export:
@@ -71,6 +71,7 @@ Windows, Linux, macOS and Android games can all be exported from any one of
 the desktop systems; Android needs no NDK, as its runtime pack carries the
 part of the NDK a link needs. iOS and visionOS games need a Mac with Xcode,
 whose compiler GDNC uses for them, as Godot's own export of them does.
+Web games need Emscripten ([below](#web-exports)).
 
 Some presets build several libraries in one export:
 
@@ -90,6 +91,7 @@ slice when the preset builds several), for crash reports and profilers
 ([debugging.md](debugging.md), [profiling.md](profiling.md)). macOS symbol
 files need Xcode's command line tools (`dsymutil`): a macOS export from
 another system, or from a Mac without them, writes none and the log warns.
+Web exports have no symbol files.
 Turn on **Keep Symbols** (`gdnc/keep_symbols`) in the preset for a build you ship: its symbol files are
 then kept until you delete them. Those of every other export are replaced
 by the next export for the same target (platform and architecture) and
@@ -99,16 +101,95 @@ is tens of MB).
 ## A clean export
 
 Turning **Compile Scripts** off exports the scripts as GDScript, but Godot
-still ships GDNC's `.gdextension` (and its library for the platform, if an
-earlier compiled export left one in `addons/gdnc/bin/`): the game loads
-GDNC's library, which stays inert, or reports at startup that it is
-missing. An extension cannot leave itself out of an export, so for a clean
+still ships GDNC's `.gdextension` and its library for the platform, if an
+earlier compiled export left one in `addons/gdnc/bin/`; the game loads the
+library, which stays inert. If the project has had a compiled export but
+none for this platform, Godot's export fails, as the library the
+`.gdextension` names is not there ("Failed to open
+...libgdnc..."). An extension cannot leave itself out of an export, so for a clean
 export, with nothing from GDNC, also add `addons/gdnc/*` to the preset's
 **Filters to exclude files/folders** (Resources tab). The game then
 ships the same files as the project would without GDNC. The GDNC options
 say so while Compile Scripts is off and the addon is still exported; an
 export that compiles with the addon excluded fails, as its game could not
 load its compiled scripts.
+
+## Export templates
+
+A compiled game is made for the exact Godot your editor is, and could crash
+on another. So an export is refused if its template, the installed one or
+the preset's custom one, was not built from the same Godot commit as the
+editor. Godot's official templates for the editor's version always are.
+
+To use templates you build yourself, build them from a git checkout of the
+editor's commit (`git checkout 4.8-stable` for the official 4.8 editor);
+build options, such as leaving modules out, can differ. Godot's source
+archives do not work: an engine built from one does not name its commit, so
+GDNC cannot tell what it is. An editor built from one is not checked
+against its templates, for the same reason.
+
+With **Compile Scripts** off, GDNC checks nothing: any template works.
+
+## Web exports
+
+A web export needs one thing more than the others, and some a second:
+
+1. **Emscripten**, the compiler Godot's web templates are built with, in
+   exactly their version: 6.0.12 for Godot 4.8. GDNC does not download it.
+   Install it with [emsdk](https://emscripten.org/docs/getting_started/downloads.html):
+
+   ```sh
+   git clone https://github.com/emscripten-core/emsdk.git
+   cd emsdk
+   ./emsdk install 6.0.12
+   ./emsdk activate 6.0.12
+   ```
+
+   (on Windows, `emsdk` in place of `./emsdk`), then name the `emsdk`
+   folder in the editor setting `gdnc/web/emscripten_path` (Editor
+   Settings, search for "emscripten"). The environment variable `EMSDK`,
+   which `emsdk_env` sets, comes before the setting; with neither, GDNC
+   uses the `em++` on PATH. With none, or another version, the export
+   fails and says which version it needs.
+2. **Extensions Support** on, in the preset's Variant options, for exports
+   that ship the compiled scripts beside the engine (below): debug exports,
+   and the release exports listed there. Without it such an export fails and
+   says so. A preset that has it on can keep it on for every export.
+
+**A release export links the compiled scripts into Godot's web engine**, the
+fastest way: GDNC builds the game its own engine from Godot's, unchanged but
+for the scripts in it, and the export holds the same files as an interpreted
+one. This takes a minute or so, and the preset's settings stay as they were.
+
+**Some exports ship the scripts beside the engine instead**, as a
+`libgdnc.web...wasm` file to upload with the game's others, on Godot's
+template with Extensions Support:
+
+- debug exports;
+- games with another GDExtension that has a web library, with Extensions
+  Support on (without it, Godot leaves that extension out);
+- presets with a custom release template of their own;
+- projects whose `addons/gdnc/gdnc.gdextension` is from before 1.0.0-rc5;
+- when Godot's standard web template is not installed.
+
+They behave the same, and [benchmarks.md](benchmarks.md#web-exports) has the
+speed and download size of both. The export's output names the method when it
+links: "the game's scripts are linked into the web engine".
+
+**Thread Support**, in the same options, can be on or off: GDNC builds for
+either. With it on, the site must send the headers Godot's threaded web
+games need (`Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`).
+
+A browser gives a page much less stack than a program has. A function that
+calls itself through the engine (`call()`, a signal, a Callable) should stay
+within 500 levels; deeper, the page can stop with "Maximum call stack size
+exceeded". A compiled function that calls itself directly ran 2,000 levels
+deep in Chrome.
+
+Not available on the web: symbol files, so crash reports and profilers show
+no script lines, and Run Compiled, which runs on your machine. Godot's
+debugger has not been tried with compiled web games.
 
 ## Names in release builds
 
@@ -183,7 +264,7 @@ Downloads come in packs, so an export fetches only what it needs:
 | `gdnc-runtime-<version>-linux-x86_64.zip` | … for Linux x86-64 games | 28 MB |
 | `gdnc-runtime-<version>-linux-arm64.zip` | … for Linux arm64 games | 32 MB |
 | `gdnc-runtime-<version>-windows-x86_64.zip` | … for Windows games | 35 MB |
-| `gdnc-runtime-<version>-<target>.zip` | one for each other target: macOS x86-64, Linux x86-32 and arm32, Windows arm64 and x86-32, Android (arm64, arm32, x86-64, x86), iOS and visionOS (device and simulator) | |
+| `gdnc-runtime-<version>-<target>.zip` | one for each other target: macOS x86-64, Linux x86-32 and arm32, Windows arm64 and x86-32, Android (arm64, arm32, x86-64, x86), iOS and visionOS (device and simulator), web (with and without threads: 52 MB each, as they also hold Godot's web engine, ready to link into) | |
 
 A universal macOS export needs both macOS runtime packs; iOS and visionOS
 each need their device and simulator packs. Host packs are published for
@@ -363,4 +444,4 @@ The compiler can also be run directly. `gdnc build` is what an export runs:
   Strings, mods), symbol files and `gdnc symbolize`.
 - `tools/phase7_check.py`: every export platform (macOS universal, Linux
   x86-32 and arm32 in Docker, Windows arm64 and x86-32, Android, iOS in
-  the simulator, visionOS).
+  the simulator, visionOS, the web in headless Chrome).

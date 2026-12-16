@@ -1,4 +1,5 @@
-# Every engine singleton an exported game has, read from compiled code.
+# Every engine singleton an exported game has on every platform, read from
+# compiled code (TextureStreaming, which the web lacks: platform_classes.gd).
 # Some are freed after extensions are unloaded (unregister_core_types()
 # frees Time, IP and ResourceUID after the GDExtension manager): compiled
 # code must leave nothing of its own bound to any of them, or the engine
@@ -13,7 +14,7 @@ func test():
 			NavigationServer3DManager, PhysicsServer3DManager, NavigationMeshGenerator, IP,
 			Geometry2D, Geometry3D, ResourceLoader, ResourceSaver, Marshalls, TranslationServer,
 			Input, InputMap, EngineDebugger, GDExtensionManager, ResourceUID, WorkerThreadPool,
-			ThemeDB, TextureStreaming, JavaClassWrapper, JavaScriptBridge, AccessibilityServer,
+			ThemeDB, JavaClassWrapper, JavaScriptBridge, AccessibilityServer,
 			AudioServer, CameraServer, DisplayServer, NativeMenu, RenderingServer,
 			NavigationServer2D, NavigationServer3D, PhysicsServer2D, PhysicsServer3D, XRServer]
 	var missing := singletons.filter(func(singleton): return singleton == null)

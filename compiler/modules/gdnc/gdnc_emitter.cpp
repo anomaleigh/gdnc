@@ -1146,11 +1146,12 @@ void ScriptEmitter::declare_storage(const String &p_type, const String &p_name) 
 // nothing, for any other storage. A String or StringName is held over
 // gdnc::LocalString or LocalStringName, and a packed array over
 // gdnc::EmptyPacked, empty without an engine call (gdnc::assign() moves
-// them on). Any other (Array, Dictionary, NodePath, Callable, Signal) is
-// the value inside a Variant made with its type, `p_name`_variant, as the
-// interpreter makes a call's result (VariantInternal::initialize()):
+// them on). Any other is the value inside a Variant made with its type, as
+// the interpreter makes a call's result (VariantInternal::initialize()):
 // godot-cpp's value would be built, copied into the target and destroyed
-// through three engine calls.
+// through three engine calls. For an Array, Dictionary or NodePath that is
+// gdnc::ResultSlot, made without an engine call; for a Callable or Signal,
+// `p_name`_variant, made by the engine.
 String ScriptEmitter::declare_heap_result(const String &p_storage, const String &p_name) {
 	if (p_storage == "String" || p_storage == "StringName") {
 		declare_storage(p_storage, p_name);
@@ -1165,6 +1166,11 @@ String ScriptEmitter::declare_heap_result(const String &p_storage, const String 
 			line(vformat("gdnc::EmptyPacked<%s> %s_storage;", p_storage, p_name));
 			line(vformat("%s &%s = %s_storage.get();", p_storage, p_name, p_name));
 			return vformat("std::move(%s)", p_name);
+		}
+		if (type == Variant::ARRAY || type == Variant::DICTIONARY || type == Variant::NODE_PATH) {
+			line(vformat("gdnc::ResultSlot %s_slot(Variant::%s);", p_name, type == Variant::ARRAY ? "ARRAY" : type == Variant::DICTIONARY ? "DICTIONARY" : "NODE_PATH"));
+			line(vformat("%s &%s = *gdnc::internal_pointer<%s>(%s_slot.get());", p_storage, p_name, p_storage, p_name));
+			return vformat("std::move(%s_slot.taken())", p_name);
 		}
 		declare_storage("Variant", p_name + "_variant");
 		line(vformat("gdnc::construct_empty(%s_variant, %s);", p_name, type_enum(type)));
@@ -1727,6 +1733,7 @@ bool ScriptEmitter::emit_function(int p_index) {
 	keyed_index_ops.clear();
 	untyped_format_ops.clear();
 	typed_native_locals.clear();
+	find_object_locals();
 	if (coroutine) {
 		find_typed_native_locals();
 		return emit_coroutine(p_index);

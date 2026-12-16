@@ -13,13 +13,18 @@ one self-contained folder (nothing is installed anywhere else):
                              godot-cpp's bindings for 32-bit targets)
         runtime/<target>/<config>/libgdnc_runtime.a
                              godot-cpp and the bridge, prebuilt for every target
+        runtime/web-<threads>/engine/
+                             Godot's web engine in a form a release export
+                             links its game into (tools/build_web_engine.py),
+                             with GDNC's runtime for it in linked/
         runtime/android-<arch>/sysroot/
                              the Android NDK's system headers and libraries
                              for that target (zig_build.android_sysroot())
         runtime/flags.json   compile and link flags per target and config,
                              taken from tools/zig_build.py, with the include
                              folders and, for iOS and visionOS, the Xcode SDK
-                             whose clang builds them
+                             whose clang builds them, or for the web, the
+                             Emscripten version that does
         licences/            the licences of what the bundle contains
         VERSION              Godot version and a digest of what compiled
                              code depends on (headers, flags, gdnc_cli.gd,
@@ -58,6 +63,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_web_engine  # noqa: E402
 import godot_version  # noqa: E402
 import zig_build  # noqa: E402
 from run_compiled import host_target  # noqa: E402
@@ -156,9 +162,10 @@ def flags(targets):
     manifest = {}
     for target in targets:
         manifest[target] = {}
-        for config in zig_build.CONFIGS:
+        for config in zig_build.configs(target):
             compile_flags = [flag for flag in zig_build.compile_flags(target, config) if not flag.startswith("-I")]
-            link_flags = zig_build.link_flags(target, config) + zig_build.entry_link_flags(target)
+            # Linked into the engine, the engine refers to the entry point.
+            link_flags = zig_build.link_flags(target, config) + ([] if config == zig_build.LINKED else zig_build.entry_link_flags(target))
             manifest[target][config] = {
                 "compile": compile_flags,
                 "link": link_flags,
@@ -167,6 +174,9 @@ def flags(targets):
             }
             if target in zig_build.SDKS:
                 manifest[target][config]["sdk"] = zig_build.SDKS[target]
+            if zig_build.is_web(target):
+                # The version `gdnc build` requires of the installed Emscripten.
+                manifest[target][config]["emscripten"] = zig_build.emscripten_version()
             if target in zig_build.NDK_TRIPLES:
                 # runtime/<target>/sysroot, the NDK release it comes from.
                 manifest[target][config]["sysroot"] = {"triple": zig_build.NDK_TRIPLES[target], "ndk": zig_build.ndk_version()}
@@ -186,11 +196,17 @@ def package(link_zig, targets, host=True):
     if host:
         package_host(out, link_zig)
     for target in targets:
-        for config in zig_build.CONFIGS:
+        for config in zig_build.configs(target):
             print(f"runtime {target} {config}", flush=True)
             zig_build.build_runtime(target, config, out / "runtime" / target / config / "libgdnc_runtime.a")
         # The runtime is godot-cpp plus GDNC's bridge, and is linked into games.
         shutil.copy2(zig_build.GODOT_CPP / "LICENSE.md", out / "runtime" / target / "godot-cpp-LICENSE.md")
+        if zig_build.is_web(target):
+            print(f"engine {target}", flush=True)
+            build_web_engine.build(target, out / "runtime" / target / zig_build.LINKED / "libgdnc_runtime.a", out / "runtime" / target / "engine")
+            # The engine's licences, as in the host pack.
+            for licence in ("LICENSE.txt", "COPYRIGHT.txt"):
+                shutil.copy2(zig_build.GODOT_CPP.parent / "godot" / licence, out / "runtime" / target / f"godot-{licence}")
         if target in zig_build.NDK_TRIPLES:
             copy_sysroot(target, out / "runtime" / target)
         # The plugin installs a runtime only beside the host pack it was

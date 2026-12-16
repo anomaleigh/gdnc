@@ -6,8 +6,10 @@
 #   - the prebuilt runtime for every target, once, as
 #     gdnc-runtime-<Godot version>-<target>.zip (the same for every host):
 #     on Linux, one runner per target side by side (one runner for them all
-#     took over 2.5 hours), except iOS and visionOS, which need Xcode and so
-#     a Mac;
+#     took over 2.5 hours; the web's install Emscripten, and also build
+#     Godot's web engine for games to link into, a few minutes more:
+#     tools/build_web_engine.py), except iOS and
+#     visionOS, which need Xcode and so a Mac;
 #   - the GDNC addon a project installs, as gdnc-addon-<Godot version>.zip;
 # checks each host pack, then publishes every pack with its .sha256 to the
 # rolling release godot-<Godot version>, which is where the editor plugin
@@ -89,6 +91,21 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: ${{ env.ZIG_VERSION }}
+      - name: Install Emscripten, in the version Godot's web templates are built with
+        if: startsWith(matrix.target, 'web-')
+        run: |
+          set -euo pipefail
+          version=$(python -c "import sys; sys.path.insert(0, 'tools'); import zig_build; print(zig_build.emscripten_version())")
+          git clone --depth 1 --branch "$version" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          python "$RUNNER_TEMP/emsdk/emsdk.py" install "$version"
+          python "$RUNNER_TEMP/emsdk/emsdk.py" activate "$version"
+          echo "EMSDK=$RUNNER_TEMP/emsdk" >> "$GITHUB_ENV"
+      - name: Install what Godot's own build needs
+        if: startsWith(matrix.target, 'web-')
+        # pkg-config: Godot's build runs it on Linux whatever it builds for.
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config
+          python -m pip install scons "zstandard; python_version < '3.14'"
       - name: Build the runtime pack
         run: python tools/package_toolchain.py --runtime-only --zip --targets ${{ matrix.target }}
       - uses: actions/upload-artifact@v7

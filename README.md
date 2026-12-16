@@ -19,12 +19,14 @@ GDNC 1.0 targets Godot 4.8 stable.
   does: the same output, the same runtime errors with the same messages,
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
-- **Faster, and never slower.** In release exports, typed code doing heavy
-  computation runs up to 18× faster than interpreted. Untyped logic runs
-  3.3–5.2× faster (untyped locals that hold one type, as code often has
-  them, 3.3–52×), and engine-heavy code 1.2–1.8× faster, since most of its
-  time is spent in the engine. A real game's computer-against-computer
-  matches run 5.7× faster ([benchmarks](docs/benchmarks.md)).
+- **Faster, and never slower.** In release exports for desktop and mobile,
+  typed code doing heavy computation runs up to 17× faster than
+  interpreted. Untyped logic runs 3.3–5.3× faster (untyped locals that hold
+  one type, as code often has them, 3.2–49×), and engine-heavy code
+  1.2–1.8× faster, since most of its time is spent in the engine. A real game's computer-against-computer
+  matches run 5.8× faster ([benchmarks](docs/benchmarks.md)). Web exports
+  have [their own figures](docs/benchmarks.md#web-exports): the same matches
+  run 5.3× faster there.
 - **Nothing new to learn.** No annotations, no special subset, no changes
   to your scripts. You write, run and debug GDScript as usual: F5 still
   runs interpreted, with hot reload.
@@ -40,7 +42,8 @@ GDNC 1.0 targets Godot 4.8 stable.
 - **Exporting:** Godot's normal Export button, or
   `godot --headless --export-release` in CI. Windows, Linux, macOS and
   Android games can be exported from any of the three desktop systems,
-  with a bundled zig toolchain; iOS and visionOS need a Mac with Xcode. Nothing needs installing system-wide. Debug and release
+  with a bundled zig toolchain; iOS and visionOS need a Mac with Xcode, and web
+  games need Emscripten ([how](docs/exporting.md#web-exports)). Nothing needs installing system-wide. Debug and release
   exports both work ([exporting](docs/exporting.md)).
 - **Running compiled without exporting:** the editor's **Run Compiled**
   button.
@@ -70,7 +73,8 @@ GDNC 1.0 targets Godot 4.8 stable.
 
 GDNC is pre-release. It exports for every platform Godot exports to:
 macOS (arm64, x86-64, universal), Linux and Windows (x86-64, arm64, x86-32;
-Linux also arm32), Android (arm64, arm32, x86-64, x86), iOS and visionOS.
+Linux also arm32), Android (arm64, arm32, x86-64, x86), iOS, visionOS and the
+web (with and without threads).
 It supports single-precision Godot, as the official builds are; a
 double-precision engine build (`precision=double`) disables GDNC with an
 error.
@@ -175,24 +179,26 @@ there were then. Each is compared between a compiled and an interpreted
 export made with Godot's official template (in the iOS simulator, with
 Godot's engine built for it from the same source). No test failed; the rest
 are set aside, as explained below. Checked against Godot 4.8 stable on
-2026-12-14 and 2026-12-15.
+2026-12-14 to 2026-12-16.
 
 | Platform | Architecture | Built | Run here | Debug conformance | Release conformance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | macOS | arm64 | yes | yes | 573/573 | 500/573 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | — | done |
-| Linux | x86-64 | yes | yes (Docker) | — | 492/572 | done |
-| Linux | arm64 | yes | yes (Docker) | — | 499/572 | done |
+| Linux | x86-64 | yes | yes (Docker) | 574/574 | 492/572 | done |
+| Linux | arm64 | yes | yes (Docker) | 574/574 | 499/572 | done |
 | Linux | x86-32 | yes | yes (Docker, emulated) | 570/570 | 493/573 | done |
 | Linux | arm32 | yes | yes (Docker, emulated) | 570/570 | 499/572 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 572/573 | 492/573 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 576/577 | 496/577 | done |
 | Windows | arm64 | yes | not yet | — | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 572/573 | 492/573 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 576/577 | 496/577 | done |
 | Android | arm64 | yes | yes (emulator, Android 15) | 572/573 | 499/573 | done |
 | Android | arm32, x86-64, x86 | yes | no | — | — | built only |
 | iOS | arm64 | device and simulator | yes (simulator) | 573/573 | 500/573 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | — | built only |
+| Web | single-threaded | yes | yes (headless Chrome, macOS) | 573/577 | 493/577 | done |
+| Web | multi-threaded | yes | yes (headless Chrome, macOS) | 575/577 | 495/577 | done |
 
 "Built only" means the GDNC library is checked for its format,
 architecture and dependencies (`tools/phase5_check.py`,
@@ -206,11 +212,16 @@ Release exports set more tests aside: 61 list or compute names at run time,
 which release name stripping changes ([docs/exporting.md](docs/exporting.md));
 after the error in 9, Godot's release interpreter leaves a value of another
 type in a typed variable, which compiled code cannot hold; and 3 crash that
-interpreter (10 on x86, where dividing an int by zero crashes it too).
+interpreter (10 on x86 and the web, where dividing an int by zero crashes it
+too).
 
 On Windows and Android, `objects_by_pointer_freed.gd` is set aside: passing a
 freed object to `add_child()` crashes Godot's own builds there, interpreted
-too. On Windows and on x86-64 Linux the inline maths tests compare results
+too. The web sets it aside for the same reason, and
+`object_property_freed.gd`, where Godot's own result varies; without
+threads, two tests that need them as well.
+
+On Windows and on x86-64 Linux the inline maths tests compare results
 with every NaN alike, as Godot's builds can give a NaN another sign
 (requirements.md, the sign of a NaN).
 

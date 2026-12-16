@@ -2,7 +2,7 @@
 //
 // Adds the export option "Compile scripts with GDNC" (gdnc/compile_scripts,
 // on by default) to the presets of every platform GDNC builds for (desktop,
-// Android, iOS, visionOS), and four more, off by
+// Android, iOS, visionOS, web), and four more, off by
 // default: "Keep Public Names", "Strip Names Aggressively", "Protect
 // Strings" and "Keep Symbols", which marks a build that ships,
 // so its symbol files are kept (docs/exporting.md). With the first on, an
@@ -53,6 +53,13 @@ class GDNCExportPlugin : public godot::EditorExportPlugin {
 	// Whether the current export compiles (the preset's option).
 	bool compiling() const;
 
+	// While a release web export whose game is linked into the engine runs:
+	// the template that holds both, which _get_export_options_overrides()
+	// gives Godot in place of the preset's.
+	godot::String linked_template;
+	// Sets linked_template, and has Godot ask for the overrides again.
+	void set_linked_template(const godot::String &p_path);
+
 	// The file being customized, and the stand-ins made for its built-in
 	// scripts, by instance ID of the GDScript, so one shared by several
 	// objects gets one stand-in.
@@ -79,7 +86,9 @@ public:
 	godot::TypedArray<godot::Dictionary> _get_export_options(const godot::Ref<godot::EditorExportPlatform> &p_platform) const override;
 	godot::String _get_export_option_warning(const godot::Ref<godot::EditorExportPlatform> &p_platform, const godot::String &p_option) const override;
 	godot::PackedStringArray _get_export_features(const godot::Ref<godot::EditorExportPlatform> &p_platform, bool p_debug) const override;
+	godot::Dictionary _get_export_options_overrides(const godot::Ref<godot::EditorExportPlatform> &p_platform) const override;
 	void _export_begin(const godot::PackedStringArray &p_features, bool p_is_debug, const godot::String &p_path, uint32_t p_flags) override;
+	void _export_end() override;
 	void _export_file(const godot::String &p_path, const godot::String &p_type, const godot::PackedStringArray &p_features) override;
 
 	bool _begin_customize_scenes(const godot::Ref<godot::EditorExportPlatform> &p_platform, const godot::PackedStringArray &p_features) const override { return compiling(); }

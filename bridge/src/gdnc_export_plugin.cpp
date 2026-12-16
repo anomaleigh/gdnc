@@ -3,6 +3,7 @@
 #include "gdnc_export_plugin.h"
 
 #include "gdnc_export_files.h"
+#include "gdnc_export_template.h"
 #include "gdnc_progress.h"
 #include "gdnc_script.h"
 #include "gdnc_toolchain.h"
@@ -41,21 +42,23 @@ bool GDNCExportPlugin::compiling() const {
 
 bool GDNCExportPlugin::_supports_platform(const Ref<EditorExportPlatform> &p_platform) const {
 	const String os = p_platform->get_os_name();
-	return os == "macOS" || os == "Linux" || os == "Windows" || os == "iOS" || os == "visionOS" || os == "Android";
+	return os == "macOS" || os == "Linux" || os == "Windows" || os == "iOS" || os == "visionOS" || os == "Android" || os == "Web";
 }
 
 TypedArray<Dictionary> GDNCExportPlugin::_get_export_options(const Ref<EditorExportPlatform> &p_platform) const {
 	TypedArray<Dictionary> options;
-	const auto add = [&](const char *p_name, bool p_default) {
+	const auto add = [&](const char *p_name, bool p_default, bool p_update_visibility = false) {
 		Dictionary property;
 		property["name"] = p_name;
 		property["type"] = Variant::BOOL;
 		Dictionary option;
 		option["option"] = property;
 		option["default_value"] = p_default;
+		option["update_visibility"] = p_update_visibility;
 		options.push_back(option);
 	};
-	add(OPTION, true);
+	// Setting it has Godot ask for the overrides again (set_linked_template()).
+	add(OPTION, true, true);
 	for (const auto &build_option : BUILD_OPTIONS) {
 		add(build_option.option, false);
 	}
@@ -87,6 +90,34 @@ PackedStringArray GDNCExportPlugin::_get_export_features(const Ref<EditorExportP
 	return compiling() ? PackedStringArray({ "gdnc" }) : PackedStringArray();
 }
 
+void GDNCExportPlugin::set_linked_template(const String &p_path) {
+	linked_template = p_path;
+	// Godot reads the overrides before an export starts, when it does not
+	// tell whether it is a debug one, and again when an option with
+	// update_visibility is set (EditorExportPreset::_set()): so the option
+	// is set to what it is. EditorExportPlatformWeb::export_project() reads
+	// the template after _export_begin().
+	get_export_preset()->set(OPTION, get_option(OPTION));
+}
+
+Dictionary GDNCExportPlugin::_get_export_options_overrides(const Ref<EditorExportPlatform> &p_platform) const {
+	Dictionary overrides;
+	if (!linked_template.is_empty() && p_platform->get_os_name() == "Web") {
+		overrides["custom_template/release"] = linked_template;
+		// What the engine in it is, which picks the files Godot ships and
+		// those an installed web app waits for.
+		overrides["variant/extensions_support"] = false;
+	}
+	return overrides;
+}
+
+void GDNCExportPlugin::_export_end() {
+	if (!linked_template.is_empty()) {
+		DirAccess::remove_absolute(linked_template); // As large as the engine, and made again by each export.
+		set_linked_template(String());
+	}
+}
+
 void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p_is_debug, const String &p_path, uint32_t p_flags) {
 	if (!compiling()) {
 		return;
@@ -98,15 +129,16 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 	// Android export one per enabled ABI, each built separately.
 	const String os = context.platform->get_os_name();
 	PackedStringArray archs;
-	for (const char *candidate : { "universal", "arm64", "x86_64", "x86_32", "arm32" }) {
+	for (const char *candidate : { "universal", "arm64", "x86_64", "x86_32", "arm32", "wasm32" }) {
 		if (p_features.has(candidate) && (archs.is_empty() || os == "Android")) {
 			archs.push_back(candidate);
 		}
 	}
 	for (const String &arch : archs) {
-		const String target = gdnc::target_for(os, arch);
+		// The web has one architecture, and a library per thread mode.
+		const String target = gdnc::target_for(os, arch == "wasm32" ? String(p_features.has("threads") ? "threads" : "nothreads") : arch);
 		if (target.is_empty()) {
-			context.error = "GDNC cannot build for " + os + " " + arch + " (supported: macOS universal, arm64 and x86_64; Linux x86_64, x86_32, arm64 and arm32; Windows x86_64, x86_32 and arm64; Android arm64, arm32, x86_64 and x86_32; iOS and visionOS arm64).";
+			context.error = "GDNC cannot build for " + os + " " + arch + " (supported: macOS universal, arm64 and x86_64; Linux x86_64, x86_32, arm64 and arm32; Windows x86_64, x86_32 and arm64; Android arm64, arm32, x86_64 and x86_32; iOS and visionOS arm64; Web).";
 			break;
 		}
 		context.targets.push_back(target);
@@ -115,6 +147,24 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 	context.features = p_features;
 	if (archs.is_empty()) {
 		context.error = "GDNC found no architecture in the " + os + " export's features.";
+	} else {
+		context.export_template = gdnc::export_template(context.platform, get_export_preset(), p_features, archs[0], p_is_debug);
+	}
+	if (os == "Web") {
+		// A release game is linked into Godot's standard engine, which is
+		// faster than a library beside it (docs/benchmarks.md); not with a
+		// template of the project's own, or beside another extension's
+		// library, which only the engine with Extensions Support loads.
+		const String standard = gdnc::standard_web_template(context.platform, p_features);
+		if (!p_is_debug && String(get_export_preset()->get("custom_template/release")).strip_edges().is_empty() && FileAccess::file_exists(standard) &&
+				gdnc::links_into_web_engine(gdnc::export_features(p_features, "wasm32"), p_features.has("web_extensions"))) {
+			context.export_template = standard;
+			context.linked_template = ProjectSettings::get_singleton()->globalize_path("res://.godot/gdnc/web_template.zip");
+		} else if (!p_features.has("web_extensions")) {
+			// Godot's other web template loads no GDExtension: the game would
+			// start without any of its scripts.
+			context.error = "this compiled web export needs Extensions Support (docs/exporting.md, Web exports): turn it on in the preset's Variant options, or turn off Compile Scripts to export it interpreted.";
+		}
 	}
 	context.config = p_is_debug ? "template_debug" : "template_release";
 	Ref<Crypto> crypto;
@@ -159,6 +209,9 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 		any_export_failed = true;
 		context.platform->add_message(EditorExportPlatform::EXPORT_MESSAGE_ERROR, "GDNC", context.error);
 		UtilityFunctions::printerr("GDNC: export failed: ", context.error);
+	} else if (!context.linked_template.is_empty()) {
+		UtilityFunctions::print("GDNC: the game's scripts are linked into the web engine");
+		set_linked_template(context.linked_template);
 	}
 }
 

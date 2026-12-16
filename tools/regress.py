@@ -12,8 +12,8 @@
   through the plugin, Run Compiled, built-in scripts). Run before each merge.
 - full: every check: the quick ones, every phase's export checks (all
   targets, Linux in Docker, iOS), the debuggers, the feature tour and map,
-  the conformance suite with stripped names, in release, on 32-bit
-  Linux (x86-32 and arm32, in Docker) and in the iOS simulator, the differential fuzzer's fixed
+  the conformance suite with stripped names, in release, on Linux
+  (x86-32, arm32, x86-64 and arm64, in Docker) and in the iOS simulator, the differential fuzzer's fixed
   set of random scripts (here and on 32-bit Linux), the real projects' release
   exports played and timed, and Godot's demo projects. Run once a batch of
   work is merged.
@@ -194,6 +194,8 @@ STEPS = [
     # At the same time: each spends most of its time waiting on emulation.
     ("conformance_32bit", "full", together(("conformance_x86_32", check("conformance", "--target", "linux-x86_32")),
                                            ("conformance_arm32", check("conformance", "--target", "linux-arm32")))),
+    ("conformance_64bit", "full", together(("conformance_x86_64", check("conformance", "--target", "linux-x86_64")),
+                                           ("conformance_arm64", check("conformance", "--target", "linux-arm64")))),
     # The iOS simulator: an Apple engine build, and a log that prints each engine error's code with its message.
     ("conformance_ios", "full", check("conformance", "--target", "ios-simulator")),
     ("corpus", "full", check("corpus_check")),

@@ -28,15 +28,18 @@
 #
 #   build [--toolchain <dir>] --target <target> --config <config> [--key <hex>]
 #         [--symbols <dir>] [--keep-public-names] [--strip-names-aggressively]
-#         [--protect-strings] [--leave-out <file>] [--stop-file <file>] [--parent-pid <pid>] <out>
+#         [--protect-strings] [--leave-out <file>] [--stop-file <file>] [--parent-pid <pid>]
+#         [--emscripten <dir>] [--web-template <zip>] <out>
 #                        Compile every script and build the game's GDExtension
 #                        library <out> (an absolute path) with the toolchain
-#                        bundle's zig (Xcode's clang for iOS and visionOS)
+#                        bundle's zig (Xcode's clang for iOS and visionOS,
+#                        an installed Emscripten for the web)
 #                        and prebuilt runtime (tools/package_toolchain.py).
 #                        <target> is <platform>-<architecture> for macOS
 #                        (arm64, x86_64, or universal for both in one file),
 #                        Linux and Windows (x86_64, x86_32, arm64; Linux also
-#                        arm32), Android (arm64, arm32, x86_64, x86_32), or
+#                        arm32), Android (arm64, arm32, x86_64, x86_32),
+#                        web-threads or web-nothreads, or
 #                        ios or visionos, which build an .xcframework for
 #                        devices and simulators; <config> is
 #                        template_debug or template_release. --key is the
@@ -56,6 +59,13 @@
 #                        project files an export does not ship: they are not
 #                        compiled, and the scripts that are cannot load them,
 #                        as in the exported game (bridge/src/gdnc_export_files.h).
+#                        --emscripten names the emsdk folder web builds use,
+#                        unless the environment variable EMSDK does; with
+#                        neither, they use the em++ on PATH.
+#                        --web-template (release web builds) names Godot's
+#                        standard web template: the game and GDNC are linked
+#                        into the engine itself, and <out> is that template
+#                        with the new engine (tools/build_web_engine.py).
 #                        --stop-file names a file whose existence stops the
 #                        build, failing, once the compiler runs already
 #                        started finish: the editor's Cancel button makes it.
@@ -116,6 +126,12 @@ var _start_object := RegEx.create_from_string("^(dll|S)?crt\\w*\\.(o|obj)$")
 
 # `build --stop-file`'s file, or "".
 var _stop_file := ""
+# The command that runs em++, for web builds, and the folder its compiler is
+# in (_find_emscripten()).
+var _emscripten := PackedStringArray()
+var _emscripten_home := ""
+# `build --web-template`'s file, or "".
+var _web_template := ""
 var _stop_said := false
 
 const BUNDLES := {
@@ -295,6 +311,7 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 	var key := ""
 	var symbols := ""
 	var leave_out := ""
+	var emscripten := ""
 	var name_options := { "strip": true }
 	var out := ""
 	var i := 0
@@ -303,7 +320,7 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 			i += 1
 			continue
 		match args[i]:
-			"--toolchain", "--target", "--config", "--key", "--symbols", "--leave-out", "--stop-file", "--parent-pid":
+			"--toolchain", "--target", "--config", "--key", "--symbols", "--leave-out", "--stop-file", "--parent-pid", "--emscripten", "--web-template":
 				if i + 1 >= args.size():
 					printerr("gdnc: %s needs a value" % args[i])
 					return 1
@@ -318,6 +335,10 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 					symbols = value
 				elif args[i] == "--leave-out":
 					leave_out = value
+				elif args[i] == "--emscripten":
+					emscripten = value
+				elif args[i] == "--web-template":
+					_web_template = value
 				elif args[i] == "--stop-file":
 					_stop_file = value
 				elif args[i] == "--parent-pid":
@@ -332,10 +353,13 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 				out = args[i]
 				i += 1
 	if target.is_empty() or config.is_empty() or out.is_empty():
-		printerr("gdnc: usage: build [--toolchain <dir>] --target <target> --config <config> [--key <hex>] [--symbols <dir>] [--keep-public-names] [--strip-names-aggressively] [--protect-strings] [--leave-out <file>] [--stop-file <file>] [--parent-pid <pid>] <out>")
+		printerr("gdnc: usage: build [--toolchain <dir>] --target <target> --config <config> [--key <hex>] [--symbols <dir>] [--keep-public-names] [--strip-names-aggressively] [--protect-strings] [--leave-out <file>] [--stop-file <file>] [--parent-pid <pid>] [--emscripten <dir>] [--web-template <zip>] <out>")
 		return 1
 	if not key.is_empty() and (key.length() != 64 or not key.is_valid_hex_number()):
 		printerr("gdnc: --key must be 64 hex digits (32 bytes)")
+		return 1
+	if not _web_template.is_empty() and (not target.begins_with("web-") or config != "template_release"):
+		printerr("gdnc: --web-template is for release builds for the web")
 		return 1
 	# Bundles (an .xcframework) are folders, replaced whole; any other folder
 	# named as <out> is the project's, kept, as the export keeps it (remove_library()).
@@ -355,13 +379,19 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 		if not target_flags.has(config):
 			printerr("gdnc: unknown config '%s'" % config)
 			return 1
-		var slice_flags: Dictionary = target_flags[config]
+		var build_config := _build_config(config)
+		if not target_flags.has(build_config):
+			printerr("gdnc: the toolchain at %s cannot link a game into the web engine (no %s entry for %s)" % [toolchain, build_config, slice])
+			return 1
+		var slice_flags: Dictionary = target_flags[build_config]
 		if slice_flags.has("sdk") and not _has_apple_tools():
 			printerr("gdnc: %s builds need Xcode on a Mac (its %s SDK)" % [target, slice_flags["sdk"]])
 			return 1
-		var runtime := toolchain.path_join("runtime/%s/%s/libgdnc_runtime.a" % [slice, config])
+		var runtime := toolchain.path_join("runtime/%s/%s/libgdnc_runtime.a" % [slice, build_config])
 		if not FileAccess.file_exists(runtime):
 			printerr("gdnc: the toolchain at %s is incomplete (missing %s)" % [toolchain, runtime])
+			return 1
+		if slice_flags.has("emscripten") and not _find_emscripten(emscripten, str(slice_flags["emscripten"])):
 			return 1
 	var zig := toolchain.path_join("zig/zig.exe" if OS.get_name() == "Windows" else "zig/zig")
 	if not FileAccess.file_exists(zig):
@@ -371,6 +401,10 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 		# shortcut: macOS symbol files need a Mac with the command line
 		# tools (dsymutil, strip); elsewhere the library is built without.
 		printerr("gdnc: warning: no symbol files for macOS: dsymutil and strip (Xcode command line tools) are missing")
+		symbols = ""
+	if not _emscripten.is_empty():
+		# shortcut: no symbol files for the web; add them with a way to
+		# symbolize a browser's WebAssembly backtraces.
 		symbols = ""
 
 	# A developer's own zig or C setup would change what is built, or break
@@ -390,6 +424,77 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 	var result := _build_in_cache(compiler, cache, target, config, key, symbols, name_options, toolchain, zig, slices, targets, out, left_out)
 	_unlock_build(cache)
 	return result
+
+
+## Finds the Emscripten a web build uses, into _emscripten: the folder the
+## environment variable EMSDK names, then `folder` (--emscripten, the editor
+## setting), then the em++ on PATH. False, after printing why, unless it is
+## `version`: a side module must be built with the Emscripten the engine was,
+## which keeps no stable ABI between versions.
+func _find_emscripten(folder: String, version: String) -> bool:
+	var environment := OS.get_environment("EMSDK")
+	var named_by := "the editor setting gdnc/web/emscripten_path"
+	if not environment.is_empty():
+		folder = environment
+		named_by = "the environment variable EMSDK"
+	var problem := ""
+	var command := PackedStringArray(["em++"])
+	if not folder.is_empty():
+		command = _emscripten_in(folder)
+		if command.is_empty():
+			problem = "%s (from %s) holds no Emscripten" % [folder, named_by]
+	if problem.is_empty():
+		var output: Array = []
+		var code := OS.execute(command[0], command.slice(1) + PackedStringArray(["-v"]), output, true)
+		var text := "".join(output).strip_edges()
+		var found := RegEx.create_from_string("(?m)^emcc .*\\) (\\d+\\.\\d+\\.\\d+)").search(text)
+		var where := "the em++ on PATH" if folder.is_empty() else "%s (from %s)" % [folder, named_by]
+		if code == 0 and found != null and found.get_string(1) == version:
+			_emscripten = command
+			var home := RegEx.create_from_string("(?m)^InstalledDir: (.*)$").search(text)
+			_emscripten_home = home.get_string(1).strip_edges() if home != null else ""
+			return true
+		if code == 0 and found != null:
+			problem = "%s is version %s" % [where, found.get_string(1)]
+		elif folder.is_empty():
+			problem = "none was found"
+		else:
+			# Its own words, such as a Python too old for it: the last line
+			# that names an error (Python's version takes two lines).
+			var error := text.get_slice("\n", text.count("\n"))
+			for line in text.split("\n"):
+				if line.contains("rror: "):
+					error = line.strip_edges()
+			problem = "%s does not run: %s" % [where, error]
+	printerr("gdnc: web builds need Emscripten %s, the version Godot's web templates are built with, but %s. Install that version with emsdk (https://emscripten.org/docs/getting_started/downloads.html) and name its folder in the editor setting gdnc/web/emscripten_path." % [version, problem])
+	return false
+
+
+## The command that runs em++ from `folder`, an emsdk folder or one holding
+## em++.py itself (Homebrew's libexec), or [] if it is neither. em++ is a
+## Python script; an editor started from the desktop has none of the
+## variables emsdk_env sets, and the system's Python may be too old for it
+## (macOS's is), so the emsdk's own runs it where it has one: the newest, as
+## an updated emsdk keeps its older ones.
+func _emscripten_in(folder: String) -> PackedStringArray:
+	for scripts: String in [folder.path_join("upstream/emscripten"), folder]:
+		var script := scripts.path_join("em++.py")
+		if not FileAccess.file_exists(script):
+			continue
+		var python := OS.get_environment("EMSDK_PYTHON")
+		var own := folder.path_join("python")
+		if python.is_empty() and DirAccess.dir_exists_absolute(own):
+			var newest := ""
+			for release in DirAccess.get_directories_at(own):
+				var candidate := own.path_join(release).path_join("python.exe" if OS.get_name() == "Windows" else "bin/python3")
+				# By number: 3.13 comes after 3.9.
+				if release.naturalnocasecmp_to(newest) > 0 and FileAccess.file_exists(candidate):
+					newest = release
+					python = candidate
+		if python.is_empty():
+			python = "python" if OS.get_name() == "Windows" else "python3"
+		return PackedStringArray([python, "-E", script])
+	return PackedStringArray()
 
 
 ## Takes the project's build lock, `cache`/build.lock (a folder holding the
@@ -562,8 +667,9 @@ func _build_slices(slices: Array, target: String, config: String, targets: Dicti
 			DirAccess.make_dir_recursive_absolute(slice_out.get_base_dir())
 		var slice_symbols := symbols if symbols.is_empty() or slices.size() == 1 else symbols.path_join(slice)
 		var target_flags: Dictionary = targets[slice]
-		var config_flags: Dictionary = target_flags[config]
-		var counts := _build_slice(slice, config, config_flags, toolchain, zig, cache, emit_dir, texts, key, slice_symbols, slice_out)
+		var build_config := _build_config(config)
+		var config_flags: Dictionary = target_flags[build_config]
+		var counts := _build_slice(slice, build_config, config_flags, toolchain, zig, cache, emit_dir, texts, key, slice_symbols, slice_out)
 		OS.unset_environment("ZIG_LIBC")
 		if counts.is_empty():
 			for file in built:
@@ -584,17 +690,26 @@ func _build_slices(slices: Array, target: String, config: String, targets: Dicti
 	return 0
 
 
+## The toolchain's entry (runtime/flags.json) for a build of `config`.
+func _build_config(config: String) -> String:
+	return config if _web_template.is_empty() else "linked"
+
+
 ## Compiles the generated code in `emit_dir` (`texts`: its files' contents)
 ## for the single target `slice` with its manifest entry `flags`, and links
 ## it with the slice's runtime into `out`, with symbol files in `symbols` if
 ## not "". Returns [files compiled, files], or [] after printing the error.
 func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: String, zig: String, cache: String, emit_dir: String, texts: Dictionary, key: String, symbols: String, out: String) -> Array:
-	# Apple's mobile SDKs build with Xcode's clang, everything else with zig.
+	# Apple's mobile SDKs build with Xcode's clang, the web with Emscripten,
+	# everything else with zig.
 	var cc := zig
 	var cc_args := PackedStringArray(["c++"])
 	if flags.has("sdk"):
 		cc = "xcrun"
 		cc_args = PackedStringArray(["--sdk", flags["sdk"], "clang++"])
+	elif flags.has("emscripten"):
+		cc = _emscripten[0]
+		cc_args = _emscripten.slice(1)
 	var runtime := toolchain.path_join("runtime/%s/%s/libgdnc_runtime.a" % [slice, config])
 	var obj_dir := cache.path_join("obj/%s-%s" % [slice, config])
 	DirAccess.make_dir_recursive_absolute(obj_dir)
@@ -621,9 +736,11 @@ func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: S
 	var include_list: Array = flags["include"]
 	for sub: String in include_list:
 		compile_flags.append("-I" + include.path_join(sub))
-	# What every object depends on besides its own code: the flags and the
-	# toolchain release (which fixes the runtime headers).
-	var shared := (" ".join(compile_flags) + "\n" + FileAccess.get_file_as_string(toolchain.path_join("VERSION"))).sha256_text()
+	# What every object depends on besides its own code: the flags, the
+	# toolchain release (which fixes the runtime headers) and, for the web,
+	# where Emscripten is: the precompiled header names its headers by path,
+	# and clang rejects it once they are elsewhere.
+	var shared := (" ".join(compile_flags) + _emscripten_home + "\n" + FileAccess.get_file_as_string(toolchain.path_join("VERSION"))).sha256_text()
 	# The runtime headers every generated file includes, parsed once into a
 	# precompiled header: most of a small script's compile time otherwise.
 	var pch := obj_dir.path_join(shared + ".pch")
@@ -698,7 +815,7 @@ func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: S
 		# the library by path; on iOS and visionOS its framework finds it
 		# through @rpath.
 		link.append("-Wl,-install_name,@rpath/" + out.get_file().trim_suffix(".new"))
-	else:
+	elif not flags.has("emscripten"):  # Its link flags name the only export.
 		# Linux and Android: export the entry point only. Hidden visibility
 		# does not reach what the C++ runtime marks for export itself (on
 		# arm32, libc++abi's __cxa_end_cleanup).
@@ -709,6 +826,13 @@ func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: S
 		link.append("-Wl,--version-script," + exports)
 	link.append_array(objects)
 	link.append(runtime)
+	if not _web_template.is_empty():
+		failure = _link_web_template(cc, link, toolchain.path_join("runtime").path_join(slice).path_join("engine"), out, obj_dir)
+		if not failure.is_empty():
+			printerr("gdnc: linking the web engine failed:\n" + failure)
+			return []
+		_prune_cache(obj_dir, objects + PackedStringArray([pch, pch_source]))
+		return [jobs.size(), objects.size()]
 	if slice.begins_with("windows-"):
 		OS.set_environment("_LINK_", WINDOWS_LINK)
 	if symbols.is_empty():
@@ -722,6 +846,55 @@ func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: S
 		return []
 	_prune_cache(obj_dir, objects + PackedStringArray([pch, pch_source, obj_dir.path_join("gdnc.lib"), obj_dir.path_join("libc.txt"), obj_dir.path_join("exports.map")]))
 	return [jobs.size(), objects.size()]
+
+
+## Links the game (`link`: em++'s arguments, its objects and GDNC's runtime)
+## into the web engine in the folder `engine` (tools/build_web_engine.py), and
+## writes `out`: the template _web_template with that engine in place of its
+## own. Returns an error, or "".
+func _link_web_template(cc: String, link: PackedStringArray, engine: String, out: String, obj_dir: String) -> String:
+	var loader := FileAccess.get_file_as_bytes(engine.path_join("engine.js"))
+	if loader.is_empty() or not FileAccess.file_exists(engine.path_join("KEY")):
+		return "the toolchain is incomplete (missing files in %s)" % engine
+	var work := obj_dir.path_join("engine")
+	_remove_tree(work)
+	DirAccess.make_dir_recursive_absolute(work)
+	link = link + PackedStringArray(["-Wl,--whole-archive", engine.path_join("engine.a"), "-Wl,--no-whole-archive"])
+	for flag in FileAccess.get_file_as_string(engine.path_join("LINK_FLAGS")).split("\n", false):
+		link.append(flag.replace("{engine}", engine))
+	link.append_array(["-o", work.path_join("godot.js")])
+	var failure := _link(cc, link, obj_dir)
+	if failure.is_empty():
+		# As platform/web/SCsub joins them, a line between.
+		var script := FileAccess.get_file_as_bytes(work.path_join("godot.js"))
+		script.append_array("\n".to_utf8_buffer())
+		script.append_array(loader)
+		failure = _write_web_template({"godot.js": script, "godot.wasm": FileAccess.get_file_as_bytes(work.path_join("godot.wasm"))}, out)
+	_remove_tree(work)
+	return failure
+
+
+## Writes `out`: the zip _web_template with the files `replaced` (name: bytes)
+## in place of its own. Returns an error, or "".
+func _write_web_template(replaced: Dictionary, out: String) -> String:
+	var template := ZIPReader.new()
+	if template.open(_web_template) != OK:
+		return "cannot read the web template " + _web_template
+	var writer := ZIPPacker.new()
+	if writer.open(out) != OK:
+		return "cannot write " + out
+	var found := 0
+	var written := true
+	for file in template.get_files():
+		var data: PackedByteArray = replaced[file] if replaced.has(file) else template.read_file(file)
+		found += int(replaced.has(file))
+		written = written and not (replaced.has(file) and data.is_empty())
+		written = written and writer.start_file(file) == OK and writer.write_file(data) == OK and writer.close_file() == OK
+	written = writer.close() == OK and written
+	template.close()
+	if found != replaced.size():
+		return "%s is not one of Godot's web templates (no %s)" % [_web_template, " or ".join(PackedStringArray(replaced.keys()))]
+	return "" if written else "cannot write " + out
 
 
 ## Whether `target` builds Mach-O code (macOS, iOS, visionOS).
@@ -788,6 +961,8 @@ func _remove_tree(path: String) -> void:
 ## export.
 func _prune_zig_cache(dir: String, build_dir: String) -> void:
 	var manifests := dir.path_join("h")
+	if not DirAccess.dir_exists_absolute(manifests):
+		return  # zig has not run: another compiler builds iOS, visionOS and the web.
 	for file: String in DirAccess.get_files_at(manifests):
 		# Bytes, not UTF-8: a manifest holds binary digests too.
 		if FileAccess.get_file_as_bytes(manifests.path_join(file)).get_string_from_ascii().contains(build_dir):
@@ -847,10 +1022,10 @@ func _execute(program: String, args: PackedStringArray) -> String:
 	return "%s exited with %d:\n%s" % [program.get_file(), code, "".join(output)]
 
 
-## The environment variables zig, clang and lld-link read that a build
+## The environment variables zig, clang, lld-link and em++ read that a build
 ## must not inherit (_build()).
 const BUILD_ENVIRONMENT: Array[String] = ["ZIG_LIB_DIR", "ZIG_LIBC", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH",
-		"OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "LIBRARY_PATH", "CCC_OVERRIDE_OPTIONS", "LINK", "_LINK_"]
+		"OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "LIBRARY_PATH", "CCC_OVERRIDE_OPTIONS", "LINK", "_LINK_", "EMCC_CFLAGS"]
 
 
 ## lld-link's options for every Windows link, through its _LINK_ variable

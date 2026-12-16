@@ -86,8 +86,11 @@ notarization/notarization=0
 COMPILED_NAME = re.compile(r"gdnc_script|fn\d+_")
 # Global symbols a release library may define: the entry point, the C++
 # runtime's operators new and delete (libc++ gives them default
-# visibility), and the Mach-O linker's own. None names the program.
-ALLOWED_GLOBALS = re.compile(r"_?gdnc_library_init|_?_Z(nw|na|dl|da)\w*|__mh_dylib_header|___dso_handle")
+# visibility), the Mach-O linker's own, and for the web the entry points
+# Emscripten's loader calls and the type info of std::function<void()>.
+# None names the program.
+ALLOWED_GLOBALS = re.compile(r"_?gdnc_library_init|_?_Z(nw|na|dl|da)\w*|__mh_dylib_header|___dso_handle"
+                             r"|__wasm_(apply_data_relocs|call_ctors)|_emscripten_tls_init|_ZT[IS]NSt3__210__function6__baseIFvvEEE")
 
 
 def gdnc(toolchain, project, *args):
@@ -200,9 +203,11 @@ def functions_entry(store, function):
 
 
 def check_symbols(toolchain):
-    """Every target's symbol files exist, agree with nm, and match a still-stripped library."""
+    """Every target's symbol files exist, agree with nm, and match a still-stripped library (the web has none: docs/exporting.md)."""
     crash_line = source_line("OS.crash(")
     for target in zig_build.TARGETS:
+        if zig_build.is_web(target):
+            continue
         for config in zig_build.CONFIGS:
             store = WORK / "symbols" / f"{target}-{config}"
             shutil.rmtree(store, ignore_errors=True)
@@ -505,6 +510,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--skip-linux", action="store_true", help="skip the Docker run")
     args = parser.parse_args()
+    # `gdnc build` looks for Emscripten where EMSDK says; the tools also know the development one.
+    os.environ.setdefault("EMSDK", str(REPO / "build" / "web-spike" / "emsdk"))
     try:
         toolchain = package(link_zig=True, targets=list(zig_build.TARGETS))
         check_strip(toolchain)

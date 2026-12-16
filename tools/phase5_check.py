@@ -37,7 +37,7 @@ export presets, and the development toolchain bundle
 Linux and Windows export templates are not installed; the Linux exports use
 the official Linux Godot binary (tools/linux_check.py downloads it) as
 their custom template. It runs an exported pack as a game, as the template
-would. The Windows export uses an empty Windows program as its template,
+would. The Windows export uses a stand-in program as its template,
 since only its files are checked.
 
 Usage:
@@ -64,6 +64,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import godot_version  # noqa: E402
+import test_targets  # noqa: E402
 import zig_build  # noqa: E402
 from linux_check import ARCHITECTURES, RUN_TIMEOUT_SECONDS, godot_binary  # noqa: E402
 from package_toolchain import host_pack_name, package, runtime_pack_name, write_packs, write_zip  # noqa: E402
@@ -153,13 +154,8 @@ def setup(with_linux):
     for index, target in enumerate(LINUX_TARGETS, start=1):
         template = godot_binary(target) if with_linux else Path("/nonexistent")
         linux += LINUX_PRESET.format(index=index, arch=ARCHITECTURES[target][0], template=template)
-    # The exporter checks the template's architecture, so the placeholder is
-    # a real (empty) x86-64 Windows program.
     placeholder = WORK / "windows_template.exe"
-    (WORK / "empty.c").write_text("int main(void) { return 0; }\n")
-    built = run(["zig", "cc", "-target", "x86_64-windows-gnu", str(WORK / "empty.c"), "-o", str(placeholder)])
-    if built.returncode != 0:
-        raise CheckFailed(f"setup: cannot build the Windows placeholder template\n{built.stderr}")
+    test_targets.build_windows_template("x86_64-windows-gnu", placeholder)
     (PROJECT / "export_presets.cfg").write_text(PRESETS.format(linux=linux, windows_template=placeholder))
     import_project(PROJECT)
     # The editor library: the bridge, built like any compiled library. In a

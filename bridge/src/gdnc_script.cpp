@@ -89,7 +89,9 @@ GDExtensionBool static_refcount_decremented(GDExtensionScriptInstanceDataPtr p_d
 	return true;
 }
 
-const GDExtensionScriptInstanceInfo3 static_instance_info = {
+} // namespace
+
+const GDExtensionScriptInstanceInfo3 gdnc::held_script_info = {
 	/* set_func */ nullptr,
 	/* get_func */ nullptr,
 	/* get_property_list_func */ nullptr,
@@ -118,8 +120,6 @@ const GDExtensionScriptInstanceInfo3 static_instance_info = {
 	/* free_func */ nullptr,
 };
 
-} // namespace
-
 const gdnc::CompiledClass *GDNCScript::compiled_class_of(GDExtensionObjectPtr p_object) {
 	const int32_t offset = gdnc::instance_lookup.script_instance_offset.load(std::memory_order_acquire);
 	if (offset < 0) {
@@ -127,27 +127,14 @@ const gdnc::CompiledClass *GDNCScript::compiled_class_of(GDExtensionObjectPtr p_
 		const GDNCScript *script = Object::cast_to<GDNCScript>(gdnc::existing_wrapper(p_object));
 		return script != nullptr ? script->compiled : nullptr;
 	}
-	// The fields compiled_head() reads, with this object's own info table.
-	const uint8_t *script_instance;
-	std::memcpy(&script_instance, static_cast<const uint8_t *>(p_object) + offset, sizeof(script_instance));
-	if (script_instance == nullptr) {
-		return nullptr;
-	}
-	const void *info;
-	std::memcpy(&info, script_instance + gdnc::instance_lookup.native_info_offset, sizeof(info));
-	if (info != &static_instance_info) {
-		return nullptr;
-	}
-	const gdnc::CompiledClass *compiled;
-	std::memcpy(&compiled, script_instance + gdnc::instance_lookup.instance_data_offset, sizeof(compiled));
-	return compiled;
+	return static_cast<const gdnc::CompiledClass *>(gdnc::script_instance_data(p_object, offset, &gdnc::held_script_info));
 }
 
 void GDNCScript::set_compiled_class(const gdnc::CompiledClass *p_compiled) {
 	compiled = p_compiled;
 	if (compiled != nullptr) {
 		// The engine frees it with this object.
-		gdextension_interface::object_set_script_instance(_owner, gdextension_interface::script_instance_create3(&static_instance_info, const_cast<gdnc::CompiledClass *>(compiled)));
+		gdextension_interface::object_set_script_instance(_owner, gdextension_interface::script_instance_create3(&gdnc::held_script_info, const_cast<gdnc::CompiledClass *>(compiled)));
 	}
 }
 

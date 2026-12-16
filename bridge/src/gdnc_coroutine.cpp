@@ -7,7 +7,6 @@
 #include <godot_cpp/core/object.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/callable.hpp>
-#include <godot_cpp/variant/callable_custom.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/signal.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
@@ -21,6 +20,16 @@ using namespace godot;
 void GDNCFunctionState::_bind_methods() {
 	ClassDB::bind_vararg_method(METHOD_FLAGS_DEFAULT, "_signal_callback", &GDNCFunctionState::_signal_callback, MethodInfo("_signal_callback"));
 	ADD_SIGNAL(MethodInfo("completed", PropertyInfo(Variant::NIL, "result", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT)));
+}
+
+// As godot-cpp's Wrapped constructor and _postinitialize().
+GDNCFunctionState *GDNCFunctionState::make() {
+	const GDExtensionObjectPtr object = gdextension_interface::classdb_construct_object3(RefCounted::get_class_static()._native_ptr());
+	GDNCFunctionState *state = new (DefaultAllocator{}) GDNCFunctionState(static_cast<GodotObject *>(object));
+	gdextension_interface::object_set_instance(object, get_class_static()._native_ptr(), state);
+	gdextension_interface::object_set_instance_binding(object, gdextension_interface::token, state, &_gde_binding_callbacks);
+	static_cast<Object *>(state)->notification(NOTIFICATION_POSTINITIALIZE);
+	return state;
 }
 
 GDNCFunctionState::~GDNCFunctionState() {
@@ -161,49 +170,51 @@ namespace {
 // it shows as that Callable does (in the engine's message when the connect
 // fails, and in the signal's connections), where a Callable of
 // GDNCFunctionState's method would show that class's name.
-class ResumeCallable : public CallableCustom {
-	GDNCFunctionState *state; // Held by the Variant the connection binds.
-	ObjectID id;
+// Made through the extension interface, not as a godot-cpp CallableCustom,
+// for which the engine calls back to learn what its defaults already say:
+//   - valid: the state lives as long as the callable, held by the Variant
+//     bound with it;
+//   - equal only to itself, and hashed so: each await's is its own, as the
+//     interpreter's state for each await is, so one whose signal never came
+//     (resumed by hand) does not stop the function connecting to that
+//     signal again.
+struct ResumeCallable {
+	GDNCFunctionState *state;
 	uint32_t suspension; // The frame's await this connection resumes (CoroutineFrame::suspensions).
 
-	// Each await's is its own, as the interpreter's state for each await
-	// is: one whose signal never came (resumed by hand) does not stop the
-	// function connecting to that signal again. Only ever compared with
-	// another ResumeCallable (the engine compares callables of one compare
-	// function only).
-	static bool compare_equal(const CallableCustom *p_a, const CallableCustom *p_b) {
-		const ResumeCallable *a = static_cast<const ResumeCallable *>(p_a);
-		const ResumeCallable *b = static_cast<const ResumeCallable *>(p_b);
-		return a->id == b->id && a->suspension == b->suspension;
+	static void call(void *p_self, const GDExtensionConstVariantPtr *p_args, GDExtensionInt p_argc, GDExtensionVariantPtr r_return, GDExtensionCallError *r_error) {
+		const ResumeCallable *self = static_cast<const ResumeCallable *>(p_self);
+		r_error->error = GDEXTENSION_CALL_OK;
+		self->state->resume((const Variant **)p_args, p_argc - 1, self->suspension, *static_cast<Variant *>(r_return));
 	}
 
-	static bool compare_less(const CallableCustom *p_a, const CallableCustom *p_b) {
-		const ResumeCallable *a = static_cast<const ResumeCallable *>(p_a);
-		const ResumeCallable *b = static_cast<const ResumeCallable *>(p_b);
-		return uint64_t(a->id) != uint64_t(b->id) ? uint64_t(a->id) < uint64_t(b->id) : a->suspension < b->suspension;
+	static void destroy(void *p_self) { delete static_cast<ResumeCallable *>(p_self); }
+
+	static void to_string(void *, GDExtensionBool *r_is_valid, GDExtensionStringPtr r_out) {
+		*static_cast<String *>(r_out) = "GDScriptFunctionState::_signal_callback";
+		*r_is_valid = true;
 	}
 
-public:
-	ResumeCallable(GDNCFunctionState *p_state, uint32_t p_suspension) :
-			state(p_state), id(p_state->get_instance_id()), suspension(p_suspension) {}
-
-	uint32_t hash() const override { return uint32_t(uint64_t(id) ^ (uint64_t(id) >> 32)); }
-	String get_as_text() const override { return "GDScriptFunctionState::_signal_callback"; }
-	CompareEqualFunc get_compare_equal_func() const override { return &compare_equal; }
-	CompareLessFunc get_compare_less_func() const override { return &compare_less; }
-	ObjectID get_object() const override { return id; }
-	bool is_valid() const override { return gdextension_interface::object_get_instance_from_id(uint64_t(id)) != nullptr; }
 	// As Callable(state, "_signal_callback")'s: the method takes any number.
-	int get_argument_count(bool &r_is_valid) const override {
-		r_is_valid = is_valid();
+	static GDExtensionInt argument_count(void *, GDExtensionBool *r_is_valid) {
+		*r_is_valid = true;
 		return 0;
 	}
-
-	void call(const Variant **p_arguments, int p_argcount, Variant &r_return_value, GDExtensionCallError &r_call_error) const override {
-		r_call_error.error = GDEXTENSION_CALL_OK;
-		state->resume(p_arguments, p_argcount - 1, suspension, r_return_value);
-	}
 };
+
+// The callable of `p_state`'s await `p_suspension`, into `r_callable` (uninitialised).
+void make_resume_callable(GDNCFunctionState *p_state, uint32_t p_suspension, GDExtensionUninitializedTypePtr r_callable) {
+	static const char token = 0; // Not godot-cpp's own, by which its get_custom() would take this for a CallableCustom.
+	GDExtensionCallableCustomInfo2 info = {};
+	info.callable_userdata = new ResumeCallable{ p_state, p_suspension };
+	info.token = const_cast<char *>(&token);
+	info.object_id = p_state->get_instance_id();
+	info.call_func = &ResumeCallable::call;
+	info.free_func = &ResumeCallable::destroy;
+	info.to_string_func = &ResumeCallable::to_string;
+	info.get_argument_count_func = &ResumeCallable::argument_count;
+	gdextension_interface::callable_custom_create2(r_callable, &info);
+}
 
 // Each instance's coroutines suspended at an await, for clear_suspended():
 // a list through the frames (CoroutineFrame::waiting_previous and
@@ -429,9 +440,8 @@ Await await_object(CoroutineFrame *p_frame, const Variant &p_operand, String &r_
 		return Await::READY;
 	}
 	// The state's Variant, bound below, holds it. A new state's reference,
-	// from the Ref memnew() gives, passes to that Variant (the Ref is never
-	// destroyed); one awaiting again is held by the connection being
-	// emitted, which resumed it.
+	// the one make() gives it with, passes to that Variant; one awaiting
+	// again is held by the connection being emitted, which resumed it.
 	const bool created = p_frame->state == nullptr;
 	// The frame that waits: at the first suspension, a copy of the caller's
 	// stack frame (CoroutineFrame::clone()); after, the copy itself.
@@ -441,13 +451,7 @@ Await await_object(CoroutineFrame *p_frame, const Variant &p_operand, String &r_
 	LocalVariant held;
 	Variant &state_variant = created ? p_frame->result.get() : held.get();
 	if (created) {
-		union Taken {
-			Ref<GDNCFunctionState> ref;
-			Taken() {}
-			~Taken() {}
-		} taken;
-		new (&taken.ref) Ref<GDNCFunctionState>(memnew(GDNCFunctionState));
-		p_frame->state = taken.ref.ptr(); // For run_coroutine(), which returns it.
+		p_frame->state = GDNCFunctionState::make(); // For run_coroutine(), which returns it.
 		waiting->state = p_frame->state;
 		waiting->state->set_frame(waiting);
 		// Read at the first suspension, before a signal can resume the frame,
@@ -468,10 +472,15 @@ Await await_object(CoroutineFrame *p_frame, const Variant &p_operand, String &r_
 	// Callable.bind() through its builtin method, the state's Variant passed
 	// as it is.
 	static const GDExtensionPtrBuiltInMethod bind = internal::get_builtin_method(GDEXTENSION_VARIANT_TYPE_CALLABLE, "bind", 3224143119);
-	const Callable method(memnew(ResumeCallable(state, waiting->suspensions)));
+	union Made {
+		Callable callable;
+		Made() {}
+		~Made() { callable.~Callable(); }
+	} method;
+	make_resume_callable(state, waiting->suspensions, &method.callable);
 	Callable resume;
 	const Variant *bound[] = { &state_variant };
-	bind(method._native_ptr(), reinterpret_cast<GDExtensionConstTypePtr *>(bound), resume._native_ptr(), 1);
+	bind(method.callable._native_ptr(), reinterpret_cast<GDExtensionConstTypePtr *>(bound), resume._native_ptr(), 1);
 	// Everything the frame needs to wait is done before the connect, as
 	// OPCODE_AWAIT lists its state before it connects: once connected, a
 	// signal emitted on another thread may resume the frame at once.

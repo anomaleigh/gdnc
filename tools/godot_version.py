@@ -102,6 +102,11 @@ def full_version():
     return f"{version_number()}.{release_status()}"
 
 
+def commit():
+    """The pinned Godot commit, in full, as an engine built from it names itself."""
+    return subprocess.run(["git", "-C", str(GODOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+
 def release_tag():
     """The tag of the official build on github.com/godotengine/godot-builds: <major>.<minor>[.<patch>]-<status>."""
     return f"{version_number()}-{release_status()}"

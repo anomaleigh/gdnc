@@ -130,6 +130,8 @@ The same library, loaded in the editor, adds:
 - `gdnc_export_plugin.*` and `gdnc_export_build.*`: Godot's Export
   button compiles the scripts, ships the library and leaves the `.gd` files
   out;
+- `gdnc_export_template.*`: refuses an export whose template was not built
+  from the editor's Godot commit;
 - `gdnc_toolchain.*`: finds the toolchain or downloads it (a host pack,
   then a runtime pack for each target as exports need it);
 - `gdnc_editor_plugin.*`: the **Run Compiled** button;
@@ -152,7 +154,21 @@ from any host, without SCons. That is why one machine can export Windows,
 Linux, macOS and Android games. Android links against the part of the NDK
 a link needs (its sysroot), which the Android runtime packs carry. iOS and
 visionOS are the exception: zig's C++ headers clash with their SDKs, so
-those targets build with Xcode's clang, on a Mac.
+those targets build with Xcode's clang, on a Mac. The web builds with
+Emscripten, which developers install.
+
+**The web engine games link into** (`tools/build_web_engine.py`,
+`bridge/web_engine/`). Between two WebAssembly modules each call is costly,
+so a release web export is one module: Godot's own web engine, built from
+the pinned source with one small module (`gdnc_linked`) that registers the
+bridge as an extension, linked with the game. Building and optimising the
+engine is done once per release, and its native code travels in the web
+runtime packs (`engine/`); an export only compiles the scripts and joins the
+two (`gdnc build --web-template`). The export plugin gives the result to
+Godot as the preset's template for that export alone. The `.gdextension`
+names the `web_noextensions` feature in `exclude_tags`, so that engine does
+not also look for the library as a file. Exports that cannot link
+([exporting.md](exporting.md#web-exports)) ship the library as a side module.
 
 Releases publish the folder as packs: a host pack per OS
 (`gdnc-host-<Godot version>-<host>.zip`) and a runtime pack per target

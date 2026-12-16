@@ -32,12 +32,16 @@ struct ExportContext {
 	bool keep_symbols = false;
 	godot::String preset; // For the symbol files' export record.
 	godot::String path; // Where the export goes.
+	godot::String export_template; // The engine it ships (gdnc_export_template.h).
+	// A web game linked into its engine: where the template made of
+	// export_template and the game goes, in place of a library; else empty.
+	godot::String linked_template;
 	// Set by compile_scripts() when it fails; the export then fails with it.
 	godot::String error;
 };
 
 // Builds the game's library for every target of `p_context`, into the path
-// the project's GDNC .gdextension names, and its symbol files; sets
+// the project's GDNC .gdextension names (or linked_template), and its symbol files; sets
 // `p_context.error` on failure.
 void compile_scripts(ExportContext &p_context);
 

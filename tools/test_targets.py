@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Where tools/conformance.py runs its tests: this machine, a Linux container,
-a Windows PC, the iOS simulator or an Android emulator.
+a Windows PC, the iOS simulator, an Android emulator or headless Chrome.
 
 Each target builds the project's GDNC library from generated C++, prepares
 what runs it, and gives the command line that runs one test interpreted or
@@ -25,7 +25,11 @@ compiled (the runner's `-- <test> [--gdnc]`):
   (build/templates/ios.zip, extracted from Godot's export templates) and
   the arm64 simulator engine libraries (simulator_template());
 - android-arm64: two Android apps (interpreted and compiled) made with
-  Godot's official template, on the one device adb sees (Android).
+  Godot's official template, on the one device adb sees (Android);
+- web, web-threads (-side: a release with its library beside the engine, as
+  exports that cannot link it in): the project exported with Godot's web template
+  (build/web-spike/templates/web_dlink[_nothreads]_debug.zip, from Godot's
+  export templates), each run a page in one headless Chrome (Web).
 
 Usage (through tools/conformance.py --target <name>), or
     python3 tools/test_targets.py --self-test
@@ -42,7 +46,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.parse
 import zipfile
 import zlib
 from pathlib import Path
@@ -50,6 +56,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import godot_version  # noqa: E402
 import linux_check  # noqa: E402
+import build_web_engine  # noqa: E402
 import zig_build  # noqa: E402
 from spike1_check import EXPORTS, GODOT, CheckFailed  # noqa: E402
 
@@ -184,6 +191,16 @@ def desktop_error(category, message):
         return message
     return (f"{DESKTOP_PREFIX.get(category, 'ERROR')}: {match['message']}\n"
             f"   at: {match['function']} ({match['file']}:{match['line']}){match['backtrace']}")
+
+
+def build_windows_template(triple, out):
+    """A stand-in Windows export template at ``out``: a real program, as Godot's
+    exporter checks its architecture, holding Godot's commit, as GDNC's does."""
+    source = out.with_suffix(".c")
+    source.write_text(f'#include <stdio.h>\nint main(void) {{ return puts("{godot_version.commit()}") < 0; }}\n')
+    built = subprocess.run(["zig", "cc", "-target", triple, str(source), "-o", str(out)], capture_output=True, text=True)
+    if built.returncode != 0:
+        raise CheckFailed(f"cannot build the Windows placeholder template {out.name}\n{built.stderr}")
 
 
 def write_icon(path, size=1024):
@@ -606,6 +623,151 @@ class IOSSimulator(Host):
         (self.project / "export_presets.cfg").unlink(missing_ok=True)
 
 
+class Web(Host):
+    """The project exported for the web, as is (interpreted) and marked as a
+    GDNC export (compiled), each test a page in one headless Chrome. As an
+    export builds it: in debug, and for the targets ending in -side, both on
+    Godot's official dlink template (the one that loads GDExtensions), with
+    the library an Emscripten side module; in release, on its standard one,
+    with the compiled game linked into the engine. A page shell of the
+    checks' own (WEB_SHELL) passes the test's arguments and tags what the
+    engine prints to stdout and stderr, and its exit code; a page that
+    throws or crashes before exiting is a crash."""
+
+    timeout = 120
+    workers = 6
+    caches_interpreted = False
+
+    def __init__(self, project, target, config="template_debug"):
+        super().__init__(project, config)
+        self.name = target
+        self.threads = target.startswith("web-threads")
+        self.linked = config == "template_release" and not target.endswith("-side")
+        build_type = "release" if config == "template_release" else "debug"
+        self.work = EXPORTS / f"conformance-{target}-{build_type}"
+        self.template = WEB_TEMPLATES / f"web{'' if self.linked else '_dlink'}{'' if self.threads else '_nothreads'}_{build_type}.zip"
+        self.server = self.chrome = self.driver = None
+        self.replies, self.lock, self.next_id = {}, threading.Lock(), 0
+
+    def build(self, emit_dir):
+        target = "web-threads" if self.threads else "web-nothreads"
+        try:
+            if self.linked:
+                self.linked_template().parent.mkdir(parents=True, exist_ok=True)
+                zig_build.link_web_template(target, emit_dir, build_web_engine.development_engine(target), self.template, self.linked_template())
+                return True, ""
+            zig_build.build(target, self.config, emit_dir, self.project / "bin" / zig_build.library_name(target, self.config))
+        except RuntimeError as error:
+            return False, str(error)
+        return True, ""
+
+    def linked_template(self):
+        return EXPORTS / f"{self.work.name}.zip"
+
+    def start(self):
+        import web_bench
+        if not self.template.exists():
+            raise CheckFailed(f"{self.template} is missing: extract templates/{self.template.name} from Godot's export templates there")
+        shutil.rmtree(self.work, ignore_errors=True)
+        self.work.mkdir(parents=True)
+        (self.work / "shell.html").write_text(WEB_SHELL)
+        (self.project / "export_presets.cfg").write_text("".join(
+            WEB_PRESET.format(index=index, name=f"Web {kind}", features=features, extensions=str(not self.linked).lower(),
+                              template=self.linked_template() if self.linked and features else self.template,
+                              threads=str(self.threads).lower(), shell=self.work / "shell.html")
+            for index, (kind, features) in enumerate((("interpreted", ""), ("compiled", "gdnc")))))
+        for kind in ("interpreted", "compiled"):
+            (self.work / kind).mkdir()
+            exported = subprocess.run([GODOT, "--headless", "--path", str(self.project), self.export_flag, f"Web {kind}", str(self.work / kind / "index.html")],
+                                      capture_output=True, text=True, timeout=600)
+            if exported.returncode != 0 or not (self.work / kind / "index.html").exists():
+                raise CheckFailed(f"the Web {kind} export failed\n{exported.stdout[-3000:]}\n{exported.stderr[-3000:]}")
+        self.browse()
+
+    def browse(self):
+        """Serve ``work`` and start the headless Chrome that loads its pages (load())."""
+        import web_bench
+        self.server, self.port = web_bench.serve(self.work)
+        profile = self.work / "profile"
+        self.chrome = subprocess.Popen([web_bench.CHROME, "--headless=new", f"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run",
+                                        "--no-default-browser-check", "--disable-component-update", "--disable-background-timer-throttling",
+                                        "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--enable-unsafe-swiftshader", "about:blank"],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=self.work)
+        self.driver = subprocess.Popen(["node", "-e", WEB_DRIVER, str(profile / "DevToolsActivePort")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, text=True, cwd=self.work)
+        if json.loads(self.driver.stdout.readline() or "{}").get("ready") is not True:
+            raise CheckFailed("the headless Chrome driver did not start")
+        threading.Thread(target=self.read_replies, daemon=True).start()
+
+    def read_replies(self):
+        for line in self.driver.stdout:
+            reply = json.loads(line)
+            with self.lock:
+                self.replies[reply["id"]] = reply
+                self.replies[reply["id"], "done"].set()
+
+    def command(self, test, compiled, verbose=False):
+        # Headless Chrome has no audio device: Godot's web audio driver
+        # throws in the page as it starts.
+        return self.url("compiled" if compiled else "interpreted", [*(["--verbose"] if verbose else []), "--", test])
+
+    def url(self, folder, args):
+        """The page ``folder``/index.html of ``work``, its engine started with ``args``."""
+        return f"http://127.0.0.1:{self.port}/{folder}/index.html#{urllib.parse.quote(json.dumps(['--audio-driver', 'Dummy', *args]))}"
+
+    def run(self, test, compiled, verbose=False):
+        return self.load(test, self.command(test, compiled, verbose))
+
+    def load(self, test, url):
+        """Run the page ``url`` (``test`` names it in errors) to its end."""
+        done = threading.Event()
+        with self.lock:
+            self.next_id += 1
+            request = self.next_id
+            self.replies[request, "done"] = done
+            self.driver.stdin.write(json.dumps({"id": request, "url": url, "timeout": self.timeout * 1000}) + "\n")
+            self.driver.stdin.flush()
+        if not done.wait(self.timeout + 60):
+            raise CheckFailed("the headless Chrome driver stopped answering")
+        with self.lock:
+            reply = self.replies.pop(request)
+            del self.replies[request, "done"]
+        if "error" in reply:
+            raise CheckFailed(f"headless Chrome: {reply['error']}")
+        return web_result(test, reply["lines"], self.timeout)
+
+    def stop(self):
+        for process in (self.driver, self.chrome):
+            if process:
+                process.kill()
+                process.wait()
+        if self.server:
+            self.server.shutdown()
+        self.driver = self.chrome = self.server = None
+        shutil.rmtree(self.work, ignore_errors=True)
+        self.linked_template().unlink(missing_ok=True)
+        (self.project / "export_presets.cfg").unlink(missing_ok=True)
+
+
+def web_result(test, lines, timeout):
+    """A web page's tagged console lines (WEB_SHELL) as a CompletedProcess:
+    stdout from "O", stderr from "E", the exit code from "X"; an uncaught
+    exception or a crashed page without an exit code is a crash (SIGABRT,
+    as Emscripten's abort() is), and silence until the timeout times out."""
+    stdout, stderr, code = [], [], None
+    for line in lines:
+        if line[:1] in "OE" and line[1:2] == '"':
+            (stdout if line[0] == "O" else stderr).append(json.loads(line[1:]))
+        elif line[:1] == "X" and line[1:].lstrip("-").isdigit():
+            code = int(line[1:])
+        elif line.startswith(("EXCEPTION ", "CRASHED", "F\"")):
+            stderr.append(line)
+            code = -6 if code is None else code
+    if code is None:
+        raise subprocess.TimeoutExpired(test, timeout, "".join(text + "\n" for text in stdout), "".join(text + "\n" for text in stderr))
+    return subprocess.CompletedProcess([], code, "".join(text + "\n" for text in stdout), "".join(text + "\n" for text in stderr))
+
+
 # The host target's macOS exports: scripts as text and Compile Scripts off
 # (the conformance build supplies the library), arm64 only, signed ad hoc.
 # Libraries are left out of the pack: Godot ships them in Frameworks/, and a
@@ -739,6 +901,122 @@ icons/icon_1024x1024="{icon}"
 """
 
 
+# The web target's exports, as the Linux target's, with the checks' own page
+# shell (WEB_SHELL); no service worker, so each page loads what was exported.
+WEB_PRESET = """[preset.{index}]
+
+name="{name}"
+platform="Web"
+runnable=false
+custom_features="{features}"
+export_filter="all_resources"
+include_filter="*"
+exclude_filter="*.wasm,gdnc_test_addon/*"
+export_path=""
+script_export_mode=0
+
+[preset.{index}.options]
+
+custom_template/debug="{template}"
+custom_template/release="{template}"
+variant/extensions_support={extensions}
+variant/thread_support={threads}
+vram_texture_compression/for_desktop=true
+html/export_icon=false
+html/custom_html_shell="{shell}"
+progressive_web_app/enabled=false
+gdnc/compile_scripts=false
+
+"""
+
+# The web target's page: the engine started with the arguments in the URL's
+# fragment (a JSON list), each line it prints tagged O (stdout) or E
+# (stderr) as a JSON string, its exit code as X<code>, and a start that
+# fails as F<reason>.
+WEB_SHELL = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<canvas id="canvas"></canvas>
+<script src="$GODOT_URL"></script>
+<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const tagged = (tag) => (...parts) => console.log(tag + JSON.stringify(parts.join(" ")));
+new Engine(GODOT_CONFIG).startGame({
+  args: JSON.parse(decodeURIComponent(location.hash.slice(1))),
+  onPrint: tagged("O"),
+  onPrintError: tagged("E"),
+  onExit: (code) => console.log("X" + code),
+}).catch((error) => console.log("F" + JSON.stringify(String(error))));
+</script>
+</body></html>
+"""
+
+# Runs pages in headless Chrome over the DevTools protocol (Node's built-in
+# WebSocket), each in a window of its own so none is throttled as hidden.
+# Reads {"id", "url", "timeout"} lines; writes {"id", "lines"} once the page
+# prints an exit code (WEB_SHELL), fails to start, crashes, throws (a moment
+# later, for what it prints after), or times out.
+WEB_DRIVER = r"""
+const fs = require("fs");
+const readline = require("readline");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  let port;
+  for (let i = 0; i < 300 && !port; i++) { try { port = fs.readFileSync(process.argv[1], "utf8").split("\n")[0]; } catch { await sleep(100); } }
+  const browser = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const ws = new WebSocket(browser.webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  let next = 0;
+  const pending = new Map(), pages = new Map();
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    pending.set(++next, { resolve, reject });
+    ws.send(JSON.stringify({ id: next, method, params, sessionId }));
+  });
+  ws.onmessage = (event) => {
+    const m = JSON.parse(event.data);
+    if (m.id !== undefined && pending.has(m.id)) {
+      const p = pending.get(m.id);
+      pending.delete(m.id);
+      return m.error ? p.reject(new Error(m.error.message)) : p.resolve(m.result);
+    }
+    const page = pages.get(m.sessionId);
+    if (!page) return;
+    if (m.method === "Runtime.consoleAPICalled") page.line(m.params.args.map((a) => a.value ?? a.description ?? "").join(" "));
+    else if (m.method === "Runtime.exceptionThrown") page.line("EXCEPTION " + JSON.stringify(m.params.exceptionDetails).slice(0, 2000));
+    else if (m.method === "Inspector.targetCrashed") page.line("CRASHED");
+  };
+  const run = async ({ id, url, timeout }) => {
+    const lines = [];
+    let finish;
+    const done = new Promise((r) => (finish = r));
+    const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true });
+    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+    pages.set(sessionId, { line: (text) => {
+      lines.push(text);
+      if (/^(X-?\d|F")/.test(text) || text === "CRASHED") finish();
+      else if (text.startsWith("EXCEPTION ")) setTimeout(finish, 2000);
+    } });
+    const timer = setTimeout(finish, timeout);
+    try {
+      await send("Runtime.enable", {}, sessionId);
+      await send("Inspector.enable", {}, sessionId);
+      await send("Page.navigate", { url }, sessionId);
+      await done;
+    } finally {
+      clearTimeout(timer);
+      pages.delete(sessionId);
+      await send("Target.closeTarget", { targetId }).catch(() => {});
+    }
+    process.stdout.write(JSON.stringify({ id, lines }) + "\n");
+  };
+  readline.createInterface({ input: process.stdin }).on("line", (line) => {
+    const request = JSON.parse(line);
+    run(request).catch((error) => process.stdout.write(JSON.stringify({ id: request.id, error: String(error) }) + "\n"));
+  });
+  process.stdout.write(JSON.stringify({ ready: true }) + "\n");
+})();
+"""
+
+
 def run_checked(command):
     # Apple's simulator service can hang for hours; no command here needs 15 minutes.
     result = subprocess.run(command, capture_output=True, text=True, timeout=900)
@@ -800,12 +1078,13 @@ def write_xcframework(path, libraries):
         plistlib.dump({"AvailableLibraries": entries, "CFBundlePackageType": "XFWK", "XCFrameworkFormatVersion": "1.0"}, f)
 
 
-TARGETS = ("host", "ios-simulator", "android-arm64", *linux_check.ARCHITECTURES, "windows-x86_64", "windows-x86_32")
+TARGETS = ("host", "ios-simulator", "android-arm64", *linux_check.ARCHITECTURES, "windows-x86_64", "windows-x86_32", "web", "web-threads", "web-side", "web-threads-side")
 WINDOWS_BUNDLE = REPO / "build" / "windows"
+WEB_TEMPLATES = REPO / "build" / "web-spike" / "templates"
 
 
 def target(name, project, release=False):
-    """The target called ``name`` (one of TARGETS) for ``project``; in release anywhere but the iOS simulator."""
+    """The target called ``name`` (one of TARGETS) for ``project``."""
     config = "template_release" if release else "template_debug"
     if name == "host":
         return Host(project, config)
@@ -815,6 +1094,8 @@ def target(name, project, release=False):
         return IOSSimulator(project, config)
     if name == "android-arm64":
         return Android(project, config)
+    if name.startswith("web"):
+        return Web(project, name, config)
     return Linux(project, name, config)
 
 
@@ -850,6 +1131,10 @@ def self_test():
     assert released.folder_name == "x86_64-release" and released.results_file.name == "results-x86_64-release.json"
     released = target("ios-simulator", Path("/p"), release=True)
     assert released.config == "template_release" and released.export_flag == "--export-release"
+    web = target("web", Path("/p"), release=True)
+    assert target("web-threads-side", Path("/p"), release=True).template.name == "web_dlink_release.zip"
+    assert target("web", Path("/p"), release=False).template.name == "web_dlink_nothreads_debug.zip"
+    assert web.template.name == "web_nothreads_release.zip" and web.export_flag == "--export-release", web.template
     windows.recorded = {"timeout": 60, "results": {"res://t.gd": {"interpreted": {"code": 0, "stdout": "a\n", "stderr": ""}, "compiled": {"code": None}}}}
     assert windows.run("res://t.gd", False).stdout == "a\n"
     try:
@@ -861,6 +1146,14 @@ def self_test():
         windows.run("res://t.gd", True, verbose=True)
         raise AssertionError("a run missing from the results must fail")
     except CheckFailed:
+        pass
+    assert web_result("t", ['O"a"', 'E"ERROR: x"', 'O"b"', "X0"], 1).stdout == "a\nb\n"
+    crashed = web_result("t", ['O"a"', 'F"RuntimeError: null function"'], 1)
+    assert crashed.returncode == -6 and "null function" in crashed.stderr, crashed
+    try:
+        web_result("t", ['O"a"'], 1)
+        raise AssertionError("a page that never exits must time out")
+    except subprocess.TimeoutExpired:
         pass
     host = target("host", Path("/p"))
     host.apps = {False: Path("/a/I.app/Contents/MacOS/I"), True: Path("/a/C.app/Contents/MacOS/C")}
