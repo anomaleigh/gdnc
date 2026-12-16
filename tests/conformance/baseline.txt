@@ -294,6 +294,7 @@ PASS res://gdnc/set_script_native_type.gd
 PASS res://gdnc/setters_getters.gd
 PASS res://gdnc/shared_value_copies.gd
 PASS res://gdnc/signals.gd
+PASS res://gdnc/split_loops.gd
 PASS res://gdnc/static_builtin_methods.gd
 PASS res://gdnc/static_function_callables.gd
 PASS res://gdnc/static_init_threads_cycle.gd

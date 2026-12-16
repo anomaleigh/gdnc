@@ -135,7 +135,7 @@ void ScriptEmitter::emit_variant_method_call(const IROp &p_op, const String &p_c
 	depth++;
 	// Release: OPCODE_CALL_METHOD_BIND goes on with the call's value; on
 	// null it crashes, so that still stops here.
-	const String no_object = vformat("if (gdnc::validated_object(gdnc::as_variant(%s)) == nullptr) { %s return; }", read(base), set_empty_result());
+	const String no_object = vformat("if (gdnc::validated_object(gdnc::as_variant(%s)) == nullptr) { %s %s }", read(base), set_empty_result(), leave());
 	line(fail_runtime_or("error", base.mode == Address::SELF ? String() : no_object));
 	depth--;
 	line("}");

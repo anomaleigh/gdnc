@@ -163,8 +163,25 @@ class ScriptEmitter {
 		// ITERATE_BEGIN_FLOAT/VECTOR2.../STRING and ITERATE_FLOAT...: a count
 		// over bounds read at the start, or an index into the String.
 		Variant::Type bounded = Variant::NIL;
+		// Runs in batches of passes (gdnc::Project::split_loops,
+		// close_loop()): where its `while` starts in `out` (-1 before it), the
+		// op it starts at, and its native for<id>_ variables (type, name).
+		bool split = false;
+		int split_at = -1;
+		int first_op = 0;
+		Vector<Pair<String, String>> controls;
+		String step; // A range's step, as C++.
+		String batch_bound; // The for<id>_ variable a batch's end is set in, if a count by 1 to it ends the loop.
 	};
 	Vector<Loop> loops;
+	bool in_split_loop = false;
+	bool splits_loop() const;
+	bool loops_over_container() const;
+	void open_loop(Loop &p_loop, const String &p_condition);
+	void close_loop(const Loop &p_loop);
+	bool rewritten_each_pass(const Loop &p_loop, const String &p_name) const;
+	// The statement that leaves the function.
+	String leave() const { return in_split_loop ? "return gdnc::LOOP_RETURNED;" : "return;"; }
 	int next_loop_id = 0;
 	int current_op = -1; // The index of the op being emitted in function->ops.
 

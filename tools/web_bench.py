@@ -6,8 +6,9 @@ standard web template (what a web game ships without GDNC), compiled and
 linked into that engine (what a release export makes), and, on Godot's
 template with Extensions Support, interpreted and compiled to a library
 beside the engine (what an export that cannot link it in makes). Each runs
-in turn, --runs times; prints the median of each benchmark and the
-speed-ups, and fails if a result differs (docs/benchmarks.md, Web exports).
+in turn, --runs times; prints the median of each benchmark, for its first
+call in a page and for later ones (bench.timings()), and the speed-ups, and
+fails if a result differs (docs/benchmarks.md, Web exports).
 
 Needs Chrome, Node, Emscripten (zig_build.emscripten()) and Godot's web
 release templates in build/web-spike/templates (web_release.zip,
@@ -31,6 +32,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bench as desktop  # noqa: E402
 import build_web_engine  # noqa: E402
 import zig_build  # noqa: E402
 from spike1_check import GODOT, GDNC, CLI, import_project  # noqa: E402
@@ -47,7 +49,7 @@ CONFIG = "template_release"
 def emit(project, out):
     """The project's generated C++, names stripped as in a release export."""
     shutil.rmtree(out, ignore_errors=True)
-    result = subprocess.run([str(GDNC), "--headless", "--path", str(project), "--script", str(CLI), "--", "emit-all", "--strip-names", str(out)],
+    result = subprocess.run([str(GDNC), "--headless", "--path", str(project), "--script", str(CLI), "--", "emit-all", "--strip-names", "--split-loops", str(out)],
                             capture_output=True, text=True, timeout=900)
     if result.returncode != 0:
         sys.exit(f"emit failed\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
@@ -120,7 +122,7 @@ def serve(root):
     return server, server.server_port
 
 
-LAST = "grit_self_properties"  # bench.gd's last benchmark
+LAST = "finished"  # What bench.gd prints at its end.
 
 # Reads the page's console over the DevTools protocol (Node's built-in
 # WebSocket): headless Chrome does not log it. Prints each message, and
@@ -146,20 +148,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 """
 
 
-def results_of(lines):
-    """{benchmark: (result, microseconds)} from the page's console lines."""
-    results = {}
-    for line in lines:
-        parts = line.split()
-        if len(parts) >= 2 and parts[-1].isdigit() and re.fullmatch(r"[a-z][a-z0-9_]*", parts[0]):
-            results[parts[0]] = (" ".join(parts[1:-1]), int(parts[-1]))
-    return results
-
-
 def run_page(url, timeout=900, stall=120):
-    """Open ``url`` in headless Chrome; return the bench's results once the
-    last has printed (bench.gd's quit() does not close a page), and the
-    console lines. Gives up after ``stall`` seconds without a new line."""
+    """Open ``url`` in headless Chrome; return the console lines, once
+    LAST has printed (bench.gd's quit() does not close a page). Gives up after ``stall`` seconds without a new line."""
     profile = Path(tempfile.mkdtemp(prefix="gdnc-chrome-"))
     chrome = subprocess.Popen([CHROME, "--headless=new", f"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run",
                                "--no-default-browser-check", "--disable-component-update", "--disable-background-timer-throttling",
@@ -175,15 +166,19 @@ def run_page(url, timeout=900, stall=120):
             lines = log.read_text(errors="replace").splitlines()
             if len(lines) != seen:
                 seen, last_change = len(lines), time.time()
-            results = results_of(lines)
-            if LAST in results or driver.poll() is not None or chrome.poll() is not None:
+            if LAST in lines or driver.poll() is not None or chrome.poll() is not None:
                 break
-        return results_of(lines), lines
+        return lines
     finally:
         for process in (driver, chrome):
             process.kill()
             process.wait()
         shutil.rmtree(profile, ignore_errors=True)
+
+
+def results_of(lines):
+    """bench.timings() of the page's console lines, less any the engine or the browser printed."""
+    return desktop.timings("\n".join(line for line in lines if re.match(r"[a-z][a-z0-9_]* ", line)))
 
 
 def prepare(work):
@@ -221,8 +216,8 @@ def main():
     parser.add_argument("--only", help="run only exports whose name contains this")
     args = parser.parse_args()
     if args.self_test:
-        got = results_of(["game_await 42 1500", "grit_particles [1, 2]\\n(3) 900", "GDNC: bridge active", "EXCEPTION 1 2"])
-        assert got == {"game_await": ("42", 1500), "grit_particles": ("[1, 2]\\n(3)", 900)}, got
+        got = results_of(["game_await 42 1500", "grit_particles [1, 2]\\n(3) 900", "GDNC: bridge active", "EXCEPTION 1 2", "game_await 42 500", LAST])
+        assert got == {"game_await": ("42", 500, 1500), "grit_particles": ("[1, 2]\\n(3)", 900, 900)}, got
         print("PASS self-test")
         return 0
     if not args.skip_build:
@@ -237,34 +232,36 @@ def main():
         runs = {name: [] for name in names}
         for n in range(args.runs):
             for name in names:  # alternating, as tools/bench.py does
-                results, lines = run_page(f"http://127.0.0.1:{port}/{name}/index.html")
-                if LAST not in results:
+                lines = run_page(f"http://127.0.0.1:{port}/{name}/index.html")
+                results = results_of(lines)
+                if LAST not in lines:
                     print(f"{name}: incomplete\n" + "\n".join(lines[-60:]))
                     return 1
                 runs[name].append(results)
                 print(f"run {n + 1} {name}: {len(results)} benchmarks", flush=True)
     finally:
         server.shutdown()
-    median = lambda name, bench: statistics.median(r[bench][1] for r in runs[name]) / 1000
+    median = lambda name, bench, which: statistics.median(r[bench][which] for r in runs[name]) / 1000
     differ = []
     for mode in ("threads", "nothreads"):
         kinds = ("plain", "linked", "dlink", "compiled")
         if any(f"{kind}-{mode}" not in runs for kind in kinds):
             continue
-        print(f"\n## {mode} (median of {args.runs}; speed-up = interpreted / compiled)\n")
-        print("| Benchmark | Interpreted | Compiled, linked in | Speed-up | Interpreted, extensions | Compiled, beside | Speed-up (standard) |")
-        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
-        ratios = []
-        for bench in runs[f"compiled-{mode}"][0]:
-            plain, linked, dlink, compiled = (median(f"{kind}-{mode}", bench) for kind in kinds)
-            # Every run's result must match the interpreted one, as tools/bench.py demands.
-            same = {r[bench][0] for kind in kinds for r in runs[f"{kind}-{mode}"]}
-            if len(same) != 1:
+        for bench in runs[f"plain-{mode}"][0]:
+            # Every call's result must match the interpreted one, as tools/bench.py demands.
+            if len({r[bench][0] for kind in kinds for r in runs[f"{kind}-{mode}"]}) != 1:
                 differ.append(f"{bench} ({mode})")
-            print(f"| {bench} | {plain:.1f} ms | {linked:.1f} ms | {plain / max(linked, 0.05):.2f}× | {dlink:.1f} ms | {compiled:.1f} ms | {plain / max(compiled, 0.05):.2f}× |")
-            if min(linked, compiled) >= 0.1:  # A browser's clock tick: below it (grit_sum_to) there is no speed-up to give.
-                ratios.append((plain / linked, plain / compiled))
-        print("\nGeometric means: " + ", ".join(f"{name} {statistics.geometric_mean(values):.2f}×" for name, values in zip(("linked in", "beside"), zip(*ratios))))
+        for which, label in ((2, "first call"), (1, "later calls")):
+            print(f"\n## {mode}, {label} (median of {args.runs}; speed-up = interpreted / compiled)\n")
+            print("| Benchmark | Interpreted | Compiled, linked in | Speed-up | Interpreted, extensions | Compiled, beside | Speed-up (standard) |")
+            print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+            ratios = []
+            for bench in runs[f"plain-{mode}"][0]:
+                plain, linked, dlink, compiled = (median(f"{kind}-{mode}", bench, which) for kind in kinds)
+                print(f"| {bench} | {plain:.1f} ms | {linked:.1f} ms | {plain / max(linked, 0.05):.2f}× | {dlink:.1f} ms | {compiled:.1f} ms | {plain / max(compiled, 0.05):.2f}× |")
+                if min(linked, compiled) >= 0.1:  # A browser's clock tick: below it (grit_sum_to) there is no speed-up to give.
+                    ratios.append((plain / linked, plain / compiled))
+            print("\nGeometric means: " + ", ".join(f"{name} {statistics.geometric_mean(values):.2f}×" for name, values in zip(("linked in", "beside"), zip(*ratios))))
     if differ:
         print(f"FAIL results differ: {', '.join(differ)}")
         return 1

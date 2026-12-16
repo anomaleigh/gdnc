@@ -443,10 +443,10 @@ String ScriptEmitter::fail_runtime(const String &p_message_expr, bool p_empty_in
 	const String report = vformat("GDNC_SNAPSHOT(%s); gdnc::runtime_error(SCRIPT_PATH, %d, %s);", debug_snapshot(), op_line, p_message_expr);
 	const String empty = set_empty_result();
 	if (p_empty_in_release || empty == "gdnc::clear(*r_ret);" || is_native(kind_of(function->return_type))) {
-		return vformat("%s %s return;", report, empty);
+		return vformat("%s %s %s", report, empty, leave());
 	}
 	const String indent = "\n" + String("\t").repeat(depth);
-	return report + indent + "#ifdef DEBUG_ENABLED" + indent + empty + indent + "#else" + indent + "gdnc::clear(*r_ret);" + indent + "#endif" + indent + "return;";
+	return report + indent + "#ifdef DEBUG_ENABLED" + indent + empty + indent + "#else" + indent + "gdnc::clear(*r_ret);" + indent + "#endif" + indent + leave();
 }
 
 // Reports a runtime error at the current line. A debug build aborts the
@@ -463,8 +463,8 @@ String ScriptEmitter::fail_runtime_or(const String &p_message_expr, const String
 		release += vformat("%sclass%d = -1;", release.is_empty() ? "" : " ", kept.value);
 	}
 	release = release.is_empty() ? String() : "#else" + indent + release + indent;
-	return vformat("GDNC_SNAPSHOT(%s); gdnc::runtime_error(SCRIPT_PATH, %d, %s);%s#ifdef DEBUG_ENABLED%s%s return;%s%s#endif", debug_snapshot(), op_line, p_message_expr,
-			indent, indent, set_empty_result(), indent, release);
+	return vformat("GDNC_SNAPSHOT(%s); gdnc::runtime_error(SCRIPT_PATH, %d, %s);%s#ifdef DEBUG_ENABLED%s%s %s%s%s#endif", debug_snapshot(), op_line, p_message_expr,
+			indent, indent, set_empty_result(), leave(), indent, release);
 }
 
 // Emits a check that `p_value` converts to the builtin `p_type`, running
@@ -865,7 +865,7 @@ bool ScriptEmitter::emit_assign(const IROp &p_op) {
 bool ScriptEmitter::emit_return(const IROp &p_op) {
 	const IRAddress &value_address = address(p_op, "value");
 	if (value_address.mode == Address::NIL) {
-		line("return;");
+		line(leave());
 		return true;
 	}
 	const String value = read(value_address);
@@ -879,21 +879,21 @@ bool ScriptEmitter::emit_return(const IROp &p_op) {
 	const bool owned = (value_address.mode == Address::LOCAL_VARIABLE || value_address.mode == Address::TEMPORARY || value_address.mode == Address::FUNCTION_PARAMETER) && !lent;
 	const String result = owned && value_kind == Kind::VARIANT ? vformat("std::move(%s)", value) : value;
 	if (text(p_op, "conversion") != "true" || type.kind == GDScriptDataType::VARIANT) {
-		line(set_result(result, value_kind) + " return;");
+		line(set_result(result, value_kind) + " " + leave());
 		return true;
 	}
 	if (is_typed_container(type)) {
 		if (!built_typed_just_before(value_address, type) && !typed_container_check(value, type, true)) {
 			return false;
 		}
-		line(set_result(result, value_kind) + " return;");
+		line(set_result(result, value_kind) + " " + leave());
 		return true;
 	}
 	if (type.kind == GDScriptDataType::NATIVE || is_script_type(type)) {
 		if (!emit_object_check(value, type, true)) {
 			return false;
 		}
-		line(set_result(result, value_kind) + " return;");
+		line(set_result(result, value_kind) + " " + leave());
 		return true;
 	}
 	if (type.kind != GDScriptDataType::BUILTIN) {
@@ -909,10 +909,10 @@ bool ScriptEmitter::emit_return(const IROp &p_op) {
 			depth--;
 			line("}");
 		}
-		line(set_result(vformat("static_cast<%s>(%s)", cpp_type(kind), through_variant(value, value_kind, kind)), kind) + " return;");
+		line(set_result(vformat("static_cast<%s>(%s)", cpp_type(kind), through_variant(value, value_kind, kind)), kind) + " " + leave());
 		return true;
 	}
-	line(set_result(checked_conversion(value, type.builtin_type, conversion_error(message, value, type)), Kind::VARIANT) + " return;");
+	line(set_result(checked_conversion(value, type.builtin_type, conversion_error(message, value, type)), Kind::VARIANT) + " " + leave());
 	return true;
 }
 
@@ -1121,9 +1121,10 @@ bool ScriptEmitter::emit_op(const IROp &p_op) {
 	if (op == "start_while_condition") {
 		Loop loop;
 		loop.id = next_loop_id++;
+		loop.first_op = current_op;
+		loop.split = splits_loop();
 		loops.push_back(loop);
-		line("while (true) {");
-		depth++;
+		open_loop(loops.write[loops.size() - 1], "true");
 		return true;
 	}
 	if (op == "start_for" || op == "for_list_assignment" || op == "for_range_assignment" || op == "for" || op == "endfor" || op == "while" || op == "endwhile" || op == "break" || op == "continue") {
@@ -1190,6 +1191,9 @@ void ScriptEmitter::declare_local(const String &p_type, const String &p_name, co
 		line(vformat("%s = %s;", p_name, p_init));
 	} else {
 		line(vformat("%s %s = %s;", p_type, p_name, p_init));
+		if (loops.size() == 1 && loops[0].split && loops[0].split_at < 0 && p_name.begins_with(vformat("for%d_", loops[0].id))) {
+			loops.write[0].controls.push_back(Pair<String, String>(p_type, p_name));
+		}
 	}
 }
 
@@ -1700,6 +1704,7 @@ void ScriptEmitter::track_nil_temporaries(const IROp &p_op) {
 bool ScriptEmitter::emit_function(int p_index) {
 	function = &ir.functions[p_index];
 	loops.clear();
+	in_split_loop = false;
 	self_cache.clear();
 	branch_caches.clear();
 	nil_temporaries.clear();

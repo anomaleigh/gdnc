@@ -94,6 +94,8 @@
 #   "Keep Public Names" and "Strip Names Aggressively" (docs/exporting.md).
 #   --protect-strings (on emit, emit-all and build) stores string constants
 #   XOR-ed with the build key: the export option "Protect Strings".
+#   --split-loops (on emit and emit-all) runs long loops in batches, as
+#   web release builds do (gdnc::Project::split_loops).
 #   --line-map adds #line directives, so native debuggers show the .gd files
 #   (docs/debugging.md). They name the scripts by absolute path on this
 #   machine, so builds meant to be shipped without debug info leave it off.
@@ -188,6 +190,8 @@ func _run(args: PackedStringArray) -> int:
 					strict = true
 				elif rest[0] == "--strip-names":
 					strip = true
+				elif rest[0] == "--split-loops":
+					name_options["split_loops"] = true
 				elif _name_option(rest[0], name_options):
 					pass
 				else:
@@ -196,7 +200,7 @@ func _run(args: PackedStringArray) -> int:
 				rest = rest.slice(1)
 			var paths: PackedStringArray = rest.slice(1) if args[0] == "emit" else _find_scripts("res://")
 			if rest.is_empty() or (args[0] == "emit" and paths.is_empty()):
-				printerr("gdnc: usage: %s [--line-map] [--strict] [--strip-names] [--keep-public-names] [--strip-names-aggressively] [--protect-strings] <out_dir>%s" % [args[0], " <res path>..." if args[0] == "emit" else ""])
+				printerr("gdnc: usage: %s [--line-map] [--strict] [--strip-names] [--keep-public-names] [--strip-names-aggressively] [--protect-strings] [--split-loops] <out_dir>%s" % [args[0], " <res path>..." if args[0] == "emit" else ""])
 				return 1
 			name_options["strip"] = strip
 			# The build key emit writes is zeros (_write_build_key()).
@@ -608,6 +612,7 @@ func _build_in_cache(compiler: Object, cache: String, target: String, config: St
 	# path on this machine, which then appears only in the symbol files.
 	# Debug builds keep every name, for the debugger and reflection.
 	name_options["strip"] = config == "template_release"
+	name_options["split_loops"] = config == "template_release" and target.begins_with("web-")
 	_protect_with(name_options, key)
 	# The scripts the export ships: its files, and the built-in scripts of its scenes and resources.
 	# Left out before the walk, which loads scenes with built-in scripts:

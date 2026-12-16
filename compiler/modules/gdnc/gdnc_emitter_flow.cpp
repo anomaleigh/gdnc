@@ -19,12 +19,254 @@ static String loop_size(bool p_int_container, const char *p_packed_container, co
 	return p_packed_container != nullptr ? vformat("gdnc::packed_size<%s>(%sarray)", p_packed_container, p_v) : vformat("gdnc::array_size(%sarray)", p_v);
 }
 
+// Splitting a loop (gdnc::Project::split_loops). A browser runs a
+// function's first call in code compiled quickly, and moves to optimised
+// code only at a later call, so a long loop in a function called once
+// would run to its end unoptimised. The outermost loop's `while` becomes
+// the body of a lambda that stops after a number of passes, which
+// gdnc::run_loop() calls until the loop ends:
+//
+//     struct Loop0 { int64_t l4_i; int64_t for0_count; ... };
+//     Loop0 gdnc_loop = { l4_i, for0_count, ... };
+//     if (gdnc::run_loop<false, true>(gdnc_loop, [&, self](Loop0 &gdnc_state, int64_t gdnc_passes) ... {
+//         int64_t l4_i = gdnc_state.l4_i; ...
+//         while (...) { ... }
+//         gdnc_state.l4_i = l4_i; ...
+//     })) { return; }
+//     l4_i = gdnc_loop.l4_i; ...
+//
+// The native variables it uses are carried in the struct, so each batch
+// holds them in registers; all else is captured by reference, which is
+// always right and only slower.
+
+// A loop known to run at most this many passes is not split.
+static constexpr int64_t SHORT_LOOP = 32;
+
+// Whether the loop starting at the current op is split: the outermost of a
+// function that does not await.
+bool ScriptEmitter::splits_loop() const {
+	return project.split_loops && !coroutine && loops.is_empty();
+}
+
+// Whether the loop of the current op, its list or range, goes over a
+// container, or counts to a container's size: most are short, in functions
+// called often, where a batch's call costs more than it can save (a real
+// game ran 3 % slower with them split).
+bool ScriptEmitter::loops_over_container() const {
+	const IROp &source = function->ops[current_op];
+	if (source.op == StringName("for_list_assignment")) {
+		const GDScriptDataType &type = address(source, "list").type;
+		if (type.kind != GDScriptDataType::BUILTIN || type.builtin_type != Variant::INT) {
+			return true;
+		}
+	}
+	for (int i = loops[loops.size() - 1].first_op + 1; i < current_op; i++) {
+		const IROp &op = function->ops[i];
+		const String called = op.op == StringName("call_builtin_type") ? text(op, "method") : op.op == StringName("call_gdscript_utility") || op.op == StringName("call") ? text(op, "function") : String();
+		if (called == "size" || called == "len" || called == "length") {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The start of a loop's C++ `while`.
+void ScriptEmitter::open_loop(Loop &p_loop, const String &p_condition) {
+	if (p_loop.split) {
+		p_loop.split_at = out.length();
+		in_split_loop = true;
+	}
+	line(vformat("while (%s) {", p_condition));
+	depth++;
+	if (p_loop.split && p_loop.batch_bound.is_empty()) {
+		line("if (gdnc_passes-- == 0) {");
+		line("\tgdnc_end = gdnc::LOOP_PAUSED;");
+		line("\tbreak;");
+		line("}");
+	}
+}
+
+// Whether generated code `p_code` names the variable `p_name`.
+static bool mentions(const String &p_code, const String &p_name) {
+	for (int at = p_code.find(p_name); at >= 0; at = p_code.find(p_name, at + 1)) {
+		const int end = at + p_name.length();
+		if ((at == 0 || !is_ascii_identifier_char(p_code[at - 1])) && (end >= p_code.length() || !is_ascii_identifier_char(p_code[end]))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Whether every pass of the loop ending at the current op writes the local
+// or temporary `p_name` before any read, and nothing after the loop uses
+// it, so a batch need not carry it. Only writes that cannot fail count: a
+// release build goes on after a failed read of an element, say, with the
+// variable's old value.
+bool ScriptEmitter::rewritten_each_pass(const Loop &p_loop, const String &p_name) const {
+	const Vector<IROp> &ops = function->ops;
+	const auto uses = [&](const IRField &p_field) {
+		bool used = false;
+		p_field.for_each_address([&](const IRAddress &a) {
+			used = used || ((a.mode == Address::LOCAL_VARIABLE || a.mode == Address::TEMPORARY) && vformat("%s%d_%s", a.mode == Address::TEMPORARY ? "t" : "l", a.slot, variable_suffix(a.mode, a.slot, kind_of(a.type))) == p_name);
+		});
+		return used;
+	};
+	for (int i = current_op + 1; i < ops.size(); i++) {
+		for (const IRField &field : ops[i].fields) {
+			if (uses(field)) {
+				return false;
+			}
+		}
+	}
+	int nesting = 0;
+	for (int i = p_loop.first_op + 1; i < current_op; i++) {
+		const IROp &op = ops[i];
+		const uint32_t flags = op_flags(op.op);
+		nesting += (flags & OP_OPENS) ? 1 : ((flags & OP_CLOSES) ? -1 : 0);
+		const bool loop_variable = op.op == StringName("for");
+		bool certain = loop_variable || op.op == StringName("assign") || op.op == StringName("binary_operator") || op.op == StringName("unary_operator");
+		bool written = false;
+		bool read = false;
+		for (const IRField &field : op.fields) {
+			if (uses(field)) {
+				(strcmp(field.key, loop_variable ? "variable" : "target") == 0 ? written : read) = true;
+			}
+			certain = certain && (field.kind != IRField::ADDRESS || field.address.mode == Address::NIL || is_native(kind_of(field.address.type)));
+		}
+		if (read || written) {
+			return written && !read && certain && nesting == 0;
+		}
+	}
+	return false;
+}
+
+// The end of a loop's C++ `while`; of a split one, the lambda around it.
+void ScriptEmitter::close_loop(const Loop &p_loop) {
+	depth--;
+	line("}");
+	if (!p_loop.split) {
+		return;
+	}
+	in_split_loop = false;
+	const String body = out.substr(p_loop.split_at);
+	out = out.substr(0, p_loop.split_at);
+
+	Vector<Pair<String, String>> carried; // Type, name.
+	Vector<Pair<String, String>> fresh;
+	for (int i = 0; i < function->params.size(); i++) {
+		const Kind kind = kind_of(function->params[i].type);
+		const String name = vformat("p%d", i);
+		bool used = false; // By an op: the debugger's snapshots name every parameter.
+		for (int j = p_loop.first_op + 1; j < current_op; j++) {
+			for (const IRField &field : function->ops[j].fields) {
+				field.for_each_address([&](const IRAddress &a) {
+					used = used || (a.mode == Address::FUNCTION_PARAMETER && a.slot == function->params[i].slot);
+				});
+			}
+		}
+		if (is_native(kind) && used) {
+			carried.push_back(Pair<String, String>(cpp_type(kind), name));
+		}
+	}
+	bool nested = false;
+	HashSet<String> seen;
+	for (int i = p_loop.first_op + 1; i < current_op; i++) {
+		nested = nested || function->ops[i].op == StringName("start_for") || function->ops[i].op == StringName("start_while_condition");
+		for (const IRField &field : function->ops[i].fields) {
+			field.for_each_address([&](const IRAddress &a) {
+				if (a.mode != Address::LOCAL_VARIABLE && a.mode != Address::TEMPORARY) {
+					return;
+				}
+				const Kind kind = kind_of(a.type);
+				const bool array = a.mode == Address::LOCAL_VARIABLE && native_arrays.has(a.slot);
+				const String name = vformat("%s%d_%s", a.mode == Address::TEMPORARY ? "t" : "l", a.slot, variable_suffix(a.mode, a.slot, kind));
+				if ((!array && !is_native(kind)) || seen.has(name) || !mentions(body, name)) {
+					return;
+				}
+				seen.insert(name);
+				const String type = array ? vformat("gdnc::NativeArray<%s>", cpp_type(native_arrays[a.slot])) : String(cpp_type(kind));
+				(!array && rewritten_each_pass(p_loop, name) ? fresh : carried).push_back(Pair<String, String>(type, name));
+			});
+		}
+	}
+	for (const Pair<String, String> &control : p_loop.controls) {
+		const bool constant_step = p_loop.range && !p_loop.variable_step && control.second.ends_with("_step");
+		const bool computed = !p_loop.batch_bound.is_empty() && control.second.ends_with("_more"); // From the bound, below.
+		if (!constant_step && !computed && (mentions(body, control.second) || control.second == p_loop.batch_bound)) {
+			carried.push_back(control);
+		}
+	}
+
+	const String type = vformat("Loop%d", p_loop.id);
+	const auto each = [&](const char *p_format) { // %t: a value's type; %n: its name; %m, %e: around it, a move if it is an array.
+		for (const Pair<String, String> &value : carried) {
+			const bool array = value.first.begins_with("gdnc::NativeArray");
+			line(String(p_format).replace("%t", value.first).replace("%m", array ? "std::move(" : "").replace("%e", array ? ")" : "").replace("%n", value.second));
+		}
+	};
+	line("{");
+	depth++;
+	line(vformat("struct %s {", type));
+	depth++;
+	each("%t %n;");
+	depth--;
+	line("};");
+	line(vformat("%s gdnc_loop = {", type));
+	depth++;
+	each("%m%n%e,");
+	depth--;
+	line("};");
+	const bool small = !nested && current_op - p_loop.first_op <= 24; // Ops.
+	line(vformat("if (gdnc::run_loop<%s, %s>(gdnc_loop, [&, self%s](%s &gdnc_state, int64_t gdnc_passes) __attribute__((always_inline)) -> gdnc::LoopEnd {", nested ? "true" : "false", small ? "true" : "false", mentions(body, "divisors_here") ? ", divisors_here" : "", type));
+	depth++;
+	each("%t %n = %mgdnc_state.%n%e;");
+	for (const Pair<String, String> &value : fresh) {
+		line(vformat("%s %s{};", value.first, value.second));
+	}
+	line("gdnc::LoopEnd gdnc_end = gdnc::LOOP_DONE;");
+	const String v = vformat("for%d_", p_loop.id);
+	const String bound = p_loop.batch_bound;
+	if (p_loop.range && !p_loop.variable_step) {
+		// Not carried, so the compiler still knows its value.
+		line(vformat("const int64_t %sstep = %s;", v, p_loop.step));
+	}
+	if (!bound.is_empty()) {
+		// The batch's passes as the loop's own bound, not a count of them:
+		// nothing is added to a pass.
+		line(vformat("const int64_t gdnc_bound = %s;", bound));
+		line(vformat("if (%scount < %s && uint64_t(%s) - uint64_t(%scount) > uint64_t(gdnc_passes)) {", v, bound, bound, v));
+		line(vformat("\t%s = %scount + gdnc_passes;", bound, v));
+		line("}");
+		// What the loop's own test says of these, where the compiler sees
+		// it: it then knows the number of passes, and can unroll them.
+		line(vformat("bool %smore = %scount < %s;", v, v, bound));
+	}
+	out += body;
+	if (!bound.is_empty()) {
+		line(vformat("if (!%smore && %s != gdnc_bound) {", v, bound));
+		line("\tgdnc_end = gdnc::LOOP_PAUSED;");
+		line("}");
+		line(vformat("%s = gdnc_bound;", bound));
+	}
+	each("gdnc_state.%n = %m%n%e;");
+	line("return gdnc_end;");
+	depth--;
+	line("})) {");
+	line("\treturn;");
+	line("}");
+	each("%n = %mgdnc_loop.%n%e;");
+	depth--;
+	line("}");
+}
+
 bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 	if (p_op_name == "start_for") {
 		Loop loop;
 		loop.id = next_loop_id++;
 		loop.is_for = true;
 		loop.range = text(p_op, "range") == "true";
+		loop.first_op = current_op;
+		loop.split = splits_loop();
 		loops.push_back(loop);
 		line("{");
 		depth++;
@@ -35,6 +277,9 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 	}
 	Loop &loop = loops.write[loops.size() - 1];
 	const String v = vformat("for%d_", loop.id);
+	if (loop.split && (p_op_name == "for_list_assignment" || p_op_name == "for_range_assignment") && loops_over_container()) {
+		loop.split = false;
+	}
 	if (p_op_name == "for_list_assignment") {
 		const IRAddress &list = address(p_op, "list");
 		const bool builtin = list.type.kind == GDScriptDataType::BUILTIN;
@@ -63,6 +308,10 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 		}
 		if (loop.int_container) {
 			declare_local("int64_t", v + "size", read(list));
+			loop.batch_bound = v + "size";
+			if (list.mode == Address::CONSTANT && int64_t(list.constant) <= SHORT_LOOP) {
+				loop.split = false;
+			}
 		} else if (loop.bounded != Variant::NIL && loop.bounded != Variant::STRING) {
 			// The bounds, as the opcodes read them from the loop's copy of
 			// the container: a float counts from 0 to it; a Vector2 or
@@ -114,8 +363,18 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 				return false;
 			}
 			declare_local("int64_t", v + key, converted_value);
+			loop.step = converted_value; // The last of the three.
 		}
-		loop.variable_step = address(p_op, "step").mode != Address::CONSTANT;
+		const IRAddress &step = address(p_op, "step");
+		loop.variable_step = step.mode != Address::CONSTANT;
+		if (!loop.variable_step && step.constant.get_type() == Variant::INT && int64_t(step.constant) == 1) {
+			loop.batch_bound = v + "to";
+			const IRAddress &from = address(p_op, "from");
+			const IRAddress &to = address(p_op, "to");
+			if (from.mode == Address::CONSTANT && to.mode == Address::CONSTANT && from.constant.get_type() == Variant::INT && to.constant.get_type() == Variant::INT && (int64_t(to.constant) <= int64_t(from.constant) || uint64_t(to.constant) - uint64_t(from.constant) <= uint64_t(SHORT_LOOP))) {
+				loop.split = false;
+			}
+		}
 		return true;
 	}
 	if (p_op_name == "for") {
@@ -135,8 +394,7 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 				// compare, with the step's sign tested once here.
 				declare_local("int64_t", v + "flip", vformat("%sstep < 0 ? -1 : 0", v));
 			}
-			line(vformat("while (%smore) {", v));
-			depth++;
+			open_loop(loop, v + "more");
 			value = v + "count";
 			value_kind = Kind::INT;
 		} else if (loop.bounded == Variant::STRING) {
@@ -158,8 +416,7 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 					line(vformat("Variant &%scharacter = %scharacter_storage.get();", v, v));
 				}
 			}
-			line(vformat("while (%smore) {", v));
-			depth++;
+			open_loop(loop, v + "more");
 			// Made in the character's Variant, as ITERATE_STRING makes it in
 			// its iterator.
 			line(vformat("gdnc::string_character(%sarray, %scount, %s);", v, v, character));
@@ -173,8 +430,7 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			declare_local(ints ? "int64_t" : "double", v + "count", v + "from");
 			const bool stepped = loop.bounded == Variant::VECTOR3 || loop.bounded == Variant::VECTOR3I;
 			declare_local("bool", v + "more", stepped ? vformat("%sfrom == %sto ? false : (%sfrom < %sto ? %sstep > 0 : %sstep < 0)", v, v, v, v, v, v) : vformat("%sfrom < %sto", v, v));
-			line(vformat("while (%smore) {", v));
-			depth++;
+			open_loop(loop, v + "more");
 			value = v + "count";
 			value_kind = ints ? Kind::INT : Kind::FLOAT;
 		} else if (loop.int_container || loop.array_container || loop.packed_container) {
@@ -189,8 +445,7 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 					line(vformat("Variant &%selement = %selement_storage.get();", v, v));
 				}
 			}
-			line(vformat("while (%smore) {", v));
-			depth++;
+			open_loop(loop, v + "more");
 			if (loop.int_container) {
 				value = v + "count";
 				value_kind = Kind::INT;
@@ -239,8 +494,7 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			if (!coroutine && !into_variable) {
 				line(vformat("gdnc::LocalVariant %sstorage;", v));
 			}
-			line(vformat("while (%smore) {", v));
-			depth++;
+			open_loop(loop, v + "more");
 			if (into_variable) {
 				line(vformat("gdnc::iter_get_into(%scontainer, %scounter, %s, %svalid);", v, v, write(variable), v));
 				line(vformat("if (!%svalid) {", v));
@@ -314,8 +568,7 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			depth--;
 			line("}");
 		}
-		depth--;
-		line("}");
+		close_loop(loop);
 		depth--;
 		line("}");
 		loops.resize(loops.size() - 1);
@@ -331,8 +584,7 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 		if (loop.is_for) {
 			return fail(p_op.line, "'endwhile' closing a for loop");
 		}
-		depth--;
-		line("}");
+		close_loop(loop);
 		loops.resize(loops.size() - 1);
 		return true;
 	}

@@ -15,7 +15,9 @@ editor.
   computer-against-computer matches run 5.3× faster than interpreted. Debug
   exports, and games that use another GDExtension on the web, ship them beside
   the engine instead and need Extensions Support on in the preset; there the
-  same matches run 4.4× faster in a release export. You install Emscripten
+  same matches run 4.4× faster in a release export. Long loops are built so
+  that the browser's optimised code takes over while they run, so the first
+  run of heavy code is fast too. You install Emscripten
   yourself, in the version Godot's templates are built with
   ([how](docs/exporting.md#web-exports),
   [figures](docs/benchmarks.md#web-exports)).

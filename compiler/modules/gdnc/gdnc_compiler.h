@@ -70,7 +70,8 @@ public:
 	// (gdnc_names.h), with "keep_public" and "aggressive" (bools), and
 	// prints how many names were kept and stripped; "protect_key" (64 hex
 	// digits, the build key) stores String and StringName constants
-	// XOR-ed with it ("Protect Strings").
+	// XOR-ed with it ("Protect Strings"); "split_loops" (bool) runs long
+	// loops in batches (gdnc::Project::split_loops).
 	String emit_cpp(const PackedStringArray &p_paths, const String &p_out_dir, bool p_line_map = false, bool p_strict = false, const Dictionary &p_strip_names = Dictionary());
 
 	// `gdnc report --names`: the names a stripped build of `p_paths` keeps,

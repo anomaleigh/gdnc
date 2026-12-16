@@ -3007,6 +3007,38 @@ template <typename T>
 	return set_indexed_engine(r_base, p_index, p_value);
 }
 
+// A loop split into batches of passes, each a call, in web release builds
+// (ScriptEmitter::close_loop()). `p_body(state, passes)` runs up to
+// `passes` passes, its variables in `p_state` between batches.
+enum LoopEnd {
+	LOOP_DONE,
+	LOOP_PAUSED, // More passes to run.
+	LOOP_RETURNED, // The function returns.
+};
+template <typename State, typename Body>
+[[gnu::noinline]] LoopEnd run_batch(State &p_state, const Body &p_body, int64_t p_passes) {
+	const Body body = p_body; // A copy no other code sees, so what it captures stays in registers.
+	return body(p_state, p_passes);
+}
+// Whether the function returns. Batches grow: a call costs little beside
+// one, and the browser's optimised code, ready some milliseconds later,
+// starts with the next. `nested`: a pass runs a loop of its own, so fewer.
+// `small`: the first passes run here, in a second copy of the body, so a
+// short loop in a function called often costs no call; not for a larger
+// body, whose helpers with one caller would no longer be inlined.
+template <bool nested, bool small, typename State, typename Body>
+[[gnu::always_inline]] inline bool run_loop(State &p_state, const Body &p_body) {
+	LoopEnd end = small ? p_body(p_state, 256) : LOOP_PAUSED;
+	LoopEnd (*batch)(State &, const Body &, int64_t) = &run_batch<State, Body>;
+	for (int64_t passes = nested ? 8 : small ? 1024 : 256; end == LOOP_PAUSED; passes = passes < (nested ? 512 : 65536) ? passes * 2 : passes) {
+		// Read where the optimiser cannot see its value: Binaryen inlines a
+		// function with one caller, whatever its attributes.
+		asm("" : "+r"(batch));
+		end = batch(p_state, p_body, passes);
+	}
+	return end == LOOP_RETURNED;
+}
+
 // A typed local Array[bool], Array[int] or Array[float] the compiler proved
 // never leaves its function (ScriptEmitter::find_native_arrays()): its
 // elements as plain values, where an Array holds a 24-byte Variant each
@@ -3049,6 +3081,13 @@ public:
 	NativeArray() = default;
 	NativeArray(const NativeArray &) = delete;
 	NativeArray &operator=(const NativeArray &) = delete;
+	NativeArray(NativeArray &&p_from) { *this = std::move(p_from); }
+	NativeArray &operator=(NativeArray &&p_from) {
+		std::swap(elements, p_from.elements);
+		std::swap(count, p_from.count);
+		std::swap(capacity, p_from.capacity);
+		return *this;
+	}
 	~NativeArray() { std::free(elements); }
 
 	int64_t size() const { return count; }

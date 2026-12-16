@@ -88,6 +88,10 @@ const GritCompute = preload("res://grit_compute.gd")
 const GritSimulation = preload("res://grit_simulation.gd")
 const Spawned = preload("res://spawned.tscn")
 const N := 4_000_000
+# Times each benchmark is called in one launch: a browser runs a first call
+# in code it compiled quickly, later ones in optimised code (tools/bench.py,
+# timings()).
+const CALLS := 6
 const SLOPE := sin(deg_to_rad(30.0))
 const SPIN := Transform2D(PI / 8, Vector2.ZERO)
 
@@ -178,6 +182,13 @@ var sieve_count := 0
 
 
 func _ready() -> void:
+	for i in range(CALLS):
+		await run_all()
+	print("finished")
+	get_tree().quit()
+
+
+func run_all() -> void:
 	var start := Time.get_ticks_usec()
 	var int_result := typed_int(N)
 	report("typed_int", int_result, start)
@@ -341,7 +352,6 @@ func _ready() -> void:
 	start = Time.get_ticks_usec()
 	report("game_untyped_packed_loops", game_untyped_packed_loops(N), start)
 	run_grit()
-	get_tree().quit()
 
 
 func run_grit() -> void:

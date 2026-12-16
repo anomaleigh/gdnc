@@ -965,6 +965,7 @@ String GDNCCompiler::emit_cpp(const PackedStringArray &p_paths, const String &p_
 	gdnc::Project project;
 	project.line_map = p_line_map;
 	project.track_call_stacks = tracks_call_stacks();
+	project.split_loops = p_strip_names.get("split_loops", false);
 	Vector<String> errors;
 	compile_project(paths, p_strict, project, errors);
 

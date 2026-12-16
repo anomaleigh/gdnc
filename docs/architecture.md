@@ -170,6 +170,14 @@ names the `web_noextensions` feature in `exclude_tags`, so that engine does
 not also look for the library as a file. Exports that cannot link
 ([exporting.md](exporting.md#web-exports)) ship the library as a side module.
 
+**Long loops on the web** (`ScriptEmitter::close_loop()`,
+`gdnc::run_loop()`). A browser starts a function in code it compiled
+quickly and moves to optimised code only at a later call, so one long loop
+would run unoptimised to its end. Web release builds run the outermost
+loop of a function in batches of passes, each a call. Left whole: loops
+over containers or up to a container's size, loops known to be short, and
+loops in functions that `await`.
+
 Releases publish the folder as packs: a host pack per OS
 (`gdnc-host-<Godot version>-<host>.zip`) and a runtime pack per target
 (`gdnc-runtime-<Godot version>-<target>.zip`). See

@@ -20,9 +20,9 @@ GDNC 1.0 targets Godot 4.8 stable.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports for desktop and mobile,
-  typed code doing heavy computation runs up to 17× faster than
-  interpreted. Untyped logic runs 3.3–5.3× faster (untyped locals that hold
-  one type, as code often has them, 3.2–49×), and engine-heavy code
+  typed code doing heavy computation runs up to 16× faster than
+  interpreted. Untyped logic runs 3.3–5.1× faster (untyped locals that hold
+  one type, as code often has them, 3.1–50×), and engine-heavy code
   1.2–1.8× faster, since most of its time is spent in the engine. A real game's computer-against-computer
   matches run 5.8× faster ([benchmarks](docs/benchmarks.md)). Web exports
   have [their own figures](docs/benchmarks.md#web-exports): the same matches
@@ -183,7 +183,7 @@ are set aside, as explained below. Checked against Godot 4.8 stable on
 
 | Platform | Architecture | Built | Run here | Debug conformance | Release conformance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 573/573 | 500/573 | done |
+| macOS | arm64 | yes | yes | 578/578 | 505/578 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | — | done |
 | Linux | x86-64 | yes | yes (Docker) | 574/574 | 492/572 | done |
@@ -197,8 +197,8 @@ are set aside, as explained below. Checked against Godot 4.8 stable on
 | Android | arm32, x86-64, x86 | yes | no | — | — | built only |
 | iOS | arm64 | device and simulator | yes (simulator) | 573/573 | 500/573 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | — | built only |
-| Web | single-threaded | yes | yes (headless Chrome, macOS) | 573/577 | 493/577 | done |
-| Web | multi-threaded | yes | yes (headless Chrome, macOS) | 575/577 | 495/577 | done |
+| Web | single-threaded | yes | yes (headless Chrome, macOS) | 574/578 | 494/578 | done |
+| Web | multi-threaded | yes | yes (headless Chrome, macOS) | 576/578 | 496/578 | done |
 
 "Built only" means the GDNC library is checked for its format,
 architecture and dependencies (`tools/phase5_check.py`,

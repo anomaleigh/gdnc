@@ -616,6 +616,8 @@ def run_all(tests, target, strip_names=False, show_diff=False):
     # each test compiled alone, to find which ones cannot be.
     everything = sorted({RUNNER, AUTOLOAD, *tests, *(helper for test in tests for helper in needed_helpers(test))})
     flags = ["--strip-names", "--strip-names-aggressively"] if strip_names else []
+    if target.name.startswith("web") and getattr(target, "config", None) == "template_release":
+        flags.append("--split-loops")  # As web release exports are built.
     unsupported = classify(tests) if emit(everything, EMIT_DIR, flags) else {}
     supported = [test for test in tests if test not in unsupported]
     results = {test: ("UNSUPPORTED", reason) for test, reason in unsupported.items()}

@@ -4,8 +4,8 @@
 Measures what players run: tests/bench exported for macOS in release, once
 interpreted (the stock release template, scripts as GDScript) and once
 compiled (the GDNC export plugin). Runs both apps several times, alternating,
-and reports the median time of each benchmark. Every benchmark's result must
-be identical in both builds.
+and reports the median time of each benchmark, called several times per
+run (timings()). Every call's result must be identical in both builds.
 
 With --template-ab, both exports are compiled instead: one on the pinned
 Godot's release template, one on another release's (its macos.zip, from
@@ -64,6 +64,19 @@ def parse(stdout):
     return results
 
 
+def timings(stdout):
+    """{benchmark: (result, settled, first)} from the lines of bench.gd, which
+    calls every benchmark several times: the median of the later calls and
+    the first call, in microseconds. The result is every call's, so builds
+    are compared call by call."""
+    each = {}
+    for line in stdout.splitlines():
+        for name, call in parse(line).items():
+            each.setdefault(name, []).append(call)
+    return {name: (" | ".join(result for result, _ in timed) if len({result for result, _ in timed}) > 1 else timed[0][0],
+                   statistics.median([time for _, time in timed[1:] or timed]), timed[0][1]) for name, timed in each.items()}
+
+
 RELEASE_WORK = REPO / "build" / "bench-release"
 RELEASE_PRESETS = """\
 [preset.0]
@@ -109,7 +122,7 @@ def run_app(app, debugger=False):
     command-line debugger, which nothing stops); return its parsed results."""
     result = subprocess.run([str(app_binary(app)), "--headless"] + (["-d"] if debugger else []), stdin=subprocess.DEVNULL,
                             capture_output=True, text=True, timeout=600, cwd=EXPORTS)
-    parsed = parse(result.stdout)
+    parsed = timings(result.stdout)
     if result.returncode != 0 or not parsed:
         raise CheckFailed(f"{app.name} failed (exit code {result.returncode})\n{result.stdout}\n{result.stderr}")
     return parsed
@@ -252,6 +265,8 @@ def self_test():
     assert timed == one.replace("Godot 0.9, measured d0", "Godot 2.1, measured 2026-11-29 14:32 GMT") and stamp(timed, MARKER, "2.2", "d3").count("measured d3") == 1, timed
     parsed = parse("Godot Engine v4.8\nready\ntyped_int -33 25534\nvector_math 1.5 6\n")
     assert parsed == {"typed_int": ("-33", 25534), "vector_math": ("1.5", 6)}, parsed
+    assert timings("ready\na 1 90\nb x y 7\na 1 30\na 1 10\na 1 20\n") == {"a": ("1", 20, 90), "b": ("x y", 7, 7)}
+    assert timings("a 1 90\na 2 30\n")["a"][0] == "1 | 2"
     runs = [{"a": ("1", 4000)}, {"a": ("1", 2000)}, {"a": ("1", 3000)}]
     assert table(runs, [{"a": ("1", 1000)}] * 3).splitlines()[2] == "| a | 3.0 ms | 1.0 ms | 3.00× |"
     assert table(runs, [{"a": ("1", 0)}] * 3).splitlines()[2] == "| a | 3.0 ms | < 0.1 ms | > 30× |"
@@ -287,7 +302,7 @@ def main():
             # Hundreds of MB, and nothing reuses them.
             shutil.rmtree(EXPORTS / "bench", ignore_errors=True)
             shutil.rmtree(RELEASE_WORK, ignore_errors=True)
-        for name, (value, _) in interpreted[0].items():
+        for name, (value, *_) in interpreted[0].items():
             if compiled[0].get(name, (None,))[0] != value:
                 raise CheckFailed(f"{name}: compiled result {compiled[0].get(name)} differs from interpreted {value}")
     except CheckFailed as failure:
@@ -306,6 +321,10 @@ def main():
         return 0
     text = table(interpreted, compiled)
     print(text)
+    for which, label in ((1, "settled"), (2, "first call")):
+        ratios = [statistics.median(run[name][which] for run in interpreted) / statistics.median(run[name][which] for run in compiled)
+                  for name in interpreted[0] if min(statistics.median(run[name][which] for run in side) for side in (interpreted, compiled)) >= 100]
+        print(f"Geometric mean, {label}: {statistics.geometric_mean(ratios):.2f}×")
     if behind := slower(interpreted, compiled):
         print(f"FAIL compiled code is slower than the interpreter: {', '.join(behind)}")
         return 1

@@ -60,6 +60,10 @@ struct Project {
 	// tag: the game reads the setting itself at start-up). A function's
 	// frame then costs a link and an unlink per call.
 	bool track_call_stacks = false;
+	// Web release builds: a long loop runs in batches of passes, each a call
+	// (gdnc::run_loop()), as a browser only moves to a function's optimised
+	// code at a call.
+	bool split_loops = false;
 };
 
 // Fills `r_project.ids`: for each class a positive 31-bit number from its
