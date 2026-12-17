@@ -166,7 +166,7 @@ def emscripten_version():
     A side module must be built with the same one: Emscripten keeps no
     stable ABI between versions.
     """
-    workflow = (REPO / "thirdparty" / "godot" / ".github" / "workflows" / "web_builds.yml").read_text()
+    workflow = (REPO / "thirdparty" / "godot" / ".github" / "workflows" / "web_builds.yml").read_text(encoding="utf-8")
     return re.search(r"EM_VERSION: ([\d.]+)", workflow).group(1)
 
 
@@ -713,6 +713,9 @@ def self_test():
     assert compiler("ios-simulator-arm64")[:3] == ["xcrun", "--sdk", "iphonesimulator"] and compiler("linux-arm32") == ["zig", "c++"]
     assert "-fPIC" not in compile_flags("windows-arm64", "template_debug")
     assert re.fullmatch(r"\d+\.\d+\.\d+", emscripten_version()), emscripten_version()
+    # Windows reads text in its own code page unless told otherwise, which fails on Godot's UTF-8 files.
+    subprocess.run([sys.executable, "-X", "utf8=0", "-c", "import package_toolchain, zig_build; package_toolchain.flags(zig_build.TARGETS)"],
+                   cwd=REPO / "tools", env={**os.environ, "LC_ALL": "en_US.US-ASCII"}, check=True)
     assert "-DTHREADS_ENABLED" in compile_flags("web-threads", "template_debug") and "-DTHREADS_ENABLED" not in compile_flags("web-nothreads", "template_debug")
     assert "-target" not in compile_flags("web-threads", "template_release") and bits("web-nothreads") == 32
     linked = compile_flags("web-nothreads", LINKED)
