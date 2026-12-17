@@ -20,13 +20,14 @@ GDNC 1.0 targets Godot 4.8 stable.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports for desktop and mobile,
-  typed code doing heavy computation runs up to 16× faster than
-  interpreted. Untyped logic runs 3.3–5.1× faster (untyped locals that hold
-  one type, as code often has them, 3.1–50×), and engine-heavy code
-  1.2–1.8× faster, since most of its time is spent in the engine. A real game's computer-against-computer
-  matches run 5.8× faster ([benchmarks](docs/benchmarks.md)). Web exports
-  have [their own figures](docs/benchmarks.md#web-exports): the same matches
-  run 5.3× faster there.
+  code runs 4.8× faster than interpreted on average over
+  [86 benchmarks](docs/benchmarks.md), and a real game's
+  computer-against-computer matches 5.8× faster. Typed code doing heavy
+  computation runs up to 16× faster, untyped logic 3.3–5.1× (untyped locals
+  that hold one type, as code often has them, 3.1–50×), and engine-heavy code
+  1.2–1.8×, since most of its time is spent in the engine. Web exports have
+  [their own figures](docs/benchmarks.md#web-exports): the same matches run
+  5.3× faster there.
 - **Nothing new to learn.** No annotations, no special subset, no changes
   to your scripts. You write, run and debug GDScript as usual: F5 still
   runs interpreted, with hot reload.

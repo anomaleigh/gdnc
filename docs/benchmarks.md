@@ -8,7 +8,8 @@ measured on what players run: release exports (requirements.md §6.6).
 Written by `python3 tools/bench.py --write docs/benchmarks.md`.
 Times are of later calls, once settled ([method](#method)).
 
-By category (§6.6):
+**4.8× faster on average** (geometric mean of every benchmark but
+grit_sum_to, which takes no measurable time compiled). By category (§6.6):
 
 - **Typed maths** (typed_int, typed_float, typed_calls, vector_math,
   indexing, typed_builtin): 2.1–16× faster than the interpreter.
@@ -248,6 +249,15 @@ first call and 5.3× on later ones (5.1× and 5.3× with threads), and beside
 the engine 4.3× and 4.5×. Linked in, on later calls, typed maths is 2.8–22×
 faster, untyped logic 3.5–5.5×, signals into script methods 2.2× and
 engine-heavy code 1.1–2.5×.
+
+Other browsers, linked in, measured 2026-12-17 the same way (`--batches
+--browser safari` and `firefox`), each against the interpreted game in the
+same browser:
+
+| Browser | First call, no threads | With threads | Later calls, no threads | With threads |
+| --- | ---: | ---: | ---: | ---: |
+| Safari 27.3 | 4.6× | 4.5× | 6.0× | 5.6× |
+| Firefox 162 (Linux, in a container) | 3.9× | 4.0× | 4.3× | 4.3× |
 
 Multipliers compare two builds on one platform: they do not compare the web
 with macOS. A sieve in an `Array[bool]` (game_sieve_array) is 16× faster

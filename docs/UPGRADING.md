@@ -213,6 +213,43 @@ plugin's options override the preset's, and are read again when one is set
 the cases that fall back from one to the other, and `conformance.py --target
 web --release` the tests on the linked engine.
 
+## Long loops on the web
+
+Web release exports run long loops in batches
+([architecture.md](architecture.md)), because Chrome moves a function to its
+optimised code only at a call. It is a workaround for that browser
+behaviour, not for anything in Godot, and it goes once it stops paying.
+
+`python3 tools/web_bench.py --batches` measures the same linked build with
+and without the batches, in Chrome; `--browser safari --skip-build` then runs
+the same exports in Safari, and `--browser firefox --skip-build` in Firefox, in
+a Linux container (Docker), so nothing is installed. Measured 2026-12-17 on an
+M4 Mac, median of five (geometric means; above 1× the batches are faster):
+
+| Browser | First call, no threads | With threads | Later calls, no threads | With threads |
+| --- | ---: | ---: | ---: | ---: |
+| Chrome 159 | 1.27× | 1.25× | 0.99× | 1.00× |
+| Firefox 162 (Linux) | 1.13× | 1.14× | 0.99× | 0.99× |
+| Safari 27.3 | 1.04× | 1.04× | 0.97× | 0.96× |
+
+In Safari a long loop called once is already about as fast without batches
+(game_sieve_array: 77 ms on its first call, 71 ms on later ones; Chrome: 140
+and 71 ms), so they bring little there, and cost game_folded_divisors most
+(2.0 to 4.0 ms). An export is one build for every browser, so the batches
+stay for what they bring in Chrome and Firefox. Phones are not measured.
+
+Measure again on every new Godot minor version. Once the first-call gain in
+Chrome and Firefox is no larger than what later calls lose, remove the
+batches:
+
+1. `gdnc_cli.gd` sets `split_loops` for web release builds: that line turns
+   them off.
+2. Then remove what it leaves unused: the `--split-loops` option, with its
+   uses in `conformance.py` and `web_bench.py` (and `--batches`),
+   `gdnc::Project::split_loops` and the code it guards in
+   `gdnc_emitter_flow.cpp`, and `gdnc::run_loop()`. Keep the conformance test
+   `split_loops.gd`: its loops must behave the same either way.
+
 ## Code that mirrors the engine
 
 For speed, and to behave exactly as the interpreter does, GDNC does some
