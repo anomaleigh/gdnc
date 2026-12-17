@@ -114,9 +114,12 @@ or run with `-- --gdnc` (or `GDNC_RUN_COMPILED=1` in the environment).
   stand-ins saved as compiled scripts (`GDNCScript::make_stand_in()`), and
   Run Compiled loads their files from a pack the compiler writes
   (`write_builtin_overlay()` in `compiler/modules/gdnc/gdnc_compiler.cpp`).
-- `gdnc_runtime.*`: helpers generated code calls: error reporting the way
+- `gdnc_runtime.h`: helpers generated code calls: error reporting the way
   the interpreter reports errors, cached method binds, packed array access,
-  and so on.
+  and so on. It is in parts by subject (`gdnc_runtime_*.h`), each including
+  the one before; what is not inline is in `gdnc_runtime_*.cpp`, and
+  `gdnc_runtime_layout.cpp` checks at start-up that this engine keeps its
+  values where the inline code reads them.
 - `gdnc_coroutine.*` (`await`), `gdnc_callable.*` (lambdas and bound
   methods), `gdnc_utility.cpp` (GDScript's own utility functions, ported,
   since extensions cannot call into the GDScript module).

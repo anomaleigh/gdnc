@@ -1,5 +1,5 @@
 // Compiled lambdas, static functions and engine utility functions as
-// Callables. See make_lambda() in gdnc_runtime.h.
+// Callables. See make_lambda() in gdnc_runtime_calls.h.
 
 #include "class_info.h"
 #include "gdnc_coroutine.h"
@@ -159,7 +159,7 @@ public:
 
 // A utility function held as a value, as GDScriptUtilityCallable is for the
 // interpreter: bound to no object, equal to any other Callable of the same
-// function (UtilityCallableInfo in gdnc_runtime.h).
+// function (UtilityCallableInfo in gdnc_runtime_calls.h).
 class UtilityCallable : public CallableCustom {
 	const UtilityCallableInfo *info;
 	uint32_t name_hash;

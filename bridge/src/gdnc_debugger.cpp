@@ -114,7 +114,7 @@ thread_local int spare_count = 0;
 
 DebugLocals *DebugFrame::new_locals() {
 	DebugLocals *locals = spare_count > 0 ? spare_locals[--spare_count] : new DebugLocals;
-	locals->noted = 0;
+	locals->layout = nullptr;
 	return locals;
 }
 
@@ -123,22 +123,18 @@ void DebugFrame::release_locals(DebugLocals *p_locals) {
 		delete p_locals;
 		return;
 	}
-	// A Transform3D, Basis... a Variant holds on the heap, the engine's:
-	// freed now, while it exists.
-	for (godot::Variant &value : p_locals->values) {
-		if (uint32_t(type_of(value)) > godot::Variant::FLOAT) {
-			clear(value);
-		}
-	}
 	spare_locals[spare_count++] = p_locals;
 }
 
 void DebugFrame::list_locals(PackedStringArray &r_names, Array &r_values) const {
-	if (locals != nullptr) {
-		for (size_t i = 0; i < locals->count; i++) {
-			r_names.push_back(String::utf8(locals->names[i]));
-			r_values.push_back(locals->makers[i] != nullptr ? locals->makers[i](locals->places[i]) : locals->places[i] != nullptr ? *static_cast<const Variant *>(locals->places[i]) : locals->values[i]);
-		}
+	if (locals == nullptr || locals->layout == nullptr || locals->layout->count == 0) {
+		return;
+	}
+	r_names = String::utf8(locals->names).split(",");
+	const uint8_t *entry = locals->bytes.data();
+	for (size_t i = 0; i < locals->layout->count; i++) {
+		r_values.push_back(locals->layout->makers[i](entry));
+		entry += locals->layout->sizes[i];
 	}
 }
 

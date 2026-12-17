@@ -429,11 +429,16 @@ bool fails_to_load_here(const CompiledClass *p_compiled, const godot::String &p_
 // waiting at an await (cancel_suspended()).
 void cancel_coroutines(const CompiledClass *p_compiled);
 
-// What GDScript::reload() does to static variables in an exported game:
-// every static variable of the class and its inner classes back to its
+// Whether this thread is in the class's static initialisation or its reload,
+// where reloading it again does nothing (GDScript::reload()'s `reloading`).
+bool initialising_here(const CompiledClass *p_compiled);
+
+// What GDScript::reload() does in an exported game: it compiles the script
+// (print_load_errors(), cancel_coroutines()), then every static variable of the class and its inner classes back to its
 // type's default value, then the class's static initialisation (initial
-// values and _static_init()) and its inner classes', run again.
-void reload_statics(const CompiledClass *p_compiled);
+// values and _static_init()) and its inner classes', run again. One thread at
+// a time, as ensure_static_init().
+void reload_class(const CompiledClass *p_compiled);
 
 // The GDNCScript of a compiled class, as a Variant: for a script, the one
 // the resource loader returns for its path; for an inner class, which has no

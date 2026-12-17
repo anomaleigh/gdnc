@@ -506,9 +506,35 @@ void cancel_coroutines(const CompiledClass *p_compiled) {
 	}
 }
 
-void reload_statics(const CompiledClass *p_compiled) {
+bool initialising_here(const CompiledClass *p_compiled) {
+	std::lock_guard<std::mutex> lock(static_init_mutex);
+	return p_compiled->static_init_state == 1 && static_init_owner == std::this_thread::get_id();
+}
+
+void reload_class(const CompiledClass *p_compiled) {
+	const std::thread::id self = std::this_thread::get_id();
+	bool outermost;
+	int state;
+	{
+		std::unique_lock<std::mutex> lock(static_init_mutex);
+		static_init_done.wait(lock, [&] { return static_init_owner == std::thread::id() || static_init_owner == self; });
+		outermost = static_init_owner != self;
+		static_init_owner = self;
+		state = p_compiled->static_init_state;
+		p_compiled->static_init_state = 1;
+	}
+	print_load_errors(p_compiled);
+	cancel_coroutines(p_compiled);
 	reset_statics(p_compiled);
 	rerun_static_init(p_compiled);
+	{
+		std::lock_guard<std::mutex> lock(static_init_mutex);
+		p_compiled->static_init_state = state;
+		if (outermost) {
+			static_init_owner = std::thread::id();
+		}
+	}
+	static_init_done.notify_all();
 }
 
 // Heap-allocated for the same reason as the registry; see release_scripts().

@@ -3,6 +3,7 @@
 [ext_resource type="Script" path="res://main.gd" id="1"]
 [ext_resource type="PackedScene" path="res://binary_part.scn" id="2"]
 [ext_resource type="PackedScene" path="res://upper_part.TSCN" id="3"]
+[ext_resource type="PackedScene" path="res://hand_written.tscn" id="4"]
 
 [sub_resource type="GDScript" id="GDScript_data"]
 script/source = "# A resource's built-in script.
@@ -46,3 +47,5 @@ data = SubResource("Resource_data")
 [node name="BinaryPart" parent="." instance=ExtResource("2")]
 
 [node name="UpperPart" parent="." instance=ExtResource("3")]
+
+[node name="HandWritten" parent="." instance=ExtResource("4")]

@@ -215,15 +215,23 @@ IRField GDNCRecordingGenerator::type_field(const char *p_key, const GDScriptData
 
 // --- Storage ---
 
+void GDNCRecordingGenerator::enter_scope(const StringName &p_name, bool p_is_param, int p_variable) {
+	const IRScopeChange change = { line, true, p_is_param, p_variable };
+	function.scope_changes.push_back(change);
+	block_variables[p_name] = change;
+}
+
 uint32_t GDNCRecordingGenerator::add_parameter(const StringName &p_name, bool p_is_optional, const GDScriptDataType &p_type) {
 	const uint32_t slot = inner.add_parameter(p_name, p_is_optional, p_type);
 	function.params.push_back({ p_name, p_type, slot });
+	enter_scope(p_name, true, function.params.size() - 1);
 	return slot;
 }
 
 uint32_t GDNCRecordingGenerator::add_local(const StringName &p_name, const GDScriptDataType &p_type) {
 	const uint32_t index = inner.add_local(p_name, p_type);
 	function.locals.push_back({ p_name, p_type, index });
+	enter_scope(p_name, false, function.locals.size() - 1);
 	return index;
 }
 
@@ -349,11 +357,21 @@ void GDNCRecordingGenerator::end_parameters() {
 
 void GDNCRecordingGenerator::start_block() {
 	record("start_block");
+	outer_blocks.push_back(block_variables);
+	block_variables.clear();
 	inner.start_block();
 }
 
 void GDNCRecordingGenerator::end_block() {
 	record("end_block");
+	for (const KeyValue<StringName, IRScopeChange> &E : block_variables) {
+		IRScopeChange change = E.value;
+		change.line = line;
+		change.added = false;
+		function.scope_changes.push_back(change);
+	}
+	block_variables = outer_blocks.back()->get();
+	outer_blocks.pop_back();
 	inner.end_block();
 }
 

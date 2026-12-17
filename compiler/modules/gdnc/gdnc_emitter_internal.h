@@ -113,6 +113,10 @@ class ScriptEmitter {
 
 	// Definitions of embedded constant data (CONSTANT_<n>), in first-use order.
 	Vector<String> constant_data;
+	// The expression of each constant container met, by identity (held, so
+	// that no other object takes the same one).
+	HashMap<const void *, Pair<Variant, String>> container_exprs;
+	Vector<String> shared_declarations; // Accessors other classes' code defines.
 	HashMap<String, int> constant_index; // Definition text -> n, so equal constants share data.
 
 	// Per function.
@@ -275,7 +279,7 @@ class ScriptEmitter {
 	static int param_position(const IRFunction &p_function, uint32_t p_slot);
 	bool emit_op(const IROp &p_op);
 	void declare_storage(const String &p_type, const String &p_name);
-	String declare_heap_result(const String &p_storage, const String &p_name);
+	String declare_heap_result(const String &p_storage, const String &p_name, const MethodBind *p_bind = nullptr);
 	void declare_local(const String &p_type, const String &p_name, const String &p_init);
 	void declare_variables();
 	int required_parameters() const;
@@ -289,10 +293,9 @@ class ScriptEmitter {
 	static String read_local_variant_expr(const String &p_variant, Kind p_kind);
 	bool emit_lambda(const IROp &p_op);
 	String debug_function(int p_index) const;
-	Vector<Pair<String, String>> debug_locals() const;
-	String debug_snapshot_arguments() const;
+	Vector<Pair<String, String>> debug_locals(int p_line) const;
 	String debug_frame(int p_index) const;
-	String debug_snapshot() const;
+	String debug_snapshot(int p_line) const;
 	bool has_native_entry(int p_script, int p_function) const;
 	static bool takes_argc(const IRFunction &p_function);
 	static bool returns_variant(const IRFunction &p_function);
@@ -349,6 +352,9 @@ class ScriptEmitter {
 	String cached_method_callable(const String &p_object, const StringName &p_method);
 	String cached_node_path(const String &p_text);
 	String intern(const char *p_prefix, const char *p_type, const char *p_function, const String &p_text);
+	String container_constant(const Variant &p_value);
+	bool holds_shared_element(const Variant &p_value) const;
+	bool supported_elements(const Variant &p_value);
 	String embedded_constant(const Variant &p_value);
 	StringName native_class_name(const IRAddress &p_address) const;
 	int base_script(int p_script) const;
@@ -477,7 +483,7 @@ class ScriptEmitter {
 	// gdnc_emitter_members.cpp: members, properties and signals.
 	const MethodBind *native_property_bind(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value);
 	bool open_native_property(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value, const String &p_object);
-	String declare_property_result(const String &p_storage);
+	String declare_property_result(const MethodBind *p_bind, const String &p_storage);
 	void store_property_result(const MethodBind *p_bind, const String &p_storage, const String &p_moved, const IRAddress &p_target);
 	// Whether engine method `p_bind` returns a Ref<T> (its return class is
 	// RefCounted), which a pointer call encodes holding a reference.
@@ -531,6 +537,10 @@ class ScriptEmitter {
 	bool native_array_use(int p_op, const char *p_key, const GDScriptDataType &p_type) const;
 	const IRAddress *native_array_of(const IROp &p_op) const;
 	bool emit_native_array_op(const IROp &p_op, const IRAddress &p_array);
+	// Ops indexing one of them by a range loop's variable -> the bool that
+	// says the loop's whole range is inside it (check_native_ranges()).
+	HashMap<int, String> range_checks;
+	void check_native_ranges(const IRAddress &p_variable, const String &p_v);
 	String variable_suffix(Address::AddressMode p_mode, uint32_t p_slot, Kind p_kind) const;
 	// The function with its untyped locals typed where every value they
 	// hold has one type (infer_local_types()); `function` points here then.
@@ -682,7 +692,7 @@ class ScriptEmitter {
 		if (!pointers.is_empty()) {
 			line(vformat("const void *args[] = { %s };", String(", ").join(pointers)));
 		}
-		const String moved = bind->has_return() ? declare_heap_result(result_storage, "ret") : String();
+		const String moved = bind->has_return() ? declare_heap_result(result_storage, "ret", bind) : String();
 		if (!moved.is_empty()) {
 			// Written in place by the method, then moved.
 		} else if (result_storage == "GDExtensionObjectPtr") {

@@ -151,6 +151,14 @@ void GDNCScript::make_stand_in(const String &p_path, const Ref<Script> &p_origin
 	stand_in_path = p_path;
 	original = p_original;
 	set_scene_unique_id(p_original->get_scene_unique_id());
+	// What else the file stores of it: its resource_name, metadata...
+	for (const Variant &property : TypedArray<Dictionary>(p_original->get_property_list())) {
+		const Dictionary info = property;
+		const StringName name = info["name"];
+		if ((int64_t(info["usage"]) & PROPERTY_USAGE_STORAGE) != 0 && name != source_name() && name != StringName("script")) {
+			set(name, p_original->get(name));
+		}
+	}
 }
 
 // A stand-in's language, as the GDScript it replaces has: GDScript's, which
@@ -424,13 +432,14 @@ bool GDNCScript::_has_static_method(const StringName &p_method) const {
 // and its static variables initialised afresh, kept state or not (only the
 // editor keeps them).
 Error GDNCScript::_reload(bool p_keep_state) {
+	if (compiled != nullptr && gdnc::initialising_here(compiled)) {
+		return OK; // Its own static initialiser reloads it (GDScript's `reloading`).
+	}
 	if (!p_keep_state && gdnc::has_instances(this)) {
 		ERR_FAIL_V_MSG(ERR_ALREADY_IN_USE, "Cannot reload script while instances exist.");
 	}
 	if (compiled != nullptr) {
-		gdnc::print_load_errors(compiled);
-		gdnc::cancel_coroutines(compiled);
-		gdnc::reload_statics(compiled);
+		gdnc::reload_class(compiled);
 	}
 	return OK;
 }

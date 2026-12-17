@@ -36,8 +36,6 @@ REPO = Path(__file__).resolve().parent.parent
 GODOT = REPO / "thirdparty" / "godot"
 REVIEWED = REPO / "tests" / "engine_mirrors"
 
-RUNTIME_H = "bridge/src/gdnc_runtime.h"
-RUNTIME_CPP = "bridge/src/gdnc_runtime.cpp"
 EMITTER = "compiler/modules/gdnc/gdnc_emitter*.cpp"
 
 # (name, engine file, selector, pattern, GDNC's copy). The selector says what
@@ -47,52 +45,52 @@ EMITTER = "compiler/modules/gdnc/gdnc_emitter*.cpp"
 # whole file; no pattern).
 MIRRORS = [
     # Utility functions computed inline (namespace utility).
-    *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^\S.* VariantUtilityFunctions::{name}\(", f"{RUNTIME_H}: utility::{name}()")
+    *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^\S.* VariantUtilityFunctions::{name}\(", f"bridge/src/gdnc_runtime_arrays.h: utility::{name}()")
       for name in ("absi", "absf", "signi", "signf", "maxi", "maxf", "mini", "minf", "clampi", "clampf", "floori", "ceili", "roundi",
                    "posmod", "fposmod", "wrapi", "lerpf", "inverse_lerp", "remap", "move_toward", "str", "join_string",
                    "sqrt", "deg_to_rad", "rad_to_deg", "is_zero_approx", "is_equal_approx", "smoothstep", "wrapf", "snappedf")],
-    *[(f"math_{name}_{argument}", "core/math/math_funcs.h", "block", rf"\b{name}\({argument} p_", f"{RUNTIME_H}: namespace utility")
+    *[(f"math_{name}_{argument}", "core/math/math_funcs.h", "block", rf"\b{name}\({argument} p_", "bridge/src/?: namespace utility")
       for name, argument in (("abs", "double"), ("abs", "int64_t"), ("floor", "double"), ("ceil", "double"), ("round", "double"), ("fmod", "double"),
                              ("fposmod", "double"), ("posmod", "int64_t"), ("division_no_overflow", "int64_t"), ("modulo_no_overflow", "int64_t"),
                              ("lerp", "double"), ("lerp", "float"), ("inverse_lerp", "double"), ("remap", "double"),
                              ("move_toward", "double"), ("wrapi", "int64_t"), ("sqrt", "double"), ("sqrt", "float"),
                              ("is_finite", "double"), ("is_finite", "float"), ("is_zero_approx", "double"), ("is_zero_approx", "float"),
                              ("deg_to_rad", "double"), ("rad_to_deg", "double"), ("smoothstep", "double"), ("wrapf", "double"))],
-    ("math_snapped", "core/math/math_funcs.cpp", "block", r"^double Math::snapped\(", f"{RUNTIME_H}: utility::snappedf()"),
+    ("math_snapped", "core/math/math_funcs.cpp", "block", r"^double Math::snapped\(", "bridge/src/gdnc_runtime_builtins.h: utility::snappedf()"),
     # max(), min(), clamp(), abs() and sign() with Variant parameters, for ints and floats
     # (max(), min() and clamp() of typed ints or floats also emitted natively, their result
     # types inferred).
     *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(",
-       f"{RUNTIME_H}: utility::{copy}()" + ("; compiler/modules/gdnc/gdnc_emitter_calls.cpp: emit_number_utility(); compiler/modules/gdnc/gdnc_emitter_flow.cpp: infer_local_types()" if name in ("max", "min", "clamp") else ""))
+       f"bridge/src/gdnc_runtime_arrays.h: utility::{copy}()" + ("; compiler/modules/gdnc/gdnc_emitter_calls.cpp: emit_number_utility(); compiler/modules/gdnc/gdnc_emitter_flow.cpp: infer_local_types()" if name in ("max", "min", "clamp") else ""))
       for name, copy in (("max", "max_numbers"), ("min", "max_numbers"), ("clamp", "clamp_numbers"), ("abs", "abs_number"), ("sign", "sign_number"))],
     # Math::is_equal_approx() without a tolerance, as the inline vector, Rect2 and AABB methods call it (and utility::is_equal_approx()).
     *[(f"math_is_equal_approx_{argument}", "core/math/math_funcs.h", "block", rf"\bis_equal_approx\({argument} p_left, {argument} p_right\)",
-       f"thirdparty/godot-cpp's copy; {EMITTER}: emit_value_method(); {RUNTIME_H}: utility::is_equal_approx()") for argument in ("double", "float")],
-    *[(f"typedefs_{name}", "core/typedefs.h", "block", rf"constexpr .*\b{name}\(", f"{RUNTIME_H}: namespace utility")
+       f"thirdparty/godot-cpp's copy; {EMITTER}: emit_value_method(); bridge/src/gdnc_runtime_builtins.h: utility::is_equal_approx()") for argument in ("double", "float")],
+    *[(f"typedefs_{name}", "core/typedefs.h", "block", rf"constexpr .*\b{name}\(", "bridge/src/?: namespace utility")
       for name in ("SIGN", "MIN", "MAX", "CLAMP")],
     # Operators of ints, floats and bools computed inline (evaluate_numbers(),
     # evaluate() and the emitter's native operators).
-    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"{RUNTIME_H}: evaluate(); {EMITTER}: emit_binary_operator(); bridge/src/gdnc_runtime.cpp: float_math_result() (Div)")
+    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"bridge/src/gdnc_runtime_operators.h: evaluate(); {EMITTER}: emit_binary_operator(); bridge/src/gdnc_runtime_operators.cpp: float_math_result() (Div)")
       for name in ("Add", "Sub", "Mul", "Div", "Mod", "Neg", "Pos", "ShiftLeft", "ShiftRight", "BitOr", "BitAnd", "BitXor", "BitNeg",
                    "Equal", "NotEqual", "Less", "LessEqual", "Greater", "GreaterEqual", "And", "Or", "Xor", "Not")],
     # `in` of a String or StringName in a freed object, as the validated evaluator the interpreter caches gives it.
-    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", "bridge/src/gdnc_runtime.cpp: validated_result()")
+    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", "bridge/src/gdnc_runtime_operators.cpp: validated_result()")
       for name in ("ObjectHasPropertyString", "ObjectHasPropertyStringName")],
     # `%` formatting a String with the validated evaluator: an engine error and the format string on failure.
-    ("operator_StringFormat", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorStringFormat<S, void>", "bridge/src/gdnc_runtime.cpp: format_validated(), validated_result()"),
+    ("operator_StringFormat", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorStringFormat<S, void>", "bridge/src/gdnc_runtime_operators.cpp: format_validated(), validated_result()"),
     # Which operators the interpreter evaluates with OPCODE_OPERATOR (operands not both built-in types, int division and modulo).
     ("codegen_binary_operator", "modules/gdscript/gdscript_byte_codegen.cpp", "block", r"^void GDScriptByteCodeGenerator::write_binary_operator\(",
-     "bridge/src/gdnc_runtime.h: evaluate_numbers(), evaluate_at(); bridge/src/gdnc_runtime.cpp: evaluate_at_place(); compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_value_operator()"),
+     "bridge/src/gdnc_runtime_operators.h: evaluate_numbers(), evaluate_at(); bridge/src/gdnc_runtime_operators.cpp: evaluate_at_place(); compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_value_operator()"),
     # Conditions and `not` read in place (booleanize(), evaluate_not()).
-    ("variant_booleanize", "core/variant/variant_op.cpp", "block", r"^bool Variant::booleanize\(\) const", f"{RUNTIME_H}: booleanize(); {EMITTER}: condition()"),
-    ("variant_is_zero", "core/variant/variant.cpp", "block", r"^bool Variant::is_zero\(\) const", f"{RUNTIME_H}: booleanize()"),
-    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"{RUNTIME_H}: evaluate_not()")
+    ("variant_booleanize", "core/variant/variant_op.cpp", "block", r"^bool Variant::booleanize\(\) const", f"bridge/src/gdnc_runtime_assign.h: booleanize(); {EMITTER}: condition()"),
+    ("variant_is_zero", "core/variant/variant.cpp", "block", r"^bool Variant::is_zero\(\) const", "bridge/src/gdnc_runtime_assign.h: booleanize()"),
+    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", "bridge/src/gdnc_runtime_assign.h: evaluate_not()")
       for name in ("AlwaysTrue", "NotBool", "NotInt", "NotFloat", "NotObject")],
-    ("operator_not_registrations", "core/variant/variant_op.cpp", "lines:5", r"register_op<OperatorEvaluatorAlwaysTrue>\(Variant::OP_NOT, Variant::NIL, Variant::NIL\);", f"{RUNTIME_H}: evaluate_not()"),
+    ("operator_not_registrations", "core/variant/variant_op.cpp", "lines:5", r"register_op<OperatorEvaluatorAlwaysTrue>\(Variant::OP_NOT, Variant::NIL, Variant::NIL\);", "bridge/src/gdnc_runtime_assign.h: evaluate_not()"),
     # `x == null` and `x != null` (is_null()): every type has an evaluator against nil.
-    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"{RUNTIME_H}: is_null()" + ("" if name == "AlwaysFalse" else ", objects_equal()") + f"; {EMITTER}: emit_binary_operator()")
+    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"bridge/src/gdnc_runtime_assign.h: is_null()" + ("" if name == "AlwaysFalse" else ", objects_equal()") + f"; {EMITTER}: emit_binary_operator()")
       for name in ("AlwaysFalse", "EqualObjectNil", "EqualNilObject", "NotEqualObjectNil", "NotEqualNilObject")],
-    *[(f"operator_null_{name}", "core/variant/variant_op.cpp", f"lines:{count}", pattern, f"{RUNTIME_H}: is_null()") for name, count, pattern in (
+    *[(f"operator_null_{name}", "core/variant/variant_op.cpp", f"lines:{count}", pattern, "bridge/src/gdnc_runtime_assign.h: is_null()") for name, count, pattern in (
         ("equal_nil", 1, r"register_op<OperatorEvaluatorAlwaysTrue>\(Variant::OP_EQUAL, Variant::NIL, Variant::NIL\);"),
         ("equal_object", 2, r"register_op<OperatorEvaluatorEqualObjectNil>\(Variant::OP_EQUAL, Variant::OBJECT, Variant::NIL\);"),
         ("equal_others", 75, r"register_op<OperatorEvaluatorAlwaysFalse>\(Variant::OP_EQUAL, Variant::BOOL, Variant::NIL\);"),
@@ -100,58 +98,58 @@ MIRRORS = [
         ("not_equal_object", 2, r"register_op<OperatorEvaluatorNotEqualObjectNil>\(Variant::OP_NOT_EQUAL, Variant::OBJECT, Variant::NIL\);"),
         ("not_equal_others", 75, r"register_op<OperatorEvaluatorAlwaysTrue>\(Variant::OP_NOT_EQUAL, Variant::BOOL, Variant::NIL\);"))],
     # Two objects `==` and `!=`: their validated objects compared (evaluate_engine()).
-    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"bridge/src/gdnc_runtime.cpp: evaluate_engine(); {RUNTIME_H}: objects_equal(); {EMITTER}: emit_binary_operator()")
+    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"bridge/src/gdnc_runtime_operators.cpp: evaluate_engine(); bridge/src/gdnc_runtime_assign.h: objects_equal(); {EMITTER}: emit_binary_operator()")
       for name in ("EqualObject", "NotEqualObject")],
-    *[(f"operator_objects_{name}", "core/variant/variant_op.cpp", "lines:1", pattern, f"bridge/src/gdnc_runtime.cpp: evaluate_engine(); {RUNTIME_H}: objects_equal()") for name, pattern in (
+    *[(f"operator_objects_{name}", "core/variant/variant_op.cpp", "lines:1", pattern, "bridge/src/gdnc_runtime_operators.cpp: evaluate_engine(); bridge/src/gdnc_runtime_assign.h: objects_equal()") for name, pattern in (
         ("equal", r"register_op<OperatorEvaluatorEqualObject>\(Variant::OP_EQUAL, Variant::OBJECT, Variant::OBJECT\);"),
         ("not_equal", r"register_op<OperatorEvaluatorNotEqualObject>\(Variant::OP_NOT_EQUAL, Variant::OBJECT, Variant::OBJECT\);"))],
     # An int vector divided by a float: the validated evaluator divides as float vectors, unchecked (validated_result()).
-    *[(f"operator_DivNZ_{name}", "core/variant/variant_op.cpp", "block", rf"^class OperatorEvaluatorDivNZ<{name}, {name}i, double>", "bridge/src/gdnc_runtime.cpp: validated_result(), int_vector_result()")
+    *[(f"operator_DivNZ_{name}", "core/variant/variant_op.cpp", "block", rf"^class OperatorEvaluatorDivNZ<{name}, {name}i, double>", "bridge/src/gdnc_runtime_operators.cpp: validated_result(), int_vector_result()")
       for name in ("Vector2", "Vector3", "Vector4")],
     # Untyped float maths and transforms / by a float, an int or the same type: `a / b` (evaluate_vector(); OperatorEvaluatorDiv is operator_Div), registered for these types.
-    ("operator_Div_float_maths", "core/variant/variant_op.cpp", "lines:39", r"register_op<OperatorEvaluatorDiv<Vector2, Vector2, Vector2>>\(Variant::OP_DIVIDE", "bridge/src/gdnc_runtime.cpp: evaluate_vector()"),
+    ("operator_Div_float_maths", "core/variant/variant_op.cpp", "lines:39", r"register_op<OperatorEvaluatorDiv<Vector2, Vector2, Vector2>>\(Variant::OP_DIVIDE", "bridge/src/gdnc_runtime_operators.cpp: evaluate_vector()"),
     ("operator_XForm", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorXForm\b(?!<)", f"{EMITTER}: inline_operator()"),
-    ("operator_DivNZ_int", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorDivNZ<int64_t, int64_t, int64_t>", f"{RUNTIME_H}: int_div(); {EMITTER}: emit_binary_operator()"),
-    ("operator_ModNZ_int", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorModNZ<int64_t, int64_t, int64_t>", f"{RUNTIME_H}: int_mod(); {EMITTER}: emit_binary_operator()"),
-    *[(f"operator_{kind}_{part}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{kind}{pattern}", f"{RUNTIME_H}: has_zero(), vector_div(), vector_mod(); {EMITTER}: emit_value_operator()")
+    ("operator_DivNZ_int", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorDivNZ<int64_t, int64_t, int64_t>", f"bridge/src/gdnc_runtime_operators.h: int_div(); {EMITTER}: emit_binary_operator()"),
+    ("operator_ModNZ_int", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorModNZ<int64_t, int64_t, int64_t>", f"bridge/src/gdnc_runtime_operators.h: int_mod(); {EMITTER}: emit_binary_operator()"),
+    *[(f"operator_{kind}_{part}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{kind}{pattern}", f"bridge/src/gdnc_runtime_operators.h: has_zero(), vector_div(), vector_mod(); {EMITTER}: emit_value_operator()")
       for kind in ("DivNZ", "ModNZ") for part, pattern in (("template", r" \{"), ("Vector2i", "<Vector2i, Vector2i, Vector2i>"), ("Vector3i", "<Vector3i, Vector3i, Vector3i>"), ("Vector4i", "<Vector4i, Vector4i, Vector4i>"))],
-    *[(f"{vector.lower()}_{name}_{argument}", f"core/math/{vector.lower()}.h", "block", rf"^constexpr {vector} {vector}::operator{symbol}\({argument}", f"{RUNTIME_H}: vector_div(), vector_mod()")
+    *[(f"{vector.lower()}_{name}_{argument}", f"core/math/{vector.lower()}.h", "block", rf"^constexpr {vector} {vector}::operator{symbol}\({argument}", "bridge/src/gdnc_runtime_operators.h: vector_div(), vector_mod()")
       for vector in ("Vector2i", "Vector3i", "Vector4i") for name, symbol in (("div", "/"), ("mod", "%")) for argument in ("const", "int32_t")],
-    *[(f"math_{name}_int32_t", "core/math/math_funcs.h", "block", rf"\b{name}\(int32_t p_", f"{RUNTIME_H}: component_div(), component_mod()")
+    *[(f"math_{name}_int32_t", "core/math/math_funcs.h", "block", rf"\b{name}\(int32_t p_", "bridge/src/gdnc_runtime_operators.h: component_div(), component_mod()")
       for name in ("division_no_overflow", "modulo_no_overflow")],
     # Indexed access of packed arrays (packed_get(), packed_set()) and
     # Variant::is_type_shared() (is_shared()).
-    ("setget_typed_numeric", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(", f"{RUNTIME_H}: packed_get(), packed_set(); bridge/src/gdnc_runtime.cpp: get_indexed_engine(), set_indexed_engine()"),
-    ("setget_typed", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED\(", f"{RUNTIME_H}: packed_get(), packed_set(); bridge/src/gdnc_runtime.cpp: packed_string_get(), packed_string_set()"),
-    *[(f"setget_builtin_{kind.lower()}", "core/variant/variant_setget.cpp", "define", rf"^#define INDEXED_SETGET_STRUCT_BUILTIN_{kind}\(", f"{EMITTER}: emit_value_index(); bridge/src/gdnc_runtime.cpp: write_component(), write_column()")
+    ("setget_typed_numeric", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(", "bridge/src/gdnc_runtime_arrays.h: packed_get(), packed_set(); bridge/src/gdnc_runtime_containers.cpp: get_indexed_engine(), set_indexed_engine()"),
+    ("setget_typed", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED\(", "bridge/src/gdnc_runtime_arrays.h: packed_get(), packed_set(); bridge/src/gdnc_runtime_containers.cpp: packed_string_get(), packed_string_set()"),
+    *[(f"setget_builtin_{kind.lower()}", "core/variant/variant_setget.cpp", "define", rf"^#define INDEXED_SETGET_STRUCT_BUILTIN_{kind}\(", f"{EMITTER}: emit_value_index(); bridge/src/gdnc_runtime_containers.cpp: write_component(), write_column()")
       for kind in ("NUMERIC", "ACCESSOR", "FUNC")],
-    ("setget_builtin_types", "core/variant/variant_setget.cpp", "lines:12", r"^INDEXED_SETGET_STRUCT_BUILTIN_NUMERIC\(Vector2,", f"{EMITTER}: emit_value_index(); bridge/src/gdnc_runtime.cpp: set_indexed_engine()"),
+    ("setget_builtin_types", "core/variant/variant_setget.cpp", "lines:12", r"^INDEXED_SETGET_STRUCT_BUILTIN_NUMERIC\(Vector2,", f"{EMITTER}: emit_value_index(); bridge/src/gdnc_runtime_containers.cpp: set_indexed_engine()"),
     ("setget_packed_types", "core/variant/variant_setget.cpp", "lines:10", r"^INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(PackedByteArray,", f"{EMITTER}: emit_indexed()"),
-    ("variant_iter_get", "core/variant/variant_setget.cpp", "block", r"^Variant Variant::iter_get\(", f"{RUNTIME_H}: iter_get(); {RUNTIME_CPP}: iter_get_other()"),
-    ("variant_is_type_shared", "core/variant/variant.cpp", "block", r"^bool Variant::is_type_shared\(", f"{RUNTIME_CPP}: is_shared()"),
+    ("variant_iter_get", "core/variant/variant_setget.cpp", "block", r"^Variant Variant::iter_get\(", "bridge/src/gdnc_runtime_assign.h: iter_get(); bridge/src/gdnc_runtime_containers.cpp: iter_get_other()"),
+    ("variant_is_type_shared", "core/variant/variant.cpp", "block", r"^bool Variant::is_type_shared\(", "bridge/src/gdnc_runtime_assign.cpp: is_shared()"),
     # When a packed array's elements may be written in place, and how they
     # are counted (packed_set(), packed_size(), string_length()).
-    ("cowdata_offsets", "core/templates/cowdata.h", "lines:4", r"static constexpr size_t REF_COUNT_OFFSET", f"{RUNTIME_H}: cow_size(), packed_set()"),
-    ("cowdata_copy_on_write", "core/templates/cowdata.h", "block", r"^\S.* CowData<T>::_copy_on_write\(\)", f"{RUNTIME_H}: packed_set()"),
-    ("cowdata_ptrw", "core/templates/cowdata.h", "block", r"_FORCE_INLINE_ T \*ptrw\(\)", f"{RUNTIME_H}: packed_set()"),
-    ("engine_cowdata__unref", "core/templates/cowdata.h", "block", r"^void CowData<T>::_unref\(\)", f"{RUNTIME_H}: Constructed; {RUNTIME_CPP}: add_shared_reference()"),
-    ("engine_cowdata__ref", "core/templates/cowdata.h", "block", r"^void CowData<T>::_ref\(const CowData &p_from\)", f"{RUNTIME_CPP}: packed_string_get(), packed_string_set()"),
-    ("packed_array_ref", "core/variant/variant.h", "block", r"struct PackedArrayRef : public PackedArrayRefBase", f"{RUNTIME_H}: internal_pointer()"),
+    ("cowdata_offsets", "core/templates/cowdata.h", "lines:4", r"static constexpr size_t REF_COUNT_OFFSET", "bridge/src/gdnc_runtime_arrays.h: cow_size(), packed_set()"),
+    ("cowdata_copy_on_write", "core/templates/cowdata.h", "block", r"^\S.* CowData<T>::_copy_on_write\(\)", "bridge/src/gdnc_runtime_arrays.h: packed_set()"),
+    ("cowdata_ptrw", "core/templates/cowdata.h", "block", r"_FORCE_INLINE_ T \*ptrw\(\)", "bridge/src/gdnc_runtime_arrays.h: packed_set()"),
+    ("engine_cowdata__unref", "core/templates/cowdata.h", "block", r"^void CowData<T>::_unref\(\)", "bridge/src/gdnc_runtime_builtins.h: Constructed; bridge/src/gdnc_runtime_assign.cpp: add_shared_reference()"),
+    ("engine_cowdata__ref", "core/templates/cowdata.h", "block", r"^void CowData<T>::_ref\(const CowData &p_from\)", "bridge/src/gdnc_runtime_containers.cpp: packed_string_get(), packed_string_set()"),
+    ("packed_array_ref", "core/variant/variant.h", "block", r"struct PackedArrayRef : public PackedArrayRefBase", "bridge/src/gdnc_runtime_values.h: internal_pointer()"),
     # String and StringName == (same_string(), same_name()).
-    ("string_equal", "core/string/ustring.cpp", "block", r"^bool String::operator==\(const String &p_str\) const", f"{RUNTIME_H}: same_string()"),
-    ("span_equal", "core/templates/span.h", "block", r"^bool operator==\(const Span<LHS> &p_lhs, const Span<RHS> &p_rhs\)", f"{RUNTIME_H}: same_string(); bridge/src/gdnc_runtime.cpp: same_packed()"),
-    ("string_length", "core/string/ustring.h", "block", r"_FORCE_INLINE_ int length\(\) const", f"{RUNTIME_H}: string_length()"),
-    ("string_name_equal", "core/string/string_name.h", "block", r"_FORCE_INLINE_ bool operator==\(const StringName &p_name\) const", f"{RUNTIME_H}: same_name()"),
+    ("string_equal", "core/string/ustring.cpp", "block", r"^bool String::operator==\(const String &p_str\) const", "bridge/src/gdnc_runtime_arrays.h: same_string()"),
+    ("span_equal", "core/templates/span.h", "block", r"^bool operator==\(const Span<LHS> &p_lhs, const Span<RHS> &p_rhs\)", "bridge/src/gdnc_runtime_arrays.h: same_string(); bridge/src/gdnc_runtime_operators.cpp: same_packed()"),
+    ("string_length", "core/string/ustring.h", "block", r"_FORCE_INLINE_ int length\(\) const", "bridge/src/gdnc_runtime_arrays.h: string_length()"),
+    ("string_name_equal", "core/string/string_name.h", "block", r"_FORCE_INLINE_ bool operator==\(const StringName &p_name\) const", "bridge/src/gdnc_runtime_arrays.h: same_name()"),
     # A StringName's text read in the engine's memory (name_characters(), find_name_string()): _Data's `name`, what
     # string() returns, and String(StringName) a copy of it (assign_name_text()); `in` with StringNames reading it
     # (evaluate_native_in(); OperatorEvaluatorInStringFind's operand types, InArrayFind<StringName, PackedStringArray>
     # is in operator_in_packed).
-    ("engine_stringname_string", "core/string/string_name.h", "block", r"_FORCE_INLINE_ const String &string\(\) const", f"{RUNTIME_H}: name_characters(), assign_name_text(); {RUNTIME_CPP}: find_name_string()"),
-    ("string_name_text_data", "core/string/string_name.h", "block", r"struct _Data \{", f"{RUNTIME_H}: name_characters(); {RUNTIME_CPP}: find_name_string()"),
-    ("construct_string_from_name", "core/variant/variant_construct.cpp", "lines:1", r"add_constructor<VariantConstructor<String, StringName>>", f"{RUNTIME_H}: assign_name_text(); {EMITTER}: emit_construct()"),
-    ("operator_InStringFind_name", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInStringFind<Left, StringName>", f"{RUNTIME_CPP}: evaluate_native_in()"),
-    ("operator_in_strings", "core/variant/variant_op.cpp", "lines:1", r"register_string_op\(OperatorEvaluatorInStringFind, Variant::OP_IN\);", f"{RUNTIME_CPP}: evaluate_native_in()"),
-    ("register_string_op", "core/variant/variant_op.cpp", "define", r"^#define register_string_op\(", f"{RUNTIME_CPP}: evaluate_native_in()"),
+    ("engine_stringname_string", "core/string/string_name.h", "block", r"_FORCE_INLINE_ const String &string\(\) const", "bridge/src/gdnc_runtime_locals.h: name_characters(); bridge/src/gdnc_runtime_assign.h: assign_name_text(); bridge/src/gdnc_runtime_layout.cpp: find_name_string()"),
+    ("string_name_text_data", "core/string/string_name.h", "block", r"struct _Data \{", "bridge/src/gdnc_runtime_locals.h: name_characters(); bridge/src/gdnc_runtime_layout.cpp: find_name_string()"),
+    ("construct_string_from_name", "core/variant/variant_construct.cpp", "lines:1", r"add_constructor<VariantConstructor<String, StringName>>", f"bridge/src/gdnc_runtime_assign.h: assign_name_text(); {EMITTER}: emit_construct()"),
+    ("operator_InStringFind_name", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInStringFind<Left, StringName>", "bridge/src/gdnc_runtime_operators.cpp: evaluate_native_in()"),
+    ("operator_in_strings", "core/variant/variant_op.cpp", "lines:1", r"register_string_op\(OperatorEvaluatorInStringFind, Variant::OP_IN\);", "bridge/src/gdnc_runtime_operators.cpp: evaluate_native_in()"),
+    ("register_string_op", "core/variant/variant_op.cpp", "define", r"^#define register_string_op\(", "bridge/src/gdnc_runtime_operators.cpp: evaluate_native_in()"),
     # A signal of the script emitted through Object.emit_signal
     # (emit_own_signal_emit()), as Signal.emit() would.
     ("signal_emit", "core/variant/callable.cpp", "block", r"^Error Signal::emit\(", f"{EMITTER}: emit_own_signal_emit()"),
@@ -161,11 +159,11 @@ MIRRORS = [
     # iter_next(), dictionary_get(), dictionary_has(); check_dictionary_layout()).
     # iter_init and iter_next are also iter_init()'s and iter_next()'s Array cases, and iter_init_other()'s and iter_next_other()'s number, vector, packed array and String cases.
     # Dictionary sizes read from the HashMap's count (dictionary_size(); check_dictionary_layout()).
-    *[(f"dictionary_{name}", path, selector, pattern, f"{RUNTIME_H}: dictionary_size()") for name, path, selector, pattern in (
+    *[(f"dictionary_{name}", path, selector, pattern, "bridge/src/gdnc_runtime_dictionary.h: dictionary_size()") for name, path, selector, pattern in (
         ("size", "core/variant/dictionary.cpp", "block", r"^int Dictionary::size\(\) const"),
         ("is_empty", "core/variant/dictionary.cpp", "block", r"^bool Dictionary::is_empty\(\) const"),
         ("hashmap_size", "core/templates/hash_map.h", "lines:1", r"_FORCE_INLINE_ uint32_t size\(\) const \{ return _size; \}"))],
-    *[(f"dictionary_{name}", path, "block", pattern, f"{RUNTIME_H}: dictionary_element()") for name, path, pattern in (
+    *[(f"dictionary_{name}", path, "block", pattern, "bridge/src/gdnc_runtime_assign.h: dictionary_element()") for name, path, pattern in (
         ("private", "core/variant/dictionary.cpp", r"^struct DictionaryPrivate \{"),
         ("getptr", "core/variant/dictionary.cpp", r"^const Variant \*Dictionary::getptr\(const Variant &p_key\) const"),
         ("get", "core/variant/dictionary.cpp", r"^Variant Dictionary::get\(const Variant &p_key, const Variant &p_default\) const"),
@@ -192,47 +190,47 @@ MIRRORS = [
         ("iter_init", "core/variant/variant_setget.cpp", r"^bool Variant::iter_init\("),
         ("iter_next", "core/variant/variant_setget.cpp", r"^bool Variant::iter_next\("))],
     # Array writes in the engine's memory (set_indexed(); check_array_writes()).
-    ("array_private", "core/variant/array.cpp", "block", r"^struct ArrayPrivate \{", f"{RUNTIME_H}: set_indexed()"),
-    ("array_set", "core/variant/array.cpp", "block", r"^void Array::set\(int p_idx", f"{RUNTIME_H}: set_indexed()"),
-    ("array_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_Array \{", f"{RUNTIME_H}: set_indexed(), NativeArray::get(), NativeArray::set()"),
+    ("array_private", "core/variant/array.cpp", "block", r"^struct ArrayPrivate \{", "bridge/src/gdnc_runtime_indexing.h: set_indexed()"),
+    ("array_set", "core/variant/array.cpp", "block", r"^void Array::set\(int p_idx", "bridge/src/gdnc_runtime_indexing.h: set_indexed()"),
+    ("array_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_Array \{", "bridge/src/gdnc_runtime_indexing.h: set_indexed(), NativeArray::get(), NativeArray::set()"),
     # A typed local Array[bool/int/float] held natively (gdnc::NativeArray): Array's own rules.
-    ("array_resize", "core/variant/array.cpp", "block", r"^Error Array::resize\(int p_new_size\)", f"{RUNTIME_H}: NativeArray::resize()"),
-    ("array_fill", "core/variant/array.cpp", "block", r"^void Array::fill\(const Variant &p_value\)", f"{RUNTIME_H}: NativeArray::fill()"),
-    ("array_push_back", "core/variant/array.cpp", "block", r"^void Array::push_back\(const Variant &p_value\)", f"{RUNTIME_H}: NativeArray::append()"),
-    ("array_clear", "core/variant/array.cpp", "block", r"^void Array::clear\(\)", f"{RUNTIME_H}: NativeArray::clear()"),
-    ("string_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_String \{", "bridge/src/gdnc_runtime.cpp: string_set_char()"),
+    ("array_resize", "core/variant/array.cpp", "block", r"^Error Array::resize\(int p_new_size\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::resize()"),
+    ("array_fill", "core/variant/array.cpp", "block", r"^void Array::fill\(const Variant &p_value\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::fill()"),
+    ("array_push_back", "core/variant/array.cpp", "block", r"^void Array::push_back\(const Variant &p_value\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::append()"),
+    ("array_clear", "core/variant/array.cpp", "block", r"^void Array::clear\(\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::clear()"),
+    ("string_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_String \{", "bridge/src/gdnc_runtime_containers.cpp: string_set_char()"),
     # A String loop's character (string_character()): substr()'s copy of
     # it as it is, which the engine's UTF-32 constructor matches but for
     # the characters it replaces, and the interface's constructor.
-    ("string_substr", "core/string/ustring.cpp", "block", r"^String String::substr\(int p_from, int p_chars\) const", f"{RUNTIME_CPP}: string_character()"),
-    ("string_append_utf32", "core/string/ustring.cpp", "block", r"^Error String::append_utf32\(const Span<char32_t> &p_cstr\)", f"{RUNTIME_CPP}: string_character()"),
-    ("string_append_utf32_unchecked", "core/string/ustring.cpp", "block", r"^void String::append_utf32_unchecked\(", f"{RUNTIME_CPP}: string_character()"),
-    ("interface_string_new_utf32_len", "core/extension/gdextension_interface.cpp", "block", r"^static void gdextension_string_new_with_utf32_chars_and_len\(", f"{RUNTIME_CPP}: string_character()"),
+    ("string_substr", "core/string/ustring.cpp", "block", r"^String String::substr\(int p_from, int p_chars\) const", "bridge/src/gdnc_runtime_containers.cpp: string_character()"),
+    ("string_append_utf32", "core/string/ustring.cpp", "block", r"^Error String::append_utf32\(const Span<char32_t> &p_cstr\)", "bridge/src/gdnc_runtime_containers.cpp: string_character()"),
+    ("string_append_utf32_unchecked", "core/string/ustring.cpp", "block", r"^void String::append_utf32_unchecked\(", "bridge/src/gdnc_runtime_containers.cpp: string_character()"),
+    ("interface_string_new_utf32_len", "core/extension/gdextension_interface.cpp", "block", r"^static void gdextension_string_new_with_utf32_chars_and_len\(", "bridge/src/gdnc_runtime_containers.cpp: string_character()"),
     # An Array, Dictionary or NodePath result written over null data (ResultSlot; find_empty_results()).
-    ("engine_array__ref", "core/variant/array.cpp", "block", r"^void Array::_ref\(", f"{RUNTIME_H}: ResultSlot"),
-    ("engine_array__unref", "core/variant/array.cpp", "block", r"^void Array::_unref\(", f"{RUNTIME_H}: ResultSlot"),
-    ("engine_dictionary__ref", "core/variant/dictionary.cpp", "block", r"^void Dictionary::_ref\(", f"{RUNTIME_H}: ResultSlot"),
-    ("engine_nodepath_assign", "core/string/node_path.cpp", "block", r"^void NodePath::operator=\(const NodePath &p_path\)", f"{RUNTIME_H}: ResultSlot"),
+    ("engine_array__ref", "core/variant/array.cpp", "block", r"^void Array::_ref\(", "bridge/src/gdnc_runtime_assign.h: ResultSlot"),
+    ("engine_array__unref", "core/variant/array.cpp", "block", r"^void Array::_unref\(", "bridge/src/gdnc_runtime_assign.h: ResultSlot"),
+    ("engine_dictionary__ref", "core/variant/dictionary.cpp", "block", r"^void Dictionary::_ref\(", "bridge/src/gdnc_runtime_assign.h: ResultSlot"),
+    ("engine_nodepath_assign", "core/string/node_path.cpp", "block", r"^void NodePath::operator=\(const NodePath &p_path\)", "bridge/src/gdnc_runtime_assign.h: ResultSlot"),
     # `x in array` scanned natively (array_has(); hash_compare and the comparator are the dictionary_ entries above).
-    ("array_find", "core/variant/array.cpp", "block", r"^int Array::find\(const Variant &p_value", f"{RUNTIME_H}: array_has()"),
-    ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"{RUNTIME_H}: array_has(); {EMITTER}: emit_value_operator(); bridge/src/gdnc_runtime.cpp: packed_find(), evaluate_at_place()"),
-    ("operator_InDictionaryHas", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInDictionaryHas\b(?!Nil)", "bridge/src/gdnc_runtime.cpp: evaluate_at_place()"),
+    ("array_find", "core/variant/array.cpp", "block", r"^int Array::find\(const Variant &p_value", "bridge/src/gdnc_runtime_indexing.h: array_has()"),
+    ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"bridge/src/gdnc_runtime_indexing.h: array_has(); {EMITTER}: emit_value_operator(); bridge/src/gdnc_runtime_operators.cpp: packed_find(), evaluate_at_place()"),
+    ("operator_InDictionaryHas", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInDictionaryHas\b(?!Nil)", "bridge/src/gdnc_runtime_operators.cpp: evaluate_at_place()"),
     # `in` a packed array, untyped (evaluate_native_in()): the operand types registered, and Vector::find() comparing
     # each element with the operand converted to the element type.
     # `in` of two Strings, untyped (string_has()): String::find() finding no empty String, else any run of the characters.
-    ("operator_InStringFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInStringFind<Left, String>", "bridge/src/gdnc_runtime.cpp: string_has(), evaluate_at_place()"),
-    ("are_spans_equal", "core/templates/span.h", "block", r"^bool are_spans_equal\(", "bridge/src/gdnc_runtime.cpp: same_packed()"),
-    ("vector_equal", "core/templates/vector.h", "lines:2", r"^\tbool operator==\(const Vector<T> &p_arr\) const", "bridge/src/gdnc_runtime.cpp: same_packed()"),
+    ("operator_InStringFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInStringFind<Left, String>", "bridge/src/gdnc_runtime_operators.cpp: string_has(), evaluate_at_place()"),
+    ("are_spans_equal", "core/templates/span.h", "block", r"^bool are_spans_equal\(", "bridge/src/gdnc_runtime_operators.cpp: same_packed()"),
+    ("vector_equal", "core/templates/vector.h", "lines:2", r"^\tbool operator==\(const Vector<T> &p_arr\) const", "bridge/src/gdnc_runtime_operators.cpp: same_packed()"),
     # Every `in` evaluator but an object's, all CommonEvaluate (evaluate() gives the validated result).
-    ("operator_in_evaluators", "core/variant/variant_op.h", "lines:107", r"^class OperatorEvaluatorInStringFind;", "bridge/src/gdnc_runtime.cpp: evaluate_at_place()"),
-    ("engine_string_find", "core/string/ustring.cpp", "block", r"^int String::find\(const String &p_str, int p_from\) const", "bridge/src/gdnc_runtime.cpp: string_has()"),
-    ("operator_in_packed", "core/variant/variant_op.cpp", "lines:22", r"register_op<OperatorEvaluatorInArrayFind<int64_t, PackedByteArray>>", "bridge/src/gdnc_runtime.cpp: evaluate_native_in()"),
-    ("engine_vector_find", "core/templates/vector.h", "block", r"^\s+Size find\(const T &p_val, Size p_from = 0\) const \{", "bridge/src/gdnc_runtime.cpp: packed_find()"),
-    ("engine_span_find", "core/templates/span.h", "block", r"^constexpr int64_t Span<T>::find\(const T &p_val", "bridge/src/gdnc_runtime.cpp: packed_find()"),
-    ("dictionary_hashmap_fields", "core/templates/hash_map.h", "lines:7", r"HashMapElement<TKey, TValue> \*\*_elements = nullptr;", f"{RUNTIME_H}: dictionary_element(), dictionary_size()"),
+    ("operator_in_evaluators", "core/variant/variant_op.h", "lines:107", r"^class OperatorEvaluatorInStringFind;", "bridge/src/gdnc_runtime_operators.cpp: evaluate_at_place()"),
+    ("engine_string_find", "core/string/ustring.cpp", "block", r"^int String::find\(const String &p_str, int p_from\) const", "bridge/src/gdnc_runtime_operators.cpp: string_has()"),
+    ("operator_in_packed", "core/variant/variant_op.cpp", "lines:22", r"register_op<OperatorEvaluatorInArrayFind<int64_t, PackedByteArray>>", "bridge/src/gdnc_runtime_operators.cpp: evaluate_native_in()"),
+    ("engine_vector_find", "core/templates/vector.h", "block", r"^\s+Size find\(const T &p_val, Size p_from = 0\) const \{", "bridge/src/gdnc_runtime_operators.cpp: packed_find()"),
+    ("engine_span_find", "core/templates/span.h", "block", r"^constexpr int64_t Span<T>::find\(const T &p_val", "bridge/src/gdnc_runtime_operators.cpp: packed_find()"),
+    ("dictionary_hashmap_fields", "core/templates/hash_map.h", "lines:7", r"HashMapElement<TKey, TValue> \*\*_elements = nullptr;", "bridge/src/gdnc_runtime_assign.h: dictionary_element(); bridge/src/gdnc_runtime_dictionary.h: dictionary_size()"),
     # Overwrites of a key a Dictionary holds, in the engine's memory (dictionary_overwrite(), check_dictionary_writes();
     # keyed_get above covers VariantKeyedSetGetDictionary::set(), key_validate the value check, dictionary_private the struct).
-    ("dictionary_set", "core/variant/dictionary.cpp", "block", r"^bool Dictionary::set\(", f"{RUNTIME_CPP}: dictionary_overwrite()"),
+    ("dictionary_set", "core/variant/dictionary.cpp", "block", r"^bool Dictionary::set\(", "bridge/src/gdnc_runtime_dictionary.cpp: dictionary_overwrite()"),
     # The text format of scenes and resources, as the compiler finds built-in scripts in it and rewrites them for
     # Run Compiled (find_builtin_scripts(), rewrite_builtin_scripts(); in binary files, found by the source property's name).
     *[(name, path, "lines:" + str(lines), pattern, "compiler/modules/gdnc/gdnc_compiler.cpp: find_builtin_scripts(), rewrite_builtin_scripts()")
@@ -253,28 +251,28 @@ MIRRORS = [
         ("to_dictionary", r"^PropertyInfo::operator Dictionary\(\) const"), ("from_dict", r"^PropertyInfo PropertyInfo::from_dict\("))],
     # Engine code that compiled code and the runtime reproduce, named where they do ("as GDScript::_new()",
     # "OPCODE_AWAIT"): every such name in GDNC's sources is watched here (cited(), below) or listed in NOT_COPIES.
-    ("engine_callable_get_method", "core/variant/callable.cpp", "block", r"^\S[^;]*\bCallable::get_method\(", "bridge/src/gdnc_callable.cpp; bridge/src/gdnc_runtime.h"),
-    ("engine_hashmap__lookup_idx", "core/templates/hash_map.h", "lines:3", r"\tbool _lookup_idx\(const TKey &p_key, uint32_t &r_idx\) const \{", "bridge/src/gdnc_runtime.h"),
+    ("engine_callable_get_method", "core/variant/callable.cpp", "block", r"^\S[^;]*\bCallable::get_method\(", "bridge/src/gdnc_callable.cpp; bridge/src/gdnc_runtime_calls.h"),
+    ("engine_hashmap__lookup_idx", "core/templates/hash_map.h", "lines:3", r"\tbool _lookup_idx\(const TKey &p_key, uint32_t &r_idx\) const \{", "bridge/src/gdnc_runtime_dictionary.h"),
     ("engine_containertypevalidate_validate_object", "core/variant/container_type_validate.h", "block", r"_FORCE_INLINE_ bool validate_object\(", "bridge/src/gdnc_script.cpp"),
-    ("engine_saferefcount_refval", "core/templates/safe_refcount.h", "block", r"_ALWAYS_INLINE_ uint32_t refval\(\)", "bridge/src/gdnc_runtime.h"),
-    ("engine_saferefcount_unrefval", "core/templates/safe_refcount.h", "block", r"_ALWAYS_INLINE_ uint32_t unrefval\(\)", "bridge/src/gdnc_runtime.h"),
-    ("engine_objectid_is_ref_counted", "core/object/object_id.h", "lines:1", r"_ALWAYS_INLINE_ bool is_ref_counted\(\) const", "bridge/src/gdnc_runtime.h"),
-    ("engine_object_get_class", "core/object/object.h", "lines:1", r"_FORCE_INLINE_ String get_class\(\) const", "bridge/src/gdnc_runtime.cpp"),
+    ("engine_saferefcount_refval", "core/templates/safe_refcount.h", "block", r"_ALWAYS_INLINE_ uint32_t refval\(\)", "bridge/src/gdnc_runtime_locals.h"),
+    ("engine_saferefcount_unrefval", "core/templates/safe_refcount.h", "block", r"_ALWAYS_INLINE_ uint32_t unrefval\(\)", "bridge/src/gdnc_runtime_locals.h"),
+    ("engine_objectid_is_ref_counted", "core/object/object_id.h", "lines:1", r"_ALWAYS_INLINE_ bool is_ref_counted\(\) const", "bridge/src/gdnc_runtime_assign.h; bridge/src/gdnc_runtime_values.h"),
+    ("engine_object_get_class", "core/object/object.h", "lines:1", r"_FORCE_INLINE_ String get_class\(\) const", "bridge/src/gdnc_runtime_calls.cpp"),
     ("engine_script_inherits_script", "core/object/script_language.h", "lines:1", r"virtual bool inherits_script\(const Ref<Script> &p_script\) const = 0;", "bridge/src/gdnc_script.h"),
     ("engine_script_instance_create", "core/object/script_language.h", "lines:1", r"virtual ScriptInstance \*instance_create\(Object \*p_this\) = 0;", "bridge/src/gdnc_instance.cpp"),
     ("engine_scriptextension__inherits_script", "core/object/script_language_extension.h", "lines:1", r"EXBIND1RC\(bool, inherits_script, const Ref<Script> &\)", "bridge/src/gdnc_script.cpp"),
     ("engine_scriptinstanceextension_refcount_decremented", "core/object/script_language_extension.h", "block", r"virtual bool refcount_decremented\(\) override \{", "bridge/src/gdnc_script.cpp; bridge/src/gdnc_instance.cpp"),
     ("engine_scriptlanguageextension_debug_get_current_stack_info", "core/object/script_language_extension.h", "block", r"virtual Vector<StackInfo> debug_get_current_stack_info\(\) override \{", "bridge/src/gdnc_language.cpp"),
     ("engine_gdscriptlanguage_enter_function", "modules/gdscript/gdscript.h", "block", r"_FORCE_INLINE_ void enter_function\(", "bridge/src/gdnc_debugger.cpp"),
-    ("engine_variant_clear", "core/variant/variant.h", "block", r"_FORCE_INLINE_ void clear\(\) \{", "bridge/src/gdnc_runtime.h: release(), clear()"),
-    ("vm_construct_typed_dictionary", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_TYPED_DICTIONARY\)", "bridge/src/gdnc_runtime.cpp: typed_dictionary()"),
-    ("engine_variant_get_call_error_text", "core/variant/variant.cpp", "block", r"^String Variant::get_call_error_text\(Object \*p_base", "bridge/src/gdnc_runtime.cpp: engine_call_error_text()"),
+    ("engine_variant_clear", "core/variant/variant.h", "block", r"_FORCE_INLINE_ void clear\(\) \{", "bridge/src/gdnc_runtime_locals.h: release(); bridge/src/gdnc_runtime_assign.h: clear()"),
+    ("vm_construct_typed_dictionary", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_TYPED_DICTIONARY\)", "bridge/src/gdnc_runtime_types.cpp: typed_dictionary()"),
+    ("engine_variant_get_call_error_text", "core/variant/variant.cpp", "block", r"^String Variant::get_call_error_text\(Object \*p_base", "bridge/src/gdnc_runtime_errors.cpp: engine_call_error_text()"),
     # GDScript::reload() in an exported game, as GDNCScript::_reload() and reload_statics() do it.
     ("engine_gdscript_reload_guard", "modules/gdscript/gdscript.cpp", "lines:20", r"^Error GDScript::reload\(bool p_keep_state\) \{", "bridge/src/gdnc_script.cpp: _reload()"),
     # The profiler's counters, atomic: functions run on any thread.
     ("engine_gdscriptfunction_profile", "modules/gdscript/gdscript_function.h", "lines:11", r"^\tstruct Profile \{$", "bridge/src/gdnc_debugger.h: DebugFunction's counters"),
     # The parser fills its annotation table on first use without a lock; GDNC compiles under one of its own.
-    ("engine_gdscriptparser_constructor", "modules/gdscript/gdscript_parser.cpp", "lines:4", r"^GDScriptParser::GDScriptParser\(\) \{$", "bridge/src/gdnc_runtime.cpp: intern_native_class()"),
+    ("engine_gdscriptparser_constructor", "modules/gdscript/gdscript_parser.cpp", "lines:4", r"^GDScriptParser::GDScriptParser\(\) \{$", "bridge/src/gdnc_runtime_constants.cpp: intern_native_class()"),
     # A script compiles and initialises holding the cache's one lock: one thread at a time.
     ("engine_gdscriptcache_get_full_script_lock", "modules/gdscript/gdscript_cache.cpp", "lines:2", r"^Ref<GDScript> GDScriptCache::get_full_script\(", "bridge/src/class_info.cpp: ensure_static_init()"),
     # Loading a script: compiled on its first load and on one ignoring the cache, then its dependencies fully loaded in order.
@@ -293,10 +291,10 @@ MIRRORS = [
     ("engine_gdscript_instance_create", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::instance_create\(", "bridge/src/gdnc_script.cpp: _instance_create()"),
     ("engine_gdscriptlanguage_debug_break_parse", "modules/gdscript/gdscript_editor.cpp", "block", r"^\S[^;]*\bGDScriptLanguage::debug_break_parse\(", "bridge/src/gdnc_language.cpp: debug_break_parse()"),
     ("engine_gdscript_has_static_method", "modules/gdscript/gdscript.cpp", "block", r"^bool GDScript::has_static_method\(", "bridge/src/gdnc_script.cpp: _has_static_method()"),
-    ("engine_variant_can_convert_strict", "core/variant/variant.cpp", "lines:4", r"^bool Variant::can_convert_strict\(", "bridge/src/gdnc_runtime.h"),
+    ("engine_variant_can_convert_strict", "core/variant/variant.cpp", "lines:4", r"^bool Variant::can_convert_strict\(", "bridge/src/gdnc_runtime_assign.h; bridge/src/gdnc_runtime_conversions.h"),
     ("engine_classdb_get_property", "core/object/class_db.cpp", "block", r"^\S[^;]*\bClassDB::get_property\(", "compiler/modules/gdnc/gdnc_emitter_members.cpp"),
-    ("engine_classdb_has_property", "core/object/class_db.cpp", "block", r"^\S[^;]*\bClassDB::has_property\(", "bridge/src/gdnc_runtime.cpp"),
-    ("engine_classdb_instantiate_no_placeholders", "core/object/class_db.cpp", "block", r"^\S[^;]*\bClassDB::instantiate_no_placeholders\(", "bridge/src/gdnc_runtime.cpp"),
+    ("engine_classdb_has_property", "core/object/class_db.cpp", "block", r"^\S[^;]*\bClassDB::has_property\(", "bridge/src/gdnc_runtime_errors.cpp"),
+    ("engine_classdb_instantiate_no_placeholders", "core/object/class_db.cpp", "block", r"^\S[^;]*\bClassDB::instantiate_no_placeholders\(", "bridge/src/gdnc_runtime_calls.cpp"),
     ("engine_editorexportplatform_export_project_files", "editor/export/editor_export_platform.cpp", "lines:56", r"^Error EditorExportPlatform::export_project_files\(", "bridge/src/gdnc_export_files.cpp: left_out_files(), exports_file()"),
     ("engine_editorexportplatform__export_find_resources", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_export_find_resources\(", "bridge/src/gdnc_export_files.cpp: find_resources()"),
     ("engine_editorexportplatform__export_find_customized_resources", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_export_find_customized_resources\(", "bridge/src/gdnc_export_files.cpp: find_customized_resources()"),
@@ -322,26 +320,26 @@ MIRRORS = [
     ("engine_editorexportplugin_add_file", "editor/export/editor_export_plugin.cpp", "block", r"^\S[^;]*\bEditorExportPlugin::add_file\(", "bridge/src/gdnc_export_plugin.cpp"),
     ("engine_enginedebugger_script_debug", "core/core_bind.cpp", "block", r"^\S[^;]*\bEngineDebugger::script_debug\(", "bridge/src/gdnc_debugger.h"),
     ("engine_gdscript__create_instance", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::_create_instance\(", "bridge/src/class_info.h; bridge/src/gdnc_instance.cpp"),
-    ("engine_gdscript__get", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::_get\(", "bridge/src/gdnc_callable.cpp; bridge/src/gdnc_runtime.h; bridge/src/gdnc_script.h; compiler/modules/gdnc/gdnc_emitter_values.cpp"),
+    ("engine_gdscript__get", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::_get\(", "bridge/src/gdnc_callable.cpp; bridge/src/gdnc_runtime_calls.h; bridge/src/gdnc_script.h; compiler/modules/gdnc/gdnc_emitter_values.cpp"),
     ("engine_gdscript__get_property_list", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::_get_property_list\(", "bridge/src/gdnc_script.h"),
-    ("engine_gdscript__new", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::_new\(", "bridge/src/gdnc_instance.cpp; bridge/src/gdnc_instance.h; bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_script.cpp; bridge/src/gdnc_utility.cpp"),
+    ("engine_gdscript__new", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::_new\(", "bridge/src/gdnc_instance.cpp; bridge/src/gdnc_instance.h; bridge/src/gdnc_runtime_calls.cpp; bridge/src/gdnc_script.cpp; bridge/src/gdnc_utility.cpp"),
     ("engine_gdscript__set", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::_set\(", "compiler/modules/gdnc/gdnc_emitter.cpp; compiler/modules/gdnc/gdnc_emitter_values.cpp"),
     ("engine_gdscript__static_init", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::_static_init\(", "bridge/src/class_info.h; compiler/modules/gdnc/gdnc_compiler.cpp"),
     ("engine_gdscript__super_constructor", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::_super_constructor\(", "compiler/modules/gdnc/gdnc_emitter.cpp"),
     ("engine_gdscript__super_implicit_constructor", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::_super_implicit_constructor\(", "compiler/modules/gdnc/gdnc_emitter.cpp"),
-    ("engine_gdscript_callp", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::callp\(", "bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h; bridge/src/gdnc_script.h; compiler/modules/gdnc/gdnc_emitter_calls.cpp"),
-    ("engine_gdscript_debug_get_script_name", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::debug_get_script_name\(", "bridge/src/gdnc_runtime.h"),
+    ("engine_gdscript_callp", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::callp\(", "bridge/src/gdnc_runtime_calls.cpp; bridge/src/gdnc_runtime_types.cpp; bridge/src/gdnc_runtime_calls.h; bridge/src/gdnc_script.h; compiler/modules/gdnc/gdnc_emitter_calls.cpp"),
+    ("engine_gdscript_debug_get_script_name", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::debug_get_script_name\(", "bridge/src/gdnc_runtime_values.h"),
     ("engine_gdscript_get_property_default_value", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::get_property_default_value\(", "bridge/src/gdnc_script.cpp"),
     ("engine_gdscript_get_rpc_config", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::get_rpc_config\(", "bridge/src/class_info.h; compiler/modules/gdnc/gdnc_ir.h"),
     ("engine_gdscript_reload", "modules/gdscript/gdscript.cpp", "lines:1", r'_err_print_error\("GDScript::reload", path\.is_empty\(\) \? "built-in" : \(const char \*\)path\.utf8\(\)\.get_data\(\), parser\.get_errors\(\)\.front\(\)', "compiler/modules/gdnc/gdnc_compiler.cpp: first_reload_error(), compile_failure()"),
     # The types a Variant holds without heap storage (a private table).
-    ("variant_needs_deinit", "core/variant/variant.h", "block", r"static constexpr bool needs_deinit\[Variant::VARIANT_MAX\] = \{", f"{EMITTER}: is_trivial_type(); {RUNTIME_H}: is_trivial()"),
+    ("variant_needs_deinit", "core/variant/variant.h", "block", r"static constexpr bool needs_deinit\[Variant::VARIANT_MAX\] = \{", f"{EMITTER}: is_trivial_type(); bridge/src/gdnc_runtime_assign.h: is_trivial()"),
     # Which utility calls the interpreter validates at compile time.
     ("codegen_write_call_utility", "modules/gdscript/gdscript_byte_codegen.cpp", "lines:16", r"^void GDScriptByteCodeGenerator::write_call_utility\(", "compiler/modules/gdnc/gdnc_emitter_calls.cpp: emit_utility_argument_check()"),
     # The members a builtin type's getter and setter read and write as plain fields.
     ("setget_struct_members", "core/variant/variant_setget.h", "lines:67", r"^SETGET_NUMBER_STRUCT\(Vector2, double, x\)$", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: is_plain_field()"),
     # The argument checks and messages of the utility functions taking Variants.
-    *[(f"utility_check_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(", "bridge/src/gdnc_runtime.cpp: variant_utility_checks(); compiler/modules/gdnc/gdnc_emitter_calls.cpp: numbers_pass_check()"
+    *[(f"utility_check_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(", "bridge/src/gdnc_runtime_calls.cpp: variant_utility_checks(); compiler/modules/gdnc/gdnc_emitter_calls.cpp: numbers_pass_check()"
        + ("; lerp() of two ints or two floats, a float: gdnc_emitter_calls.cpp: emit_number_utility(), gdnc_emitter_flow.cpp: infer_local_types()" if name == "lerp" else ""))
       for name in ("floor", "ceil", "round", "snapped", "lerp", "wrap", "weakref")],
     # Which library of a .gdextension a game loads, and which an export ships.
@@ -368,17 +366,17 @@ MIRRORS = [
     ("engine_gdscriptbytecodegenerator_clear_address", "modules/gdscript/gdscript_byte_codegen.cpp", "block", r"^\S[^;]*\bGDScriptByteCodeGenerator::clear_address\(", "compiler/modules/gdnc/gdnc_emitter_flow.cpp"),
     ("engine_gdscriptbytecodegenerator_write_assign", "modules/gdscript/gdscript_byte_codegen.cpp", "block", r"^\S[^;]*\bGDScriptByteCodeGenerator::write_assign\(", "compiler/modules/gdnc/gdnc_emitter.cpp"),
     ("engine_gdscriptcompiler__parse_function", "modules/gdscript/gdscript_compiler.cpp", "lines:3", r"if \(p_func->is_vararg\(\)\) \{", "compiler/modules/gdnc/gdnc_compiler.cpp"),
-    ("engine_gdscriptdatatype_is_type", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptDataType::is_type\(", "bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h"),
-    ("engine_gdscriptdatatype_is_type_exact", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptDataType::is_type_exact\(", "bridge/src/gdnc_runtime.cpp"),
+    ("engine_gdscriptdatatype_is_type", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptDataType::is_type\(", "bridge/src/gdnc_runtime_types.cpp; bridge/src/gdnc_runtime_types.h"),
+    ("engine_gdscriptdatatype_is_type_exact", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptDataType::is_type_exact\(", "bridge/src/gdnc_runtime_types.cpp"),
     # Also the value an aborted function returns: the return type's empty
     # value only in a debug build (construct_empty_value_for_data_type()
     # inside DEBUG_ENABLED), null in a release build.
-    ("engine_gdscriptfunction_call_exit", "modules/gdscript/gdscript_vm.cpp", "lines:70", r"^\t\tOPCODES_END$", "bridge/src/class_info.h; bridge/src/gdnc_debugger.cpp; bridge/src/gdnc_debugger.h; bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter.cpp: fail_runtime(), set_empty_result()"),
-    ("engine_gdscriptfunction_call_setup", "modules/gdscript/gdscript_vm.cpp", "lines:252", r"^Variant GDScriptFunction::call\(", "bridge/src/class_info.h; bridge/src/gdnc_debugger.cpp; bridge/src/gdnc_debugger.h; bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter.cpp"),
+    ("engine_gdscriptfunction_call_exit", "modules/gdscript/gdscript_vm.cpp", "lines:70", r"^\t\tOPCODES_END$", "bridge/src/class_info.h; bridge/src/gdnc_debugger.cpp; bridge/src/gdnc_debugger.h; bridge/src/gdnc_runtime_errors.cpp; bridge/src/gdnc_runtime_locals.h; bridge/src/gdnc_runtime_instance.h: SelfReference; compiler/modules/gdnc/gdnc_emitter.cpp: fail_runtime(), set_empty_result()"),
+    ("engine_gdscriptfunction_call_setup", "modules/gdscript/gdscript_vm.cpp", "lines:252", r"^Variant GDScriptFunction::call\(", "bridge/src/class_info.h; bridge/src/gdnc_debugger.cpp; bridge/src/gdnc_debugger.h; bridge/src/gdnc_runtime_errors.cpp; bridge/src/gdnc_runtime_assign.h; bridge/src/gdnc_runtime_instance.h; bridge/src/gdnc_runtime_types.h; compiler/modules/gdnc/gdnc_emitter.cpp"),
     # A script recompiled cancels the waiting coroutines of its class and inner classes, newest first, with a warning each.
     ("engine_gdscript_cancel_pending_functions", "modules/gdscript/gdscript.cpp", "block", r"^void GDScript::cancel_pending_functions\(", "bridge/src/gdnc_coroutine.cpp: cancel_suspended(); bridge/src/class_info.cpp: cancel_coroutines()"),
     ("engine_gdscriptcompiler__prepare_compilation_cancel", "modules/gdscript/gdscript_compiler.cpp", "lines:3", r"^\tp_script->clearing = true;$", "bridge/src/gdnc_script.cpp: GDNCScript::_reload()"),
-    ("engine_gdscriptfunctionstate_clear", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptFunctionState::clear\(", "bridge/src/gdnc_coroutine.h; bridge/src/gdnc_runtime.h"),
+    ("engine_gdscriptfunctionstate_clear", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptFunctionState::clear\(", "bridge/src/gdnc_coroutine.h; bridge/src/gdnc_runtime_calls.h"),
     # A hand call's checks: too few arguments, the last not a function state.
     ("engine_gdscriptfunctionstate__signal_callback", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptFunctionState::_signal_callback\(", "bridge/src/gdnc_coroutine.cpp: GDNCFunctionState::_signal_callback()"),
     ("engine_gdscriptfunctionstate_resume", "modules/gdscript/gdscript_function.cpp", "block", r"^\S[^;]*\bGDScriptFunctionState::resume\(", "bridge/src/gdnc_coroutine.cpp"),
@@ -392,52 +390,52 @@ MIRRORS = [
     ("engine_gdscriptlanguage_finish", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptLanguage::finish\(", "bridge/src/gdnc_instance.cpp; bridge/src/gdnc_instance.h; bridge/src/gdnc_language.h"),
     # Whether a release build tracks call stacks (gdnc::reports_call_stack), set in GDScriptLanguage's constructor.
     ("engine_gdscriptlanguage_track_call_stack", "modules/gdscript/gdscript.cpp", "lines:7", r"^\ttrack_call_stack = GLOBAL_DEF_RST\(\"debug/settings/gdscript/always_track_call_stacks\"", "bridge/src/register_types.cpp: initialize_gdnc_module()"),
-    ("engine_gdscriptnativeclass__new", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptNativeClass::_new\(", "bridge/src/gdnc_runtime.cpp: native_new(); bridge/src/gdnc_instance.cpp: call_new()"),
-    ("engine_gdscriptnativeclass_instantiate", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptNativeClass::instantiate\(", "bridge/src/gdnc_runtime.cpp"),
+    ("engine_gdscriptnativeclass__new", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptNativeClass::_new\(", "bridge/src/gdnc_runtime_calls.cpp: native_new(); bridge/src/gdnc_instance.cpp: call_new()"),
+    ("engine_gdscriptnativeclass_instantiate", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptNativeClass::instantiate\(", "bridge/src/gdnc_runtime_calls.cpp"),
     ("engine_methodbind_get_hash", "core/object/method_bind.cpp", "block", r"^\S[^;]*\bMethodBind::get_hash\(", "compiler/modules/gdnc/gdnc_ir.h"),
-    ("engine_object_callp", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::callp\(", f"bridge/src/gdnc_script.h; {RUNTIME_H}: call_member_named(); {EMITTER}: emit_dynamic_call()"),
+    ("engine_object_callp", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::callp\(", f"bridge/src/gdnc_script.h; bridge/src/gdnc_runtime_values.h: call_member_named(); {EMITTER}: emit_dynamic_call()"),
     # A call by name on an object with a compiled script reaches it with a nil result first (gdnc::call_named()).
-    ("engine_variant_callp", "core/variant/variant_call.cpp", "block", r"^void Variant::callp\(", f"{RUNTIME_H}: call_named()"),
+    ("engine_variant_callp", "core/variant/variant_call.cpp", "block", r"^void Variant::callp\(", "bridge/src/gdnc_runtime_values.h: call_named()"),
     ("engine_scriptinstanceextension_callp", "core/object/script_language_extension.h", "block", r"virtual Variant callp\(const StringName &p_method, const Variant \*\*p_args, int p_argcount, Callable::CallError &r_error\) override \{", "bridge/src/gdnc_instance.cpp: call_member_named()"),
-    ("engine_object_get", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get\(", "bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter_members.cpp"),
+    ("engine_object_get", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get\(", "bridge/src/gdnc_runtime_calls.cpp; bridge/src/gdnc_runtime_calls.h; bridge/src/gdnc_runtime_values.h; compiler/modules/gdnc/gdnc_emitter_members.cpp"),
     ("engine_object_get_method_list", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_method_list\(", "bridge/src/gdnc_script.cpp"),
     ("engine_object_get_property_list", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_property_list\(", "bridge/src/gdnc_script.cpp"),
-    ("engine_object_get_script", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_script\(", "bridge/src/gdnc_runtime.h"),
+    ("engine_object_get_script", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_script\(", "bridge/src/gdnc_runtime_constants.h"),
     ("engine_object_get_signal_list", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_signal_list\(", "bridge/src/gdnc_script.cpp"),
-    ("engine_object_is_class", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::is_class\(", "bridge/src/gdnc_runtime.h"),
-    ("engine_object_set", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::set\(", "bridge/src/gdnc_instance.cpp; bridge/src/gdnc_runtime.h"),
+    ("engine_object_is_class", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::is_class\(", "bridge/src/gdnc_runtime_constants.h"),
+    ("engine_object_set", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::set\(", "bridge/src/gdnc_instance.cpp; bridge/src/gdnc_runtime_values.h"),
     ("engine_object_set_script", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::set_script\(", "bridge/src/gdnc_instance.cpp"),
     ("engine_object_to_string", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::to_string\(", "bridge/src/gdnc_coroutine.h"),
     ("engine_objectdb_get_instance", "core/object/object.h", "block", r"^\s+[^;()\n]*\bget_instance\([^;]*\{\s*$", "bridge/src/gdnc_callable.cpp; bridge/src/gdnc_coroutine.cpp"),
-    ("engine_refcounted_reference", "core/object/ref_counted.cpp", "block", r"^\S[^;]*\bRefCounted::reference\(", "bridge/src/gdnc_runtime.h"),
+    ("engine_refcounted_reference", "core/object/ref_counted.cpp", "block", r"^\S[^;]*\bRefCounted::reference\(", "bridge/src/gdnc_runtime_locals.h"),
     ("engine_remotedebugger_debug", "core/debugger/remote_debugger.cpp", "lines:3", r'members\.push_back\("self"\);', "bridge/src/gdnc_language.cpp"),
     ("engine_resourceloader__load", "core/io/resource_loader.cpp", "block", r"^\S[^;]*\bResourceLoader::_load\(", "bridge/src/gdnc_loader.cpp; bridge/src/gdnc_loader.h"),
     ("engine_scenetree_quit", "scene/main/scene_tree.cpp", "block", r"^\S[^;]*\bSceneTree::quit\(", "bridge/src/gdnc_editor_plugin.cpp"),
-    ("engine_variant_call_utility_function", "core/variant/variant_utility.cpp", "block", r"^\S[^;]*\bVariant::call_utility_function\(", "bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter_values.cpp"),
-    ("engine_variant_evaluate", "core/variant/variant_op.cpp", "block", r"^\S[^;]*\bVariant::evaluate\(", "bridge/src/gdnc_runtime.h"),
-    ("engine_variant_get", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::get\(", "bridge/src/gdnc_runtime.cpp"),
-    ("engine_variant_get_operator_name", "core/variant/variant_op.cpp", "block", r"^\S[^;]*\bVariant::get_operator_name\(", "bridge/src/gdnc_runtime.cpp"),
-    ("engine_variant_get_validated_object", "core/variant/variant.cpp", "block", r"^\S[^;]*\bVariant::get_validated_object\(", "bridge/src/gdnc_runtime.h"),
-    ("engine_variant_hash", "core/variant/variant.cpp", "block", r"^\S[^;]*\bVariant::hash\(", "bridge/src/gdnc_runtime.h"),
-    ("engine_variant_is_shared", "core/variant/variant.cpp", "block", r"^\S[^;]*\bVariant::is_shared\(", "bridge/src/gdnc_runtime.h"),
-    ("engine_variant_set", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::set\(", "bridge/src/gdnc_runtime.cpp: set_keyed()"),
-    ("engine_variant_set_named", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::set_named\(", "bridge/src/gdnc_runtime.h"),
+    ("engine_variant_call_utility_function", "core/variant/variant_utility.cpp", "block", r"^\S[^;]*\bVariant::call_utility_function\(", "bridge/src/gdnc_runtime_calls.h; bridge/src/gdnc_runtime_conversions.h; compiler/modules/gdnc/gdnc_emitter_values.cpp"),
+    ("engine_variant_evaluate", "core/variant/variant_op.cpp", "block", r"^\S[^;]*\bVariant::evaluate\(", "bridge/src/gdnc_runtime_assign.h; bridge/src/gdnc_runtime_builtins.h; bridge/src/gdnc_runtime_constants.h; bridge/src/gdnc_runtime_operators.h"),
+    ("engine_variant_get", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::get\(", "bridge/src/gdnc_runtime_dictionary.cpp; bridge/src/gdnc_runtime_errors.cpp"),
+    ("engine_variant_get_operator_name", "core/variant/variant_op.cpp", "block", r"^\S[^;]*\bVariant::get_operator_name\(", "bridge/src/gdnc_runtime_errors.cpp"),
+    ("engine_variant_get_validated_object", "core/variant/variant.cpp", "block", r"^\S[^;]*\bVariant::get_validated_object\(", "bridge/src/gdnc_runtime_values.h"),
+    ("engine_variant_hash", "core/variant/variant.cpp", "block", r"^\S[^;]*\bVariant::hash\(", "bridge/src/gdnc_runtime_dictionary.h"),
+    ("engine_variant_is_shared", "core/variant/variant.cpp", "block", r"^\S[^;]*\bVariant::is_shared\(", "bridge/src/gdnc_runtime_types.h"),
+    ("engine_variant_set", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::set\(", "bridge/src/gdnc_runtime_dictionary.cpp: set_keyed()"),
+    ("engine_variant_set_named", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::set_named\(", "bridge/src/gdnc_runtime_dictionary.h"),
     # An engine method's object result by pointer call (gdnc::object_result()): who holds the reference, and how the Variant is written.
-    ("engine_ptrtoarg_ref", "core/variant/method_ptrcall.h", "block", r"^struct PtrToArg<Ref<T>> \{", f"{RUNTIME_H}: object_result(); compiler/modules/gdnc/gdnc_emitter_internal.h: emit_method_ptrcall()"),
-    ("engine_variantinternal_object_assign", "core/variant/variant_internal.h", "block", r"static void object_assign\(Variant \*r_variant, Object \*p_object\)", f"{RUNTIME_H}: object_result()"),
-    ("engine_objdata_ref_pointer", "core/variant/variant.cpp", "block", r"^void Variant::ObjData::ref_pointer\(", f"{RUNTIME_H}: object_result()"),
+    ("engine_ptrtoarg_ref", "core/variant/method_ptrcall.h", "block", r"^struct PtrToArg<Ref<T>> \{", "bridge/src/gdnc_runtime_assign.h: object_result(); compiler/modules/gdnc/gdnc_emitter_internal.h: emit_method_ptrcall()"),
+    ("engine_variantinternal_object_assign", "core/variant/variant_internal.h", "block", r"static void object_assign\(Variant \*r_variant, Object \*p_object\)", "bridge/src/gdnc_runtime_assign.h: object_result()"),
+    ("engine_objdata_ref_pointer", "core/variant/variant.cpp", "block", r"^void Variant::ObjData::ref_pointer\(", "bridge/src/gdnc_runtime_assign.h: object_result()"),
     # A number written over a value with reference counts: the old value is
     # released first, as reference() clears its target first.
-    ("engine_variant_reference", "core/variant/variant.cpp", "block", r"^void Variant::reference\(", f"{RUNTIME_H}: assign() of an int, float, bool or a value held in place (trivial_type())"),
-    ("engine_variant_assign", "core/variant/variant.cpp", "block", r"^void Variant::operator=\(const Variant &p_variant\)", f"{RUNTIME_H}: assign() of a Transform2D, AABB, Basis, Transform3D or Projection; bridge/src/gdnc_runtime.cpp: assign_counted()"),
+    ("engine_variant_reference", "core/variant/variant.cpp", "block", r"^void Variant::reference\(", "bridge/src/?: assign() of an int, bool or a value held in place (trivial_type()); bridge/src/gdnc_runtime_conversions.h: float"),
+    ("engine_variant_assign", "core/variant/variant.cpp", "block", r"^void Variant::operator=\(const Variant &p_variant\)", "bridge/src/?: assign() of a Transform2D, AABB, Basis, Transform3D or Projection; bridge/src/gdnc_runtime_assign.cpp: assign_counted()"),
     # A Callable or Signal of an object and a name built where the Variant holds it, its type written after.
-    ("engine_variant_from_callable", "core/variant/variant.cpp", "block", r"^Variant::Variant\(const Callable &p_callable\)", f"{RUNTIME_CPP}: object_and_name()"),
-    ("engine_variant_from_signal", "core/variant/variant.cpp", "block", r"^Variant::Variant\(const Signal &p_callable\)", f"{RUNTIME_CPP}: object_and_name()"),
+    ("engine_variant_from_callable", "core/variant/variant.cpp", "block", r"^Variant::Variant\(const Callable &p_callable\)", "bridge/src/gdnc_runtime_calls.cpp: object_and_name()"),
+    ("engine_variant_from_signal", "core/variant/variant.cpp", "block", r"^Variant::Variant\(const Signal &p_callable\)", "bridge/src/gdnc_runtime_calls.cpp: object_and_name()"),
     # `x as T` with x already a T copies it (cast_builtin()): each type's constructor from its own type, registered here.
     # Constructors made in place (ScriptEmitter::emit_construct()): vectors converted between float and int components, Color(c, alpha), and the choice of constructor for untyped components.
-    ("engine_vector2_to_vector2i", "core/math/vector2.cpp", "block", r"^Vector2::operator Vector2i\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS; bridge/src/gdnc_runtime.h: float_to_int32()"),
-    ("engine_vector3_to_vector3i", "core/math/vector3.cpp", "block", r"^Vector3::operator Vector3i\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS; bridge/src/gdnc_runtime.h: float_to_int32()"),
-    ("engine_vector4_to_vector4i", "core/math/vector4.cpp", "block", r"^Vector4::operator Vector4i\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS; bridge/src/gdnc_runtime.h: float_to_int32()"),
+    ("engine_vector2_to_vector2i", "core/math/vector2.cpp", "block", r"^Vector2::operator Vector2i\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS; bridge/src/gdnc_runtime_conversions.h: float_to_int32()"),
+    ("engine_vector3_to_vector3i", "core/math/vector3.cpp", "block", r"^Vector3::operator Vector3i\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS; bridge/src/gdnc_runtime_conversions.h: float_to_int32()"),
+    ("engine_vector4_to_vector4i", "core/math/vector4.cpp", "block", r"^Vector4::operator Vector4i\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS; bridge/src/gdnc_runtime_conversions.h: float_to_int32()"),
     ("engine_vector2i_to_vector2", "core/math/vector2i.cpp", "block", r"^Vector2i::operator Vector2\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS"),
     ("engine_vector3i_to_vector3", "core/math/vector3i.cpp", "block", r"^Vector3i::operator Vector3\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS"),
     ("engine_vector4i_to_vector4", "core/math/vector4i.cpp", "block", r"^Vector4i::operator Vector4\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: VECTOR_CONVERSIONS"),
@@ -446,47 +444,52 @@ MIRRORS = [
     # Untyped values (ScriptEmitter::emit_untyped_field(), property_argument()): a field read in place as Variant::get_named() reads a value type's member first; an int passed to a float setter as VariantCaster converts it.
     ("engine_variant_get_named", "core/variant/variant_setget.cpp", "block", r"^Variant Variant::get_named\(", "compiler/modules/gdnc/gdnc_emitter_members.cpp: emit_untyped_field()"),
     ("engine_variant_caster", "core/variant/variant_caster.h", "block", r"^struct VariantCaster \{", "compiler/modules/gdnc/gdnc_emitter_calls.cpp: property_argument()"),
-    ("engine_variant_construct_registered", "core/variant/variant_construct.cpp", "block", r"^void Variant::_register_variant_constructors\(", f"{RUNTIME_CPP}: cast_builtin(), construct_call()"),
+    ("engine_variant_construct_registered", "core/variant/variant_construct.cpp", "block", r"^void Variant::_register_variant_constructors\(", "bridge/src/gdnc_runtime_types.cpp: cast_builtin(); bridge/src/gdnc_runtime_assign.cpp: construct_call()"),
     # An indexed engine property's accessor, called with its index first (gdnc::get/set_indexed_property()).
-    ("engine_object_get_native", "core/object/object.cpp", "block", r"^bool Object::get_native\(", f"{RUNTIME_CPP}: get_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
-    ("engine_object_set_native", "core/object/object.cpp", "block", r"^bool Object::set_native\(", f"{RUNTIME_CPP}: set_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
+    ("engine_object_get_native", "core/object/object.cpp", "block", r"^bool Object::get_native\(", "bridge/src/gdnc_runtime_calls.cpp: get_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
+    ("engine_object_set_native", "core/object/object.cpp", "block", r"^bool Object::set_native\(", "bridge/src/gdnc_runtime_calls.cpp: set_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
     # The interpreter's own message builders (static in gdscript_vm.cpp), which runtime messages copy.
-    ("vm_get_var_type", "modules/gdscript/gdscript_vm.cpp", "block", r"^static String _get_var_type\(", "bridge/src/gdnc_runtime.cpp: debug_type_name()"),
-    ("vm_get_element_type", "modules/gdscript/gdscript_vm.cpp", "block", r"^static String _get_element_type\(", "bridge/src/gdnc_runtime.cpp: element_type_name(); compiler/modules/gdnc/gdnc_emitter_operators.cpp: container_type_text()"),
-    ("vm_get_call_error", "modules/gdscript/gdscript_vm.cpp", "block", r"^String GDScriptFunction::_get_call_error\(", "bridge/src/gdnc_runtime.cpp: call_error_text()"),
-    ("vm_get_callable_call_error", "modules/gdscript/gdscript_vm.cpp", "block", r"^String GDScriptFunction::_get_callable_call_error\(", "bridge/src/gdnc_runtime.cpp: call_failure()"),
+    ("vm_get_var_type", "modules/gdscript/gdscript_vm.cpp", "block", r"^static String _get_var_type\(", "bridge/src/gdnc_runtime_errors.cpp: debug_type_name()"),
+    ("vm_get_element_type", "modules/gdscript/gdscript_vm.cpp", "block", r"^static String _get_element_type\(", "bridge/src/gdnc_runtime_errors.cpp: element_type_name(); compiler/modules/gdnc/gdnc_emitter_operators.cpp: container_type_text()"),
+    ("vm_get_call_error", "modules/gdscript/gdscript_vm.cpp", "block", r"^String GDScriptFunction::_get_call_error\(", "bridge/src/gdnc_runtime_errors.cpp: call_error_text()"),
+    ("vm_get_callable_call_error", "modules/gdscript/gdscript_vm.cpp", "block", r"^String GDScriptFunction::_get_callable_call_error\(", "bridge/src/gdnc_runtime_errors.cpp: call_failure()"),
     ("engine_gdscriptlambdacallable_call", "modules/gdscript/gdscript_lambda_callable.cpp", "block", r"^void GDScriptLambdaCallable::call\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::call()"),
     ("engine_gdscriptlambdaselfcallable_call", "modules/gdscript/gdscript_lambda_callable.cpp", "block", r"^void GDScriptLambdaSelfCallable::call\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::call()"),
     # A lambda without `self` is valid without a lookup, as the interpreter's; a lambda with `self` keeps its owner's pointer, read only by call(), which Callable::callp() makes just after is_valid().
     ("engine_gdscriptlambdacallable_is_valid", "modules/gdscript/gdscript_lambda_callable.cpp", "block", r"^bool GDScriptLambdaCallable::is_valid\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::is_valid()"),
     ("engine_callable_callp", "core/variant/callable.cpp", "block", r"^void Callable::callp\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::owner, CompiledCallable::call()"),
     ("vm_assert", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSERT\)", "compiler/modules/gdnc/gdnc_emitter_flow.cpp"),
-    ("vm_assign_typed_builtin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSIGN_TYPED_BUILTIN\)", "bridge/src/gdnc_runtime.h: converted_or(), assign(Conversion); compiler/modules/gdnc/gdnc_emitter.cpp: store_converted(), conversion_error()"),
-    ("vm_assign_typed_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSIGN_TYPED_SCRIPT\)", "bridge/src/gdnc_runtime.cpp"),
-    ("vm_await", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_AWAIT\)", "bridge/src/gdnc_coroutine.cpp; bridge/src/gdnc_runtime.h"),
+    ("vm_assign_typed_builtin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSIGN_TYPED_BUILTIN\)", "bridge/src/gdnc_runtime_locals.h: converted_or(); bridge/src/?: assign(Conversion); compiler/modules/gdnc/gdnc_emitter.cpp: store_converted(), conversion_error()"),
+    ("vm_assign_typed_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSIGN_TYPED_SCRIPT\)", "bridge/src/gdnc_runtime_types.cpp"),
+    ("vm_await", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_AWAIT\)", "bridge/src/gdnc_coroutine.cpp; bridge/src/gdnc_runtime_locals.h"),
+    # Which locals the debugger lists at a line.
+    ("gdscript_stack_member_state", "modules/gdscript/gdscript_function.cpp", "block", r"^void GDScriptFunction::debug_get_stack_member_state\(", "compiler/modules/gdnc/gdnc_emitter.cpp: debug_locals()"),
+    ("gdscript_add_stack_identifier", "modules/gdscript/gdscript_byte_codegen.h", "block", r"^\tvoid add_stack_identifier\(", "compiler/modules/gdnc/gdnc_recorder.cpp: enter_scope()"),
+    ("gdscript_push_stack_identifiers", "modules/gdscript/gdscript_byte_codegen.h", "block", r"^\tvoid push_stack_identifiers\(", "compiler/modules/gdnc/gdnc_recorder.cpp: start_block()"),
+    ("gdscript_pop_stack_identifiers", "modules/gdscript/gdscript_byte_codegen.h", "block", r"^\tvoid pop_stack_identifiers\(", "compiler/modules/gdnc/gdnc_recorder.cpp: end_block()"),
     ("vm_breakpoint", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_BREAKPOINT\)", "bridge/src/gdnc_debugger.cpp: breakpoint_statement(); bridge/src/gdnc_debugger.h: GDNC_BREAKPOINT"),
-    ("vm_call", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL\)", "bridge/src/gdnc_runtime.cpp: is_void_method(); bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
+    ("vm_call", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL\)", "bridge/src/gdnc_runtime_calls.cpp: is_void_method(); bridge/src/gdnc_runtime_calls.h; bridge/src/gdnc_runtime_values.h; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
     ("vm_call_builtin_static", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_BUILTIN_STATIC\)", "compiler/modules/gdnc/gdnc_emitter_calls.cpp"),
     ("vm_call_gdscript_utility", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_GDSCRIPT_UTILITY\)", "bridge/src/gdnc_utility.cpp"),
     # `self` referenced while each run of a function lasts (a call, a resume), not while it is suspended.
-    ("vm_call_self_reference", "modules/gdscript/gdscript_vm.cpp", "lines:7", r"^\tif \(p_instance\) \{$", "bridge/src/gdnc_runtime.h: SelfReference; compiler/modules/gdnc/gdnc_emitter.cpp: self_reference()"),
+    ("vm_call_self_reference", "modules/gdscript/gdscript_vm.cpp", "lines:7", r"^\tif \(p_instance\) \{$", "bridge/src/gdnc_runtime_instance.h: SelfReference; compiler/modules/gdnc/gdnc_emitter.cpp: self_reference()"),
     # A resumed coroutine emits `completed` before its stack is destroyed.
     ("vm_resumed_completed", "modules/gdscript/gdscript_vm.cpp", "lines:9", r"^\tif \(p_state && !awaited\) \{$", "bridge/src/gdnc_coroutine.cpp: GDNCFunctionState::resume()"),
     ("vm_await_stack_copy", "modules/gdscript/gdscript_vm.cpp", "lines:4", r"First `FIXED_ADDRESSES_MAX` stack addresses are special", "compiler/modules/gdnc/gdnc_emitter.cpp: self_reference() in coroutine bodies"),
-    ("vm_call_method_bind", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND\)", "bridge/src/gdnc_runtime.cpp; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_members.cpp"),
-    ("vm_call_method_bind_validated_return", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN\)", "bridge/src/gdnc_runtime.cpp"),
-    ("vm_call_native_static", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_NATIVE_STATIC\)", "bridge/src/gdnc_runtime.cpp"),
+    ("vm_call_method_bind", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND\)", "bridge/src/gdnc_runtime_calls.cpp; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_members.cpp"),
+    ("vm_call_method_bind_validated_return", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN\)", "bridge/src/gdnc_runtime_calls.cpp"),
+    ("vm_call_native_static", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_NATIVE_STATIC\)", "bridge/src/gdnc_runtime_calls.cpp"),
     ("vm_call_return", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_RETURN\)", "compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_values.cpp"),
-    ("vm_call_self_base", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_SELF_BASE\)", "bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter_calls.cpp"),
-    ("vm_call_utility", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_UTILITY\)", "bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h"),
-    ("vm_cast_to_builtin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CAST_TO_BUILTIN\)", "bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter_flow.cpp"),
-    ("vm_cast_to_native", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CAST_TO_NATIVE\)", "bridge/src/gdnc_runtime.h"),
-    ("vm_construct", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT\)", "bridge/src/gdnc_runtime.h; compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
-    ("vm_construct_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_ARRAY\)", "bridge/src/gdnc_runtime.h"),
-    ("vm_construct_typed_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_TYPED_ARRAY\)", "bridge/src/gdnc_runtime.h"),
-    ("vm_get_indexed_validated", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_INDEXED_VALIDATED\)", "bridge/src/gdnc_runtime.h"),
-    ("vm_get_keyed", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_KEYED\)", "bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h"),
-    ("vm_get_named", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_NAMED\)", "bridge/src/gdnc_runtime.h"),
+    ("vm_call_self_base", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_SELF_BASE\)", "bridge/src/gdnc_runtime_calls.cpp; bridge/src/gdnc_runtime_calls.h; compiler/modules/gdnc/gdnc_emitter_calls.cpp"),
+    ("vm_call_utility", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_UTILITY\)", "bridge/src/gdnc_runtime_calls.cpp; bridge/src/gdnc_runtime_calls.h"),
+    ("vm_cast_to_builtin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CAST_TO_BUILTIN\)", "bridge/src/gdnc_runtime_types.h; compiler/modules/gdnc/gdnc_emitter_flow.cpp"),
+    ("vm_cast_to_native", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CAST_TO_NATIVE\)", "bridge/src/gdnc_runtime_types.h"),
+    ("vm_construct", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT\)", "bridge/src/gdnc_runtime_assign.h; bridge/src/gdnc_runtime_types.h; compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
+    ("vm_construct_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_ARRAY\)", "bridge/src/gdnc_runtime_assign.h"),
+    ("vm_construct_typed_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_TYPED_ARRAY\)", "bridge/src/gdnc_runtime_types.h"),
+    ("vm_get_indexed_validated", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_INDEXED_VALIDATED\)", "bridge/src/gdnc_runtime_types.h"),
+    ("vm_get_keyed", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_KEYED\)", "bridge/src/gdnc_runtime_errors.cpp; bridge/src/gdnc_runtime_types.h"),
+    ("vm_get_named", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_NAMED\)", "bridge/src/gdnc_runtime_values.h"),
     ("vm_iterate_begin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ITERATE_BEGIN\) \{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op()"),
     ("vm_iterate", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ITERATE\) \{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op()"),
     *[(f"vm_iterate_{stage}{kind.lower()}", "modules/gdscript/gdscript_vm.cpp", "block", rf"OPCODE\(OPCODE_ITERATE_{stage.upper()}{kind}\) \{{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op() (Loop::bounded)")
@@ -499,8 +502,8 @@ MIRRORS = [
     ("variant_constructor_class", "core/variant/variant_construct.h", "block", r"^class VariantConstructor \{", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_construct()"),
     *[(f"variant_operator_{name.lower()}", "core/variant/variant.cpp", "block", rf"^Variant::operator {name}\(\) const \{{", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_construct() THROUGH_COPY")
       for name in ("Vector2", "Vector2i", "Vector3", "Vector3i", "Vector4", "Vector4i", "Basis", "Quaternion", "Transform3D", "Projection")],
-    ("vm_iterate_begin_packed", "modules/gdscript/gdscript_vm.cpp", "define", r"^#define OPCODE_ITERATE_BEGIN_PACKED_ARRAY\(", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op() (Loop::packed_container); bridge/src/gdnc_runtime.cpp: packed_string_get()"),
-    ("vm_iterate_packed", "modules/gdscript/gdscript_vm.cpp", "define", r"^#define OPCODE_ITERATE_PACKED_ARRAY\(", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op() (Loop::packed_container); bridge/src/gdnc_runtime.cpp: packed_string_get()"),
+    ("vm_iterate_begin_packed", "modules/gdscript/gdscript_vm.cpp", "define", r"^#define OPCODE_ITERATE_BEGIN_PACKED_ARRAY\(", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op() (Loop::packed_container); bridge/src/gdnc_runtime_containers.cpp: packed_string_get()"),
+    ("vm_iterate_packed", "modules/gdscript/gdscript_vm.cpp", "define", r"^#define OPCODE_ITERATE_PACKED_ARRAY\(", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op() (Loop::packed_container); bridge/src/gdnc_runtime_containers.cpp: packed_string_get()"),
     ("vm_jump_to_def_argument", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_JUMP_TO_DEF_ARGUMENT\)", "compiler/modules/gdnc/gdnc_emitter.cpp"),
     ("vm_line", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_LINE\)", "bridge/src/gdnc_debugger.cpp; bridge/src/gdnc_debugger.h"),
     # How often a poll reads the editor's messages (DEBUG_LINE_INTERVAL's
@@ -508,13 +511,13 @@ MIRRORS = [
     # (DebugFrame::enter() asks the breakpoints again on a new frame).
     ("engine_enginedebugger_line_poll", "core/debugger/engine_debugger.h", "block", r"^\tvoid line_poll\(\) \{", "bridge/src/gdnc_debugger.cpp: DEBUG_LINE_INTERVAL"),
     ("main_iteration_debugger", "main/main.cpp", "lines:5", r"EngineDebugger::get_singleton\(\)->iteration\(frame_time", "bridge/src/gdnc_debugger.cpp: DebugFrame::enter()"),
-    ("vm_operator", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_OPERATOR\)", "bridge/src/gdnc_runtime.h: evaluate_numbers(), evaluate_at(); bridge/src/gdnc_runtime.cpp: evaluate_at_place()"),
-    ("vm_return_typed_native", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_RETURN_TYPED_NATIVE\)", "bridge/src/gdnc_runtime.cpp"),
-    ("vm_return_typed_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_RETURN_TYPED_SCRIPT\)", "bridge/src/gdnc_runtime.cpp"),
-    ("vm_set_indexed_validated", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_SET_INDEXED_VALIDATED\)", "bridge/src/gdnc_runtime.h"),
-    ("vm_set_keyed", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_SET_KEYED\)", "bridge/src/gdnc_runtime.cpp; bridge/src/gdnc_runtime.h"),
-    ("vm_set_named", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_SET_NAMED\)", "bridge/src/gdnc_runtime.h"),
-    ("vm_store_global", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_STORE_GLOBAL\)", "bridge/src/gdnc_runtime.h"),
+    ("vm_operator", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_OPERATOR\)", "bridge/src/gdnc_runtime_operators.h: evaluate_numbers(), evaluate_at(); bridge/src/gdnc_runtime_operators.cpp: evaluate_at_place()"),
+    ("vm_return_typed_native", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_RETURN_TYPED_NATIVE\)", "bridge/src/gdnc_runtime_types.cpp"),
+    ("vm_return_typed_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_RETURN_TYPED_SCRIPT\)", "bridge/src/gdnc_runtime_types.cpp"),
+    ("vm_set_indexed_validated", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_SET_INDEXED_VALIDATED\)", "bridge/src/gdnc_runtime_types.h"),
+    ("vm_set_keyed", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_SET_KEYED\)", "bridge/src/gdnc_runtime_errors.cpp; bridge/src/gdnc_runtime_types.h"),
+    ("vm_set_named", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_SET_NAMED\)", "bridge/src/gdnc_runtime_values.h"),
+    ("vm_store_global", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_STORE_GLOBAL\)", "bridge/src/gdnc_runtime_constants.h"),
     ("vm_type_test_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_TYPE_TEST_ARRAY\)", "compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
     # A struct copied because the extension API leaves out a field.
     ("profiling_info", "core/object/script_language.h", "block", r"struct ProfilingInfo \{", "bridge/src/gdnc_language.cpp: EngineProfilingInfo"),
@@ -538,7 +541,7 @@ MIRRORS = [
                    "core/math/transform_3d.cpp", "core/math/basis.h", "core/math/basis.cpp", "core/math/aabb.h", "core/math/aabb.cpp",
                    "core/math/color.h", "core/math/color.cpp", "core/math/rect2.h", "core/math/rect2.cpp",
                    "core/math/quaternion.h", "core/math/quaternion.cpp")],
-    ("engine_gdscriptutilityfunctions_len", "modules/gdscript/gdscript_utility_functions.cpp", "block", r"static inline void len\(", f"{RUNTIME_H}: length_of()"),
+    ("engine_gdscriptutilityfunctions_len", "modules/gdscript/gdscript_utility_functions.cpp", "block", r"static inline void len\(", "bridge/src/gdnc_runtime_arrays.h: length_of()"),
     ("file_gdscript_utility_functions", "modules/gdscript/gdscript_utility_functions.cpp", "file", None, "bridge/src/gdnc_utility.cpp"),
     # Constants the analyser folds whose value depends on the machine: the reductions whose steps a fold's recipe
     # follows, which the device replays; the utility functions, `**` and constructors whose result comes from the
@@ -629,10 +632,10 @@ ENGINE_ERRORS = [
     ("modules/gdscript/gdscript.cpp", r"ERR_CONTINUE\(pinfo\.type < 0", "bridge/src/gdnc_instance.cpp"),
     ("modules/gdscript/gdscript.cpp", r'ERR_FAIL_V_MSG\(String\(\), "Wrong type for " \+ CoreStringName\(_to_string\)', "bridge/src/gdnc_instance.cpp"),
     ("modules/gdscript/gdscript.cpp", r'ERR_FAIL_V_MSG\(ERR_ALREADY_IN_USE, "Cannot reload script while instances exist\.', "bridge/src/gdnc_script.cpp"),
-    ("modules/gdscript/gdscript.cpp", r"ERR_FAIL_NULL_V_MSG\(o, Variant\(\), \"Class type: '\"", "bridge/src/gdnc_runtime.cpp"),
+    ("modules/gdscript/gdscript.cpp", r"ERR_FAIL_NULL_V_MSG\(o, Variant\(\), \"Class type: '\"", "bridge/src/gdnc_runtime_calls.cpp"),
     ("modules/gdscript/gdscript_function.cpp", r"ERR_FAIL_V_MSG\(.*after await, but class instance is gone", "bridge/src/gdnc_coroutine.cpp"),
-    ("core/variant/variant_op.h", r"ERR_FAIL_MSG\(\"Invalid base object for 'in'\.", "bridge/src/gdnc_runtime.cpp"),
-    ("core/variant/variant_op.h", r'ERR_FAIL_MSG\(vformat\("String formatting error', "bridge/src/gdnc_runtime.cpp"),
+    ("core/variant/variant_op.h", r"ERR_FAIL_MSG\(\"Invalid base object for 'in'\.", "bridge/src/gdnc_runtime_operators.cpp"),
+    ("core/variant/variant_op.h", r'ERR_FAIL_MSG\(vformat\("String formatting error', "bridge/src/gdnc_runtime_operators.cpp"),
 ]
 # Each macro's arguments before its message, and the code it gives
 # (core/error/error_macros.h).

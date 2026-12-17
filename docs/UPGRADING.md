@@ -277,14 +277,14 @@ the runtime), which utility calls the interpreter validates at compile time
 builtin members are plain fields (`setget_struct_members`:
 `is_plain_field()`), and the argument checks and messages of the utility
 functions taking Variants (`utility_check_*`: `variant_utility_checks()`
-in `bridge/src/gdnc_runtime.cpp`, and `numbers_pass_check()` in the
+in `bridge/src/gdnc_runtime_calls.cpp`, and `numbers_pass_check()` in the
 emitter, which skips the checks typed numbers always pass). Bring each in line with the engine's
 change; the conformance suite covers their behaviour.
 
 **floori() of an int.** `floori()`, `ceili()` and `roundi()` take a float,
 so an int past 2^53 is rounded on the way; Godot's release builds for
 32-bit x86 Linux return it whole, as GCC leaves the conversion out there.
-`ROUNDS_INT_WHOLE` (`bridge/src/gdnc_runtime.h`) says where. It follows
+`ROUNDS_INT_WHOLE` (`bridge/src/gdnc_runtime_builtins.h`) says where. It follows
 Godot's compiler, not its source, so `mirror_check.py` cannot see it
 change: run `conformance.py --target linux-x86_32 --release`
 (`tests/conformance/gdnc/large_int_rounding.gd`).
@@ -301,7 +301,7 @@ changed functions with godot-cpp's copies in
 `thirdparty/godot-cpp/include/godot_cpp/variant/`, `src/variant/` and
 `include/godot_cpp/core/math.hpp`.
 Integer vectors' `+`, `-`, `*`, negation and `abs()` are the exception:
-`gdnc::wrap_vector_*()` (`bridge/src/gdnc_runtime.h`) compute them per
+`gdnc::wrap_vector_*()` (`bridge/src/gdnc_runtime_operators.h`) compute them per
 `int32_t` component through `uint32_t`, because inline C++ may assume
 the overflow the engine's evaluators wrap never happens. If the engine's
 integer vectors change their component type or these operations, change
@@ -316,7 +316,7 @@ they stay out. Methods that can print an engine error (`slide`, `reflect`,
 `bounce`, AABB `has_point`) stay out of it: the message would name
 godot-cpp's file instead of the engine's.
 
-**Copied engine routines.** `bridge/src/gdnc_runtime.h` and `.cpp` copy
+**Copied engine routines.** `bridge/src/gdnc_runtime_*.h` and `.cpp` copy
 small engine routines: the simplest utility functions (`namespace
 utility`, from `core/variant/variant_utility.cpp`, `core/math/math_funcs.h`
 and `.cpp`, and `core/typedefs.h`), among them `max()`, `min()`,
@@ -337,7 +337,7 @@ cover them.
 
 **Object results of engine methods.** Compiled code calls an engine method
 returning an object by pointer and stores the result itself
-(`gdnc::object_result()` in `bridge/src/gdnc_runtime.h`, from
+(`gdnc::object_result()` in `bridge/src/gdnc_runtime_assign.h`, from
 `emit_method_ptrcall()`). It relies on two engine rules: a method returning
 a `Ref<T>` (any RefCounted class) leaves one reference in the pointer
 (`PtrToArg<Ref<T>>::encode()`), which passes to the Variant, while a raw
@@ -352,7 +352,7 @@ RefCounted instance's object for each run of one of its functions (a call,
 or a coroutine's resume; not while it is suspended), so the object
 outlives a call that drops its last other reference and
 `get_reference_count()` counts it. Compiled functions hold the same
-reference (`gdnc::SelfReference` in `bridge/src/gdnc_runtime.h`, from
+reference (`gdnc::SelfReference` in `bridge/src/gdnc_runtime_instance.h`, from
 `self_reference()` in `compiler/modules/gdnc/gdnc_emitter.cpp`), except
 those whose code can run nothing else. `mirror_check.py` watches the
 interpreter's prologue and its copy of the stack at an await;
@@ -378,14 +378,14 @@ watches that exit (`vm_resumed_completed`), the cancel and
 **A script's methods and signals as values.** `on_ping` or `pinged` read
 as a value builds its Callable or Signal (the engine's constructor from an
 object and a name) straight into the Variant that receives it, then writes
-the Variant's type (`object_and_name()` in `bridge/src/gdnc_runtime.cpp`).
+the Variant's type (`object_and_name()` in `bridge/src/gdnc_runtime_calls.cpp`).
 It relies on a Variant holding either in its own storage, as
 `Variant(const Callable &)` and `Variant(const Signal &)` place it, which
 `mirror_check.py` watches; `callable_values.gd` covers it.
 
 **Numbers written over counted values.** `gdnc::assign()` of an int, float
 or bool into a Variant holding an object, a String or a container
-(`bridge/src/gdnc_runtime.h`) releases the old value first and then writes
+(`bridge/src/gdnc_runtime_assign.h`) releases the old value first and then writes
 the number, as `Variant::reference()` clears its target before taking the
 new type. `mirror_check.py` watches `reference()`. No conformance test
 covers the order: only code run by the release itself (an object's
@@ -402,7 +402,7 @@ and `set_indexed_property()`, emitted by `open_native_property()` and
 
 **Casts to a value's own type.** `x as T` where `x` already holds a `T`
 (not a packed array) assigns it instead of calling the engine's
-constructor (`cast_builtin()` in `bridge/src/gdnc_runtime.cpp`), relying
+constructor (`cast_builtin()` in `bridge/src/gdnc_runtime_types.cpp`), relying
 on each type's constructor from its own type being a plain copy (an
 Array or Dictionary shared), as `Variant::_register_variant_constructors()`
 registers it. `mirror_check.py` watches that list; `cast_results.gd`
@@ -411,7 +411,7 @@ covers it.
 **Calls by name on compiled objects.** In release builds, a call by name
 on a value holding an object with a compiled script calls the script's
 method directly where it has one (`gdnc::call_named()` in
-`bridge/src/gdnc_runtime.h`, from `emit_dynamic_call()`), skipping
+`bridge/src/gdnc_runtime_values.h`, from `emit_dynamic_call()`), skipping
 `Variant::callp()`, `Object::callp()` and `ScriptInstanceExtension::callp()`.
 It relies on those reaching the script instance first, with nothing but
 the `free()` check before it (the debug lock, `OBJ_DEBUG_LOCK`, is why
@@ -445,8 +445,8 @@ validated evaluator divides in C++: ARM's result), an int vector divided by
 a float zero (infinities), `%` formatting errors (an engine error and the
 format string) and `in` of a String or StringName in a freed object (an
 engine error and false). Compiled code keeps the same record per place
-(`evaluate_at()` in `gdnc_runtime.h`, `evaluate_at_place()` and
-`validated_result()` in `gdnc_runtime.cpp`). `mirror_check.py` watches
+(`evaluate_at()` in `gdnc_runtime_operators.h`, `evaluate_at_place()` and
+`validated_result()` in `gdnc_runtime_operators.cpp`). `mirror_check.py` watches
 `vm_operator`, `codegen_binary_operator` and the evaluators
 (`operator_Shift*`, `operator_DivNZ*`, `operator_ModNZ_int`,
 `operator_StringFormat`, `operator_ObjectHasProperty*`);
@@ -536,16 +536,22 @@ load errors it caused print in debug builds only (`print_load_errors()`).
 The bytecode generator stores constants equal here in one slot; the
 recorder gives each read the constant it is of (`SlotConstants` in
 `gdnc_recorder.h`) and refuses a script where it cannot be certain.
+A constant Array or Dictionary is one object wherever Godot's analyser made
+one (`find_shared_constants()` in `gdnc_emitter.cpp`, which goes by the
+objects themselves, `Array::id()` and `Dictionary::id()`;
+`constant_identity.gd`).
 
 **Built-in scripts.** The compiler finds GDScript sub-resources of `.tscn`
-and `.tres` files by their headers, and those of binary files by loading
+and `.tres` files by their headers, read with Godot's own tag parser
+(`builtin_scripts_in()`), and those of binary files by loading
 the files that name `script/source` (`find_builtin_scripts()` in
 `compiler/modules/gdnc/gdnc_compiler.cpp`). For Run Compiled it rewrites
 the files in text form (`rewrite_builtin_scripts()`, binary ones saved as
 text first) into a pack the game loads, remapping binary paths with
-`.remap` entries as Godot's export does. Both read Godot's text format: the `[sub_resource type="..." id="..."]` header
-line, strings escaped as `c_escape_multiline()` does, and GDScript's
-`script/source` property. `mirror_check.py` watches these
+`.remap` entries as Godot's export does. Both read Godot's text format: a
+`[sub_resource]` header with a type and an ID in any order, strings escaped
+as `c_escape_multiline()` does, `;` comments, values that end at a line's
+end outside brackets, and GDScript's `script/source` property. `mirror_check.py` watches these
 (`text_sub_resource_header`, `text_string_escape`, `c_escape_multiline`,
 `gdscript_source_property`). The export instead swaps each built-in script
 for a stand-in while Godot customizes the file
@@ -581,7 +587,7 @@ Some native paths also copy the engine's rules for the data they read,
 which a layout check cannot see. Diff these on every upgrade and port any
 change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
 
-- **Packed arrays** (`packed_get()`, `packed_set()` in `gdnc_runtime.h`,
+- **Packed arrays** (`packed_get()`, `packed_set()` in `gdnc_runtime_arrays.h`,
   which `get_indexed_engine()` and `set_indexed_engine()` also use for
   numeric packed arrays held untyped; `untyped_packed_access.gd`):
   elements are read in place and written in place only while the array
@@ -597,7 +603,10 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   `find_empty_results()`; `heap_results.gd`, `heap_results_unwritten.gd`):
   an engine method writes its result over null data, not over an empty
   value made for it, as `Array::_ref()` and `Dictionary::_ref()` release
-  only what is there and an empty NodePath is null. `mirror_check.py`:
+  only what is there and an empty NodePath is null. A method of another
+  GDExtension gets a value the engine made, as `Dictionary::_unref()`
+  reports a null one that godot-cpp destroys (`phase3_check.py`,
+  `extension`). `mirror_check.py`:
   `engine_array__ref`, `engine_array__unref`, `engine_dictionary__ref`,
   `engine_nodepath_assign`. The check at start-up calls `duplicate()` by
   its hash, from the Array and Dictionary entries of `extension_api.json`.
@@ -615,7 +624,7 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   (`String::operator==` in `core/string/ustring.cpp`), a StringName its
   data pointer (`core/string/string_name.h`).
 - **Dictionary reads** (`dictionary_element()` and its callers in
-  `gdnc_runtime.h`; `native_dictionary_reads.gd`,
+  `gdnc_runtime_dictionary.h`; `native_dictionary_reads.gd`,
   `native_dictionary_string_keys.gd`): `[]`, `.name`, `get()`, `has()` and
   `for` with int, StringName and String keys find the entry as
   `Dictionary::getptr()` does: the typed key check, the key's hash
@@ -628,7 +637,7 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   updating its snapshot, and keep `check_dictionary_layout()`'s checks
   covering it.
 - **`for` over an untyped Array** (`iter_init()`, `iter_get()` and
-  `iter_next()` in `gdnc_runtime.h`; `untyped_array_for.gd`): the Array
+  `iter_next()` in `gdnc_runtime_assign.h`; `untyped_array_for.gd`): the Array
   cases of `Variant::iter_init()`, `iter_get()` and `iter_next()`
   (`core/variant/variant_setget.cpp`): an int index from 0, the size read
   again at each step, the element read in place. An index out of range
@@ -636,7 +645,7 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   functions (`dictionary_iter_init`, `dictionary_iter_next`,
   `variant_iter_get`).
 - **Constructors made in place** (`emit_construct()` in
-  `gdnc_emitter_operators.cpp`, `float_to_int32()` in `gdnc_runtime.h`;
+  `gdnc_emitter_operators.cpp`, `float_to_int32()` in `gdnc_runtime_conversions.h`;
   `constructor_conversions.gd`): `Vector2(v2i)` converts each int32
   component to real_t (`Vector2i::operator Vector2()`), `Vector2i(v2)` each
   real_t to int32 with the compiled conversion's instruction
@@ -669,7 +678,7 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   (`engine_gdscriptlambdacallable_is_valid`, `engine_callable_callp`). If
   anything else starts calling a custom Callable's `call()` directly, look
   the owner up again in `call()`.
-- **Dictionary sizes** (`dictionary_size()` in `gdnc_runtime.h`;
+- **Dictionary sizes** (`dictionary_size()` in `gdnc_runtime_dictionary.h`;
   `dictionary_sizes.gd`): `size()` and `is_empty()`, typed or on an
   untyped value holding a Dictionary, read the HashMap's count (`_size`),
   as `Dictionary::size()` and `is_empty()` do. `check_dictionary_layout()`
@@ -677,7 +686,7 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   `mirror_check.py` lists `dictionary_size`, `dictionary_is_empty`,
   `dictionary_hashmap_size` and `dictionary_hashmap_fields`.
 - **Dictionary overwrites** (`dictionary_overwrite()` in
-  `gdnc_runtime.cpp`, from `set_keyed()`; `dictionary_overwrites.gd`):
+  `gdnc_runtime_dictionary.cpp`, from `set_keyed()`; `dictionary_overwrites.gd`):
   `d[key] = value` on a key the Dictionary holds stores the value in place
   where `Dictionary::set()` would only store it: not read-only
   (`DictionaryPrivate::read_only`), the key found as above, and the value
@@ -686,7 +695,7 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   `check_dictionary_writes()` finds the read-only pointer and the typed
   value type and compares native writes with the engine's.
   `mirror_check.py` lists `dictionary_private` and `dictionary_set`.
-- **Array writes** (`set_indexed()` in `gdnc_runtime.h`;
+- **Array writes** (`set_indexed()` in `gdnc_runtime_indexing.h`;
   `native_array_writes.gd`): `a[i] = value` writes the element in place
   where `VariantIndexedSetGet_Array::set()` and `Array::set()` would: not
   read-only, the index in bounds (negative from the end), the value of the
@@ -711,12 +720,12 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   lookup before that layout is known.
 
 - **String characters written** (`string_set_char()` in
-  `gdnc_runtime.cpp`; `string_index_writes.gd`): `text[i] = c` writes the
+  `gdnc_runtime_containers.cpp`; `string_index_writes.gd`): `text[i] = c` writes the
   character in place while the String alone holds its data, with
   `VariantIndexedSetGet_String::set()`'s checks (a one-character String,
   the index negative from the end). `mirror_check.py`: `string_indexed_set`.
 - **A String loop's characters** (`string_character()` in
-  `gdnc_runtime.cpp`; `string_loop_characters.gd`): each character,
+  `gdnc_runtime_containers.cpp`; `string_loop_characters.gd`): each character,
   `substr(i, 1)`, is written over the loop variable's own one-character
   String while it alone holds its data, else made by the interface's
   UTF-32 constructor, except the characters `append_utf32()` replaces
@@ -758,11 +767,15 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   `clamp()`, `abs()`, `sign()` and `lerp()` of ints and floats compute
   what `VariantUtilityFunctions` does and give its result type.
   `mirror_check.py`: `utility_*`, `utility_check_*`.
-- **Native local arrays** (`NativeArray` in `gdnc_runtime.h`,
+- **Native local arrays** (`NativeArray` in `gdnc_runtime_indexing.h`,
   `find_native_arrays()`; `native_arrays.gd`, `native_array_reads.gd`,
   `native_array_writes.gd`, `native_array_edges.gd`): `[i]` negative from
   the end, `resize()` taking an int with new elements zero, `fill()`,
-  `clear()` and `append()` as `Array`'s own code. `mirror_check.py`:
+  `clear()` and `append()` as `Array`'s own code. A `range()` loop that
+  indexes one by its variable checks the bounds once, before the loop
+  (`range_fits()`, `check_native_ranges()`; `native_array_ranges.gd`),
+  which relies on how the interpreter counts: up by the step until the end
+  is reached, the variable wrapping on overflow. `mirror_check.py`:
   `array_indexed_set`, `array_resize`, `array_fill`, `array_push_back`,
   `array_clear`.
 - **PackedStringArray reads, writes and moves** (`packed_string_get()`,
@@ -811,7 +824,7 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
 Two layouts have no slower path:
 
 - **Variant:** generated code reads simple Variants in place (the type,
-  then the value at offset 8; `gdnc_runtime.h`). `check_variant_layout()`
+  then the value at offset 8; `gdnc_runtime_values.h`). `check_variant_layout()`
   tests it when the library loads; if it fails, every compiled script is
   disabled with an error, and GDNC must be fixed before release.
 - **Profiling counters:** `EngineProfilingInfo` in

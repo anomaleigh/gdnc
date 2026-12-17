@@ -79,6 +79,9 @@
 # (`body.position` in a collision handler): Object::get() and set() ask
 # the node's script for _get() and _set() first.
 #
+# game_text_arguments passes String and StringName constants to helper
+# functions, as games name items, states and animations in calls.
+#
 # The grit_* benchmarks are Grit's (grit_compute.gd, grit_simulation.gd),
 # with Grit's inputs: integer and float loops, particles, string building,
 # an untyped Dictionary, node creation, and node properties.
@@ -249,6 +252,8 @@ func run_all() -> void:
 	report("game_packed", game_packed(N), start)
 	start = Time.get_ticks_usec()
 	report("game_names", game_names(N), start)
+	start = Time.get_ticks_usec()
+	report("game_text_arguments", game_text_arguments(N), start)
 	start = Time.get_ticks_usec()
 	report("game_vectors", game_vectors(N), start)
 	start = Time.get_ticks_usec()
@@ -782,6 +787,31 @@ func game_names(n: int) -> int:
 		if tag == &"ally" or tag == "door":
 			total += 4
 	return total
+
+
+# Constant text passed to helper functions: an item's name, a state's and
+# a label's.
+func game_text_arguments(n: int) -> int:
+	var stock := {"wood": 3, "stone": 5}
+	var states: Array[StringName] = [&"idle", &"walk", &"run", &"jump"]
+	var total := 0
+	for i in range(n / 16):
+		total += amount_of(stock, "wood") + amount_of(stock, "stone")
+		if in_state(states[i & 3], &"run"):
+			total += label_width("score", i & 7)
+	return total
+
+
+func amount_of(stock: Dictionary, item: String) -> int:
+	return stock[item]
+
+
+func in_state(state: StringName, wanted: StringName) -> bool:
+	return state == wanted
+
+
+func label_width(text: String, padding: int) -> int:
+	return text.length() * 8 + padding
 
 
 # The vector, transform and colour maths of a 3D game: points moved by a

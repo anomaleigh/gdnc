@@ -20,12 +20,12 @@ GDNC 1.0 targets Godot 4.8 stable.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports for desktop and mobile,
-  code runs 4.8× faster than interpreted on average over
-  [86 benchmarks](docs/benchmarks.md), and a real game's
+  code runs nearly 5× faster than interpreted on average over
+  [87 benchmarks](docs/benchmarks.md), and a real game's
   computer-against-computer matches 5.8× faster. Typed code doing heavy
-  computation runs up to 16× faster, untyped logic 3.3–5.1× (untyped locals
-  that hold one type, as code often has them, 3.1–50×), and engine-heavy code
-  1.2–1.8×, since most of its time is spent in the engine. Web exports have
+  computation runs up to 18× faster, untyped logic 3.3–5.2× (untyped locals
+  that hold one type, as code often has them, 3.2–50×), and engine-heavy code
+  1.3–1.9×, since most of its time is spent in the engine. Web exports have
   [their own figures](docs/benchmarks.md#web-exports): the same matches run
   5.3× faster there.
 - **Nothing new to learn.** No annotations, no special subset, no changes
@@ -180,20 +180,20 @@ there were then. Each is compared between a compiled and an interpreted
 export made with Godot's official template (in the iOS simulator, with
 Godot's engine built for it from the same source). No test failed; the rest
 are set aside, as explained below. Checked against Godot 4.8 stable on
-2026-12-14 to 2026-12-16.
+2026-12-14 to 2026-12-17.
 
 | Platform | Architecture | Built | Run here | Debug conformance | Release conformance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 578/578 | 505/578 | done |
+| macOS | arm64 | yes | yes | 581/581 | 493/581 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | — | done |
-| Linux | x86-64 | yes | yes (Docker) | 574/574 | 492/572 | done |
-| Linux | arm64 | yes | yes (Docker) | 574/574 | 499/572 | done |
+| Linux | x86-64 | yes | yes (Docker) | 581/581 | 487/581 | done |
+| Linux | arm64 | yes | yes (Docker) | 581/581 | 493/581 | done |
 | Linux | x86-32 | yes | yes (Docker, emulated) | 570/570 | 493/573 | done |
 | Linux | arm32 | yes | yes (Docker, emulated) | 570/570 | 499/572 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 576/577 | 496/577 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 580/581 | 486/581 | done |
 | Windows | arm64 | yes | not yet | — | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 576/577 | 496/577 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 580/581 | 486/581 | done |
 | Android | arm64 | yes | yes (emulator, Android 15) | 572/573 | 499/573 | done |
 | Android | arm32, x86-64, x86 | yes | no | — | — | built only |
 | iOS | arm64 | device and simulator | yes (simulator) | 573/573 | 500/573 | done |

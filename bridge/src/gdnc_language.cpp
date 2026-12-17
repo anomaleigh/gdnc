@@ -151,10 +151,10 @@ String GDNCLanguage::_debug_get_stack_level_source(int32_t p_level) const {
 	return frame != nullptr ? String::utf8(frame->function.source) : String();
 }
 
-// shortcut: every local of the function is listed, with its current value,
-// including ones whose scope has not started or has ended (GDScript lists
-// only those in scope at the current line). Compiled locals are
-// function-wide (gdnc_emitter.cpp, declare_variables()).
+// The locals GDScript lists at the frame's line, in its order, but for the
+// hidden ones its bytecode adds for a `for` loop ("@counter_pos"...). Before
+// a local's declaration has run, GDScript may show what an ended block's
+// local left in its stack slot; compiled code shows null or an empty value.
 Dictionary GDNCLanguage::_debug_get_stack_level_locals(int32_t p_level, int32_t p_max_subitems, int32_t p_max_depth) {
 	Dictionary result;
 	// Release builds' frames (StackFrame) keep no locals.

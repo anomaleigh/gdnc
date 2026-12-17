@@ -15,7 +15,7 @@ GDNC is an independent GDScript compiler plus a Godot editor plugin. It compiles
 Compile ordinary GDScript into native code so that exported games:
 
 - contain no original GDScript source, and
-- run script code faster than the interpreter, and never slower (the web aside, §6).
+- run script code faster than the interpreter, and never slower on desktop and mobile (§6).
 
 ## 1.2 Essential requirements
 
@@ -24,7 +24,7 @@ Compile ordinary GDScript into native code so that exported games:
 | R1  | Users need no custom Godot engine, editor or export templates               | Essential |
 | R2  | No Java or other external runtime dependency in the shipped game            | Essential |
 | R3  | Original GDScript source is not shipped in exports                          | Essential |
-| R4  | Script execution is measurably faster than the interpreter, typed or untyped, and never slower (the web aside, §6) | High |
+| R4  | Script execution is measurably faster than the interpreter, typed or untyped, and never slower on desktop and mobile (§6) | High |
 | R5  | All-or-nothing: every runtime script in an export is compiled (see §2)      | Essential |
 
 ## 1.3 Further objectives
@@ -302,7 +302,7 @@ Expected outcome, stated honestly to users:
 - Typed code doing heavy computation: the largest gains.
 - Untyped logic: clear gains, smaller than typed code's.
 - Code that mostly calls the engine: smaller gains, since the engine's own work dominates.
-- Nothing slower than interpreted (the web aside). The README and `docs/benchmarks.md` give the measured figures.
+- On desktop and mobile, nothing slower than interpreted. The README and `docs/benchmarks.md` give the measured figures.
 
 Required tooling:
 

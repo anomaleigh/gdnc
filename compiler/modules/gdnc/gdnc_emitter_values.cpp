@@ -223,13 +223,92 @@ String ScriptEmitter::constant_expr(const Variant &p_value) {
 		case Variant::SIGNAL:
 			return Signal(p_value).is_null() ? String("Variant(Signal())") : String();
 		default: {
-			const String embedded = embedded_constant(p_value);
-			if (embedded.is_empty() && (p_value.get_type() == Variant::ARRAY || p_value.get_type() == Variant::DICTIONARY)) {
-				return built_constant(p_value);
-			}
-			return embedded;
+			return container_identity(p_value) != nullptr ? container_constant(p_value) : embedded_constant(p_value);
 		}
 	}
+}
+
+// A constant Array or Dictionary: one object per container Godot holds, so
+// that is_same() answers as it does interpreted. Equal constants that are
+// not one object there are not merged.
+String ScriptEmitter::container_constant(const Variant &p_value) {
+	const void *identity = container_identity(p_value);
+	if (const Pair<Variant, String> *known = container_exprs.getptr(identity)) {
+		return known->second;
+	}
+	String expr;
+	const SharedConstant *shared = project.shared_constants.getptr(identity);
+	if (shared != nullptr && shared->users.has(index)) {
+		if (!supported_elements(p_value)) {
+			return String();
+		}
+		const String accessor = vformat("gdnc_script_%d", project.ids[shared->owner]);
+		shared_declarations.push_back(vformat("namespace %s {\nconst godot::Variant &shared_constant_%d(); // %s\n}\n", accessor, shared->accessor, class_key(shared->owner)));
+		const int n = interned.size();
+		interned.push_back(vformat("const Variant &owned_%d() {\n\tstatic const Variant *value = &%s::shared_constant_%d();\n\treturn *value;\n}\n", n, accessor, shared->accessor));
+		expr = vformat("owned_%d()", n);
+	} else {
+		expr = holds_shared_element(p_value) ? String() : embedded_constant(p_value);
+		if (expr.is_empty()) {
+			expr = built_constant(p_value);
+		}
+	}
+	if (!expr.is_empty()) {
+		container_exprs.insert(identity, { p_value, expr });
+	}
+	return expr;
+}
+
+// Whether built_constant() can build `p_value`: it holds no value only the
+// running engine makes.
+bool ScriptEmitter::supported_elements(const Variant &p_value) {
+	if (p_value.get_type() == Variant::ARRAY) {
+		const Array array = p_value;
+		for (const Variant &element : array) {
+			if (!supported_elements(element)) {
+				return false;
+			}
+		}
+		return !container_script(array.get_typed_script()).is_empty();
+	}
+	if (p_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary dictionary = p_value;
+		for (const KeyValue<Variant, Variant> &entry : dictionary) {
+			if (!supported_elements(entry.key) || !supported_elements(entry.value)) {
+				return false;
+			}
+		}
+		return !container_script(dictionary.get_typed_key_script()).is_empty() && !container_script(dictionary.get_typed_value_script()).is_empty();
+	}
+	const Variant::Type type = p_value.get_type();
+	return (type != Variant::OBJECT && type != Variant::RID && type != Variant::CALLABLE && type != Variant::SIGNAL) || !constant_expr(p_value).is_empty();
+}
+
+// Whether a container inside `p_value`, at any depth, is an object other
+// constants hold too (SharedConstant::is_element()).
+bool ScriptEmitter::holds_shared_element(const Variant &p_value) const {
+	const auto shared = [&](const Variant &p_element) {
+		const void *identity = container_identity(p_element);
+		if (identity == nullptr) {
+			return false;
+		}
+		const SharedConstant *found = project.shared_constants.getptr(identity);
+		return (found != nullptr && found->is_element()) || holds_shared_element(p_element);
+	};
+	if (p_value.get_type() == Variant::ARRAY) {
+		for (const Variant &element : Array(p_value)) {
+			if (shared(element)) {
+				return true;
+			}
+		}
+	} else {
+		for (const KeyValue<Variant, Variant> &entry : Dictionary(p_value)) {
+			if (shared(entry.key) || shared(entry.value)) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 // Whether `p_value` is, or holds, a container typed with a script class,
@@ -314,7 +393,7 @@ String ScriptEmitter::built_constant(const Variant &p_value) {
 	}
 	// Elements are interned before this, so their functions come first.
 	const String code = String("\n\t\t").join(body);
-	const String key = "built:" + code;
+	const String key = vformat("built:%d:%s", interned.size(), code); // Never another's: container_constant().
 	if (!interned_index.has(key)) {
 		const int n = interned.size();
 		interned_index[key] = n;
@@ -374,7 +453,15 @@ String ScriptEmitter::folded_value(const Ref<Fold> &p_fold, const Variant &p_val
 		}
 		return vformat("folded_%d", interned_index[key]);
 	}
-	const String key = "folded:" + expr;
+	// A container is one object, as in container_constant().
+	const void *identity = container_identity(p_value);
+	if (const Pair<Variant, String> *known = identity != nullptr ? container_exprs.getptr(identity) : nullptr) {
+		return known->second;
+	}
+	const String key = identity != nullptr ? vformat("folded:%d:%s", interned.size(), expr) : "folded:" + expr;
+	if (identity != nullptr) {
+		container_exprs.insert(identity, { p_value, vformat("folded_%d()", interned.size()) });
+	}
 	if (!interned_index.has(key)) {
 		const int n = interned.size();
 		interned_index[key] = n;
@@ -632,7 +719,8 @@ String ScriptEmitter::embedded_constant(const Variant &p_value) {
 		numbers.push_back(itos(byte));
 	}
 	const String data = String(", ").join(numbers);
-	const String key = data + (read_only ? " ro" : "");
+	// A container is never another's, however equal: container_constant().
+	const String key = container_identity(p_value) != nullptr ? vformat("container %d", constant_data.size()) : data;
 	if (!constant_index.has(key)) {
 		constant_index[key] = constant_data.size();
 		String text = comment_text(constant_to_text(p_value));

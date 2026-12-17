@@ -1,7 +1,7 @@
 # `Callable(Script, &"function")` for a static function of a compiled
 # script works where the engine calls it (sort_custom(), signals), as the
 # interpreter's GDScript::callp() answers it, and is the same Callable as
-# `Script.function` (gdnc::construct_call() in bridge/src/gdnc_runtime.cpp).
+# `Script.function` (gdnc::construct_call() in bridge/src/gdnc_runtime_types.cpp).
 signal pinged(value: int)
 
 

@@ -3,6 +3,8 @@ built-in says hi, tally 1, res://main.tscn::GDScript_built_in
 its data: stored, res://main.tscn::GDScript_data
 binary scene says hello, res://binary_part.scn::GDScript_binary
 upper-case scene says hello, res://upper_part.TSCN::GDScript_upper
+numbered: res://hand_written.tscn::2
+hand-written: res://hand_written.tscn::Script_id_first a; name [with] = signs true [sub_resource type="GDScript" id="not_a_script"]
 main ready, gold 25
 true true false
 count 3 capacity 3 total 29

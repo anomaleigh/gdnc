@@ -27,6 +27,9 @@ and the development toolchain bundle (tools/package_toolchain.py
 - stripping: tests/projects/stripping (custom iterators, @export_storage,
   property paths and an Expression naming a method) prints the same
   interpreted and as a stripped release build, which strips something.
+- computed names: tests/projects/computed_names finds members by names built
+  at run time in every way a script can; `gdnc report --names` lists exactly
+  those lines, and the release build prints the same as the interpreter.
 - protect: with --protect-strings, phase3's release library holds none of
   its String constants, and a protected build prints the expected output.
 - modding: tests/projects/modding, built as a stripped release library,
@@ -352,6 +355,10 @@ def check_symbol_retention(toolchain, first):
         second = export_crash(toolchain, app)
         if (SYMBOLS / first).exists() or record(second).get("shipped") != "false" or record(second).get("config") != "template_release":
             raise CheckFailed(f"symbol retention: an unmarked export did not replace the previous one's folder ({sorted(p.name for p in SYMBOLS.iterdir())})")
+        # Linux and Android debug files are in a hidden folder, as any a file manager adds to.
+        hidden = SYMBOLS / second / ".build-id" / "ab" / "cd.debug"
+        hidden.parent.mkdir(parents=True)
+        hidden.touch()
         presets.write_text(original.replace("[preset.0.options]\n", "[preset.0.options]\n\ngdnc/keep_symbols=true\n", 1))
         shipped = export_crash(toolchain, app)
         presets.write_text(original)
@@ -488,22 +495,42 @@ def check_modding(toolchain):
     print("PASS modding", flush=True)
 
 
-def check_stripping(toolchain):
-    """Engine features that look names up still work in a stripped release build."""
-    copy = WORK / "stripping"
+def run_stripped(toolchain, name):
+    """tests/projects/``name`` run interpreted, then as a stripped release
+    build; return (interpreted lines, compiled run, the build's output)."""
+    copy = WORK / name
     shutil.rmtree(copy, ignore_errors=True)
-    shutil.copytree(REPO / "tests" / "projects" / "stripping", copy)
+    shutil.copytree(REPO / "tests" / "projects" / name, copy)
     import_project(copy)
     interpreted = game_lines(run([GODOT, "--headless", "--path", str(copy)]).stdout)
     # As in check_modding: the release build in the debug library's place.
     library = copy / "bin" / zig_build.library_name("macos-arm64", "template_debug")
     built = gdnc_build(toolchain, "macos-arm64", "template_release", library, project=copy)
-    if not re.search(r"gdnc: names: \d+ kept, [1-9]\d* stripped", built.stdout):
-        raise CheckFailed(f"stripping: the build stripped nothing\n{built.stdout[-2000:]}")
-    compiled = run([GODOT, "--headless", "--path", str(copy), "--", "--gdnc"])
+    return interpreted, run([GODOT, "--headless", "--path", str(copy), "--", "--gdnc"]), built.stdout
+
+
+def check_stripping(toolchain):
+    """Engine features that look names up still work in a stripped release build."""
+    interpreted, compiled, built = run_stripped(toolchain, "stripping")
+    if not re.search(r"gdnc: names: \d+ kept, [1-9]\d* stripped", built):
+        raise CheckFailed(f"stripping: the build stripped nothing\n{built[-2000:]}")
     if game_lines(compiled.stdout) != interpreted or len(interpreted) != 6:
         raise CheckFailed(f"stripping: interpreted {interpreted}, stripped {game_lines(compiled.stdout)}\n{compiled.stderr[-2000:]}")
     print("PASS stripping", flush=True)
+
+
+def check_computed_names(toolchain):
+    """Every place that finds a member by a name built at run time is reported, and no other; the release build finds them all."""
+    project = REPO / "tests" / "projects" / "computed_names"
+    marked = [number for number, line in enumerate((project / "main.gd").read_text().splitlines(), 1) if line.endswith("# computed")]
+    report = gdnc(toolchain, project, "report", "--names").stdout
+    reported = sorted({int(number) for number in re.findall(r"^  res://main\.gd:(\d+): ", report, re.MULTILINE)})
+    if reported != marked:
+        raise CheckFailed(f"computed names: lines {sorted(set(marked) - set(reported))} not reported, {sorted(set(reported) - set(marked))} reported wrongly\n{report[-2000:]}")
+    interpreted, compiled, _ = run_stripped(toolchain, "computed_names")
+    if game_lines(compiled.stdout) != interpreted or len(interpreted) < 15:
+        raise CheckFailed(f"computed names: interpreted {interpreted}, stripped {game_lines(compiled.stdout)}\n{compiled.stderr[-2000:]}")
+    print("PASS computed names", flush=True)
 
 
 def main():
@@ -518,6 +545,7 @@ def main():
         check_layout(toolchain)
         check_names(toolchain)
         check_stripping(toolchain)
+        check_computed_names(toolchain)
         check_protect(toolchain)
         check_modding(toolchain)
         setup_crash_project(toolchain)

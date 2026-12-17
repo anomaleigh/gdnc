@@ -32,18 +32,19 @@ debugger (tools/remote_debugger.py), and runs the same session:
    frame's snapshot; the poll that does so every 64 lines falls elsewhere
    on some passes); read the stack and shown_sum()'s variables each
    time, set on the plain lines before;
-9. start the script profiler and continue to the end, collecting the
+9. stop on three lines of scoped_sum(), in a `match` pattern's block, in a
+   later loop and after it, and read the variables each time;
+10. start the script profiler and continue to the end, collecting the
    functions the profiler reports.
 
 Compiled must match interpreted:
 - the refused script's and the breakpoint statement's stops (whether they
   can continue, their errors, their stacks);
 - the stacks (source, line, function per level);
-- every local the interpreter shows, with the same value, and the same
-  members in the same order (group entries included). Object IDs are not
-  compared, nor the interpreter's hidden loop variables ("@counter_pos");
-  compiled code may list more locals (shortcut in
-  GDNCLanguage::_debug_get_stack_level_locals());
+- the locals, those in scope at the line and no others, and the members,
+  with the same values in the same order (group entries included). Object
+  IDs are not compared, nor the hidden variables the interpreter's bytecode
+  adds for a loop ("@counter_pos");
 - the inspected object's properties ("Members/..." and "Constants/..."
   per class among them), but for class categories: the editor binary the
   check runs adds one per script class for GDScript and one for an
@@ -75,6 +76,8 @@ PLAIN_LINE = 36  # sum += last, in plain_sum()
 RELEASED = ("res://held.gd", 13)  # In the freed object's _notification()
 FORMATTED = ("res://shown.gd", 13)  # In _to_string(), run by `"%s" % shown`, on odd passes
 ASKED = ("res://shown.gd", 20)  # In _get(), run by `"size" in shown`, on odd passes
+SCOPED_LINES = (91, 95, 96)  # In scoped_sum()
+HIDDEN_LOCALS = ("@counter_pos", "@container_pos", "@range_from", "@range_to", "@range_step", "@iterator_temp")
 TIMEOUT = 60
 PROPERTY_USAGE_CATEGORY = 128
 
@@ -193,6 +196,12 @@ def session(label, compiled):
                 seen[f"{key} {n}"] = stack(server)
                 seen[f"{key} {n} caller variables"] = variables(server, 1)
             server.send("breakpoint", [*location, False])
+        for line in SCOPED_LINES:
+            server.send("breakpoint", [SOURCE, line, True])
+            resume(server, "continue")
+            seen[f"scoped {line}"] = stack(server)
+            seen[f"scoped {line} variables"] = variables(server)
+            server.send("breakpoint", [SOURCE, line, False])
         server.send("profiler:servers", [True])
         server.send("continue")
         signatures = set()
@@ -215,20 +224,16 @@ def compare(interpreted, compiled):
         if interpreted[key] != compiled[key]:
             raise CheckFailed(f"{key}: stops differ\n  interpreted {interpreted[key]}\n  compiled    {compiled[key]}")
     passes = [f"{key} {n}" for key in ("formatted", "asked") for n in (1, 3, 5, 7)]
-    for key in ("breakpoint", "step", "next", "plain line", "released", *passes):
+    scoped = [f"scoped {line}" for line in SCOPED_LINES]
+    for key in ("breakpoint", "step", "next", "plain line", "released", *passes, *scoped):
         if interpreted[key] != compiled[key]:
             raise CheckFailed(f"{key}: stacks differ\n  interpreted {interpreted[key]}\n  compiled    {compiled[key]}")
-    for key in ("variables", "caller variables", "plain line variables", "error variables", "released caller variables", *[f"{key} caller variables" for key in passes]):
-        compiled_locals = {name: value for kind, name, value in compiled[key] if kind == 0}
-        for kind, name, value in interpreted[key]:
-            if kind != 0 or name.startswith("@"):
-                # Members are compared below; globals: the interpreter lists its own, e.g. native classes.
-                # "@" names: the interpreter's hidden loop variables (@counter_pos...).
-                continue
-            if name not in compiled_locals:
-                raise CheckFailed(f"{key}: compiled code lacks local '{name}'\n  {compiled[key]}")
-            if comparable(compiled_locals[name]) != comparable(value):
-                raise CheckFailed(f"{key}: '{name}' is {compiled_locals[name]!r} compiled, {value!r} interpreted")
+    for key in ("variables", "caller variables", "plain line variables", "error variables", "released caller variables", *[f"{key} caller variables" for key in passes], *[f"{key} variables" for key in scoped]):
+        # Members are compared below; globals: the interpreter lists its own, e.g. native classes.
+        listed = [[(name, comparable(value)) for kind, name, value in seen[key] if kind == 0 and name not in HIDDEN_LOCALS] for seen in (interpreted, compiled)]
+        # As text: in Python 1 == 1.0 == True.
+        if repr(listed[0]) != repr(listed[1]):
+            raise CheckFailed(f"{key}: locals differ\n  interpreted {listed[0]}\n  compiled    {listed[1]}")
     members = {label: [(name, comparable(value)) for kind, name, value in seen["variables"] if kind == 1] for label, seen in (("interpreted", interpreted), ("compiled", compiled))}
     if members["interpreted"] != members["compiled"]:
         raise CheckFailed(f"variables: members differ\n  interpreted {members['interpreted']}\n  compiled    {members['compiled']}")

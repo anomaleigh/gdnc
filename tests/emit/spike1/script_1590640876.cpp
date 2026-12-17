@@ -78,13 +78,11 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 	gdnc::LocalVariant t2_v_storage;
 	Variant &t2_v = t2_v_storage.get();
 #ifdef DEBUG_ENABLED
-	const auto gdnc_locals = [](gdnc::DebugLocals &r_locals) {
-	};
 	gdnc::DebugFrame gdnc_frame(debug_fn0__ready, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L16: counter = Counter.new()
-	GDNC_CALL_LINE(16, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_CALL_LINE(16, gdnc_frame.snapshot(""));
 	// call_method_bind
 	{
 		const Variant &script = resource_0();
@@ -94,7 +92,7 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 		gdnc::LocalString error_storage;
 		String &error = error_storage.get();
 		if (!gdnc::script_new(script, compiled, nullptr, 0, ret, error)) {
-			GDNC_SNAPSHOT(gdnc_locals(gdnc_frame.refresh_locals())); gdnc::runtime_error(SCRIPT_PATH, 16, error);
+			GDNC_SNAPSHOT(gdnc_frame.snapshot("")); gdnc::runtime_error(SCRIPT_PATH, 16, error);
 			#ifdef DEBUG_ENABLED
 			gdnc::clear(*r_ret); return;
 			#endif
@@ -106,14 +104,14 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 	// clear_temporaries
 	gdnc::clear(t0_v);
 	// L17: $Label.text = "speed=%d" % speed
-	GDNC_CALL_LINE(17, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_CALL_LINE(17, gdnc_frame.snapshot(""));
 	// call_method_bind_validated
 	{
 		static gdnc::MethodBindCache cache = { "Node", "get_node", INT64_C(2734337346), nullptr };
 		const void *args[] = { gdnc::internal_value<NodePath>(gdnc::as_variant(node_path_2())) };
 		GDExtensionObjectPtr ret = nullptr;
 		if (!gdnc::ptrcall_method_bind(cache, self->owner.object(), args, &ret)) {
-			GDNC_SNAPSHOT(gdnc_locals(gdnc_frame.refresh_locals())); gdnc::runtime_error(SCRIPT_PATH, 17, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
+			GDNC_SNAPSHOT(gdnc_frame.snapshot("")); gdnc::runtime_error(SCRIPT_PATH, 17, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
 		}
 		gdnc::LocalVariant object;
 		gdnc::object_result(ret, false, object.get());
@@ -126,7 +124,7 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 		bool valid = false;
 		gdnc::set_named_not_member(t0_v, name_4(), gdnc::as_variant(t1_v), valid);
 		if (!valid) {
-			GDNC_SNAPSHOT(gdnc_locals(gdnc_frame.refresh_locals())); gdnc::runtime_error(SCRIPT_PATH, 17, gdnc::set_named_error(t0_v, String("text"), gdnc::as_variant(t1_v)));
+			GDNC_SNAPSHOT(gdnc_frame.snapshot("")); gdnc::runtime_error(SCRIPT_PATH, 17, gdnc::set_named_error(t0_v, String("text"), gdnc::as_variant(t1_v)));
 			#ifdef DEBUG_ENABLED
 			gdnc::clear(*r_ret); return;
 			#endif
@@ -135,14 +133,14 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 	// clear_temporaries
 	gdnc::clear(t0_v);
 	// L18: print("ready ", $Label.text)
-	GDNC_CALL_LINE(18, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_CALL_LINE(18, gdnc_frame.snapshot(""));
 	// call_method_bind_validated
 	{
 		static gdnc::MethodBindCache cache = { "Node", "get_node", INT64_C(2734337346), nullptr };
 		const void *args[] = { gdnc::internal_value<NodePath>(gdnc::as_variant(node_path_2())) };
 		GDExtensionObjectPtr ret = nullptr;
 		if (!gdnc::ptrcall_method_bind(cache, self->owner.object(), args, &ret)) {
-			GDNC_SNAPSHOT(gdnc_locals(gdnc_frame.refresh_locals())); gdnc::runtime_error(SCRIPT_PATH, 18, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
+			GDNC_SNAPSHOT(gdnc_frame.snapshot("")); gdnc::runtime_error(SCRIPT_PATH, 18, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
 		}
 		gdnc::LocalVariant object;
 		gdnc::object_result(ret, false, object.get());
@@ -155,7 +153,7 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 		Variant &value = value_storage.get();
 		valid = gdnc::get_named_not_member(gdnc::as_variant(t2_v), name_4(), value);
 		if (!valid) {
-			GDNC_SNAPSHOT(gdnc_locals(gdnc_frame.refresh_locals())); gdnc::runtime_error(SCRIPT_PATH, 18, gdnc::get_named_error(gdnc::as_variant(t2_v), String("text")));
+			GDNC_SNAPSHOT(gdnc_frame.snapshot("")); gdnc::runtime_error(SCRIPT_PATH, 18, gdnc::get_named_error(gdnc::as_variant(t2_v), String("text")));
 			#ifdef DEBUG_ENABLED
 			gdnc::clear(*r_ret); return;
 			#endif
@@ -199,21 +197,17 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 	[[maybe_unused]] bool l4_w = false;
 	bool t2_b = false;
 #ifdef DEBUG_ENABLED
-	const auto gdnc_locals = [](gdnc::DebugLocals &r_locals, auto p0, auto l4_i) {
-		r_locals.add("_delta", p0);
-		r_locals.add("total", l4_i);
-	};
 	gdnc::DebugFrame gdnc_frame(debug_fn1__process, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L22: frames += 1
-	GDNC_LINE(22, gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));
+	GDNC_LINE(22, gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));
 	// binary_operator
 	t0_i = gdnc::wrap_add(self->m1, INT64_C(1));
 	// assign
 	self->m1 = t0_i;
 	// L23: var total: int = counter.add(speed)
-	GDNC_CALL_LINE(23, gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));
+	GDNC_CALL_LINE(23, gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));
 	// call
 	{
 		const gdnc::LocalVariant a0{ int64_t(self->m0) };
@@ -230,19 +224,19 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		self->m2.get().callp(name_6(), args, 1, ret.get(), call_error);
 		if (call_error.error == GDEXTENSION_CALL_ERROR_INVALID_METHOD) { gdnc::call_script_static(self->m2.get(), name_6(), args, 1, ret.get(), call_error); }
 		if (call_error.error != GDEXTENSION_CALL_OK) {
-			GDNC_SNAPSHOT(gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, gdnc::call_failure(call_error, name_6(), self->m2.get(), args, 1, ret.get()));
+			GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, gdnc::call_failure(call_error, name_6(), self->m2.get(), args, 1, ret.get()));
 			#ifdef DEBUG_ENABLED
 			gdnc::clear(*r_ret); return;
 			#endif
 		}
 		#ifdef DEBUG_ENABLED
 		if (gdnc::type_of(ret.get()) == Variant::NIL && ((base_type == Variant::OBJECT && gdnc::is_void_method(self->m2.get(), "add")))) {
-			GDNC_SNAPSHOT(gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, String("Trying to get a return value of a method that returns \"void\"")); gdnc::clear(*r_ret); return;
+			GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, String("Trying to get a return value of a method that returns \"void\"")); gdnc::clear(*r_ret); return;
 		}
 		#endif
 		#ifdef DEBUG_ENABLED
 		if (gdnc::is_function_state(ret.get())) {
-			GDNC_SNAPSHOT(gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, String("Trying to call an async function without \"await\".")); gdnc::clear(*r_ret); return;
+			GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, String("Trying to call an async function without \"await\".")); gdnc::clear(*r_ret); return;
 		}
 		#endif
 		gdnc::assign(t1_v, std::move(ret.get()));
@@ -252,7 +246,7 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		l4_i = gdnc::to_int(t1_v);
 	} else {
 		if (!gdnc::can_convert_strict(gdnc::as_variant(t1_v), Variant::INT)) {
-			GDNC_SNAPSHOT(gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, vformat("Trying to assign value of type '%s' to a variable of type '%s'.", Variant::get_type_name(gdnc::as_variant(t1_v).get_type()), String("int")));
+			GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, vformat("Trying to assign value of type '%s' to a variable of type '%s'.", Variant::get_type_name(gdnc::as_variant(t1_v).get_type()), String("int")));
 			#ifdef DEBUG_ENABLED
 			gdnc::clear(*r_ret); return;
 			#endif
@@ -263,13 +257,13 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 	// clear_temporaries
 	gdnc::clear(t1_v);
 	// L24: if frames == 3:
-	GDNC_LINE(24, gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));
+	GDNC_LINE(24, gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));
 	// binary_operator
 	t2_b = self->m1 == INT64_C(3);
 	// if
 	if (t2_b) {
 		// L25: print("frames=", frames, " total=", total)
-		GDNC_CALL_LINE(25, gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));
+		GDNC_CALL_LINE(25, gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));
 		// call_utility
 		{
 			static gdnc::UtilityCache cache = { "print", INT64_C(2648703342), nullptr };
@@ -281,13 +275,13 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 			gdnc::call_utility(cache, args, 4, nullptr);
 		}
 		// L26: get_tree().quit()
-		GDNC_CALL_LINE(26, gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));
+		GDNC_CALL_LINE(26, gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));
 		// call_method_bind_validated
 		{
 			static gdnc::MethodBindCache cache = { "Node", "get_tree", INT64_C(2958820483), nullptr };
 			GDExtensionObjectPtr ret = nullptr;
 			if (!gdnc::ptrcall_method_bind(cache, self->owner.object(), nullptr, &ret)) {
-				GDNC_SNAPSHOT(gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 26, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
+				GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 26, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
 			}
 			gdnc::LocalVariant object;
 			gdnc::object_result(ret, false, object.get());
@@ -299,7 +293,7 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 			const int64_t a0 = INT64_C(0);
 			const void *args[] = { &a0 };
 			if (!gdnc::ptrcall_method_bind(cache, t1_v, args, nullptr)) {
-				GDNC_SNAPSHOT(gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 26, gdnc::method_bind_error(cache, gdnc::as_variant(t1_v))); gdnc::clear(*r_ret); return;
+				GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 26, gdnc::method_bind_error(cache, gdnc::as_variant(t1_v))); gdnc::clear(*r_ret); return;
 			}
 		}
 		// clear_temporaries
@@ -337,25 +331,23 @@ void fn2_implicit_new(void *p_self, const Variant *const *p_args, GDExtensionInt
 	Instance *self = static_cast<Instance *>(p_self);
 	(void)self;
 #ifdef DEBUG_ENABLED
-	const auto gdnc_locals = [](gdnc::DebugLocals &r_locals) {
-	};
 	gdnc::DebugFrame gdnc_frame(debug_fn2_implicit_new, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L9: @export var speed: int = 3
-	GDNC_ENGINE_LINE(9, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_ENGINE_LINE(9, gdnc_frame.snapshot(""));
 	// construct
 	self->m0 = 0;
 	// L11: var frames := 0
-	GDNC_ENGINE_LINE(11, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_ENGINE_LINE(11, gdnc_frame.snapshot(""));
 	// construct
 	self->m1 = 0;
 	// L9: @export var speed: int = 3
-	GDNC_LINE(9, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_LINE(9, gdnc_frame.snapshot(""));
 	// assign
 	self->m0 = INT64_C(3);
 	// L11: var frames := 0
-	GDNC_LINE(11, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_LINE(11, gdnc_frame.snapshot(""));
 	// assign
 	self->m1 = INT64_C(0);
 	return;

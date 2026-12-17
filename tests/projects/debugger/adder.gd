@@ -69,3 +69,28 @@ func shown_sum(count: int) -> int:
 		var has := "size" in shown
 		sum += text.length() + int(has)
 	return sum
+
+
+# What the debugger lists follows the scopes: tools/debugger_check.py stops
+# in the `match` on the loop's second pass, then in the second loop, where
+# `ended` is another variable than the first block's and `other` another
+# than the pattern's, then on the last line. No code uses `unused`.
+func scoped_sum(count: int) -> int:
+	var sum := 0
+	@warning_ignore("unused_variable")
+	var unused
+	if count > 0:
+		var ended := "%d" % count
+		sum += ended.length()
+	for i in count:
+		match i:
+			0:
+				var first := Vector2(i, 1)
+				sum += int(first.y)
+			var other:
+				sum += other
+	var ended := sum * 2
+	for j in 2:
+		var other := float(j)
+		sum += int(other)
+	return sum + ended

@@ -1,6 +1,6 @@
 # `d[key] = value` on a key a Dictionary already holds is written in the
 # engine's memory where Dictionary::set() would only store the value
-# (dictionary_overwrite() in bridge/src/gdnc_runtime.cpp); everything else
+# (dictionary_overwrite() in bridge/src/gdnc_runtime_dictionary.cpp); everything else
 # goes to the engine, with its conversions and errors.
 class Tracked:
 	var label := ""

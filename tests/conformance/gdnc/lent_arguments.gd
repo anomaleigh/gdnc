@@ -3,7 +3,12 @@
 # variable (ScriptEmitter::lends_argument()). The caller's variables must
 # come out as GDScript leaves them: a parameter returned is copied, not
 # moved out; a parameter written gets a copy; an Array or Dictionary changed
-# through its parameter is changed for the caller too.
+# through its parameter is changed for the caller too. String and StringName
+# constants go as themselves as well, and must read the same at every later
+# call and use (constants()).
+const GREETING = "constant"
+
+
 func same(text: String) -> String:
 	return text
 
@@ -74,3 +79,31 @@ func test():
 	for i in 3:
 		var built := "x%d" % i
 		print(same(built), " ", built)
+	for i in 2:
+		constants()
+
+
+func kept(list: Array, value) -> Array:
+	list.push_back(value)
+	value = "changed"
+	return list
+
+
+func described(text, name := &"default") -> String:
+	return "%s %s %d" % [text, name, typeof(name)]
+
+
+func constants() -> void:
+	var returned := same("constant")
+	returned += "?"
+	print(returned, " ", same("constant"), " ", GREETING, " ", same(GREETING))
+	var untyped = same_untyped("constant")
+	untyped += "!"
+	print(untyped, " ", same_untyped("constant"), " ", same_untyped(&"constant"))
+	print(reassigned("constant"), " ", reassigned("constant"))
+	print(joined("constant", "constant"), " ", upper("constant"), " ", forwarded("constant"))
+	print(names(&"constant", ^"con/stant"), " ", described("constant"), " ", described(&"constant", &"constant"))
+	var list := kept([], "constant")
+	list[0] += "#"
+	print(list, " ", kept(["constant"], &"constant"), " ", appended([], "constant"))
+	print(stored({}, "constant", "constant"), " ", "constant".length())

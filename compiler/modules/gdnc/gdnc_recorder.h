@@ -17,7 +17,9 @@
 
 #include "gdnc_ir.h"
 
+#include "core/templates/list.h"
 #include "core/templates/pair.h"
+#include "core/templates/rb_map.h"
 
 #include "modules/gdscript/gdscript_byte_codegen.h"
 
@@ -42,6 +44,12 @@ class GDNCRecordingGenerator : public GDScriptCodeGenerator {
 	GDScriptByteCodeGenerator inner;
 	IRFunction function;
 	int line = 0;
+	// The variables of the current block, by name, and of those around it:
+	// as the bytecode generator's add_stack_identifier() and
+	// pop_stack_identifiers() track them for the debugger.
+	RBMap<StringName, IRScopeChange> block_variables;
+	List<RBMap<StringName, IRScopeChange>> outer_blocks;
+	void enter_scope(const StringName &p_name, bool p_is_param, int p_variable);
 	// Temporaries in use (slot, type), most recent last, and those popped
 	// since the last clear_temporaries() that may hold objects: a mirror of
 	// the bytecode generator's bookkeeping, which decides what it clears.

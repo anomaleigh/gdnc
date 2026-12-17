@@ -1,4 +1,4 @@
-== hot_untyped_add (85 instructions)
+== hot_untyped_add (86 instructions)
 	stp	d9, d8, [sp, #-0x40]!
 	stp	x22, x21, [sp, #0x10]
 	stp	x20, x19, [sp, #0x20]
@@ -8,27 +8,27 @@
 	mov	x20, x1
 	mov	x21, x0
 	adrp	x8, hot_untyped_add::place@PAGE21
-	ldr	w10, [x8] ; hot_untyped_add::place@PAGEOFF12
-	ldr	w9, [x0]
-	ldr	w8, [x1]
-	cbz	w10, L2
-	cmp	w9, #0x2
-	ccmp	w8, #0x2, #0x0, eq
+	ldr	w9, [x8] ; hot_untyped_add::place@PAGEOFF12
+	ldr	w8, [x0]
+	cbz	w9, L2
+	ldr	w9, [x20]
+	cmp	w8, #0x2
+	ccmp	w9, #0x2, #0x0, eq
 	b.eq	L5
-	and	w10, w9, #0xfffffffe
-	and	w11, w8, #0xfffffffe
+	and	w10, w8, #0xfffffffe
+	and	w11, w9, #0xfffffffe
 	cmp	w10, #0x2
 	ccmp	w11, #0x2, #0x0, eq
 	b.ne	L3
 	ldr	x10, [x21, #0x8]
 	scvtf	d0, x10
 	fmov	d1, x10
-	cmp	w9, #0x2
-	fcsel	d0, d0, d1, eq
-	ldr	x9, [x20, #0x8]
-	scvtf	d1, x9
-	fmov	d2, x9
 	cmp	w8, #0x2
+	fcsel	d0, d0, d1, eq
+	ldr	x8, [x20, #0x8]
+	scvtf	d1, x8
+	fmov	d2, x8
+	cmp	w9, #0x2
 	fcsel	d1, d1, d2, eq
 	fadd	d8, d0, d1
 	ldr	w8, [x19]
@@ -46,7 +46,8 @@ L1:
 	str	d8, [x19, #0x8]
 	b	L7
 L2:
-	orr	w8, w9, w8
+	ldr	w9, [x20]
+	orr	w8, w8, w9
 	cbnz	w8, L4
 L3:
 	mov	w0, #0x6
@@ -69,11 +70,11 @@ L4:
 	b	gdnc::evaluate_at_place(godot::Variant::Operator, godot::Variant const&, godot::Variant const&, godot::Variant&, std::__1::atomic<unsigned int>&)@BRANCH26
 L5:
 	ldr	x8, [x21, #0x8]
-	ldr	x9, [x20, #0x8]
-	add	x20, x9, x8
-	ldr	w8, [x19]
-	mov	w9, #0x1
-	lsl	x8, x9, x8
+	ldr	w9, [x19]
+	ldr	x10, [x20, #0x8]
+	add	x20, x10, x8
+	mov	w8, #0x1
+	lsl	x8, x8, x9
 	mov	w9, #0xf7ef
 	movk	w9, #0x90, lsl #16
 	tst	x8, x9
@@ -92,7 +93,7 @@ L7:
 	ldp	d9, d8, [sp], #0x40
 	ret
 
-== hot_untyped_subtract (85 instructions)
+== hot_untyped_subtract (86 instructions)
 	stp	d9, d8, [sp, #-0x40]!
 	stp	x22, x21, [sp, #0x10]
 	stp	x20, x19, [sp, #0x20]
@@ -102,27 +103,27 @@ L7:
 	mov	x20, x1
 	mov	x21, x0
 	adrp	x8, hot_untyped_subtract::place@PAGE21
-	ldr	w10, [x8] ; hot_untyped_subtract::place@PAGEOFF12
-	ldr	w9, [x0]
-	ldr	w8, [x1]
-	cbz	w10, L2
-	cmp	w9, #0x2
-	ccmp	w8, #0x2, #0x0, eq
+	ldr	w9, [x8] ; hot_untyped_subtract::place@PAGEOFF12
+	ldr	w8, [x0]
+	cbz	w9, L2
+	ldr	w9, [x20]
+	cmp	w8, #0x2
+	ccmp	w9, #0x2, #0x0, eq
 	b.eq	L5
-	and	w10, w9, #0xfffffffe
-	and	w11, w8, #0xfffffffe
+	and	w10, w8, #0xfffffffe
+	and	w11, w9, #0xfffffffe
 	cmp	w10, #0x2
 	ccmp	w11, #0x2, #0x0, eq
 	b.ne	L3
 	ldr	x10, [x21, #0x8]
 	scvtf	d0, x10
 	fmov	d1, x10
-	cmp	w9, #0x2
-	fcsel	d0, d0, d1, eq
-	ldr	x9, [x20, #0x8]
-	scvtf	d1, x9
-	fmov	d2, x9
 	cmp	w8, #0x2
+	fcsel	d0, d0, d1, eq
+	ldr	x8, [x20, #0x8]
+	scvtf	d1, x8
+	fmov	d2, x8
+	cmp	w9, #0x2
 	fcsel	d1, d1, d2, eq
 	fsub	d8, d0, d1
 	ldr	w8, [x19]
@@ -140,7 +141,8 @@ L1:
 	str	d8, [x19, #0x8]
 	b	L7
 L2:
-	orr	w8, w9, w8
+	ldr	w9, [x20]
+	orr	w8, w8, w9
 	cbnz	w8, L4
 L3:
 	mov	w0, #0x7
@@ -163,11 +165,11 @@ L4:
 	b	gdnc::evaluate_at_place(godot::Variant::Operator, godot::Variant const&, godot::Variant const&, godot::Variant&, std::__1::atomic<unsigned int>&)@BRANCH26
 L5:
 	ldr	x8, [x21, #0x8]
-	ldr	x9, [x20, #0x8]
-	sub	x20, x8, x9
-	ldr	w8, [x19]
-	mov	w9, #0x1
-	lsl	x8, x9, x8
+	ldr	w9, [x19]
+	ldr	x10, [x20, #0x8]
+	sub	x20, x8, x10
+	mov	w8, #0x1
+	lsl	x8, x8, x9
 	mov	w9, #0xf7ef
 	movk	w9, #0x90, lsl #16
 	tst	x8, x9
@@ -186,7 +188,7 @@ L7:
 	ldp	d9, d8, [sp], #0x40
 	ret
 
-== hot_untyped_multiply (85 instructions)
+== hot_untyped_multiply (86 instructions)
 	stp	d9, d8, [sp, #-0x40]!
 	stp	x22, x21, [sp, #0x10]
 	stp	x20, x19, [sp, #0x20]
@@ -196,27 +198,27 @@ L7:
 	mov	x20, x1
 	mov	x21, x0
 	adrp	x8, hot_untyped_multiply::place@PAGE21
-	ldr	w10, [x8] ; hot_untyped_multiply::place@PAGEOFF12
-	ldr	w9, [x0]
-	ldr	w8, [x1]
-	cbz	w10, L2
-	cmp	w9, #0x2
-	ccmp	w8, #0x2, #0x0, eq
+	ldr	w9, [x8] ; hot_untyped_multiply::place@PAGEOFF12
+	ldr	w8, [x0]
+	cbz	w9, L2
+	ldr	w9, [x20]
+	cmp	w8, #0x2
+	ccmp	w9, #0x2, #0x0, eq
 	b.eq	L5
-	and	w10, w9, #0xfffffffe
-	and	w11, w8, #0xfffffffe
+	and	w10, w8, #0xfffffffe
+	and	w11, w9, #0xfffffffe
 	cmp	w10, #0x2
 	ccmp	w11, #0x2, #0x0, eq
 	b.ne	L3
 	ldr	x10, [x21, #0x8]
 	scvtf	d0, x10
 	fmov	d1, x10
-	cmp	w9, #0x2
-	fcsel	d0, d0, d1, eq
-	ldr	x9, [x20, #0x8]
-	scvtf	d1, x9
-	fmov	d2, x9
 	cmp	w8, #0x2
+	fcsel	d0, d0, d1, eq
+	ldr	x8, [x20, #0x8]
+	scvtf	d1, x8
+	fmov	d2, x8
+	cmp	w9, #0x2
 	fcsel	d1, d1, d2, eq
 	fmul	d8, d0, d1
 	ldr	w8, [x19]
@@ -234,7 +236,8 @@ L1:
 	str	d8, [x19, #0x8]
 	b	L7
 L2:
-	orr	w8, w9, w8
+	ldr	w9, [x20]
+	orr	w8, w8, w9
 	cbnz	w8, L4
 L3:
 	mov	w0, #0x8
@@ -257,11 +260,11 @@ L4:
 	b	gdnc::evaluate_at_place(godot::Variant::Operator, godot::Variant const&, godot::Variant const&, godot::Variant&, std::__1::atomic<unsigned int>&)@BRANCH26
 L5:
 	ldr	x8, [x21, #0x8]
-	ldr	x9, [x20, #0x8]
-	mul	x20, x9, x8
-	ldr	w8, [x19]
-	mov	w9, #0x1
-	lsl	x8, x9, x8
+	ldr	w9, [x19]
+	ldr	x10, [x20, #0x8]
+	mul	x20, x10, x8
+	mov	w8, #0x1
+	lsl	x8, x8, x9
 	mov	w9, #0xf7ef
 	movk	w9, #0x90, lsl #16
 	tst	x8, x9
@@ -290,27 +293,27 @@ L7:
 	mov	x20, x1
 	mov	x21, x0
 	adrp	x8, hot_untyped_less::place@PAGE21
-	ldr	w10, [x8] ; hot_untyped_less::place@PAGEOFF12
-	ldr	w9, [x0]
-	ldr	w8, [x1]
-	cbz	w10, L2
-	cmp	w9, #0x2
-	ccmp	w8, #0x2, #0x0, eq
+	ldr	w9, [x8] ; hot_untyped_less::place@PAGEOFF12
+	ldr	w8, [x0]
+	cbz	w9, L2
+	ldr	w9, [x20]
+	cmp	w8, #0x2
+	ccmp	w9, #0x2, #0x0, eq
 	b.eq	L5
-	and	w10, w9, #0xfffffffe
-	and	w11, w8, #0xfffffffe
+	and	w10, w8, #0xfffffffe
+	and	w11, w9, #0xfffffffe
 	cmp	w10, #0x2
 	ccmp	w11, #0x2, #0x0, eq
 	b.ne	L3
 	ldr	x10, [x21, #0x8]
 	scvtf	d0, x10
 	fmov	d1, x10
-	cmp	w9, #0x2
-	fcsel	d8, d0, d1, eq
-	ldr	x9, [x20, #0x8]
-	scvtf	d0, x9
-	fmov	d1, x9
 	cmp	w8, #0x2
+	fcsel	d8, d0, d1, eq
+	ldr	x8, [x20, #0x8]
+	scvtf	d0, x8
+	fmov	d1, x8
+	cmp	w9, #0x2
 	fcsel	d9, d0, d1, eq
 	ldr	w8, [x19]
 	mov	w20, #0x1
@@ -324,10 +327,10 @@ L7:
 L1:
 	fcmp	d8, d9
 	cset	w8, mi
-	str	w20, [x19]
 	b	L7
 L2:
-	orr	w8, w9, w8
+	ldr	w9, [x20]
+	orr	w8, w8, w9
 	cbnz	w8, L4
 L3:
 	mov	w0, #0x2
@@ -350,10 +353,10 @@ L4:
 	b	gdnc::evaluate_at_place(godot::Variant::Operator, godot::Variant const&, godot::Variant const&, godot::Variant&, std::__1::atomic<unsigned int>&)@BRANCH26
 L5:
 	ldr	x21, [x21, #0x8]
-	ldr	x20, [x20, #0x8]
 	ldr	w8, [x19]
-	mov	w22, #0x1
-	lsl	x8, x22, x8
+	ldr	x22, [x20, #0x8]
+	mov	w20, #0x1
+	lsl	x8, x20, x8
 	mov	w9, #0xf7ef
 	movk	w9, #0x90, lsl #16
 	tst	x8, x9
@@ -361,10 +364,10 @@ L5:
 	mov	x0, x19
 	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
 L6:
-	cmp	x21, x20
+	cmp	x21, x22
 	cset	w8, lt
-	str	w22, [x19]
 L7:
+	str	w20, [x19]
 	strb	w8, [x19, #0x8]
 L8:
 	mov	w0, #0x1
@@ -374,44 +377,120 @@ L8:
 	ldp	d9, d8, [sp], #0x40
 	ret
 
-== hot_untyped_equal (35 instructions)
-	stp	x22, x21, [sp, #-0x30]!
-	stp	x20, x19, [sp, #0x10]
-	stp	x29, x30, [sp, #0x20]
-	add	x29, sp, #0x20
+== hot_untyped_equal (102 instructions)
+	stp	d9, d8, [sp, #-0x40]!
+	stp	x22, x21, [sp, #0x10]
+	stp	x20, x19, [sp, #0x20]
+	stp	x29, x30, [sp, #0x30]
+	add	x29, sp, #0x30
 	mov	x19, x2
 	mov	x20, x1
 	mov	x21, x0
 	adrp	x8, hot_untyped_equal::place@PAGE21
-	ldr	w8, [x8] ; hot_untyped_equal::place@PAGEOFF12
-	cbnz	w8, L1
-	ldr	w8, [x21]
+	ldr	w9, [x8] ; hot_untyped_equal::place@PAGEOFF12
+	ldr	w8, [x0]
+	cbz	w9, L2
+	ldr	w9, [x20]
+	cmp	w8, #0x2
+	ccmp	w9, #0x2, #0x0, eq
+	b.eq	L5
+	and	w10, w8, #0xfffffffe
+	and	w11, w9, #0xfffffffe
+	cmp	w10, #0x2
+	ccmp	w11, #0x2, #0x0, eq
+	b.eq	L7
+	cmp	w8, #0x1
+	ccmp	w9, #0x1, #0x0, eq
+	b.ne	L3
+	ldrb	w8, [x21, #0x8]
+	ldr	w9, [x19]
+	ldrb	w10, [x20, #0x8]
+	eor	w8, w10, w8
+	eor	w20, w8, #0x1
+	mov	w21, #0x1
+	lsl	x8, x21, x9
+	mov	w9, #0xf7ef
+	movk	w9, #0x90, lsl #16
+	tst	x8, x9
+	b.ne	L1
+	mov	x0, x19
+	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
+L1:
+	and	w8, w20, #0x1
+	str	w21, [x19]
+	b	L10
+L2:
 	ldr	w9, [x20]
 	orr	w8, w8, w9
-	cbnz	w8, L2
-L1:
+	cbnz	w8, L4
+L3:
 	mov	w0, #0x0
 	mov	x1, x21
 	mov	x2, x20
 	mov	x3, x19
-	bl	gdnc::evaluate(godot::Variant::Operator, godot::Variant const&, godot::Variant const&, godot::Variant&)@BRANCH26
-	tbz	w0, #0x0, L2
-	mov	w0, #0x1
-	ldp	x29, x30, [sp, #0x20]
-	ldp	x20, x19, [sp, #0x10]
-	ldp	x22, x21, [sp], #0x30
-	ret
-L2:
+	bl	gdnc::evaluate_engine(godot::Variant::Operator, godot::Variant const&, godot::Variant const&, godot::Variant&)@BRANCH26
+	tbnz	w0, #0x0, L11
+L4:
 	adrp	x4, hot_untyped_equal::place@PAGE21
 	add	x4, x4, #0x0 ; hot_untyped_equal::place@PAGEOFF12
 	mov	w0, #0x0
 	mov	x1, x21
 	mov	x2, x20
 	mov	x3, x19
-	ldp	x29, x30, [sp, #0x20]
-	ldp	x20, x19, [sp, #0x10]
-	ldp	x22, x21, [sp], #0x30
+	ldp	x29, x30, [sp, #0x30]
+	ldp	x20, x19, [sp, #0x20]
+	ldp	x22, x21, [sp, #0x10]
+	ldp	d9, d8, [sp], #0x40
 	b	gdnc::evaluate_at_place(godot::Variant::Operator, godot::Variant const&, godot::Variant const&, godot::Variant&, std::__1::atomic<unsigned int>&)@BRANCH26
+L5:
+	ldr	x21, [x21, #0x8]
+	ldr	w8, [x19]
+	ldr	x22, [x20, #0x8]
+	mov	w20, #0x1
+	lsl	x8, x20, x8
+	mov	w9, #0xf7ef
+	movk	w9, #0x90, lsl #16
+	tst	x8, x9
+	b.ne	L6
+	mov	x0, x19
+	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
+L6:
+	cmp	x21, x22
+	b	L9
+L7:
+	ldr	x10, [x21, #0x8]
+	scvtf	d0, x10
+	fmov	d1, x10
+	cmp	w8, #0x2
+	fcsel	d8, d0, d1, eq
+	ldr	x8, [x20, #0x8]
+	scvtf	d0, x8
+	fmov	d1, x8
+	cmp	w9, #0x2
+	fcsel	d9, d0, d1, eq
+	ldr	w8, [x19]
+	mov	w20, #0x1
+	lsl	x8, x20, x8
+	mov	w9, #0xf7ef
+	movk	w9, #0x90, lsl #16
+	tst	x8, x9
+	b.ne	L8
+	mov	x0, x19
+	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
+L8:
+	fcmp	d8, d9
+L9:
+	cset	w8, eq
+	str	w20, [x19]
+L10:
+	strb	w8, [x19, #0x8]
+L11:
+	mov	w0, #0x1
+	ldp	x29, x30, [sp, #0x30]
+	ldp	x20, x19, [sp, #0x20]
+	ldp	x22, x21, [sp, #0x10]
+	ldp	d9, d8, [sp], #0x40
+	ret
 
 == hot_untyped_divide (79 instructions)
 	stp	d9, d8, [sp, #-0x30]!
@@ -513,8 +592,8 @@ L7:
 	adrp	x10, hot_untyped_modulo::place@PAGE21
 	ldr	w10, [x10] ; hot_untyped_modulo::place@PAGEOFF12
 	orr	w11, w9, w8, lsl #8
-	cmp	w8, #0x2
-	ccmp	w9, #0x2, #0x0, eq
+	cmp	w9, #0x2
+	ccmp	w8, #0x2, #0x0, eq
 	ccmp	w10, w11, #0x0, eq
 	b.ne	L1
 	ldr	x8, [x2, #0x8]
@@ -1697,6 +1776,39 @@ L1:
 	mov	x0, x8
 	ret
 
+== hot_native_array_fill_range (27 instructions)
+	subs	x9, x2, x1
+	b.le	L4
+	cmn	x2, x3
+	cset	w10, vs
+	ldp	x8, x11, [x0]
+	sub	x12, x11, x1
+	cmp	x9, x12
+	cset	w9, ls
+	cmp	x11, x1
+	csel	w9, wzr, w9, lo
+	tst	w10, #0x1
+	csel	w9, wzr, w9, ne
+	b	L3
+L1:
+	str	xzr, [x8, x10, lsl #3]
+L2:
+	add	x1, x1, x3
+	cmp	x1, x2
+	b.ge	L4
+L3:
+	mov	x10, x1
+	tbnz	w9, #0x0, L1
+	ldr	x11, [x0, #0x8]
+	and	x10, x11, x1, asr #63
+	adds	x10, x10, x1
+	b.mi	L2
+	cmp	x10, x11
+	b.lt	L1
+	b	L2
+L4:
+	ret
+
 == hot_dictionary_get (74 instructions)
 	sub	sp, sp, #0x30
 	stp	x20, x19, [sp, #0x10]
@@ -1783,508 +1895,6 @@ L11:
 	mov	x8, x0
 	ldr	x0, [sp]
 	b	L5
-
-== gdnc::evaluate(godot::Variant::Operator, godot::Variant const&, godot::Variant const&, godot::Variant&) (100 instructions)
-	stp	x22, x21, [sp, #-0x30]!
-	stp	x20, x19, [sp, #0x10]
-	stp	x29, x30, [sp, #0x20]
-	add	x29, sp, #0x20
-	mov	x19, x3
-	mov	x20, x2
-	mov	x21, x1
-	mov	x22, x0
-	ldr	w9, [x1]
-	ldr	w8, [x2]
-	cmp	w9, #0x2
-	ccmp	w8, #0x2, #0x0, eq
-	b.eq	L1
-	and	w10, w9, #0xfffffffe
-	and	w11, w8, #0xfffffffe
-	cmp	w10, #0x2
-	ccmp	w11, #0x2, #0x0, eq
-	b.eq	L2
-	cmp	w9, #0x1
-	ccmp	w8, #0x1, #0x0, eq
-	b.ne	L3
-	ldrb	w8, [x21, #0x8]
-	ldrb	w9, [x20, #0x8]
-	cmp	w22, #0x13
-	b.le	L4
-	cmp	w22, #0x16
-	b.eq	L5
-	cmp	w22, #0x15
-	b.eq	L6
-	cmp	w22, #0x14
-	b.ne	L3
-	and	w8, w9, w8
-	b	L7
-L1:
-	ldr	x1, [x21, #0x8]
-	ldr	x2, [x20, #0x8]
-	mov	x0, x22
-	mov	x3, x19
-	bl	bool gdnc::evaluate_numbers<long long>(godot::Variant::Operator, long long, long long, godot::Variant&)@BRANCH26
-	tbz	w0, #0x0, L3
-	b	L12
-L2:
-	ldr	x10, [x21, #0x8]
-	scvtf	d0, x10
-	fmov	d1, x10
-	cmp	w9, #0x2
-	fcsel	d0, d0, d1, eq
-	ldr	x9, [x20, #0x8]
-	scvtf	d1, x9
-	fmov	d2, x9
-	cmp	w8, #0x2
-	fcsel	d1, d1, d2, eq
-	mov	x0, x22
-	mov	x1, x19
-	bl	bool gdnc::evaluate_numbers<double>(godot::Variant::Operator, double, double, godot::Variant&)@BRANCH26
-	tbnz	w0, #0x0, L12
-L3:
-	mov	x0, x22
-	mov	x1, x21
-	mov	x2, x20
-	mov	x3, x19
-	ldp	x29, x30, [sp, #0x20]
-	ldp	x20, x19, [sp, #0x10]
-	ldp	x22, x21, [sp], #0x30
-	b	gdnc::evaluate_engine(godot::Variant::Operator, godot::Variant const&, godot::Variant const&, godot::Variant&)@BRANCH26
-L4:
-	cbz	w22, L9
-	cmp	w22, #0x1
-	b.ne	L3
-L5:
-	eor	w20, w9, w8
-	b	L10
-L6:
-	orr	w8, w9, w8
-L7:
-	and	w20, w8, #0x1
-	ldr	w8, [x19]
-	mov	w21, #0x1
-	lsl	x8, x21, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L8
-	mov	x0, x19
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-L8:
-	str	w21, [x19]
-	strb	w20, [x19, #0x8]
-	b	L12
-L9:
-	eor	w8, w9, w8
-	eor	w20, w8, #0x1
-L10:
-	ldr	w8, [x19]
-	mov	w21, #0x1
-	lsl	x8, x21, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L11
-	mov	x0, x19
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-L11:
-	and	w8, w20, #0x1
-	str	w21, [x19]
-	strb	w8, [x19, #0x8]
-L12:
-	mov	w0, #0x1
-	ldp	x29, x30, [sp, #0x20]
-	ldp	x20, x19, [sp, #0x10]
-	ldp	x22, x21, [sp], #0x30
-	ret
-
-== bool gdnc::evaluate_numbers<long long>(godot::Variant::Operator, long long, long long, godot::Variant&) (192 instructions)
-	stp	x22, x21, [sp, #-0x30]!
-	stp	x20, x19, [sp, #0x10]
-	stp	x29, x30, [sp, #0x20]
-	add	x29, sp, #0x20
-	mov	x8, x0
-	mov	w0, #0x0
-	cmp	w8, #0x12
-	b.hi	L17
-	mov	w8, w8
-	adrp	x9, ltmp2@PAGE21
-	add	x9, x9, #0x0 ; ltmp2@PAGEOFF12
-	adr	x10, L1
-	ldrb	w11, [x9, x8]
-	add	x10, x10, x11, lsl #2
-	br	x10
-L1:
-	ldr	w8, [x3]
-	mov	w0, #0x1
-	lsl	x8, x0, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L2
-	mov	x0, x3
-	mov	x19, x3
-	mov	x21, x2
-	mov	x20, x1
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov	w0, #0x1
-	mov	x1, x20
-	mov	x2, x21
-	mov	x3, x19
-L2:
-	cmp	x1, x2
-	cset	w8, eq
-	str	w0, [x3]
-	strb	w8, [x3, #0x8]
-	b	L17
-	and	x19, x2, x1
-	b	L15
-	cmn	x2, #0x1
-	b.eq	L10
-	cbz	x2, L9
-	sdiv	x8, x1, x2
-	msub	x19, x8, x2, x1
-	b	L15
-	cmp	x2, #0x3f
-	b.hi	L12
-	asr	x19, x1, x2
-	b	L15
-	ldr	w8, [x3]
-	mov	w19, #0x1
-	lsl	x8, x19, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L3
-	mov	x0, x3
-	mov	x20, x3
-	mov	x22, x2
-	mov	x21, x1
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov	x1, x21
-	mov	x2, x22
-	mov	x3, x20
-L3:
-	cmp	x1, x2
-	cset	w8, lt
-	b	L8
-	ldr	w8, [x3]
-	mov	w19, #0x1
-	lsl	x8, x19, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L4
-	mov	x0, x3
-	mov	x20, x3
-	mov	x22, x2
-	mov	x21, x1
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov	x1, x21
-	mov	x2, x22
-	mov	x3, x20
-L4:
-	cmp	x1, x2
-	cset	w8, ge
-	b	L8
-	cmp	x2, #0x3f
-	b.hi	L13
-	lsl	x19, x1, x2
-	b	L15
-	ldr	w8, [x3]
-	mov	w19, #0x1
-	lsl	x8, x19, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L5
-	mov	x0, x3
-	mov	x20, x3
-	mov	x22, x2
-	mov	x21, x1
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov	x1, x21
-	mov	x2, x22
-	mov	x3, x20
-L5:
-	cmp	x1, x2
-	cset	w8, ne
-	b	L8
-	add	x19, x2, x1
-	b	L15
-	sub	x19, x1, x2
-	b	L15
-	orr	x19, x2, x1
-	b	L15
-	eor	x19, x2, x1
-	b	L15
-	ldr	w8, [x3]
-	mov	w19, #0x1
-	lsl	x8, x19, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L6
-	mov	x0, x3
-	mov	x20, x3
-	mov	x22, x2
-	mov	x21, x1
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov	x1, x21
-	mov	x2, x22
-	mov	x3, x20
-L6:
-	cmp	x1, x2
-	cset	w8, le
-	b	L8
-	ldr	w8, [x3]
-	mov	w19, #0x1
-	lsl	x8, x19, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L7
-	mov	x0, x3
-	mov	x20, x3
-	mov	x22, x2
-	mov	x21, x1
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov	x1, x21
-	mov	x2, x22
-	mov	x3, x20
-L7:
-	cmp	x1, x2
-	cset	w8, gt
-L8:
-	str	w19, [x3]
-	strb	w8, [x3, #0x8]
-	mov	x0, x19
-	b	L17
-	cbz	x2, L9
-	cmn	x2, #0x1
-	b.ne	L11
-	neg	x19, x1
-	b	L15
-	mul	x19, x2, x1
-	b	L15
-L9:
-	mov	w0, #0x0
-	b	L17
-L10:
-	mov	x19, #0x0
-	b	L15
-L11:
-	sdiv	x19, x1, x2
-	b	L15
-L12:
-	mov	w0, #0xf
-	b	L14
-L13:
-	mov	w0, #0xe
-L14:
-	mov	x19, x3
-	bl	gdnc::shift_engine(godot::Variant::Operator, long long, long long)@BRANCH26
-	mov	x3, x19
-	mov	x19, x0
-L15:
-	ldr	w8, [x3]
-	mov	w9, #0x1
-	lsl	x8, x9, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L16
-	mov	x0, x3
-	mov	x20, x3
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov	x3, x20
-L16:
-	mov	w8, #0x2
-	str	w8, [x3]
-	str	x19, [x3, #0x8]
-	mov	w0, #0x1
-L17:
-	ldp	x29, x30, [sp, #0x20]
-	ldp	x20, x19, [sp, #0x10]
-	ldp	x22, x21, [sp], #0x30
-	ret
-
-== bool gdnc::evaluate_numbers<double>(godot::Variant::Operator, double, double, godot::Variant&) (162 instructions)
-	cmp	w0, #0x9
-	b.hi	L9
-	stp	d9, d8, [sp, #-0x30]!
-	stp	x20, x19, [sp, #0x10]
-	stp	x29, x30, [sp, #0x20]
-	add	x29, sp, #0x20
-	mov	w8, w0
-	adrp	x9, ltmp2@PAGE21 +0x13
-	add	x9, x9, #0x0 ; ltmp2@PAGEOFF12 +0x13
-	adr	x10, L1
-	ldrb	w11, [x9, x8]
-	add	x10, x10, x11, lsl #2
-	br	x10
-L1:
-	ldr	w8, [x1]
-	mov	w0, #0x1
-	lsl	x8, x0, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L2
-	mov	x0, x1
-	mov	x19, x1
-	mov.16b	v9, v1
-	mov.16b	v8, v0
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov	w0, #0x1
-	mov.16b	v0, v8
-	mov.16b	v1, v9
-	mov	x1, x19
-L2:
-	fcmp	d0, d1
-	cset	w8, eq
-	str	w0, [x1]
-	strb	w8, [x1, #0x8]
-	b	L13
-	ldr	w8, [x1]
-	mov	w19, #0x1
-	lsl	x8, x19, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L3
-	mov	x0, x1
-	mov	x20, x1
-	mov.16b	v9, v1
-	mov.16b	v8, v0
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov.16b	v0, v8
-	mov.16b	v1, v9
-	mov	x1, x20
-L3:
-	fcmp	d0, d1
-	cset	w8, gt
-	b	L8
-	ldr	w8, [x1]
-	mov	w9, #0x1
-	lsl	x8, x9, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	fdiv	d8, d0, d1
-	tst	x8, x9
-	b.ne	L12
-	b	L11
-	ldr	w8, [x1]
-	mov	w19, #0x1
-	lsl	x8, x19, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L4
-	mov	x0, x1
-	mov	x20, x1
-	mov.16b	v9, v1
-	mov.16b	v8, v0
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov.16b	v0, v8
-	mov.16b	v1, v9
-	mov	x1, x20
-L4:
-	fcmp	d0, d1
-	cset	w8, mi
-	b	L8
-	ldr	w8, [x1]
-	mov	w19, #0x1
-	lsl	x8, x19, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L5
-	mov	x0, x1
-	mov	x20, x1
-	mov.16b	v9, v1
-	mov.16b	v8, v0
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov.16b	v0, v8
-	mov.16b	v1, v9
-	mov	x1, x20
-L5:
-	fcmp	d0, d1
-	cset	w8, ls
-	b	L8
-	fsub	d8, d0, d1
-	b	L10
-	ldr	w8, [x1]
-	mov	w19, #0x1
-	lsl	x8, x19, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L6
-	mov	x0, x1
-	mov	x20, x1
-	mov.16b	v9, v1
-	mov.16b	v8, v0
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov.16b	v0, v8
-	mov.16b	v1, v9
-	mov	x1, x20
-L6:
-	fcmp	d0, d1
-	cset	w8, ne
-	b	L8
-	ldr	w8, [x1]
-	mov	w19, #0x1
-	lsl	x8, x19, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L7
-	mov	x0, x1
-	mov	x20, x1
-	mov.16b	v9, v1
-	mov.16b	v8, v0
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov.16b	v0, v8
-	mov.16b	v1, v9
-	mov	x1, x20
-L7:
-	fcmp	d0, d1
-	cset	w8, ge
-L8:
-	str	w19, [x1]
-	strb	w8, [x1, #0x8]
-	mov	x0, x19
-	b	L13
-	fadd	d8, d0, d1
-	b	L10
-L9:
-	mov	w0, #0x0
-	ret
-	fmul	d8, d0, d1
-L10:
-	ldr	w8, [x1]
-	mov	w9, #0x1
-	lsl	x8, x9, x8
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	tst	x8, x9
-	b.ne	L12
-L11:
-	mov	x0, x1
-	mov	x19, x1
-	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
-	mov	x1, x19
-L12:
-	mov	w8, #0x3
-	str	w8, [x1]
-	str	d8, [x1, #0x8]
-	mov	w0, #0x1
-L13:
-	ldp	x29, x30, [sp, #0x20]
-	ldp	x20, x19, [sp, #0x10]
-	ldp	d9, d8, [sp], #0x30
-	ret
 
 == gdnc::dictionary_element(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&) (234 instructions)
 	sub	sp, sp, #0x80

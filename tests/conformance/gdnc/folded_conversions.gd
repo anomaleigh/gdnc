@@ -3,7 +3,8 @@
 # covers: a float constant converted to an int out of range where it is
 # assigned, returned, passed, cast or put in a typed array (x86 gives the
 # lowest int, ARM the nearest); Color's OKHSL components (powf, cbrtf,
-# atan2f) and 8-bit components out of range; a shift by 64 or more. Run on
+# atan2f) and 8-bit components out of range; a shift by 64 or more; a
+# vector type's INF, which is not the global INF, as an integer vector. Run on
 # another CPU than the build machine's (--target linux-x86_64 from an ARM
 # Mac) to see a difference.
 const BIG: int = 1e19
@@ -14,8 +15,11 @@ const RED_BYTE = Color(1e10, 0, 0).r8
 const SHIFTED = 1 << 64
 const FLOAT_BIG = 1e19
 const FROM_NAME: int = FLOAT_BIG
+const CELL: Vector3i = Vector3.INF
 # A float folded out of a recipe that holds an object, read as a float.
 const WEAPONS = [[preload("res://gdnc/folded_math_helper.notest.gd"), sin(0.5)]]
+
+var start_cell := Vector2i.ZERO
 
 
 func returns_big() -> int:
@@ -45,3 +49,5 @@ func test():
 	var keyed := {}
 	keyed[0.0] = -0.0
 	print(keyed)
+	start_cell = Vector2.INF
+	print(start_cell, " ", CELL, " ", Vector4.INF as Vector4i)

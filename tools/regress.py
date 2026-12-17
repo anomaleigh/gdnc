@@ -15,8 +15,8 @@
   the conformance suite with stripped names, in release, on Linux
   (x86-32, arm32, x86-64 and arm64, in Docker) and in the iOS simulator, the differential fuzzer's fixed
   set of random scripts (here and on 32-bit Linux), the real projects' release
-  exports played and timed, and Godot's demo projects. Run once a batch of
-  work is merged.
+  exports played and timed, Godot's demo projects, and every other project
+  in ../gdnc-corpus compiled. Run once a batch of work is merged.
 
 Each step's output goes to build/regress/<step>.log; build/regress/summary.txt
 lists each step's result and time as it finishes, and ends with DONE. Every
@@ -199,6 +199,8 @@ STEPS = [
     # The iOS simulator: an Apple engine build, and a log that prints each engine error's code with its message.
     ("conformance_ios", "full", check("conformance", "--target", "ios-simulator")),
     ("corpus", "full", check("corpus_check")),
+    # Real projects find what GDNC wrongly refuses, so one it stops compiling is a failure.
+    ("corpus_builds", "full", check("corpus_check", str(REPO.parent / "gdnc-corpus"), "--build-only", "--leave-out", "godot-demo-projects/*")),
     # Timed too, so alone: every built-in operation, never slower compiled (tests/matrix/known_slower.txt aside).
     ("matrix", "full", check("matrix_check")),
     # Last and alone: it times games, so nothing else may load the machine.

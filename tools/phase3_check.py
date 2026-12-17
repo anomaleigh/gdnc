@@ -26,6 +26,9 @@ excluded), which must ship what the project would without GDNC, and an
 export from the addon as published, whose .gdextension names the editor's
 libraries only, which must add the export libraries' lines.
 
+tests/projects/extension, a project with another GDExtension built on
+godot-cpp, runs interpreted and compiled, in debug and release.
+
 Every run must print exactly the expected output, with no errors, warnings
 or leaks. tools/linux_check.py --project phase3 runs the same project in the
 Linux containers.
@@ -49,6 +52,8 @@ from spike2_check import gdnc_command  # noqa: E402
 import godot_version  # noqa: E402
 import package_addon  # noqa: E402
 import package_toolchain  # noqa: E402
+import zig_build  # noqa: E402
+from compare_output import game_lines  # noqa: E402
 from package_toolchain import package  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -121,6 +126,14 @@ def check_report():
     strict = gdnc_command(PROJECT, "emit-all", "--strict", str(EMIT_DIR.parent / "phase3-strict"))
     if strict.returncode != 1 or "untyped variable 'maybe'" not in strict.stderr + strict.stdout or "[strict]" not in strict.stderr + strict.stdout:
         raise CheckFailed(f"report: strict mode did not refuse untyped code (exit code {strict.returncode})\n{strict.stdout}\n{strict.stderr}")
+    # A script that does not compile fails every report, as it would the build.
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "project.godot").write_text("config_version=5\n")
+        (Path(folder) / "broken.gd").write_text("extends Node\n\n\nfunc f(:\n")
+        for options in ((), ("--strict",), ("--names",)):
+            broken = gdnc_command(Path(folder), "report", *options)
+            if broken.returncode != 1 or "res://broken.gd:4:" not in broken.stdout + broken.stderr:
+                raise CheckFailed(f"report {options}: a script that does not compile was not reported as a failure (exit code {broken.returncode})\n{broken.stdout}\n{broken.stderr}")
     print("PASS report")
 
 
@@ -189,6 +202,31 @@ def check_plugin_export(release):
     expect_output(label, result, project=PROJECT)
     expect_clean(label, result)
     print(f"PASS {label}")
+
+
+def check_unload():
+    """Godot calls nothing in GDNC's library after closing it, as it did on exit after a first export (issue #14): a crash on Windows, made one here by tests/unload."""
+    work = REPO / "build" / "phase3-unload"
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.copytree(PROJECT, work, ignore=shutil.ignore_patterns(".godot", "*.app"))
+    toolchain = Path(os.environ["GDNC_TOOLCHAIN"])
+    # The toolchain's Godot, which a library can be injected into; its version has no templates of its own installed.
+    presets = work / "export_presets.cfg"
+    template = Path.home() / "Library" / "Application Support" / "Godot" / "export_templates" / godot_version.full_version() / "macos.zip"
+    presets.write_text(re.sub(r"(\[preset\.\d+\.options\]\n)", rf'\1\ncustom_template/release="{template}"\n', re.sub(r"custom_template/release=.*\n", "", presets.read_text())))
+    try:
+        injected = work / "unload.dylib"
+        built = run(["xcrun", "clang", "-dynamiclib", "-arch", "arm64", "-o", str(injected), str(REPO / "tests" / "unload" / "unload.c")])
+        if built.returncode != 0:
+            raise CheckFailed(f"unload: building tests/unload failed\n{built.stderr}")
+        import_project(work)
+        exported = subprocess.run([str(toolchain / "gdnc"), "--headless", "--path", str(work), "--export-release", "macOS-gdnc", str(work / "Unload.app")],
+                                  capture_output=True, text=True, timeout=1200, env=dict(os.environ, DYLD_INSERT_LIBRARIES=str(injected)))
+        if exported.returncode != 0 or "GDNC: compiled scripts for" not in exported.stdout or "unload: closed" not in exported.stderr:
+            raise CheckFailed(f"unload: the export ended with code {exported.returncode}\n{exported.stdout[-2000:]}\n{exported.stderr[-4000:]}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    print("PASS unload")
 
 
 def check_library_folder_kept():
@@ -561,6 +599,45 @@ def check_export_libraries():
     print("PASS export-libraries")
 
 
+def check_other_extension():
+    """Methods of another GDExtension, built on godot-cpp, return their results without an error (issue #14), in debug and release."""
+    source = REPO / "tests" / "projects" / "extension"
+    work = REPO / "build" / "phase3-extension"
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.copytree(source, work)
+    # Against the godot-cpp library build_bridge() built, with its defines: scons would build all of it again.
+    godot_cpp = REPO / "thirdparty" / "godot-cpp"
+    built = run(["xcrun", "clang++", "-std=c++17", "-O1", "-dynamiclib", "-arch", "arm64", "-fno-exceptions", "-DMACOS_ENABLED", "-DUNIX_ENABLED", "-DTHREADS_ENABLED", "-DDEBUG_ENABLED",
+                 *(f"-I{godot_cpp / folder}" for folder in ("include", "gen/include", "gdextension")), str(work / "src" / "other.cpp"),
+                 str(godot_cpp / "bin" / "libgodot-cpp.macos.template_debug.arm64.a"), "-o", str(work / "bin" / "libother.dylib")], timeout=600)
+    if built.returncode != 0:
+        raise CheckFailed(f"extension: building it failed\n{built.stdout[-3000:]}\n{built.stderr[-3000:]}")
+    toolchain = Path(os.environ["GDNC_TOOLCHAIN"])
+    library = work / "bin" / zig_build.library_name("macos-arm64", "template_debug")
+    try:
+        # The compiler needs the extension's class. Listed here, not by a first import: Godot's editor
+        # crashes on exit after finding an extension itself (4.8, also without GDNC).
+        (work / ".godot").mkdir()
+        (work / ".godot" / "extension_list.cfg").write_text("res://bin/gdnc.gdextension\nres://other.gdextension\n")
+        import_project(work)
+        runs = {}
+        for config in ("template_debug", "template_release"):
+            # As in phase6_check: the release build in the debug library's place.
+            result = run([str(toolchain / "gdnc"), "--headless", "--path", str(work), "--script", str(toolchain / "gdnc_cli.gd"), "--", "build", "--target", "macos-arm64", "--config", config, str(library)], timeout=900)
+            if "gdnc: built" not in result.stdout:
+                raise CheckFailed(f"extension: gdnc build failed\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
+            runs["interpreted"] = run([GODOT, "--headless", "--path", str(work)])
+            runs[config] = run([GODOT, "--headless", "--path", str(work), "--", "--gdnc"])
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    expected = game_lines(runs["interpreted"].stdout)
+    for label, result in runs.items():
+        if game_lines(result.stdout) != expected or len(expected) != 6:
+            raise CheckFailed(f"extension, {label}: printed {game_lines(result.stdout)}, not {expected}\n{result.stderr[-3000:]}")
+        expect_clean(f"extension, {label}", result)
+    print("PASS extension")
+
+
 def main():
     try:
         check_interpreted()
@@ -572,6 +649,8 @@ def main():
         os.environ["GDNC_TOOLCHAIN"] = str(package(link_zig=True, targets=["macos-arm64"]))
         check_plugin_export(release=False)
         check_plugin_export(release=True)
+        check_other_extension()
+        check_unload()
         check_library_folder_kept()
         check_apostrophe_path()
         check_excluded_scripts()

@@ -31,6 +31,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <type_traits>
 #include <vector>
@@ -82,14 +83,6 @@ private:
 	friend void release_debug_names();
 };
 
-// The locals of a frame, as names and values: a snapshot generated code
-// takes where a debugger may read it (GDNC_LINE). A Variant local is in
-// memory already, so the snapshot keeps where it is and the debugger reads
-// its value when it lists it; a plain value (int, float, Vector2...), which
-// may be in a register, is copied, into the same slot each time. So taking
-// one makes no engine call and allocates nothing after the frame's first;
-// the names are the generated code's string literals, made into Strings
-// only when listed.
 // A local the snapshot shows as null until written (debug_written()).
 template <typename T>
 struct Written {
@@ -97,85 +90,85 @@ struct Written {
 	T value;
 };
 
-struct DebugLocals {
-	std::vector<const char *> names;
-	std::vector<const void *> places; // A Variant local's, or nullptr: `values` holds a copy.
-	// Builds the value of the local at `places` (a gdnc::NativeArray), or nullptr: `places` is a Variant.
-	std::vector<godot::Variant (*)(const void *)> makers;
-	std::vector<godot::Variant> values; // Plain values only: no reference to keep anything alive.
-	size_t count = 0;
-	size_t noted = 0; // Slots whose name and place this frame has set.
-
-	// A frame's snapshots add the same locals in the same order (its
-	// function's snapshot lambda), so after its first only plain values
-	// are written: a Variant local's place and every name stay. Lists are
-	// reused by the thread's later frames (DebugFrame::new_locals()).
-	template <typename T>
-	[[gnu::always_inline]] void add(const char *p_name, const T &p_value) {
-		if (unlikely(count == noted)) {
-			note(p_name, nullptr, nullptr);
-		}
-		assign(values[count++], p_value);
-	}
-	template <typename T>
-	[[gnu::always_inline]] void add(const char *p_name, std::reference_wrapper<const T> p_value) {
+// The value the debugger shows for a snapshot's entry, from its bytes.
+template <typename T>
+struct DebugEntry {
+	static godot::Variant make(const void *p_entry) { return *static_cast<const T *>(p_entry); }
+};
+// A local no code uses, so compiled code has none: null, as the interpreter's is.
+template <>
+struct DebugEntry<std::nullptr_t> {
+	static godot::Variant make(const void *) { return godot::Variant(); }
+};
+template <typename T>
+struct DebugEntry<std::reference_wrapper<const T>> {
+	static godot::Variant make(const void *p_entry) {
 		static_assert(std::is_same_v<T, LocalVariant> || std::is_same_v<T, godot::Variant>, "debug_value() passes only Variants by reference");
-		if (unlikely(count == noted)) {
-			note(p_name, &as_variant(p_value.get()), nullptr);
-		}
-		count++;
+		return as_variant(static_cast<const std::reference_wrapper<const T> *>(p_entry)->get());
 	}
-	template <typename T>
-	[[gnu::always_inline]] void add(const char *p_name, std::reference_wrapper<const NativeArray<T>> p_value) {
-		if (unlikely(count == noted)) {
-			note(p_name, &p_value.get(), &NativeArray<T>::debug_variant);
-		}
-		count++;
+};
+template <typename T>
+struct DebugEntry<std::reference_wrapper<const NativeArray<T>>> {
+	static godot::Variant make(const void *p_entry) { return static_cast<const std::reference_wrapper<const NativeArray<T>> *>(p_entry)->get().variant(); }
+};
+template <typename T>
+struct DebugEntry<Written<T>> {
+	static godot::Variant make(const void *p_entry) {
+		const Written<T> &entry = *static_cast<const Written<T> *>(p_entry);
+		return entry.written ? godot::Variant(entry.value) : godot::Variant();
 	}
-	// A local null until written (debug_written()): its value, or null.
-	template <typename T>
-	[[gnu::always_inline]] void add(const char *p_name, const Written<T> &p_value) {
-		if (unlikely(count == noted)) {
-			note(p_name, nullptr, nullptr);
-		}
-		if (p_value.written) {
-			assign(values[count], p_value.value);
-		} else {
-			clear(values[count]);
-		}
-		count++;
-	}
-	template <typename T>
-	[[gnu::always_inline]] void add(const char *p_name, const Written<const NativeArray<T> *> &p_value) {
-		if (unlikely(count == noted)) {
-			note(p_name, nullptr, nullptr);
-		}
-		// Noted again each time: the array once written, else null.
-		places[count] = p_value.written ? p_value.value : nullptr;
-		makers[count] = p_value.written ? &NativeArray<T>::debug_variant : nullptr;
-		if (!p_value.written) {
-			clear(values[count]);
-		}
-		count++;
-	}
-
-private:
-	void note(const char *p_name, const void *p_place, godot::Variant (*p_maker)(const void *)) {
-		if (noted == values.size()) {
-			names.push_back(p_name);
-			places.push_back(p_place);
-			makers.push_back(p_maker);
-			values.emplace_back();
-		} else {
-			names[noted] = p_name;
-			places[noted] = p_place;
-			makers[noted] = p_maker;
-		}
-		noted++;
+};
+template <typename T>
+struct DebugEntry<Written<const NativeArray<T> *>> {
+	static godot::Variant make(const void *p_entry) {
+		const Written<const NativeArray<T> *> &entry = *static_cast<const Written<const NativeArray<T> *> *>(p_entry);
+		return entry.written ? entry.value->variant() : godot::Variant();
 	}
 };
 
-// A local as the snapshot takes it (DebugLocals::add()): a plain value
+// The locals of a frame: a snapshot generated code takes where a debugger
+// may read it (GDNC_LINE), of the locals GDScript lists at that line. A
+// Variant local is in memory already, so the snapshot keeps where it is; a
+// plain value (int, float, Vector2...), which may be in a register, is
+// copied. Taking one only stores them one after the other: no engine call,
+// and no allocation once `bytes` has grown. The debugger makes the names and
+// Variants when it lists them (list_locals()). Compile time depends on it: a
+// long function takes hundreds of snapshots, each of dozens of locals.
+struct DebugLocals {
+	static constexpr size_t ALIGNMENT = 8;
+	// What a snapshot of these types holds, in order.
+	struct Layout {
+		size_t count;
+		godot::Variant (*const *makers)(const void *);
+		const size_t *sizes; // In bytes, each rounded up to ALIGNMENT.
+	};
+
+	const char *names = ""; // Separated by commas.
+	const Layout *layout = nullptr; // nullptr: no snapshot yet.
+	std::vector<uint8_t> bytes; // Plain values and addresses only: no reference to keep anything alive.
+
+	template <typename... T>
+	[[gnu::always_inline]] void take(const char *p_names, T... p_values) {
+		static_assert((true && ... && (std::is_trivially_copyable_v<T> && alignof(T) <= ALIGNMENT)));
+		static constexpr godot::Variant (*makers[])(const void *) = { &DebugEntry<T>::make..., nullptr };
+		static constexpr size_t sizes[] = { padded(sizeof(T))..., 0 };
+		static constexpr Layout type_layout = { sizeof...(T), makers, sizes };
+		constexpr size_t size = (size_t(0) + ... + padded(sizeof(T)));
+		if (unlikely(bytes.size() < size)) {
+			grow(size);
+		}
+		names = p_names;
+		layout = &type_layout;
+		[[maybe_unused]] uint8_t *entry = bytes.data();
+		((std::memcpy(entry, &p_values, sizeof(T)), entry += padded(sizeof(T))), ...);
+	}
+
+private:
+	static constexpr size_t padded(size_t p_size) { return (p_size + ALIGNMENT - 1) & ~(ALIGNMENT - 1); }
+	[[gnu::noinline, gnu::cold]] void grow(size_t p_size) { bytes.resize(p_size); }
+};
+
+// A local as the snapshot takes it (DebugLocals::take()): a plain value
 // (int, float, Vector2...) copied, which leaves it in a register; a Variant
 // by reference, as copying one is an engine call.
 template <typename T>
@@ -259,13 +252,14 @@ public:
 	DebugFrame(const DebugFrame &) = delete;
 	DebugFrame &operator=(const DebugFrame &) = delete;
 
-	// The locals snapshot, emptied for generated code to fill.
-	DebugLocals &refresh_locals() {
+	// Takes the locals snapshot: the names, separated by commas, and the
+	// locals (debug_value(), debug_written()), in the order GDScript lists them.
+	template <typename... T>
+	[[gnu::always_inline]] void snapshot(const char *p_names, T... p_values) {
 		if (unlikely(locals == nullptr)) {
 			locals = new_locals();
 		}
-		locals->count = 0;
-		return *locals;
+		locals->take(p_names, p_values...);
 	}
 	// The locals as of the last snapshot (none if no debugger is attached).
 	void list_locals(godot::PackedStringArray &r_names, godot::Array &r_values) const;
@@ -355,8 +349,7 @@ DebugFunction *first_debug_function();
 #ifdef DEBUG_ENABLED
 // Where GDScript has OPCODE_LINE: lets an attached debugger stop there.
 // m_snapshot is the generated statement that copies the function's locals
-// into gdnc_frame.refresh_locals(); it runs only while a debugger is
-// attached. gdnc_debugging is the function's own copy of debugger_active,
+// (gdnc_frame.snapshot()); it runs only while a debugger is attached. gdnc_debugging is the function's own copy of debugger_active,
 // so the compiler sees it cannot change inside a loop.
 //
 // The interpreter's debugger reads a frame's locals only when it stops;

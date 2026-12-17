@@ -1,0 +1,16 @@
+; GDNC test project with another GDExtension, as add-ons bring: src/, built
+; on godot-cpp. Its methods write their results as godot-cpp does, not as
+; the engine's own do. tools/phase3_check.py (`extension`) runs it
+; interpreted and compiled; the output and the errors must be the same.
+
+config_version=5
+
+[application]
+
+config/name="GDNC Extension"
+run/main_scene="res://main.tscn"
+
+[rendering]
+
+; Required by Godot to export for Apple Silicon (arm64) macOS.
+textures/vram_compression/import_etc2_astc=true

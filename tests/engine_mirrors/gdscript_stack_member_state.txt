@@ -1,0 +1,46 @@
+void GDScriptFunction::debug_get_stack_member_state(int p_line, List<Pair<StringName, int>> *r_stackvars) const {
+	int oc = 0;
+	HashMap<StringName, _GDFKC> sdmap;
+	for (const StackDebug &sd : stack_debug) {
+		if (sd.line >= p_line) {
+			break;
+		}
+
+		if (sd.added) {
+			if (!sdmap.has(sd.identifier)) {
+				_GDFKC d;
+				d.order = oc++;
+				d.pos.push_back(sd.pos);
+				sdmap[sd.identifier] = d;
+
+			} else {
+				sdmap[sd.identifier].pos.push_back(sd.pos);
+			}
+		} else {
+			ERR_CONTINUE(!sdmap.has(sd.identifier));
+
+			sdmap[sd.identifier].pos.pop_back();
+			if (sdmap[sd.identifier].pos.is_empty()) {
+				sdmap.erase(sd.identifier);
+			}
+		}
+	}
+
+	List<_GDFKCS> stackpositions;
+	for (const KeyValue<StringName, _GDFKC> &E : sdmap) {
+		_GDFKCS spp;
+		spp.id = E.key;
+		spp.order = E.value.order;
+		spp.pos = E.value.pos.back()->get();
+		stackpositions.push_back(spp);
+	}
+
+	stackpositions.sort();
+
+	for (_GDFKCS &E : stackpositions) {
+		Pair<StringName, int> p;
+		p.first = E.id;
+		p.second = E.pos;
+		r_stackvars->push_back(p);
+	}
+}

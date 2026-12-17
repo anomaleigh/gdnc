@@ -5,6 +5,73 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc6 for Godot 4.8 (2026-12-17)
+
+### Changed
+
+- **`==` on untyped numbers is faster.** It is now computed in place, as
+  `+`, `<` and the other operators already were. The benchmarks that use it
+  most take 4 to 6 % less time on macOS.
+- **Passing constant text to your own functions is faster.** In calls such as
+  `amount_of(stock, "wood")` or `in_state(state, &"run")`, the text is no
+  longer copied when the function only reads it. A benchmark made of such
+  calls takes 40 % less time on macOS.
+- **Debug builds are faster with the debugger attached**, as when run from
+  the editor: the benchmarks take about 28 % less time on macOS.
+- **Debug builds check the arguments of `absi()`, `floori()` and the like
+  faster**, when untyped code calls them with numbers.
+- **Loops over typed local arrays are faster.** Where a `range()` loop
+  indexes an `Array[bool]`, `Array[int]` or `Array[float]` that stays in its
+  function, the bounds are checked once before the loop instead of at every
+  element. A segmented sieve takes 27 % less time in Chrome and 9 % less on
+  macOS. Found with antzGames' (github) comparison with C++.
+
+### Fixed
+
+- **`self[key]` finds every member in release exports.** Where a name built
+  at run time was used in `object[key]`, `key in object`, an animation
+  track's path, `rpc_config()` or `get_node_and_resource()`, and nothing else
+  in the project named the member, the name was left out of the export and
+  the code read `null`. The export now keeps every name of such a project,
+  as it already did for `call()` and `get()`.
+- **Calls to other GDExtensions no longer log an error.** Each typed call to
+  a method or property of an add-on's class that returns a Dictionary
+  printed `Parameter "_p" is null`. The value was right. Found and traced by
+  Captain7seven (github).
+- **Built-in scripts are compiled however the scene is written.** One whose
+  `[sub_resource]` header does not read as Godot's editor saves it (the ID
+  first, a number as the ID, as in scenes from older versions or tools) was
+  left out of the export, and its node did nothing. An export also keeps a
+  built-in script's `resource_name` and metadata.
+- **`gdnc emit` and `emit-all` leave your files alone.** They deleted every
+  `.cpp` and `.h` file in the output folder. Only files GDNC wrote are now
+  replaced, and it refuses to write over any other.
+- **`gdnc emit-all` works on a project never opened in the editor** that has
+  built-in scripts.
+- **`gdnc report` exits with code 1 when a script does not compile.**
+- **Symbol files of replaced Linux and Android exports are deleted.** They
+  stayed in `.godot/gdnc/symbols`, one set for every export.
+- **Loading a script again behaves as in Godot in every cache mode.**
+  `ResourceLoader.load()` with `CACHE_MODE_IGNORE` reloads the script in
+  place, so its static variables start again; it gave a second script that
+  kept them. `CACHE_MODE_REPLACE` leaves them alone; it reset them.
+- **The first export of a project no longer ends in a crash.** On Windows,
+  an export from the command line could finish and then exit with
+  0xC0000005, as Godot called GDNC's library after closing it. The exported
+  game was complete. Reported and traced by Captain7seven (github).
+- **`is_same()` on constant arrays and dictionaries answers as in Godot.**
+  Two constants with equal contents were one object in compiled code, and a
+  constant inside another, or read from an inner class, was a copy.
+- **Debug builds of scripts with very long functions compile quickly.** A
+  function of hundreds of lines with dozens of variables could take minutes
+  to compile. Found in Pixelorama. Release builds were not affected.
+- **The debugger lists only the variables in scope**, in GDScript's order.
+  It also listed ones whose block had ended or not started.
+- **A vector type's `INF` given to an integer vector compiles.** A script
+  with `var cell: Vector2i` and `cell = Vector2.INF` was refused with "GDNC
+  bug: this constant...", which stopped the whole export. Found in
+  Pixelorama.
+
 ## 1.0.0-rc5 for Godot 4.8 (2026-12-16)
 
 ### Added

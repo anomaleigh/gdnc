@@ -394,6 +394,9 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 				// compare, with the step's sign tested once here.
 				declare_local("int64_t", v + "flip", vformat("%sstep < 0 ? -1 : 0", v));
 			}
+			if (!conversion) {
+				check_native_ranges(variable, v);
+			}
 			open_loop(loop, v + "more");
 			value = v + "count";
 			value_kind = Kind::INT;
@@ -769,7 +772,7 @@ bool ScriptEmitter::emit_assert(const IROp &p_op) {
 
 // The engine class to type a container with for elements of engine
 // class `p_class`. Compiled, project scripts are GDNCScripts, which the
-// runtime counts as GDScripts (is_engine_class() in gdnc_runtime.cpp)
+// runtime counts as GDScripts (is_engine_class() in gdnc_runtime_calls.cpp)
 // but the engine's own container checks do not; so Array[GDScript]
 // holds Scripts. get_typed_class_name() then says Script.
 String ScriptEmitter::container_class(const StringName &p_class) {
@@ -1543,12 +1546,13 @@ bool ScriptEmitter::emit_native_array_op(const IROp &p_op, const IRAddress &p_ar
 		line(vformat("%s.clear();", array));
 		return true;
 	}
+	const String fits = range_checks.has(current_op) ? ", " + range_checks[current_op] : String();
 	if (p_op.op == StringName("get")) {
 		const IRAddress &index = address(p_op, "index");
 		line("{");
 		depth++;
 		line(vformat("%s element;", cpp_type(element)));
-		line(vformat("if (!%s.get(%s, element)) {", array, read(index)));
+		line(vformat("if (!%s.get(%s, element%s)) {", array, read(index), fits));
 		depth++;
 		// Release: GET_INDEXED_VALIDATED goes on, its target as it was.
 		line(index_failure(array + ".variant()", read(index), address(p_op, "target"), false));
@@ -1565,7 +1569,7 @@ bool ScriptEmitter::emit_native_array_op(const IROp &p_op, const IRAddress &p_ar
 	if (p_op.op == StringName("set")) {
 		const IRAddress &index = address(p_op, "index");
 		const IRAddress &value = address(p_op, "source");
-		line(vformat("if (!%s.set(%s, %s)) {", array, read(index), read_native(value)));
+		line(vformat("if (!%s.set(%s, %s%s)) {", array, read(index), read_native(value), fits));
 		depth++;
 		// As emit_indexed(): an Array's write is SET_KEYED's, and goes on in release.
 		line(fail_runtime_or(vformat("gdnc::keyed_set_error(%s.variant(), gdnc::as_variant(%s), gdnc::as_variant(%s))", array, read(index), read_native(value)), ""));
@@ -1638,6 +1642,90 @@ static bool reads_value(const IROp &p_op, const String &p_key) {
 	}();
 	const Vector<String> *keys = reads.getptr(p_op.op);
 	return keys != nullptr && keys->has(p_key);
+}
+
+// At the `for` of a range loop, before its C++ `while`: where the body
+// indexes a native array by the loop's variable `p_variable`, or by it plus
+// or minus an int the loop does not change, declares a bool saying the whole
+// range is inside the array (gdnc::range_fits()), for emit_native_array_op().
+// The array's size must not change in the loop either. Nothing but this
+// function's ops can write any of these.
+void ScriptEmitter::check_native_ranges(const IRAddress &p_variable, const String &p_v) {
+	if (native_arrays.is_empty() || p_variable.mode != Address::LOCAL_VARIABLE || kind_of(p_variable.type) != Kind::INT) {
+		return;
+	}
+	const Vector<IROp> &ops = function->ops;
+	int end = current_op + 1;
+	for (int nesting = 1; end < ops.size(); end++) {
+		nesting += ops[end].op == StringName("start_for") ? 1 : (ops[end].op == StringName("endfor") ? -1 : 0);
+		if (nesting == 0) {
+			break;
+		}
+	}
+	const auto same = [](const IRAddress &a, const IRAddress &b) { return a.mode == b.mode && a.slot == b.slot; };
+	// Whether each op of the body naming `p_address` passes `p_allowed`.
+	const auto only = [&](const IRAddress &p_address, auto p_allowed) {
+		for (int i = current_op + 1; i < end; i++) {
+			for (const IRField &field : ops[i].fields) {
+				bool named = false;
+				field.for_each_address([&](const IRAddress &a) { named = named || same(a, p_address); });
+				if (named && !p_allowed(ops[i], String(field.key))) {
+					return false;
+				}
+			}
+		}
+		return true;
+	};
+	const auto unchanged = [&](const IRAddress &p_address) {
+		return p_address.mode == Address::CONSTANT || ((p_address.mode == Address::LOCAL_VARIABLE || p_address.mode == Address::FUNCTION_PARAMETER) && only(p_address, reads_value));
+	};
+	const auto keeps_size = [](const IROp &p_op, const String &) {
+		return p_op.op == StringName("get") || p_op.op == StringName("set") || (p_op.op == StringName("call_builtin_type") && (text(p_op, "method") == "size" || text(p_op, "method") == "fill"));
+	};
+	if (!unchanged(p_variable)) {
+		return;
+	}
+	HashMap<String, String> declared; // The call -> its bool.
+	for (int i = current_op + 1; i < end; i++) {
+		const IRAddress *array = ops[i].op == StringName("get") || ops[i].op == StringName("set") ? native_array_of(ops[i]) : nullptr;
+		if (array == nullptr || !only(*array, keeps_size)) {
+			continue;
+		}
+		const IRAddress &index = address(ops[i], "index");
+		String first;
+		if (same(index, p_variable)) {
+			first = p_v + "from";
+		} else if (index.mode == Address::TEMPORARY) {
+			// The op that made the index, in the straight-line code before.
+			int made = i - 1;
+			while (made > current_op && (op_flags(ops[made].op) & OP_STRAIGHT) && !((op_flags(ops[made].op) & OP_WRITES) && same(address(ops[made], "target"), index))) {
+				made--;
+			}
+			if (ops[made].op != StringName("binary_operator")) {
+				continue;
+			}
+			const Variant::Operator operation = operator_from_name(text(ops[made], "operator"));
+			const IRAddress &left = address(ops[made], "left");
+			const IRAddress &right = address(ops[made], "right");
+			if (kind_of(left.type) != Kind::INT || kind_of(right.type) != Kind::INT) {
+				continue;
+			}
+			if (same(left, p_variable) && unchanged(right) && (operation == Variant::OP_ADD || operation == Variant::OP_SUBTRACT)) {
+				first = vformat("gdnc::%s(%sfrom, %s)", operation == Variant::OP_ADD ? "wrap_add" : "wrap_sub", p_v, read(right));
+			} else if (same(right, p_variable) && unchanged(left) && operation == Variant::OP_ADD) {
+				first = vformat("gdnc::wrap_add(%s, %sfrom)", read(left), p_v);
+			}
+		}
+		if (first.is_empty()) {
+			continue;
+		}
+		const String check = vformat("gdnc::range_fits(%sfrom, %sto, %sstep, %s, %s.size())", p_v, p_v, p_v, first, read(*array));
+		if (!declared.has(check)) {
+			declared[check] = vformat("%sfits%d", p_v, declared.size());
+			declare_local("bool", declared[check], check);
+		}
+		range_checks[i] = declared[check];
+	}
 }
 
 // Types the untyped locals whose every value is an int, a float, a bool or

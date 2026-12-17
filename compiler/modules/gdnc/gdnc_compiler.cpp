@@ -20,6 +20,7 @@
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
 #include "core/string/print_string.h"
+#include "core/variant/variant_parser.h"
 #include "core/version.h"
 #include "editor/export/lipo.h"
 #include "editor/file_system/editor_file_system.h"
@@ -405,23 +406,116 @@ String GDNCCompiler::write_fat(const String &p_out, const PackedStringArray &p_s
 	return LipO::create_file(p_out, files) ? String() : String("LipO could not combine the slices");
 }
 
+namespace {
+
+// A built-in GDScript in a scene or resource's text: the range of its
+// section's header, and that of its source property (-1 without one).
+struct BuiltinScript {
+	String id;
+	int from = 0;
+	int to = 0;
+	int source_from = -1;
+	int source_to = -1;
+};
+
+// The position after what starts at `p_at` in text VariantParser reads, when
+// that is a string or a comment; otherwise `p_at`.
+int skip_string_or_comment(const String &p_text, int p_at) {
+	const int length = p_text.length();
+	if (p_text[p_at] == '"') {
+		// Up to its closing quote (\" and \\ are escaped).
+		for (p_at++; p_at < length && p_text[p_at] != '"'; p_at += p_text[p_at] == '\\' ? 2 : 1) {
+		}
+		return MIN(p_at + 1, length);
+	}
+	if (p_text[p_at] == ';') {
+		const int end = p_text.find_char('\n', p_at);
+		return end < 0 ? length : end;
+	}
+	return p_at;
+}
+
+// The built-in GDScripts of the text scene or resource `p_text`, however its
+// headers are written: Godot's saver puts the type first and an ID in
+// quotes, but its loader takes any order, spacing and number IDs, as tools,
+// hand edits and older formats write them.
+Vector<BuiltinScript> builtin_scripts_in(const String &p_text) {
+	Vector<BuiltinScript> scripts;
+	if (!p_text.contains("\"GDScript\"")) {
+		return scripts;
+	}
+	const int length = p_text.length();
+	bool in_script = false; // In the section of the last of `scripts`.
+	for (int at = 0; at < length;) {
+		const int skipped = skip_string_or_comment(p_text, at);
+		if (skipped > at || is_whitespace(p_text[at])) {
+			at = MAX(skipped, at + 1);
+			continue;
+		}
+		// A section's header, or a property: its name, then a value, which
+		// ends at a line's end outside brackets.
+		const int from = at;
+		const bool header = p_text[at] == '[';
+		int depth = 0;
+		for (; at < length; at++) {
+			const int end = skip_string_or_comment(p_text, at);
+			if (end > at) {
+				at = end - 1;
+				continue;
+			}
+			const char32_t c = p_text[at];
+			if (c == '[' || c == '(' || c == '{') {
+				depth++;
+			} else if (c == ']' || c == ')' || c == '}') {
+				depth--;
+				if (header && depth == 0) {
+					at++;
+					break;
+				}
+			} else if (c == '\n' && depth <= 0) {
+				break;
+			}
+		}
+		at = MIN(at, length);
+		if (!header) {
+			const int equals = p_text.find_char('=', from);
+			if (in_script && equals >= 0 && equals < at && p_text.substr(from, equals - from).strip_edges() == "script/source") {
+				scripts.write[scripts.size() - 1].source_from = from;
+				scripts.write[scripts.size() - 1].source_to = at;
+			}
+			continue;
+		}
+		VariantParser::StreamString stream;
+		stream.s = p_text.substr(from, at - from);
+		VariantParser::Tag tag;
+		String error;
+		int line = 1;
+		in_script = VariantParser::parse_tag(&stream, line, error, tag) == OK && tag.name == "sub_resource" && tag.fields.has("type") && tag.fields.has("id") && String(tag.fields["type"]) == "GDScript";
+		if (in_script) {
+			BuiltinScript script;
+			script.id = tag.fields["id"];
+			script.from = from;
+			script.to = at;
+			scripts.push_back(script);
+		}
+	}
+	return scripts;
+}
+
+} // namespace
+
 PackedStringArray GDNCCompiler::find_builtin_scripts(const String &p_file) {
 	PackedStringArray paths;
 	// In any case, as Godot's loaders read extensions.
 	const String extension = p_file.get_extension().to_lower();
 	if (extension == "tscn" || extension == "tres") {
 		const Vector<uint8_t> data = FileAccess::get_file_as_bytes(p_file);
-		// Headers as the text saver writes them, each starting a line. Read,
-		// not loaded: loading would compile every built-in script, and fill
+		// Read, not loaded: loading would compile every built-in script, and fill
 		// the resource cache, before leave_out() hides the files an export
 		// leaves out.
 		const String text = String::utf8((const char *)data.ptr(), data.size());
-		const String header = "[sub_resource type=\"GDScript\" id=\"";
-		for (int at = text.find(header); at >= 0; at = text.find(header, at + 1)) {
-			const int id_end = text.find("\"", at + header.length());
-			if ((at == 0 || text[at - 1] == '\n') && id_end >= 0) {
-				paths.push_back(p_file + "::" + text.substr(at + header.length(), id_end - at - header.length()));
-			}
+		for (const BuiltinScript &script : builtin_scripts_in(text)) {
+			paths.push_back(p_file + "::" + script.id);
 		}
 	} else {
 		// Only a file with a GDScript sub-resource is loaded, to find its
@@ -462,6 +556,7 @@ String GDNCCompiler::report(const PackedStringArray &p_paths) {
 	const BuiltinScriptsScope builtin_scope;
 	PackedStringArray paths = p_paths;
 	paths.sort();
+	last_error = String();
 	String text;
 	String summary;
 	int total = 0;
@@ -470,6 +565,7 @@ String GDNCCompiler::report(const PackedStringArray &p_paths) {
 		String error;
 		if (!compile_for_emit(path, classes, error)) {
 			text += error + "\n";
+			last_error += error + "\n";
 			continue;
 		}
 		int count = 0;
@@ -796,6 +892,7 @@ void compile_project(const PackedStringArray &p_paths, bool p_strict, gdnc::Proj
 		r_project.source_files.push_back(ProjectSettings::get_singleton()->globalize_path(ir_class.script_path));
 	}
 	gdnc::assign_class_ids(r_project);
+	gdnc::find_shared_constants(r_project);
 	// Strict mode: untyped code is an error, reported with the others.
 	if (p_strict) {
 		for (int i = 0; i < r_project.classes.size(); i++) {
@@ -833,40 +930,17 @@ gdnc::NameAnalysis analyse_project_names(const gdnc::Project &p_project, const D
 // bridge/src/gdnc_script.cpp), without its source. Each is changed in place,
 // so whatever refers to it (a node, a resource's script) is unchanged.
 String rewrite_builtin_scripts(const String &p_text, const String &p_path) {
-	const String header = "[sub_resource type=\"GDScript\" id=\"";
-	const String source = "script/source = \"";
-	const int length = p_text.length();
 	String out;
 	int from = 0;
-	for (int at = p_text.find(header); at >= 0; at = p_text.find(header, at + 1)) {
-		const int id_end = p_text.find("\"", at + header.length());
-		const int line_end = p_text.find("\n", at);
-		// A header starts a line, and is not inside a source already left out.
-		if (at < from || (at > 0 && p_text[at - 1] != '\n') || id_end < 0 || line_end < id_end) {
-			continue;
+	for (const BuiltinScript &script : builtin_scripts_in(p_text)) {
+		out += p_text.substr(from, script.from - from) + "[sub_resource type=\"GDNCScript\" id=\"" + script.id + "\"]\nscript/compiled = \"" + (p_path + "::" + script.id).c_escape_multiline() + "\"";
+		from = script.to;
+		if (script.source_from >= 0) {
+			out += p_text.substr(from, script.source_from - from);
+			from = script.source_to;
 		}
-		const String id = p_text.substr(at + header.length(), id_end - at - header.length());
-		out += p_text.substr(from, at - from) + "[sub_resource type=\"GDNCScript\" id=\"" + id + "\"]\nscript/compiled = \"" + (p_path + "::" + id).c_escape_multiline() + "\"\n";
-		// The section's other properties, up to the next section.
-		int pos = line_end + 1;
-		while (pos < length && p_text[pos] != '[') {
-			int end = pos;
-			const bool is_source = p_text.substr(pos, source.length()) == source;
-			if (is_source) {
-				// A string, up to its closing quote (\" and \\ are escaped).
-				for (end += source.length(); end < length && p_text[end] != '"'; end += p_text[end] == '\\' ? 2 : 1) {
-				}
-			}
-			end = end < length ? p_text.find("\n", end) : -1;
-			const int next = end < 0 ? length : end + 1;
-			if (!is_source) {
-				out += p_text.substr(pos, next - pos);
-			}
-			pos = next;
-		}
-		from = pos;
 	}
-	return from == 0 ? p_text : out + p_text.substr(from);
+	return out + p_text.substr(from);
 }
 
 // Writes the pack Run Compiled loads over the project
@@ -889,6 +963,7 @@ String write_builtin_overlay(const PackedStringArray &p_paths) {
 		DirAccess::remove_absolute(pack);
 		return String();
 	}
+	DirAccess::make_dir_recursive_absolute(pack.get_base_dir()); // Not there in a project never opened.
 	PCKPacker packer;
 	if (packer.pck_start(pack + ".part") != OK) {
 		return vformat("gdnc: cannot write %s", pack);
@@ -952,8 +1027,9 @@ String GDNCCompiler::names_report(const PackedStringArray &p_paths, const Dictio
 			reported.push_back(error);
 		}
 	}
+	last_error = String("\n").join(reported);
 	if (!reported.is_empty()) {
-		return String("\n").join(reported);
+		return last_error;
 	}
 	return gdnc::format_names(analyse_project_names(project, p_options));
 }
@@ -1035,11 +1111,23 @@ String GDNCCompiler::emit_cpp(const PackedStringArray &p_paths, const String &p_
 	if (DirAccess::make_dir_recursive_absolute(p_out_dir) != OK) {
 		return vformat("gdnc: cannot create %s", p_out_dir);
 	}
-	// Remove files from an earlier emit, which a build would otherwise compile.
+	// Remove files from an earlier emit, which a build would otherwise
+	// compile. Any other file is the folder's owner's: it stays, and none is
+	// written over.
+	Vector<String> earlier;
 	for (const String &file : DirAccess::get_files_at(p_out_dir)) {
-		if (file.ends_with(".cpp") || file.ends_with(".h")) {
-			DirAccess::remove_absolute(p_out_dir.path_join(file));
+		const String path = p_out_dir.path_join(file);
+		if (!file.ends_with(".cpp") && !file.ends_with(".h")) {
+			continue;
 		}
+		if (FileAccess::get_file_as_string(path).begins_with("// Generated by gdnc")) {
+			earlier.push_back(path);
+		} else if (files.has(file) || file == "build_key.cpp") {
+			return vformat("gdnc: %s is not a file gdnc wrote; give an output folder of its own", path);
+		}
+	}
+	for (const String &path : earlier) {
+		DirAccess::remove_absolute(path);
 	}
 	for (int i = 0; i < files.size(); i++) {
 		const String file = p_out_dir.path_join(files[i]);

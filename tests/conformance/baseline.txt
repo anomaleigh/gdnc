@@ -123,6 +123,7 @@ PASS res://gdnc/callable_values.gd
 PASS res://gdnc/cast_results.gd
 PASS res://gdnc/component_constructors.gd
 PASS res://gdnc/conditions.gd
+PASS res://gdnc/constant_identity.gd
 PASS res://gdnc/constant_nested_read_only.gd
 PASS res://gdnc/constructor_conversions.gd
 PASS res://gdnc/container_lifetimes.gd
@@ -219,6 +220,7 @@ PASS res://gdnc/method_callable_initializer.gd
 PASS res://gdnc/moved_temporaries.gd
 PASS res://gdnc/name_comparisons.gd
 PASS res://gdnc/native_array_edges.gd
+PASS res://gdnc/native_array_ranges.gd
 PASS res://gdnc/native_array_reads.gd
 PASS res://gdnc/native_array_writes.gd
 PASS res://gdnc/native_arrays.gd
@@ -270,6 +272,7 @@ PASS res://gdnc/replaced_script_state.gd
 PASS res://gdnc/rpc_config.gd
 PASS res://gdnc/scalar_conversions.gd
 PASS res://gdnc/script_argument_classes.gd
+PASS res://gdnc/script_cache_modes.gd
 PASS res://gdnc/script_constant_map.gd
 PASS res://gdnc/script_extension_case.gd
 PASS res://gdnc/script_hooks_per_level.gd

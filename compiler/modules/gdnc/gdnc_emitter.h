@@ -27,6 +27,24 @@
 
 namespace gdnc {
 
+// The object a constant Array or Dictionary is (what is_same() compares);
+// null for any other value.
+const void *container_identity(const Variant &p_value);
+
+// A constant Array or Dictionary several constants or classes hold: Godot
+// holds one object, so compiled code must too (find_shared_constants()).
+struct SharedConstant {
+	Variant value; // Keeps the object, and so its identity.
+	int owner = -1; // The class whose code builds it: the first that uses it.
+	Vector<int> users; // The other classes that take it from the owner.
+	int accessor = -1; // gdnc_script_<owner>::shared_constant_<accessor>(), if `users` has any.
+	int uses_inside = 0; // How many places in other constants hold it.
+	bool used_alone = false; // A constant or an op names it.
+	// Whether a constant holding it must take it from its accessor, rather
+	// than be decoded whole with a copy of it inside.
+	bool is_element() const { return uses_inside > (used_alone ? 0 : 1); }
+};
+
 // Every script of a build, as compiled by pass 1 of `gdnc emit`. Script n
 // is emitted as script_<n>.cpp, in namespace gdnc_script_<n>.
 struct Project {
@@ -64,7 +82,12 @@ struct Project {
 	// (gdnc::run_loop()), as a browser only moves to a function's optimised
 	// code at a call.
 	bool split_loops = false;
+	// The constant containers of every class, by container_identity().
+	HashMap<const void *, SharedConstant> shared_constants;
 };
+
+// Fills `r_project.shared_constants`, once every class is in the project.
+void find_shared_constants(Project &r_project);
 
 // Fills `r_project.ids`: for each class a positive 31-bit number from its
 // path, different from every other class's.

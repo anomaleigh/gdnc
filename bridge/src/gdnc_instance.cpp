@@ -32,7 +32,7 @@ namespace {
 
 // The data behind one script instance. Its InstanceHead (`self`) is what
 // the engine holds as the instance's data, which compiled code reads
-// natively (native_instance_head() in gdnc_runtime.h).
+// natively (native_instance_head() in gdnc_runtime_values.h).
 struct Instance : InstanceHead {
 	// Every live instance, for detach_instances() (live_instances below).
 	Instance *previous = nullptr;

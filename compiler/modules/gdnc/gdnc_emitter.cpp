@@ -17,7 +17,7 @@ namespace emitter_internal {
 // the same layout in godot-cpp as in the engine.
 // The types a Variant holds without heap storage (the engine's
 // Variant::needs_deinit is false; a copy, as that table is private), which
-// gdnc::is_trivial() in bridge/src/gdnc_runtime.h writes in place. Keep
+// gdnc::is_trivial() in bridge/src/gdnc_runtime_values.h writes in place. Keep
 // the two lists equal; mirror_check.py watches the table
 // (variant_needs_deinit).
 bool is_trivial_type(Variant::Type p_type) {
@@ -289,7 +289,7 @@ String comment_text(const String &p_line) {
 }
 
 // XORs `p_data` with the keystream of `p_key` (32 bytes) and `p_nonce`: the
-// same code as protect_keystream() in bridge/src/gdnc_runtime.h, which
+// same code as protect_keystream() in bridge/src/gdnc_runtime_constants.h, which
 // decodes it; keep the two identical.
 void protect_bytes(Vector<uint8_t> &p_data, const Vector<uint8_t> &p_key, uint64_t p_nonce) {
 	uint64_t state = p_nonce * 0x9E3779B97F4A7C15ULL;
@@ -440,7 +440,7 @@ String ScriptEmitter::set_empty_result() {
 // release build returns the empty value too (RETURN_TYPED_BUILTIN sets it
 // before it stops).
 String ScriptEmitter::fail_runtime(const String &p_message_expr, bool p_empty_in_release) {
-	const String report = vformat("GDNC_SNAPSHOT(%s); gdnc::runtime_error(SCRIPT_PATH, %d, %s);", debug_snapshot(), op_line, p_message_expr);
+	const String report = vformat("GDNC_SNAPSHOT(%s); gdnc::runtime_error(SCRIPT_PATH, %d, %s);", debug_snapshot(op_line), op_line, p_message_expr);
 	const String empty = set_empty_result();
 	if (p_empty_in_release || empty == "gdnc::clear(*r_ret);" || is_native(kind_of(function->return_type))) {
 		return vformat("%s %s %s", report, empty, leave());
@@ -463,7 +463,7 @@ String ScriptEmitter::fail_runtime_or(const String &p_message_expr, const String
 		release += vformat("%sclass%d = -1;", release.is_empty() ? "" : " ", kept.value);
 	}
 	release = release.is_empty() ? String() : "#else" + indent + release + indent;
-	return vformat("GDNC_SNAPSHOT(%s); gdnc::runtime_error(SCRIPT_PATH, %d, %s);%s#ifdef DEBUG_ENABLED%s%s %s%s%s#endif", debug_snapshot(), op_line, p_message_expr,
+	return vformat("GDNC_SNAPSHOT(%s); gdnc::runtime_error(SCRIPT_PATH, %d, %s);%s#ifdef DEBUG_ENABLED%s%s %s%s%s#endif", debug_snapshot(op_line), op_line, p_message_expr,
 			indent, indent, set_empty_result(), leave(), indent, release);
 }
 
@@ -1097,7 +1097,7 @@ bool ScriptEmitter::emit_op(const IROp &p_op) {
 		return emit_assert(p_op);
 	}
 	if (op == "breakpoint") {
-		line(vformat("GDNC_BREAKPOINT(%s);", debug_snapshot()));
+		line(vformat("GDNC_BREAKPOINT(%s);", debug_snapshot(op_line)));
 		return true;
 	}
 	if (op == "jump_if_shared") {
@@ -1152,8 +1152,12 @@ void ScriptEmitter::declare_storage(const String &p_type, const String &p_name) 
 // godot-cpp's value would be built, copied into the target and destroyed
 // through three engine calls. For an Array, Dictionary or NodePath that is
 // gdnc::ResultSlot, made without an engine call; for a Callable or Signal,
-// `p_name`_variant, made by the engine.
-String ScriptEmitter::declare_heap_result(const String &p_storage, const String &p_name) {
+// and for any result of another GDExtension's method (`p_bind`),
+// `p_name`_variant, made by the engine: godot-cpp destroys the value it
+// writes over, and the engine reports a null Dictionary destroyed.
+String ScriptEmitter::declare_heap_result(const String &p_storage, const String &p_name, const MethodBind *p_bind) {
+	const ClassDB::APIType api = p_bind != nullptr ? ClassDB::get_api_type(p_bind->get_instance_class()) : ClassDB::API_CORE;
+	const bool extension = api == ClassDB::API_EXTENSION || api == ClassDB::API_EDITOR_EXTENSION;
 	if (p_storage == "String" || p_storage == "StringName") {
 		declare_storage(p_storage, p_name);
 		return vformat("std::move(%s)", p_name);
@@ -1168,7 +1172,7 @@ String ScriptEmitter::declare_heap_result(const String &p_storage, const String 
 			line(vformat("%s &%s = %s_storage.get();", p_storage, p_name, p_name));
 			return vformat("std::move(%s)", p_name);
 		}
-		if (type == Variant::ARRAY || type == Variant::DICTIONARY || type == Variant::NODE_PATH) {
+		if (!extension && (type == Variant::ARRAY || type == Variant::DICTIONARY || type == Variant::NODE_PATH)) {
 			line(vformat("gdnc::ResultSlot %s_slot(Variant::%s);", p_name, type == Variant::ARRAY ? "ARRAY" : type == Variant::DICTIONARY ? "DICTIONARY" : "NODE_PATH"));
 			line(vformat("%s &%s = *gdnc::internal_pointer<%s>(%s_slot.get());", p_storage, p_name, p_storage, p_name));
 			return vformat("std::move(%s_slot.taken())", p_name);
@@ -1501,52 +1505,54 @@ String ScriptEmitter::debug_function(int p_index) const {
 	return project.track_call_stacks ? definition : "#ifdef DEBUG_ENABLED\n" + definition + "#endif\n";
 }
 
-// The parameters and named locals the debugger shows, as
-// (GDScript name, C++ variable); a variable may appear under several
-// names when Godot reused its slot. Call after declare_variables().
-Vector<Pair<String, String>> ScriptEmitter::debug_locals() const {
-	Vector<Pair<String, String>> locals;
-	for (int i = 0; i < function->params.size(); i++) {
-		locals.push_back({ function->params[i].name, vformat("p%d", i) });
-	}
-	for (const IRVariable &local : function->locals) {
-		const String variable = vformat("l%d_%s", local.slot, variable_suffix(Address::LOCAL_VARIABLE, local.slot, kind_of(local.type)));
-		// A local no op uses was never declared.
-		if (declared_variables.has(variable)) {
-			locals.push_back({ local.name, variable });
+// The locals GDScript's debugger lists at line `p_line`, in its order, as
+// (GDScript name, C++ variable): GDScriptFunction::debug_get_stack_member_state().
+// The variable is "nullptr" for a local no op uses, which is never declared.
+// Call after declare_variables().
+Vector<Pair<String, String>> ScriptEmitter::debug_locals(int p_line) const {
+	struct Listed {
+		StringName name;
+		Vector<String> variables; // The innermost last: a name may hide an outer block's.
+	};
+	Vector<Listed> listed;
+	for (const IRScopeChange &change : function->scope_changes) {
+		if (change.line >= p_line) {
+			break;
 		}
+		const IRVariable &local = change.is_param ? function->params[change.variable] : function->locals[change.variable];
+		int position = 0;
+		while (position < listed.size() && listed[position].name != local.name) {
+			position++;
+		}
+		if (!change.added) {
+			Vector<String> &variables = listed.write[position].variables;
+			variables.resize(variables.size() - 1);
+			if (variables.is_empty()) {
+				listed.remove_at(position);
+			}
+			continue;
+		}
+		String variable = change.is_param ? vformat("p%d", change.variable) : vformat("l%d_%s", local.slot, variable_suffix(Address::LOCAL_VARIABLE, local.slot, kind_of(local.type)));
+		if (!change.is_param && !declared_variables.has(variable)) {
+			variable = "nullptr";
+		}
+		if (position == listed.size()) {
+			listed.push_back({ local.name, {} });
+		}
+		listed.write[position].variables.push_back(variable);
+	}
+	Vector<Pair<String, String>> locals;
+	for (const Listed &local : listed) {
+		locals.push_back({ local.name, local.variables[local.variables.size() - 1] });
 	}
 	return locals;
 }
 
-// The C++ variables of debug_locals(), each once, as ", p0, l4_v".
-String ScriptEmitter::debug_snapshot_arguments() const {
-	Vector<String> variables;
-	for (const Pair<String, String> &local : debug_locals()) {
-		if (!variables.has(local.second)) {
-			variables.push_back(local.second);
-		}
-	}
-	String text;
-	for (const String &variable : variables) {
-		text += ", " + variable;
-	}
-	return text;
-}
-
-// The function's DebugFrame, at the start of its code (after its
-// arguments are checked and its variables declared), and the lambda that
-// copies its parameters and named locals into the frame's snapshot
-// (debug_snapshot()). Debug builds only.
+// The function's DebugFrame, at the start of its code (after its arguments
+// are checked and its variables declared). Debug builds only.
 String ScriptEmitter::debug_frame(int p_index) const {
 	const String indent = String("\t").repeat(depth);
-	// The values come in as copies, never references (see DebugFrame).
-	const String parameters = debug_snapshot_arguments().replace(", ", ", auto ");
-	String text = "#ifdef DEBUG_ENABLED\n" + indent + "const auto gdnc_locals = [](gdnc::DebugLocals &r_locals" + parameters + ") {\n";
-	for (const Pair<String, String> &local : debug_locals()) {
-		text += indent + vformat("\tr_locals.add(%s, %s);\n", c_string(local.first), local.second);
-	}
-	text += indent + "};\n";
+	String text = "#ifdef DEBUG_ENABLED\n";
 	text += indent + vformat("gdnc::DebugFrame gdnc_frame(debug_%s, &class_info, self, self != nullptr ? self->owner.object() : nullptr);\n", function_symbol(index, p_index));
 	text += indent + "const bool gdnc_debugging = gdnc::debugger_active;\n";
 	if (project.track_call_stacks) {
@@ -1571,17 +1577,27 @@ bool ScriptEmitter::written_flag(uint32_t p_slot) const {
 	return inferred_locals.has(p_slot) || typed_native_locals.has(p_slot);
 }
 
-// The statement GDNC_LINE runs to refresh the frame's locals snapshot.
-String ScriptEmitter::debug_snapshot() const {
-	// ", a, b" -> ", gdnc::debug_value(a), gdnc::debug_value(b)"; an
-	// inferred local (l4_i) as gdnc::debug_written(l4_w, l4_i).
+// The statement GDNC_LINE runs to copy the locals the debugger lists at line
+// `p_line` into the frame's snapshot: as copies, never references (see
+// DebugFrame).
+String ScriptEmitter::debug_snapshot(int p_line) const {
+	String names;
 	String arguments;
-	const String variables = debug_snapshot_arguments();
-	for (const String &variable : variables.substr(2).split(", ", false)) {
-		const int slot = variable.begins_with("l") ? variable.substr(1).get_slicec('_', 0).to_int() : -1;
-		arguments += slot >= 0 && written_flag(slot) ? vformat(", gdnc::debug_written(l%d_w, %s)", slot, variable) : vformat(", gdnc::debug_value(%s)", variable);
+	for (const Pair<String, String> &local : debug_locals(p_line)) {
+		const String &variable = local.second;
+		names += (names.is_empty() ? "" : ",") + local.first;
+		// A flagged local (l4_i) as gdnc::debug_written(l4_w, l4_i); one in a
+		// Variant (l4_v), which may share a flagged one's slot, starts null.
+		const int slot = variable.begins_with("l") && !variable.ends_with("_v") ? variable.substr(1).get_slicec('_', 0).to_int() : -1;
+		if (variable == "nullptr") {
+			arguments += ", nullptr";
+		} else if (slot >= 0 && written_flag(slot)) {
+			arguments += vformat(", gdnc::debug_written(l%d_w, %s)", slot, variable);
+		} else {
+			arguments += vformat(", gdnc::debug_value(%s)", variable);
+		}
 	}
-	return "gdnc_locals(gdnc_frame.refresh_locals()" + arguments + ")";
+	return vformat("gdnc_frame.snapshot(%s%s)", c_string(names), arguments);
 }
 
 // Whether function `p_function` of script `p_script` also gets a native
@@ -1734,6 +1750,7 @@ bool ScriptEmitter::emit_function(int p_index) {
 	frame_flags.clear();
 	resume_points = 0;
 	native_arrays.clear();
+	range_checks.clear();
 	inferred_locals.clear();
 	keyed_index_ops.clear();
 	untyped_format_ops.clear();
@@ -2294,7 +2311,7 @@ bool ScriptEmitter::emit_ops_body() {
 			} else if (line_runs_engine_code(op_index)) {
 				kind = project.track_call_stacks ? "GDNC_TRACKED_ENGINE_LINE" : "GDNC_ENGINE_LINE";
 			}
-			line(vformat("%s(%d, %s);", kind, op.line, debug_snapshot()));
+			line(vformat("%s(%d, %s);", kind, op.line, debug_snapshot(op.line)));
 			// A new line runs no code, but an attached debugger may stop at it
 			// and evaluate some: the kept lookups are read again then.
 			if (!self_cache.is_empty()) {
@@ -2901,12 +2918,25 @@ Error ScriptEmitter::emit(String &r_cpp, String &r_header, String &r_error) {
 		cpp += vformat("#include \"script_%d.h\" // %s\n", project.ids[include], class_key(include));
 	}
 	cpp += "\n#include <godot_cpp/variant/utility_functions.hpp>\n\n";
-	cpp += vformat("namespace gdnc_script_%d {\n\nnamespace {\n\n", project.ids[index]);
-	cpp += vformat("const char *const SCRIPT_PATH = %s;\n\n", c_string(ir.script_path));
 	// Embedded like any constant (before the constants are written out);
 	// its method names are kept by name stripping (note_constant()), as
 	// remote peers call them by name.
 	const String rpc_config = Dictionary(ir.rpc_config).is_empty() ? String() : constant_expr(ir.rpc_config);
+	// The constants other classes take from this one.
+	String shared_accessors;
+	for (const KeyValue<const void *, SharedConstant> &shared : project.shared_constants) {
+		if (shared.value.owner == index && shared.value.accessor >= 0) {
+			const String value = constant_expr(shared.value.value);
+			if (!value.is_empty()) { // Else no class takes it: supported_elements().
+				shared_accessors += vformat("const Variant &shared_constant_%d() {\n\treturn %s;\n}\n\n", shared.value.accessor, value);
+			}
+		}
+	}
+	for (const String &declaration : shared_declarations) {
+		cpp += declaration + "\n";
+	}
+	cpp += vformat("namespace gdnc_script_%d {\n\nnamespace {\n\n", project.ids[index]);
+	cpp += vformat("const char *const SCRIPT_PATH = %s;\n\n", c_string(ir.script_path));
 	for (const String &data : constant_data) {
 		cpp += data + "\n";
 	}
@@ -2914,6 +2944,7 @@ Error ScriptEmitter::emit(String &r_cpp, String &r_header, String &r_error) {
 		cpp += accessor + "\n";
 	}
 	cpp += "} // namespace\n\n";
+	cpp += shared_accessors;
 	cpp += "Statics *statics = nullptr;\n\n";
 	cpp += static_setters;
 	cpp += functions;
@@ -3044,6 +3075,94 @@ String Emitter::emit_register(const Project &p_project) {
 	}
 	cpp += "}\n";
 	return cpp;
+}
+
+const void *container_identity(const Variant &p_value) {
+	return p_value.get_type() == Variant::ARRAY ? Array(p_value).id() : p_value.get_type() == Variant::DICTIONARY ? Dictionary(p_value).id() : nullptr;
+}
+
+void find_shared_constants(Project &r_project) {
+	HashMap<const void *, SharedConstant> &found = r_project.shared_constants;
+	found.clear();
+	HashMap<int, int> accessors; // How many each class has.
+	const auto share = [&](SharedConstant &r_shared, int p_user) {
+		if (r_shared.owner == p_user || r_shared.users.has(p_user)) {
+			return;
+		}
+		if (r_shared.accessor < 0) {
+			r_shared.accessor = accessors[r_shared.owner]++;
+		}
+		r_shared.users.push_back(p_user);
+	};
+	const auto visit = [&](const auto &p_self, const Variant &p_value, int p_class, bool p_inside) -> void {
+		const void *identity = container_identity(p_value);
+		if (identity == nullptr) {
+			return;
+		}
+		const bool known = found.has(identity);
+		SharedConstant &shared = found[identity];
+		if (!known) {
+			shared.value = p_value;
+			shared.owner = p_class;
+		} else if (r_project.classes[shared.owner].script_path == r_project.classes[p_class].script_path) {
+			// The classes of one file, which Godot analyses once. Another file
+			// naming the constant may have analysed this one again, or not,
+			// as the scripts happened to load: it gets its own.
+			share(shared, p_class);
+		}
+		if (p_inside) {
+			shared.uses_inside++;
+		} else {
+			shared.used_alone = true;
+		}
+		if (known) {
+			return; // What is inside is counted.
+		}
+		if (p_value.get_type() == Variant::ARRAY) {
+			for (const Variant &element : Array(p_value)) {
+				p_self(p_self, element, p_class, true);
+			}
+		} else {
+			for (const KeyValue<Variant, Variant> &entry : Dictionary(p_value)) {
+				p_self(p_self, entry.key, p_class, true);
+				p_self(p_self, entry.value, p_class, true);
+			}
+		}
+	};
+	// One computed on the device (a fold) is left out: each class computes its own.
+	for (int i = 0; i < r_project.classes.size(); i++) {
+		for (const IRConstant &constant : r_project.classes[i].constants) {
+			if (constant.fold.is_null()) {
+				visit(visit, constant.value, i, false);
+			}
+		}
+		for (const IRFunction &function : r_project.classes[i].functions) {
+			for (const IROp &op : function.ops) {
+				for (const IRField &field : op.fields) {
+					field.for_each_address([&](const IRAddress &p_address) {
+						if (p_address.mode == GDScriptCodeGenerator::Address::CONSTANT && p_address.fold.is_null()) {
+							visit(visit, p_address.constant, i, false);
+						}
+					});
+				}
+			}
+		}
+	}
+	// A script's constants by name are its base scripts' too, in any file.
+	for (int i = 0; i < r_project.classes.size(); i++) {
+		HashSet<int> seen;
+		for (int level = i; level >= 0 && !seen.has(level);) {
+			seen.insert(level);
+			const IRClass &ir_class = r_project.classes[level];
+			for (const IRConstant &constant : ir_class.constants) {
+				if (SharedConstant *shared = constant.fold.is_null() ? found.getptr(container_identity(constant.value)) : nullptr) {
+					share(*shared, i);
+				}
+			}
+			const int *base = ir_class.base_is_script ? r_project.index_of_path.getptr(ir_class.base) : nullptr;
+			level = base != nullptr ? *base : -1;
+		}
+	}
 }
 
 void assign_class_ids(Project &r_project) {

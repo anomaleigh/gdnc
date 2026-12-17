@@ -55,6 +55,13 @@ const struct {
 	{ "set_deferred_thread_group", 0 },
 	{ "add_do_property", 1 },
 	{ "add_undo_property", 1 },
+	{ "rpc_config", 0 }, // rpc() itself calls only functions configured by name.
+	{ "get_node_and_resource", 0 }, // The path's subnames are properties.
+	{ "has_node_and_resource", 0 },
+	{ "track_set_path", 1 },
+	{ "track_insert_key", 2 }, // A method track's key: { "method": name, "args": [] }.
+	{ "add_property", 0 }, // SceneReplicationConfig.
+	{ "set_advance_expression", 0 }, // Names members of the tree's base node.
 };
 
 // Engine methods and utility functions that list or convert a script's
@@ -70,6 +77,24 @@ String called_method(const IROp &p_op) {
 		}
 	}
 	return String();
+}
+
+// Whether `p_address` may hold an object, whose members are found by name.
+bool may_be_object(const IRAddress &p_address) {
+	return p_address.type.kind != GDScriptDataType::BUILTIN || p_address.type.builtin_type == Variant::OBJECT;
+}
+
+// Whether `p_address` may hold a member name (or a path or method track key
+// with one in it) that is computed at run time.
+bool may_be_computed_name(const IRAddress &p_address) {
+	if (p_address.mode == Address::CONSTANT) {
+		return false;
+	}
+	if (p_address.type.kind != GDScriptDataType::BUILTIN) {
+		return p_address.type.kind == GDScriptDataType::VARIANT;
+	}
+	const Variant::Type type = p_address.type.builtin_type;
+	return type == Variant::STRING || type == Variant::STRING_NAME || type == Variant::NODE_PATH || type == Variant::DICTIONARY;
 }
 
 // Adds to `r_dynamic` each place in `p_class` that names members at run time.
@@ -88,6 +113,23 @@ void find_dynamic_names(const IRClass &p_class, Vector<String> &r_dynamic) {
 				if (args != nullptr && args->list.size() == 2 && args->list[1].mode != Address::CONSTANT) {
 					r_dynamic.push_back(where + ": Callable.create() with a method name computed at run time");
 				}
+				continue;
+			}
+			// `object[name]`, read or written, and `name in object`.
+			if (op.op == StringName("get") || op.op == StringName("set")) {
+				if (may_be_object(find_field(op, op.op == StringName("get") ? "source" : "target")->address) && may_be_computed_name(find_field(op, "index")->address)) {
+					r_dynamic.push_back(where + ": [] with a name that may be computed at run time, on what may be an object");
+				}
+				continue;
+			}
+			if (op.op == StringName("binary_operator") && find_field(op, "operator")->text == Variant::get_operator_name(Variant::OP_IN)) {
+				if (may_be_object(find_field(op, "right")->address) && may_be_computed_name(find_field(op, "left")->address)) {
+					r_dynamic.push_back(where + ": `in` with a name that may be computed at run time, on what may be an object");
+				}
+				continue;
+			}
+			if (op.op == StringName("set_named") && find_field(op, "name")->text == "advance_expression" && may_be_computed_name(find_field(op, "source")->address)) {
+				r_dynamic.push_back(where + ": advance_expression set to text computed at run time");
 				continue;
 			}
 			const String method = called_method(op);
@@ -111,7 +153,7 @@ void find_dynamic_names(const IRClass &p_class, Vector<String> &r_dynamic) {
 				continue;
 			}
 			for (const auto &taking : NAME_TAKING) {
-				if (method == taking.method && args != nullptr && args->list.size() > taking.name_arg && args->list.size() >= taking.min_args && args->list[taking.name_arg].mode != Address::CONSTANT) {
+				if (method == taking.method && args != nullptr && args->list.size() > taking.name_arg && args->list.size() >= taking.min_args && may_be_computed_name(args->list[taking.name_arg])) {
 					r_dynamic.push_back(vformat("%s: %s() with a name computed at run time", where, method));
 				}
 			}

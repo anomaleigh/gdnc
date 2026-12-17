@@ -1,0 +1,18 @@
+; GDNC computed-names test project.
+; Every way a script finds a member by a name built at run time, which no
+; analysis can follow: a release build must keep every name.
+; tools/phase6_check.py (`computed names`) requires `gdnc report --names` to
+; list exactly the lines of main.gd marked `# computed`, and the stripped
+; release build to print what the interpreter does.
+
+config_version=5
+
+[application]
+
+config/name="GDNC Computed Names"
+run/main_scene="res://main.tscn"
+
+[rendering]
+
+; Required by Godot to export for Apple Silicon (arm64) macOS.
+textures/vram_compression/import_etc2_astc=true

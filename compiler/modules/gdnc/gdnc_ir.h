@@ -76,6 +76,15 @@ struct IRVariable {
 	uint32_t slot = 0; // The slot its addresses refer to.
 };
 
+// A parameter or local entering its scope, or leaving it: GDScript's
+// GDScriptFunction::StackDebug, which tells its debugger what to list.
+struct IRScopeChange {
+	int line = 0; // Of the statement before it.
+	bool added = true;
+	bool is_param = false;
+	int variable = 0; // Its index in IRFunction::params or locals.
+};
+
 struct IRFunction {
 	int id = -1; // Unique within one compilation session: what a `lambda` op refers to.
 	// The slot of the local holding a rest parameter (`...args`), or -1.
@@ -86,6 +95,7 @@ struct IRFunction {
 	bool is_static = false;
 	Vector<IRVariable> params; // In declaration order.
 	Vector<IRVariable> locals; // In the order the compiler added them.
+	Vector<IRScopeChange> scope_changes; // In the order the compiler made them.
 	GDScriptDataType return_type;
 	Vector<IROp> ops;
 	int initial_line = 0; // The `func` line: where errors before the first statement (default arguments) are reported.

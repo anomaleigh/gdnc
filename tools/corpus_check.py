@@ -12,13 +12,18 @@ A project passes when both runs print the same lines and report the same
 script errors, errors and warnings. Projects in C# are skipped; projects
 GDNC rejects or cannot build are listed with the compiler's first error.
 
+With --build-only each project is compiled and not run, and one GDNC
+rejects is a failure too: for a folder of real projects that all compile,
+as regress.py's corpus_builds step does with everything in ../gdnc-corpus
+but the demo projects.
+
 The default CORPUS is a clone of godot-demo-projects next to this
 repository (../gdnc-corpus/godot-demo-projects). Results go to
 build/corpus/results.txt; the copy of a project that passed is deleted,
 of one that did not, kept for a look.
 
 Usage:
-    python3 tools/corpus_check.py [CORPUS] [--only GLOB] [--frames N] [--jobs N]
+    python3 tools/corpus_check.py [CORPUS] [--only GLOB] [--leave-out GLOB] [--build-only] [--frames N] [--jobs N]
 """
 
 import argparse
@@ -53,7 +58,11 @@ PROBLEM = re.compile(r"^\s*(SCRIPT ERROR|ERROR|WARNING|USER ERROR|USER WARNING|U
 LOCATION = re.compile(r"(res://[^\s:()]+):(\d+)")
 
 
-def projects(corpus, only):
+def matches(relative, globs):
+    return any(fnmatch.fnmatch(relative, pattern) for pattern in globs.split(";"))
+
+
+def projects(corpus, only, leave_out=None):
     """The project folders under ``corpus`` (relative paths, sorted), C# ones apart."""
     found, skipped, roots = [], [], []
     for project_file in sorted(corpus.rglob("project.godot"), key=lambda f: (len(f.parts), f)):  # outer projects first
@@ -63,7 +72,7 @@ def projects(corpus, only):
             continue
         roots.append(folder)
         relative = folder.relative_to(corpus).as_posix()
-        if only and not any(fnmatch.fnmatch(relative, pattern) for pattern in only.split(";")):
+        if (only and not matches(relative, only)) or (leave_out and matches(relative, leave_out)):
             continue
         if any(folder.rglob("*.cs")) or "dotnet/" in project_file.read_text(errors="replace"):
             skipped.append(relative)
@@ -102,7 +111,7 @@ def run(command, timeout, env=None):
 
 
 def check(corpus, relative, toolchain, frames):
-    """(status, detail) for one project."""
+    """(status, detail) for one project; ``frames`` 0 builds it only."""
     source = corpus / relative
     project = WORK / relative
     shutil.rmtree(project, ignore_errors=True)
@@ -123,6 +132,9 @@ def check(corpus, relative, toolchain, frames):
         return "BUILD-FAIL", "gdnc build timed out"
     if built.returncode != 0 or not (project / LIBRARY).exists():
         output = (built.stdout + built.stderr).splitlines()
+        bugs = [line.strip() for line in output if "GDNC bug" in line]
+        if bugs:
+            return "BUILD-FAIL", bugs[0]
         # A script that does not parse (written for another Godot version,
         # or using a platform's plugin) cannot run interpreted either.
         parse_errors = [line.strip() for line in output if "Parse Error" in line]
@@ -131,6 +143,8 @@ def check(corpus, relative, toolchain, frames):
         compiler = [line.strip() for line in output if "gdnc:" in line]
         reason = (compiler or [f"exit code {built.returncode}"])[0]
         return ("UNSUPPORTED" if "gdnc: unsupported" in reason or "gdnc: rejected" in reason else "BUILD-FAIL"), reason
+    if not frames:
+        return "PASS", ""
     # Again, now that the library exists, so the extension is registered.
     import_project(project, timeout=600)
 
@@ -211,7 +225,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("corpus", nargs="?", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument("--only", help="only projects whose path in the corpus matches this glob, e.g. '2d/*' (several: separated by ';')")
+    parser.add_argument("--leave-out", metavar="GLOB", help="not projects whose path matches this glob (several: separated by ';')")
     parser.add_argument("--frames", type=int, default=300)
+    parser.add_argument("--build-only", action="store_true", help="compile each project, without running it")
     parser.add_argument("--jobs", type=int, default=3)
     args = parser.parse_args()
     corpus = args.corpus.resolve()
@@ -219,11 +235,11 @@ def main():
         print(f"{corpus} not found: clone https://github.com/godotengine/godot-demo-projects there, or pass another folder")
         return 1
 
-    found, skipped = projects(corpus, args.only)
+    found, skipped = projects(corpus, args.only, args.leave_out)
     toolchain = package(link_zig=True, targets=["macos-arm64"])
     WORK.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        results = dict(zip(found, pool.map(lambda relative: check_and_clean(corpus, relative, toolchain, args.frames), found)))
+        results = dict(zip(found, pool.map(lambda relative: check_and_clean(corpus, relative, toolchain, 0 if args.build_only else args.frames), found)))
 
     lines = [f"SKIP {relative} — C#" for relative in skipped]
     lines += [f"{status} {relative}" + (f" — {detail}" if detail else "") for relative, (status, detail) in results.items()]
@@ -235,7 +251,8 @@ def main():
     for status, _ in results.values():
         counts[status] = counts.get(status, 0) + 1
     print(" / ".join(f"{status.lower()} {count}" for status, count in sorted(counts.items())) + f" / skip (C#) {len(skipped)} of {len(found) + len(skipped)}")
-    return 1 if counts.get("DIFF") else 0
+    failures = ["DIFF", "BUILD-FAIL"] + (["UNSUPPORTED"] if args.build_only else [])
+    return 1 if any(counts.get(status) for status in failures) else 0
 
 
 if __name__ == "__main__":

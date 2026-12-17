@@ -613,6 +613,10 @@ struct Builder {
 		if (p_subscript->is_attribute) {
 			// A constant of a class or enum (`Helper.TAN`, `Kind.BIG`): the attribute holds it.
 			const Parser::DataType base_type = p_subscript->base->type_constraint;
+			if (base_type.is_meta_type && base_type.kind == Parser::DataType::BUILTIN && p_subscript->attribute != nullptr && p_subscript->attribute->is_constant) {
+				// `Vector2.INF`: the type's own constant, not the global INF.
+				return value_fold(p_subscript->attribute->reduced_value);
+			}
 			const bool class_member = base_type.is_meta_type || Object::cast_to<Script>(p_subscript->base->reduced_value.get_validated_object()) != nullptr;
 			if (class_member && p_subscript->attribute != nullptr) {
 				return build_identifier(p_subscript->attribute, r_device);

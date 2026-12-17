@@ -26,6 +26,8 @@
 #include <godot_cpp/classes/editor_plugin_registration.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/engine_debugger.hpp>
+#include <godot_cpp/classes/gd_extension.hpp>
+#include <godot_cpp/classes/gd_extension_manager.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
@@ -168,6 +170,26 @@ void initialize_gdnc_module(ModuleInitializationLevel p_level) {
 	ResourceLoader::get_singleton()->add_resource_format_loader(loader, true);
 }
 
+// Frees what godot-cpp attached to the extensions' own objects, which Godot
+// destroys after closing this library: freeing it then would call code that
+// is gone. An export hands them to GDNC's plugin (_customize_resource()), as
+// it does every resource it has not cached.
+static void release_extension_objects() {
+	GDExtensionManager *manager = GDExtensionManager::get_singleton();
+	for (const String &path : manager->get_loaded_extensions()) {
+		GDExtensionObjectPtr object = nullptr;
+		{
+			const Ref<GDExtension> extension = manager->get_extension(path);
+			if (extension.is_valid()) {
+				object = extension->_owner;
+			}
+		}
+		if (object != nullptr) {
+			godot::gdextension_interface::object_free_instance_binding(object, godot::gdextension_interface::token);
+		}
+	}
+}
+
 void uninitialize_gdnc_module(ModuleInitializationLevel p_level) {
 	if (!precision_matches) {
 		return;
@@ -176,7 +198,11 @@ void uninitialize_gdnc_module(ModuleInitializationLevel p_level) {
 		EditorPlugins::remove_by_type<GDNCEditorPlugin>();
 		return;
 	}
-	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE || !gdnc_active) {
+	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+		return;
+	}
+	release_extension_objects();
+	if (!gdnc_active) {
 		return;
 	}
 

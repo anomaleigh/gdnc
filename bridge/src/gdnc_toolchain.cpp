@@ -290,11 +290,13 @@ static RuntimeState runtime_state(const String &p_toolchain, const String &p_tar
 }
 
 void remove_tree(const String &p_path) {
-	if (DirAccess::dir_exists_absolute(p_path)) {
-		for (const String &sub : DirAccess::get_directories_at(p_path)) {
+	const Ref<DirAccess> dir = DirAccess::dir_exists_absolute(p_path) ? DirAccess::open(p_path) : Ref<DirAccess>();
+	if (dir.is_valid()) {
+		dir->set_include_hidden(true); // .build-id, .DS_Store: one left keeps the folder.
+		for (const String &sub : dir->get_directories()) {
 			remove_tree(p_path.path_join(sub));
 		}
-		for (const String &file : DirAccess::get_files_at(p_path)) {
+		for (const String &file : dir->get_files()) {
 			DirAccess::remove_absolute(p_path.path_join(file));
 		}
 	}

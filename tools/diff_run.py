@@ -8,8 +8,8 @@ The main defence against compiled builds drifting from the interpreter
    the generated code (scons, template_debug) into the project's bin/;
 2. runs the project in the stock Godot binary, once interpreted and once
    compiled (`-- --gdnc`), with the same arguments;
-3. compares what each run printed (stdout, line by line) and the source
-   locations of runtime errors (`res://file.gd:line`, in order); the
+3. compares the exit codes, so a compiled run that crashes fails, what each
+   run printed (stdout, line by line) and the source locations of runtime errors (`res://file.gd:line`, in order); the
    message texts are compared by tools/conformance.py, not here. A project
    can print a dump of its state before quitting to have that compared too.
 
@@ -70,6 +70,14 @@ def differences(interpreted_stdout, interpreted_stderr, compiled_stdout, compile
     return found
 
 
+def run_differences(interpreted, compiled):
+    """The differences between two finished runs: their exit codes, then differences()."""
+    found = differences(interpreted.stdout, interpreted.stderr, compiled.stdout, compiled.stderr)
+    if interpreted.returncode != compiled.returncode:
+        found.insert(0, f"exit codes differ: interpreted {interpreted.returncode}, compiled {compiled.returncode}")
+    return found
+
+
 def run_godot(project, quit_after, compiled):
     """Run ``project`` once; return the CompletedProcess."""
     command = [GODOT, "--headless", "--path", str(project)]
@@ -97,7 +105,7 @@ def compare(project, quit_after=None):
     build_bridge(emit_dir, project=project)
     interpreted = run_godot(project, quit_after, compiled=False)
     compiled = run_godot(project, quit_after, compiled=True)
-    return differences(interpreted.stdout, interpreted.stderr, compiled.stdout, compiled.stderr)
+    return run_differences(interpreted, compiled)
 
 
 def self_test():
@@ -112,6 +120,10 @@ def self_test():
     assert differences("a\n", "", "", "")[0] == "output differs:"
     moved = compiled_err.replace("a.gd:5", "a.gd:6")
     assert differences("", interpreted_err, "", moved)[0] == "runtime error locations differ:"
+    def ran(code):
+        return subprocess.CompletedProcess([], code, stdout="a\n", stderr="")
+    assert run_differences(ran(3), ran(3)) == []
+    assert run_differences(ran(0), ran(-11)) == ["exit codes differ: interpreted 0, compiled -11"]
     print("PASS self-test")
 
 

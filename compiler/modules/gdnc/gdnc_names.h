@@ -17,7 +17,7 @@
 //   - with "Keep Public Names", it has no leading underscore.
 // Everything else compiles without a name.
 //
-// Names built at run time (`call("on_" + x)`) and reflection over scripts
+// Names built at run time (`call("on_" + x)`, `self[key]`) and reflection over scripts
 // (`get_method_list()`) cannot be followed, so a project that uses them keeps
 // every name, and the report says where, unless "Strip Names Aggressively"
 // is on.

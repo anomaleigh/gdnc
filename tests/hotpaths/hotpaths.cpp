@@ -61,4 +61,10 @@ HOT bool hot_packed_float64_get(const Variant &p_array, int64_t p_index, double 
 HOT bool hot_packed_float64_set(Variant &r_array, int64_t p_index, double p_value) { return gdnc::packed_set<PackedFloat64Array>(r_array, p_index, p_value); }
 HOT bool hot_native_array_get(const gdnc::NativeArray<bool> &p_array, int64_t p_index, bool &r_value) { return p_array.get(p_index, r_value); }
 HOT bool hot_native_array_set(gdnc::NativeArray<int64_t> &r_array, int64_t p_index, int64_t p_value) { return r_array.set(p_index, p_value); }
+HOT void hot_native_array_fill_range(gdnc::NativeArray<int64_t> &r_array, int64_t p_from, int64_t p_to, int64_t p_step) {
+	const bool fits = gdnc::range_fits(p_from, p_to, p_step, p_from, r_array.size());
+	for (int64_t i = p_from; i < p_to; i = gdnc::wrap_add(i, p_step)) {
+		r_array.set(i, 0, fits);
+	}
+}
 HOT bool hot_dictionary_get(const Variant &p_dictionary, const Variant &p_key, const Variant &p_default, Variant &r_value) { return gdnc::dictionary_get(p_dictionary, p_key, p_default, r_value); }

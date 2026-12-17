@@ -16,11 +16,14 @@
 #                        Compile every script of the project (as dump-all
 #                        finds them) to C++ in <out_dir>. Reports every
 #                        script that fails, and then writes nothing.
+#                        Both replace the files of an earlier emit, and leave
+#                        any other file in <out_dir> as it is.
 #
 #   report [--strict]    Print the fallback report (requirements.md §6.6):
 #                        every place compiled code works on untyped values,
 #                        with a suggestion, and a count per script. With
-#                        --strict, exits with code 1 if there is any.
+#                        --strict, exits with code 1 if there is any; with or
+#                        without, if a script does not compile.
 #   report --names [--keep-public-names] [--strip-names-aggressively]
 #                        Print the names a release build keeps, each with its
 #                        reason, and those it strips (compiler/modules/gdnc/
@@ -218,12 +221,12 @@ func _run(args: PackedStringArray) -> int:
 						printerr("gdnc: unknown option '%s'" % option)
 						return 1
 				print(str(compiler.call("names_report", _find_scripts("res://"), options)).strip_edges())
-				return 0
+				return 0 if str(compiler.call("get_last_error")).is_empty() else 1
 			var report_strict := args.size() > 1 and args[1] == "--strict"
 			var text := str(compiler.call("report", _find_scripts("res://")))
 			print(text.strip_edges())
 			var untyped := not text.strip_edges().ends_with("total: 0")
-			return 1 if report_strict and untyped else 0
+			return 1 if (report_strict and untyped) or not str(compiler.call("get_last_error")).is_empty() else 0
 		"build":
 			return _build(compiler, args.slice(1))
 		"symbolize":
@@ -948,10 +951,12 @@ func _write_xcframework(libraries: PackedStringArray, slices: Array, out: String
 
 ## Deletes the file or folder `path`, with everything in it.
 func _remove_tree(path: String) -> void:
-	if DirAccess.dir_exists_absolute(path):
-		for dir in DirAccess.get_directories_at(path):
+	var folder := DirAccess.open(path) if DirAccess.dir_exists_absolute(path) else null
+	if folder != null:
+		folder.include_hidden = true  # One hidden file left would keep the folder.
+		for dir in folder.get_directories():
 			_remove_tree(path.path_join(dir))
-		for file in DirAccess.get_files_at(path):
+		for file in folder.get_files():
 			DirAccess.remove_absolute(path.path_join(file))
 	DirAccess.remove_absolute(path)
 

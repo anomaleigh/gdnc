@@ -1,0 +1,9 @@
+[configuration]
+
+entry_symbol = "other_init"
+compatibility_minimum = "4.1"
+
+[libraries]
+
+macos.debug = "res://bin/libother.dylib"
+macos.release = "res://bin/libother.dylib"

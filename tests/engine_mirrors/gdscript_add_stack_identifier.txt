@@ -1,0 +1,15 @@
+	void add_stack_identifier(const StringName &p_id, int p_stackpos) {
+		if (locals.size() > max_locals) {
+			max_locals = locals.size();
+		}
+		stack_identifiers[p_id] = p_stackpos;
+		if (GDScriptLanguage::get_singleton()->should_track_locals()) {
+			block_identifiers[p_id] = p_stackpos;
+			GDScriptFunction::StackDebug sd;
+			sd.added = true;
+			sd.line = current_line;
+			sd.identifier = p_id;
+			sd.pos = p_stackpos;
+			stack_debug.push_back(sd);
+		}
+	}

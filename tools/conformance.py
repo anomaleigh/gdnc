@@ -316,7 +316,7 @@ def compare(test, interpreted, compiled, release=False, helpers=()):
     # The test or a script it loads was not compiled, so the bridge refused it.
     if "GDNC: no compiled script" in compiled.stderr:
         return "a script was not compiled"
-    # gdnc::report_mistyped_variable (bridge/src/gdnc_runtime.cpp).
+    # gdnc::report_mistyped_variable (bridge/src/gdnc_runtime_types.cpp).
     # The engine checks what the bridge's ScriptLanguageExtension returns
     # (core/object/script_language_extension.h) and says so on failure.
     if "script_language_extension.h" in compiled.stderr:
@@ -740,7 +740,7 @@ def self_test():
     assert not missing, f"new GDScript utility functions to port to bridge/src/gdnc_utility.cpp: {missing}"
     # The runtime's GDScriptUtility values and their names in the same order,
     # and the same functions as the emitter's SUPPORTED.
-    header = (REPO / "bridge/src/gdnc_runtime.h").read_text()
+    header = (REPO / "bridge/src/gdnc_runtime_types.h").read_text()
     values = re.search(r"enum class GDScriptUtility \{([^}]*)\}", header).group(1).replace(" ", "").split(",")
     names = re.findall(r'"(\w+)"', re.search(r"GDSCRIPT_UTILITY_NAMES\[\] = \{([^}]*)\}", (REPO / "bridge/src/gdnc_utility.cpp").read_text()).group(1))
     emitter = "".join(path.read_text() for path in sorted((REPO / "compiler/modules/gdnc").glob("gdnc_emitter*.cpp")))

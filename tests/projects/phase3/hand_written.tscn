@@ -1,0 +1,34 @@
+; Headers Godot's loader takes but its saver never writes, as tools and older versions do.
+[gd_scene format=2]
+
+[sub_resource id="Script_id_first" type="GDScript"]
+resource_name = "a; name [with] = signs"
+metadata/kept = true
+script/source = "extends Node
+
+const TEXT := \"\"\"
+[sub_resource type=\"GDScript\" id=\"not_a_script\"]
+\"\"\"
+
+
+func _ready() -> void:
+	print(\"hand-written: \", get_script().resource_path, \" \", get_script().resource_name, \" \", get_script().get_meta(\"kept\", false), \" \", TEXT.strip_edges())
+"
+
+  [ sub_resource  type = "GDScript"
+	id = 2 ] ; Two lines, and a number.
+script/source="extends Node
+
+
+func _ready() -> void:
+	print(\"numbered: \", get_script().resource_path)
+"
+
+[node name="HandWritten" type="Node"]
+script = SubResource("Script_id_first")
+metadata/list = [1, {
+"a": "]"
+}]
+
+[node name="Numbered" type="Node" parent="."]
+script = SubResource(2)

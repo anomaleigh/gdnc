@@ -86,8 +86,21 @@ the last step names. The commands are for PowerShell.
 9. **Restart the editor.** Close it, then start it again with the command
    of setup step 4, writing `editor2.txt` instead. It opens without errors,
    and Run Compiled still works without downloading.
+10. **A first export from the command line ends cleanly.** Close the editor,
+    then export without Godot's export cache, twice:
+
+    ```
+    foreach ($n in 1, 2) {
+      Remove-Item -Recurse -Force tour\.godot\exported
+      cmd /c "godot\Godot_v4.8-stable_win64_console.exe --headless --path tour --export-release ""Windows Desktop"" C:\gdnc-test\out\release\tour.exe > export$n.txt 2>&1"
+      $LASTEXITCODE
+    }
+    ```
+
+    Each prints `0`. (`-1073741819` is 0xC0000005, the crash on exit of
+    1.0.0-rc5.)
 
 ## Bring back
 
-`editor.txt`, `editor2.txt`, `debug.txt`, `release.txt`, and notes on any
-step that did not go as written.
+`editor.txt`, `editor2.txt`, `debug.txt`, `release.txt`, `export1.txt`,
+`export2.txt`, and notes on any step that did not go as written.

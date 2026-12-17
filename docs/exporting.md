@@ -220,10 +220,10 @@ the stripped ones:
 gdnc --headless --path <project> --script <toolchain>/gdnc_cli.gd -- report --names
 ```
 
-Names built at run time (`call("on_" + event)`) and reflection over scripts
-(`get_method_list()`, `get_property_list()`, `inst_to_dict()`) cannot be
-followed. A project that has any keeps every name, and the export log and
-the report say where.
+Names built at run time (`call("on_" + event)`, `self[key]`, `key in self`,
+an animation track's path) and reflection over scripts (`get_method_list()`,
+`get_property_list()`, `inst_to_dict()`) cannot be followed. A project that
+has any keeps every name, and the export log and the report say where.
 
 Three export options, under **GDNC**, all off by default:
 

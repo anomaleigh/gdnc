@@ -398,7 +398,7 @@ void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &
 	}
 	// A variadic function takes any arguments; of those, only max() and
 	// min() have checks of their own (variant_utility_checks() in
-	// bridge/src/gdnc_runtime.cpp).
+	// bridge/src/gdnc_runtime_calls.cpp).
 	const bool checked = !vararg || p_name == "max" || p_name == "min";
 	if (validated || args.is_empty() || !checked || numbers_pass_check(args, p_name)) {
 		return;
@@ -407,6 +407,17 @@ void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &
 	line("{");
 	depth++;
 	const String arguments = argument_array(args);
+	// Ints and floats pass, as in numbers_pass_check(): tested first, as the
+	// check itself makes engine calls.
+	bool numbers_pass = p_name != "lerp" && (vararg || args.size() == Variant::get_utility_function_argument_count(p_name));
+	for (int i = 0; !vararg && numbers_pass && i < args.size(); i++) {
+		const Variant::Type type = Variant::get_utility_function_argument_type(p_name, i);
+		numbers_pass = type == Variant::NIL || (Variant::can_convert_strict(Variant::INT, type) && Variant::can_convert_strict(Variant::FLOAT, type));
+	}
+	if (numbers_pass) {
+		line(vformat("if (!gdnc::all_numbers(%s, %d)) {", arguments, args.size()));
+		depth++;
+	}
 	String types = "nullptr";
 	if (!vararg) {
 		Vector<String> names;
@@ -422,6 +433,10 @@ void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &
 	line(fail_runtime("error"));
 	depth--;
 	line("}");
+	if (numbers_pass) {
+		depth--;
+		line("}");
+	}
 	depth--;
 	line("}");
 	line("#endif");
@@ -429,7 +444,7 @@ void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &
 
 // absi(), floori(), lerpf() and the other utility functions of a few
 // operations, with arguments of exactly their types: computed inline
-// (gdnc::utility in bridge/src/gdnc_runtime.h mirrors the engine's code).
+// (gdnc::utility in bridge/src/gdnc_runtime_builtins.h mirrors the engine's code).
 // With `p_untyped`, after the debug build's argument check, untyped
 // arguments too: converted to an int or float parameter by to_int() or
 // to_float(), the conversion godot-cpp's call made (Variant's operator
@@ -1409,7 +1424,7 @@ void ScriptEmitter::emit_native_call(const IROp &p_op, int p_owner, int p_functi
 			continue;
 		}
 		if (lends_argument(callee, i, arg)) {
-			arguments += read(arg) + ", ";
+			arguments += (arg.mode == Address::CONSTANT ? vformat("gdnc::lent_constant(%s)", read(arg)) : read(arg)) + ", ";
 			continue;
 		}
 		const Kind from = kind_of(arg.type);
@@ -1477,13 +1492,16 @@ bool ScriptEmitter::param_unwritten(const IRFunction &p_function, int p_position
 // StringName or NodePath, which nothing changes in place, or an Array or
 // Dictionary, whose changes the caller sees either way, given to a
 // parameter the callee never writes. Its copy and release were two atomic
-// operations at least, and engine calls for a String. Not an object: a
-// script can see its reference count.
+// operations at least, and engine calls for a String. A String or
+// StringName constant goes as itself too (gdnc::lent_constant()), unless
+// the device computes it (its Fold). Not an object: a script can see its
+// reference count.
 bool ScriptEmitter::lends_argument(const IRFunction &p_callee, int p_position, const IRAddress &p_arg) {
-	if (!(p_arg.mode == Address::LOCAL_VARIABLE || p_arg.mode == Address::FUNCTION_PARAMETER || p_arg.mode == Address::TEMPORARY) || kind_of(p_arg.type) != Kind::VARIANT || p_arg.type.kind != GDScriptDataType::BUILTIN) {
+	const bool constant = p_arg.mode == Address::CONSTANT && !p_arg.fold.is_valid() && (p_arg.constant.get_type() == Variant::STRING || p_arg.constant.get_type() == Variant::STRING_NAME);
+	if (!(constant || p_arg.mode == Address::LOCAL_VARIABLE || p_arg.mode == Address::FUNCTION_PARAMETER || p_arg.mode == Address::TEMPORARY) || kind_of(p_arg.type) != Kind::VARIANT || p_arg.type.kind != GDScriptDataType::BUILTIN) {
 		return false;
 	}
-	const Variant::Type type = p_arg.type.builtin_type;
+	const Variant::Type type = constant ? p_arg.constant.get_type() : p_arg.type.builtin_type;
 	const bool shared = type == Variant::ARRAY || type == Variant::DICTIONARY;
 	if (!shared && type != Variant::STRING && type != Variant::STRING_NAME && type != Variant::NODE_PATH) {
 		return false;

@@ -27,20 +27,17 @@ void fn0_add_native(void *p_self, int64_t p0, gdnc::NativeResult<int64_t> *r_ret
 	(void)self;
 	int64_t t0_i = 0;
 #ifdef DEBUG_ENABLED
-	const auto gdnc_locals = [](gdnc::DebugLocals &r_locals, auto p0) {
-		r_locals.add("n", p0);
-	};
 	gdnc::DebugFrame gdnc_frame(debug_fn0_add, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L9: total += n
-	GDNC_LINE(9, gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0)));
+	GDNC_LINE(9, gdnc_frame.snapshot("n", gdnc::debug_value(p0)));
 	// binary_operator
 	t0_i = gdnc::wrap_add(self->m0, p0);
 	// assign
 	self->m0 = t0_i;
 	// L10: return total
-	GDNC_LINE(10, gdnc_locals(gdnc_frame.refresh_locals(), gdnc::debug_value(p0)));
+	GDNC_LINE(10, gdnc_frame.snapshot("n", gdnc::debug_value(p0)));
 	// return
 	gdnc::assign(*r_ret, static_cast<int64_t>(self->m0)); return;
 	return;
@@ -75,13 +72,11 @@ void fn1_implicit_new(void *p_self, const Variant *const *p_args, GDExtensionInt
 	Instance *self = static_cast<Instance *>(p_self);
 	(void)self;
 #ifdef DEBUG_ENABLED
-	const auto gdnc_locals = [](gdnc::DebugLocals &r_locals) {
-	};
 	gdnc::DebugFrame gdnc_frame(debug_fn1_implicit_new, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
 	// L5: var total := 0
-	GDNC_ENGINE_LINE(5, gdnc_locals(gdnc_frame.refresh_locals()));
+	GDNC_ENGINE_LINE(5, gdnc_frame.snapshot(""));
 	// construct
 	self->m0 = 0;
 	// assign
