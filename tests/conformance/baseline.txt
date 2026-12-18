@@ -212,6 +212,7 @@ PASS res://gdnc/lent_member_reads.gd
 PASS res://gdnc/lent_release_order.gd
 PASS res://gdnc/lifecycle.gd
 PASS res://gdnc/load_missing.gd
+PASS res://gdnc/local_specialisation.gd
 PASS res://gdnc/match_and_logic.gd
 PASS res://gdnc/match_known_types.gd
 PASS res://gdnc/member_bypasses_hooks.gd
@@ -251,6 +252,7 @@ PASS res://gdnc/own_signal_emit.gd
 PASS res://gdnc/packed_array_results.gd
 PASS res://gdnc/packed_for_loops.gd
 PASS res://gdnc/packed_in.gd
+PASS res://gdnc/packed_loop.gd
 PASS res://gdnc/packed_method_results.gd
 PASS res://gdnc/packed_string_array_moves.gd
 PASS res://gdnc/packed_string_reads.gd

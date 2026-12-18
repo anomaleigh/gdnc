@@ -40,6 +40,16 @@ func upper(text: String) -> String:
 	return text.to_upper()
 
 
+func measured(text: String) -> int:
+	return text.length()
+
+
+func edited(text: String) -> String:
+	if not text.is_empty():
+		text[0] = "!"
+	return text
+
+
 func forwarded(text: String) -> String:
 	return same(text) + same(text)
 
@@ -61,6 +71,7 @@ func test():
 	print(reassigned(text), " ", text)
 	print(joined(text, text), " ", text)
 	print(upper(text), " ", text)
+	print(measured(text), " ", edited(text), " ", text)
 	print(forwarded(text), " ", text)
 	var list := [1, 2]
 	print(appended(list, 3), " ", list)
@@ -94,6 +105,7 @@ func described(text, name := &"default") -> String:
 
 
 func constants() -> void:
+	print(measured("café"), " ", edited("café"), " ", "café")
 	var returned := same("constant")
 	returned += "?"
 	print(returned, " ", same("constant"), " ", GREETING, " ", same(GREETING))

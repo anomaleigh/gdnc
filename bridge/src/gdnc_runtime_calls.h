@@ -234,7 +234,7 @@ bool call_held_script_function(const godot::Variant &p_base, const godot::String
 // those, as the interpreter's validated calls make it: no conversions, no
 // checks beyond the null or freed instance. `r_ret` may be null for no
 // result. On failure, method_bind_error() describes it.
-bool ptrcall_method_bind(MethodBindCache &p_cache, const godot::Variant &p_base, const void **p_args, void *r_ret);
+inline bool ptrcall_method_bind(MethodBindCache &p_cache, const godot::Variant &p_base, const void **p_args, void *r_ret);
 bool ptrcall_method_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_base, const void **p_args, void *r_ret);
 // Reads (`r_value`) or writes (`p_value`) the property of `p_cache` on
 // `p_base` by ptrcall, where that is exactly what Object::get()/set() would

@@ -456,20 +456,24 @@ bool ScriptEmitter::emit_value_method(const IROp &p_op, const String &p_name) {
 		const bool int_abs = name == StringName("abs") && (type == Variant::VECTOR2I || type == Variant::VECTOR3I); // Wraps, as inline_operator().
 		const bool has_point_guard = type == Variant::RECT2 && name == StringName("has_point");
 		if (has_point_guard) {
-			// The engine's MATH_CHECKS test, negated: a negative size takes
-			// the engine's call, whose debug build reports it.
+			// Only debug templates report negative sizes (MATH_CHECKS).
+			// Let the engine report them there so the source file matches.
+			line("#if defined(DEBUG_ENABLED) || defined(MATH_CHECKS)");
 			line(vformat("if (!(%s.size.x < 0 || %s.size.y < 0)) {", self_value, self_value));
+			line("#endif");
 			depth++;
 		}
 		line(vformat("const %s ret = %s;", cpp_type(return_kind), int_abs ? vformat("gdnc::wrap_vector_abs(%s)", self_value) : vformat("%s.%s(%s)", self_value, name, String(", ").join(arguments))));
 		line(store(target, through_variant("ret", return_kind, kind_of(target.type))));
 		if (has_point_guard) {
 			depth--;
+			line("#if defined(DEBUG_ENABLED) || defined(MATH_CHECKS)");
 			line("} else {");
 			depth++;
 			emit_dynamic_call(p_op, p_name);
 			depth--;
 			line("}");
+			line("#endif");
 		}
 		depth--;
 		line("}");
@@ -924,7 +928,9 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 		return true;
 	}
 	const String message = vformat("gdnc::operator_error(Variant::%s, gdnc::as_variant(%s), gdnc::as_variant(%s))", OPERATOR_ENUMS[op], a, b);
-	emit_operator_at_place(target, op, message, variant_operand(left), variant_operand(right));
+	const bool string_literal = (op == Variant::OP_EQUAL || op == Variant::OP_NOT_EQUAL) && !left.type.has_type() &&
+			right.mode == Address::CONSTANT && right.fold.is_null() && right.constant.get_type() == Variant::STRING;
+	emit_operator_at_place(target, op, message, variant_operand(left), variant_operand(right), string_literal);
 	return true;
 }
 
@@ -933,7 +939,7 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 // gdnc::evaluate_at() follows the opcode's rules for them. A failure stops
 // the function, in a release build only where the interpreter's does
 // (invalid operands on the first run).
-void ScriptEmitter::emit_operator_at_place(const IRAddress &p_target, Variant::Operator p_op, const String &p_message, const String &p_a, const String &p_b) {
+void ScriptEmitter::emit_operator_at_place(const IRAddress &p_target, Variant::Operator p_op, const String &p_message, const String &p_a, const String &p_b, bool p_string_literal) {
 	const bool into_target = is_variant_variable(p_target);
 	line("{");
 	depth++;
@@ -941,7 +947,7 @@ void ScriptEmitter::emit_operator_at_place(const IRAddress &p_target, Variant::O
 	if (!into_target) {
 		declare_storage("Variant", "result");
 	}
-	line(vformat("if (!gdnc::evaluate_at(Variant::%s, %s, %s, %s, place)) {", OPERATOR_ENUMS[p_op], p_a, p_b, into_target ? write(p_target) : String("result")));
+	line(vformat("if (!gdnc::%s(Variant::%s, %s, %s, %s, place)) {", p_string_literal ? "compare_string_literal" : "evaluate_at", OPERATOR_ENUMS[p_op], p_a, p_b, into_target ? write(p_target) : String("result")));
 	depth++;
 	line(fail_runtime(p_message));
 	depth--;

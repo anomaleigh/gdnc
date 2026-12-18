@@ -143,6 +143,7 @@ class ScriptEmitter {
 	struct Loop {
 		int id = 0;
 		bool is_for = false;
+		int packed_access = -1;
 		bool range = false;
 		// A range's step is known only at run time (for<id>_flip).
 		bool variable_step = false;
@@ -180,6 +181,8 @@ class ScriptEmitter {
 	Vector<Loop> loops;
 	bool in_split_loop = false;
 	bool splits_loop() const;
+	int packed_loop_access(int p_start) const;
+	HashMap<uint32_t, Variant::Type> packed_hints;
 	bool loops_over_container() const;
 	void open_loop(Loop &p_loop, const String &p_condition);
 	void close_loop(const Loop &p_loop);
@@ -342,7 +345,7 @@ class ScriptEmitter {
 	String folded_value(const Ref<Fold> &p_fold, const Variant &p_value);
 	String fold_expr(const Ref<Fold> &p_fold);
 	String container_script(const Variant &p_script);
-	void emit_operator_at_place(const IRAddress &p_target, Variant::Operator p_op, const String &p_message, const String &p_a, const String &p_b);
+	void emit_operator_at_place(const IRAddress &p_target, Variant::Operator p_op, const String &p_message, const String &p_a, const String &p_b, bool p_string_literal = false);
 	void note_used(const String &p_text, const char *p_how);
 	void note_constant(const Variant &p_value);
 	String message_name(const String &p_name) const;
@@ -529,7 +532,7 @@ class ScriptEmitter {
 	int lazy_default_use(const IRAddress &p_target) const;
 	bool emit_construct_container(const IROp &p_op, const String &p_op_name);
 	bool emit_indexed(const IROp &p_op, bool p_set);
-	// Typed local Arrays of bools, ints or floats that never leave their
+	// Typed local Arrays of bools, ints, floats or Vector2i values that never leave their
 	// function, held as a gdnc::NativeArray (find_native_arrays()): local
 	// slot -> the elements' kind.
 	HashMap<uint32_t, Kind> native_arrays;
@@ -566,6 +569,9 @@ class ScriptEmitter {
 	// written as untyped ones; only their members and properties are looked
 	// up as on a value of that type (object_type()).
 	HashMap<uint32_t, GDScriptDataType> object_locals;
+	// An array element's declared class is only a hint for a guarded
+	// script field access. Never use it for an engine method or property.
+	HashMap<uint32_t, GDScriptDataType> member_hints;
 	void find_object_locals();
 	bool makes_object_of_type(const IROp &p_op) const;
 	GDScriptDataType object_type(const IRAddress &p_address) const;

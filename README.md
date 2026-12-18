@@ -20,12 +20,12 @@ GDNC 1.0 targets Godot 4.8 stable.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports for desktop and mobile,
-  code runs nearly 5× faster than interpreted on average over
+  code runs 5.1× faster than interpreted on average over
   [87 benchmarks](docs/benchmarks.md), and a real game's
   computer-against-computer matches 5.8× faster. Typed code doing heavy
-  computation runs up to 18× faster, untyped logic 3.3–5.2× (untyped locals
-  that hold one type, as code often has them, 3.2–50×), and engine-heavy code
-  1.3–1.9×, since most of its time is spent in the engine. Web exports have
+  computation runs up to 16× faster, untyped logic 3.3–5.1× (untyped locals
+  that hold one type, as code often has them, 3.2–42×), and engine-heavy code
+  1.4–1.8×, since most of its time is spent in the engine. Web exports have
   [their own figures](docs/benchmarks.md#web-exports): the same matches run
   5.3× faster there.
 - **Nothing new to learn.** No annotations, no special subset, no changes
@@ -180,20 +180,20 @@ there were then. Each is compared between a compiled and an interpreted
 export made with Godot's official template (in the iOS simulator, with
 Godot's engine built for it from the same source). No test failed; the rest
 are set aside, as explained below. Checked against Godot 4.8 stable on
-2026-12-14 to 2026-12-17.
+2026-12-14 to 2026-12-18.
 
 | Platform | Architecture | Built | Run here | Debug conformance | Release conformance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 581/581 | 493/581 | done |
+| macOS | arm64 | yes | yes | 583/583 | 494/583 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | — | done |
 | Linux | x86-64 | yes | yes (Docker) | 581/581 | 487/581 | done |
 | Linux | arm64 | yes | yes (Docker) | 581/581 | 493/581 | done |
 | Linux | x86-32 | yes | yes (Docker, emulated) | 570/570 | 493/573 | done |
 | Linux | arm32 | yes | yes (Docker, emulated) | 570/570 | 499/572 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 580/581 | 486/581 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 582/583 | 487/583 | done |
 | Windows | arm64 | yes | not yet | — | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 580/581 | 486/581 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 582/583 | 487/583 | done |
 | Android | arm64 | yes | yes (emulator, Android 15) | 572/573 | 499/573 | done |
 | Android | arm32, x86-64, x86 | yes | no | — | — | built only |
 | iOS | arm64 | device and simulator | yes (simulator) | 573/573 | 500/573 | done |
@@ -209,11 +209,11 @@ an Android device of that architecture, an Intel Mac, a Vision Pro or its
 simulator. No phone or tablet has run the tests: Android and iOS ran in an
 emulator and a simulator.
 
-Release exports set more tests aside: 61 list or compute names at run time,
+Release exports set more tests aside: 77 list or compute names at run time,
 which release name stripping changes ([docs/exporting.md](docs/exporting.md));
 after the error in 9, Godot's release interpreter leaves a value of another
 type in a typed variable, which compiled code cannot hold; and 3 crash that
-interpreter (10 on x86 and the web, where dividing an int by zero crashes it
+interpreter (9 on x86 and the web, where dividing an int by zero crashes it
 too).
 
 On Windows and Android, `objects_by_pointer_freed.gd` is set aside: passing a

@@ -3,6 +3,131 @@
 Earlier measurements behind [benchmarks.md](benchmarks.md), newest first,
 all of release exports, with the work behind each change.
 
+## Latest figures before the work of 2026-12-16
+
+The table that stood at the top of this file before the work below (nine
+runs each, same machine). The web figures of that time are in
+[the history](benchmarks-history.md#web-exports-before-linking-2026-12-15).
+
+Release exports on Godot 4.8 stable, measured 2026-12-13 14:45 GMT:
+
+| Benchmark | Interpreted | Compiled | Speed-up |
+| --- | ---: | ---: | ---: |
+| typed_int | 61.3 ms | 3.7 ms | 16.72× |
+| typed_float | 41.6 ms | 4.9 ms | 8.57× |
+| untyped_logic | 79.6 ms | 20.2 ms | 3.94× |
+| vector_math | 18.2 ms | 7.8 ms | 2.32× |
+| node_properties | 15.7 ms | 8.8 ms | 1.78× |
+| engine_calls | 9.2 ms | 7.3 ms | 1.25× |
+| typed_builtin | 9.0 ms | 2.6 ms | 3.42× |
+| indexing | 30.7 ms | 1.9 ms | 16.31× |
+| dynamic_calls | 14.7 ms | 2.8 ms | 5.18× |
+| signal_dispatch | 35.8 ms | 16.4 ms | 2.18× |
+| typed_calls | 45.4 ms | 2.5 ms | 17.87× |
+| game_members | 8.6 ms | 0.5 ms | 16.95× |
+| game_copies | 4.5 ms | 1.5 ms | 3.08× |
+| game_typed_arrays | 19.2 ms | 0.5 ms | 42.01× |
+| game_typed_paths | 7.1 ms | 1.5 ms | 4.60× |
+| game_object_calls | 32.1 ms | 2.8 ms | 11.26× |
+| game_conversions | 23.6 ms | 6.7 ms | 3.51× |
+| game_loops | 24.6 ms | 5.9 ms | 4.20× |
+| game_match | 54.8 ms | 2.3 ms | 23.61× |
+| game_values | 22.4 ms | 5.0 ms | 4.52× |
+| game_helpers | 130.1 ms | 12.8 ms | 10.14× |
+| game_untyped_members | 27.1 ms | 9.2 ms | 2.96× |
+| game_strings | 26.0 ms | 12.1 ms | 2.16× |
+| game_grid | 19.6 ms | 0.4 ms | 52.28× |
+| game_packed | 20.2 ms | 2.1 ms | 9.74× |
+| game_names | 26.4 ms | 8.9 ms | 2.97× |
+| game_vectors | 11.9 ms | 1.1 ms | 10.98× |
+| game_shape_methods | 17.2 ms | 1.5 ms | 11.15× |
+| game_ui | 9.8 ms | 6.5 ms | 1.51× |
+| game_validity | 59.1 ms | 24.1 ms | 2.45× |
+| game_hierarchy | 36.5 ms | 7.5 ms | 4.87× |
+| dict_string_keys | 13.5 ms | 4.6 ms | 2.93× |
+| dict_name_keys | 7.2 ms | 2.5 ms | 2.88× |
+| dict_typed | 12.7 ms | 4.4 ms | 2.88× |
+| dict_iterate | 6.7 ms | 2.6 ms | 2.64× |
+| dict_get_default | 46.3 ms | 11.8 ms | 3.94× |
+| untyped_containers | 35.9 ms | 10.9 ms | 3.29× |
+| script_engine_props | 18.6 ms | 14.6 ms | 1.28× |
+| engine_object_calls | 10.7 ms | 5.1 ms | 2.09× |
+| game_autoloads | 14.2 ms | 3.6 ms | 3.92× |
+| game_spawn | 12.3 ms | 3.0 ms | 4.12× |
+| game_typed_literals | 18.6 ms | 12.3 ms | 1.52× |
+| game_typed_loops | 11.0 ms | 2.5 ms | 4.36× |
+| game_utilities | 28.2 ms | 3.6 ms | 7.74× |
+| game_callables | 9.2 ms | 3.9 ms | 2.33× |
+| game_casts | 9.6 ms | 4.5 ms | 2.16× |
+| game_coroutines | 14.3 ms | 2.9 ms | 5.00× |
+| game_duplicate | 9.6 ms | 8.2 ms | 1.17× |
+| game_lambdas | 14.2 ms | 7.5 ms | 1.89× |
+| game_self_lambdas | 10.6 ms | 4.5 ms | 2.36× |
+| game_variant_utilities | 20.3 ms | 2.6 ms | 7.78× |
+| engine_variant_args | 14.7 ms | 9.5 ms | 1.54× |
+| game_await | 9.3 ms | 8.9 ms | 1.04× |
+| game_self_args | 10.5 ms | 2.7 ms | 3.94× |
+| game_member_lines | 18.2 ms | 1.7 ms | 10.72× |
+| game_untyped_values | 25.0 ms | 5.3 ms | 4.75× |
+| game_setters | 15.4 ms | 2.3 ms | 6.57× |
+| game_instances | 20.7 ms | 12.0 ms | 1.72× |
+| game_script_values | 12.8 ms | 5.6 ms | 2.30× |
+| engine_defaults | 12.0 ms | 9.3 ms | 1.28× |
+| game_folded_constants | 115.8 ms | 2.6 ms | 43.83× |
+| game_folded_divisors | 43.7 ms | 1.9 ms | 23.03× |
+| game_packed_temporaries | 10.4 ms | 2.2 ms | 4.69× |
+| game_typed_checks | 10.2 ms | 8.6 ms | 1.19× |
+| game_scripted_props | 33.1 ms | 15.4 ms | 2.15× |
+| game_sieve | 726.6 ms | 62.6 ms | 11.60× |
+| game_sieve_untyped | 1132.3 ms | 431.1 ms | 2.63× |
+| game_sieve_array | 914.6 ms | 54.4 ms | 16.81× |
+| untyped_len | 45.4 ms | 13.9 ms | 3.27× |
+| game_untyped_filter | 60.1 ms | 4.1 ms | 14.81× |
+| game_untyped_counts | 35.4 ms | 1.3 ms | 27.38× |
+| game_untyped_clamps | 35.1 ms | 0.7 ms | 51.57× |
+| game_untyped_int_utilities | 18.5 ms | 2.2 ms | 8.33× |
+| game_untyped_vectors | 20.2 ms | 3.5 ms | 5.84× |
+| game_untyped_packed_loops | 51.4 ms | 35.6 ms | 1.45× |
+| grit_sum_to | 99.0 ms | < 0.1 ms | > 990× |
+| grit_collatz_steps | 763.9 ms | 25.0 ms | 30.56× |
+| grit_count_primes | 109.8 ms | 4.5 ms | 24.63× |
+| grit_mandelbrot | 189.0 ms | 8.9 ms | 21.24× |
+| grit_particles | 19.0 ms | 2.4 ms | 7.78× |
+| grit_build_text | 13.4 ms | 10.4 ms | 1.29× |
+| grit_count_keys | 49.1 ms | 12.8 ms | 3.84× |
+| grit_spawn_nodes | 15.2 ms | 14.2 ms | 1.07× |
+| grit_node_properties | 44.3 ms | 23.4 ms | 1.90× |
+| grit_self_properties | 29.5 ms | 17.8 ms | 1.66× |
+
+## Untyped objects, engine results, await, and the web (2026-12-16)
+
+Work since the table above, rc4.5 and rc5 (see the
+[changelog](../CHANGELOG.md)). Before and after are of the last round's
+changes, from an interleaved run of fifteen on macOS:
+
+- **Untyped locals holding an object of one type** read and write its
+  properties and its script's variables directly: script_engine_props 15.0
+  to 8.5 ms.
+- **Engine results held on the heap** (Array, Dictionary, NodePath) are
+  written straight into place: engine_heap_results 38.7 to 30.2 ms.
+- **`await`** sets up its state with less work: game_await 8.8 to 8.4 ms.
+- **Typed containers of script classes** are checked in one engine call
+  (rc4.5): game_typed_checks 8.6 to 1.8 ms between the two tables.
+- **Release web exports are linked into the engine**: battle-board's matches
+  take 9.5 s where they took 11.3 s beside it.
+
+- **Long loops in web release exports run in batches**, so a browser's
+  optimised code takes over during a first call: 1.28× faster on first
+  calls over the benchmarks, game_sieve_array 142 to 71 ms. The batches
+  cost later calls 0.7 % on average, and 6 to 18 % on a dozen loops over
+  untyped values and engine objects; several forms were measured and this
+  one costs least. Loops over containers are left whole, and
+  battle-board's matches take the same time.
+
+In that run game_callables (4.1 to 4.4 ms) and game_setters (2.3 to 2.4 ms)
+moved the other way on identical machine code, which now sits at other
+addresses. Every desktop benchmark stays faster compiled than interpreted.
+
 ## Web exports before linking (2026-12-15)
 
 Compiled scripts as a module of their own beside the engine, the only method

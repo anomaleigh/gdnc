@@ -70,8 +70,70 @@ bool ScriptEmitter::loops_over_container() const {
 	return false;
 }
 
+// Only a single indexed access to a local, surrounded by plain scalar
+// arithmetic. No calls, nested loops, other array uses or Variant
+// destruction: the private storage checked on entry cannot change.
+int ScriptEmitter::packed_loop_access(int p_start) const {
+	int access = -1;
+	for (int i = p_start + 1; i < function->ops.size(); i++) {
+		const IROp &op = function->ops[i];
+		const String name = op.op;
+		if (name == "endwhile" || name == "endfor") {
+			return access;
+		}
+		if (name == "start_block" || name == "end_block" || name == "endif" || (name == "clear_temporaries" && list(op, "addresses").is_empty())) {
+			continue;
+		}
+		const IRAddress *base = nullptr;
+		if (name == "get" || name == "set") {
+			base = &address(op, name == "get" ? "source" : "target");
+			bool numeric = false;
+			if (access >= 0 || base->mode != Address::LOCAL_VARIABLE || kind_of(address(op, "index").type) != Kind::INT) {
+				return -1;
+			}
+			if (!base->type.has_type()) {
+				// Only a hint. The checked view is empty on a type mismatch.
+				if (name != "set" || !packed_hints.has(base->slot) || kind_of(address(op, "source").type) != Kind::INT) {
+					return -1;
+				}
+			} else if (base->type.kind != GDScriptDataType::BUILTIN || !packed_class(base->type.builtin_type, &numeric) || !numeric) {
+				return -1;
+			}
+			access = i;
+		} else if (name == "binary_operator") {
+			const String symbol = text(op, "operator");
+			if (symbol != "+" && symbol != "-" && symbol != "*" && symbol != "<=" && symbol != "<" && symbol != "==" && symbol != ">=" && symbol != ">") {
+				return -1;
+			}
+		} else if (name != "while" && name != "if" && name != "assign") {
+			return -1;
+		}
+		for (const IRField &field : op.fields) {
+			if (field.kind == IRField::ADDRESS && &field.address != base) {
+				const IRAddress &a = field.address;
+				const Kind kind = kind_of(a.type);
+				if ((a.mode != Address::LOCAL_VARIABLE && a.mode != Address::TEMPORARY && a.mode != Address::CONSTANT && a.mode != Address::FUNCTION_PARAMETER) ||
+						(kind != Kind::INT && kind != Kind::FLOAT && kind != Kind::BOOL)) {
+					return -1;
+				}
+			}
+		}
+	}
+	return -1;
+}
+
 // The start of a loop's C++ `while`.
 void ScriptEmitter::open_loop(Loop &p_loop, const String &p_condition) {
+	if (!coroutine && (!p_loop.is_for || (p_loop.range && kind_of(address(function->ops[current_op], "variable").type) == Kind::INT))) {
+		p_loop.packed_access = packed_loop_access(current_op);
+		if (p_loop.packed_access >= 0) {
+			const IROp &op = function->ops[p_loop.packed_access];
+			const IRAddress &base = address(op, op.op == StringName("get") ? "source" : "target");
+			line("{");
+			depth++;
+			line(vformat("const gdnc::PackedLoop<%s> packed%d(%s);", packed_class(base.type.has_type() ? base.type.builtin_type : packed_hints[base.slot]), p_loop.id, read(base)));
+		}
+	}
 	if (p_loop.split) {
 		p_loop.split_at = out.length();
 		in_split_loop = true;
@@ -572,6 +634,10 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			line("}");
 		}
 		close_loop(loop);
+		if (loop.packed_access >= 0) {
+			depth--;
+			line("}");
+		}
 		depth--;
 		line("}");
 		loops.resize(loops.size() - 1);
@@ -588,6 +654,10 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			return fail(p_op.line, "'endwhile' closing a for loop");
 		}
 		close_loop(loop);
+		if (loop.packed_access >= 0) {
+			depth--;
+			line("}");
+		}
 		loops.resize(loops.size() - 1);
 		return true;
 	}
@@ -997,6 +1067,22 @@ bool ScriptEmitter::emit_construct_container(const IROp &p_op, const String &p_o
 		}
 	}
 	const bool typed_array = p_op_name == "construct_typed_array";
+	// native_array_use() checked the literal and the assignment that
+	// immediately follows. Fill the private storage directly. Overwrite
+	// the old temporary here too: releasing it can run script code.
+	if (typed_array && !args.is_empty() && current_op + 1 < function->ops.size()) {
+		const IROp &next = function->ops[current_op + 1];
+		const IRAddress &local = address(next, "target");
+		if (next.op == StringName("assign") && local.mode == Address::LOCAL_VARIABLE && native_arrays.has(local.slot)) {
+			const String array = read(local);
+			line(vformat("%s.clear();", array));
+			for (const IRAddress &arg : args) {
+				line(vformat("%s.append(%s);", array, read_native(arg)));
+			}
+			line(vformat("gdnc::clear(%s);", write(address(p_op, "target"))));
+			return true;
+		}
+	}
 	if ((typed_array || p_op_name == "construct_typed_dictionary") && is_variant_variable(address(p_op, "target"))) {
 		// One typed container, built as the opcode builds it and then
 		// stored (gdnc::construct_typed_array() and _dictionary()).
@@ -1247,17 +1333,20 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 		line("{");
 		depth++;
 		String base_variant;
+		const bool cached = !loops.is_empty() && loops[loops.size() - 1].packed_access == current_op;
+		const String view = cached ? vformat("packed%d.", loops[loops.size() - 1].id) : String();
 		if (p_set) {
 			base_variant = variable_receiver(base);
 			if (base_variant.is_empty()) {
 				line(vformat("Variant receiver = %s;", read(base)));
 				base_variant = "receiver";
 			}
-			line(vformat("if (!gdnc::packed_set<%s>(%s, %s, %s)) {", packed, base_variant, read(index), read(value)));
+			const String setter = cached ? view + "set" : vformat("gdnc::packed_set<%s>", packed);
+			line(vformat("if (!%s(%s, %s, %s)) {", setter, base_variant, read(index), read(value)));
 		} else {
 			base_variant = vformat("gdnc::as_variant(%s)", read(base));
 			line(vformat("%s element;", cpp_type(value_kind)));
-			const String getter = array_native ? String("gdnc::array_get") : vformat("gdnc::packed_get<%s>", packed);
+			const String getter = cached ? view + "get" : array_native ? String("gdnc::array_get") : vformat("gdnc::packed_get<%s>", packed);
 			line(vformat("if (!%s(%s, %s, element)) {", getter, base_variant, read(index)));
 		}
 		depth++;
@@ -1373,6 +1462,11 @@ bool ScriptEmitter::emit_keyed(const IROp &p_op, bool p_set) {
 	line("{");
 	depth++;
 	String base_variant;
+	const bool try_packed = p_set && !loops.is_empty() && loops[loops.size() - 1].packed_access == current_op && !address(p_op, "target").type.has_type();
+	if (try_packed) {
+		line(vformat("if (!packed%d.try_set(%s, %s)) {", loops[loops.size() - 1].id, read(address(p_op, "index")), read(address(p_op, "source"))));
+		depth++;
+	}
 	line(value_variant("key", address(p_op, "index")));
 	const String index_variant = "key";
 	if (p_set) {
@@ -1413,10 +1507,14 @@ bool ScriptEmitter::emit_keyed(const IROp &p_op, bool p_set) {
 	}
 	depth--;
 	line("}");
+	if (try_packed) {
+		depth--;
+		line("}");
+	}
 	return true;
 }
 
-// A typed local Array of bools, ints or floats that nothing outside its
+// A typed local Array of bools, ints, floats or Vector2i values that nothing outside its
 // function can reach is held as a gdnc::NativeArray: its elements as plain
 // values instead of a Variant each, read and written without an Array's
 // checks. Kept only if every op that names the variable is one of those
@@ -1438,7 +1536,7 @@ void ScriptEmitter::find_native_arrays() {
 		bool native = false;
 		if (type.kind == GDScriptDataType::BUILTIN && type.builtin_type == Variant::ARRAY && type.has_container_element_type(0)) {
 			const GDScriptDataType element = type.get_container_element_type(0);
-			native = element.kind == GDScriptDataType::BUILTIN && (element.builtin_type == Variant::BOOL || element.builtin_type == Variant::INT || element.builtin_type == Variant::FLOAT);
+			native = element.kind == GDScriptDataType::BUILTIN && (element.builtin_type == Variant::BOOL || element.builtin_type == Variant::INT || element.builtin_type == Variant::FLOAT || element.builtin_type == Variant::VECTOR2I);
 		}
 		// A slot two variables share must hold the same type for both. A
 		// rest parameter holds the call's arguments.
@@ -1477,8 +1575,7 @@ bool ScriptEmitter::native_array_use(int p_op, const char *p_key, const GDScript
 		const Kind kind = kind_of(p_target.type);
 		return p_target.mode == Address::NIL || kind == Kind::VARIANT || kind == kind_of_builtin(p_builtin);
 	};
-	// The variable emptied: `var a: Array[int]` (clear_address), or
-	// `var a: Array[int] = []` (an empty typed Array, then assigned).
+	// The variable emptied, or assigned a literal of exactly its type.
 	if (op.op == StringName("clear_address")) {
 		return key == "address";
 	}
@@ -1490,8 +1587,17 @@ bool ScriptEmitter::native_array_use(int p_op, const char *p_key, const GDScript
 		const IROp &previous = function->ops[p_op - 1];
 		const IRField *elements = find_field(previous, "args");
 		const IRAddress &made = address(previous, "target");
-		return source.mode == Address::TEMPORARY && previous.op == StringName("construct_typed_array") && made.mode == Address::TEMPORARY && made.slot == source.slot &&
-				made.type == p_type && elements != nullptr && elements->list.is_empty();
+		if (source.mode != Address::TEMPORARY || previous.op != StringName("construct_typed_array") || made.mode != Address::TEMPORARY ||
+				made.slot != source.slot || made.type != p_type || !elements) {
+			return false;
+		}
+		for (const IRAddress &arg : elements->list) {
+			if (!is_builtin(arg, element.builtin_type) || (arg.mode != Address::CONSTANT && arg.mode != Address::TEMPORARY &&
+					arg.mode != Address::LOCAL_VARIABLE && arg.mode != Address::FUNCTION_PARAMETER)) {
+				return false;
+			}
+		}
+		return true;
 	}
 	if (op.op == StringName("get")) {
 		return key == "source" && is_builtin(address(op, "index"), Variant::INT) && plain_target(address(op, "target"), element.builtin_type);
@@ -1542,6 +1648,9 @@ bool ScriptEmitter::emit_native_array_op(const IROp &p_op, const IRAddress &p_ar
 	const Kind element = native_arrays[p_array.slot];
 	// Runs no code but its own: no object is freed, no script runs.
 	op_keeps_self_cache = true;
+	if (p_op.op == StringName("assign") && !list(function->ops[current_op - 1], "args").is_empty()) {
+		return true; // Already filled by emit_construct_container().
+	}
 	if (p_op.op == StringName("clear_address") || p_op.op == StringName("assign")) {
 		line(vformat("%s.clear();", array));
 		return true;
@@ -1605,7 +1714,10 @@ static bool reads_value(const IROp &p_op, const String &p_key) {
 		const bool get = p_op.op == StringName("get");
 		const IRField *base = find_field(p_op, get ? "source" : "target");
 		if (base == nullptr || base->address.type.kind != GDScriptDataType::BUILTIN) {
-			return false;
+			// A computed index is boxed just once by emit_keyed(). A
+			// local used for several dictionary lookups is cheaper boxed.
+			const IRField *index = find_field(p_op, "index");
+			return base && !base->address.type.has_type() && index && index->address.mode == Address::TEMPORARY;
 		}
 		const Variant::Type type = base->address.type.builtin_type;
 		return get ? Variant::get_member_validated_indexed_getter(type) != nullptr : Variant::get_member_validated_indexed_setter(type) != nullptr;
@@ -1750,10 +1862,14 @@ void ScriptEmitter::infer_local_types() {
 	// from its first write to the clear_temporaries GDScript emits after
 	// the statement that read it.
 	HashSet<uint32_t> untyped;
+	HashSet<uint32_t> int_slots;
 	HashSet<uint32_t> refused;
 	for (const IRVariable &local : function->locals) {
-		// A slot two variables share must be untyped for both.
-		if (local.type.has_type() || int(local.slot) == function->rest_slot) {
+		// A range variable often reuses an untyped local's slot. Allow
+		// that slot only if both uses prove to be ints.
+		if (int(local.slot) != function->rest_slot && kind_of(local.type) == Kind::INT) {
+			int_slots.insert(local.slot);
+		} else if (local.type.has_type() || int(local.slot) == function->rest_slot) {
 			refused.insert(local.slot);
 		} else {
 			untyped.insert(local.slot);
@@ -1833,6 +1949,12 @@ void ScriptEmitter::infer_local_types() {
 				}
 			}
 		}
+		if (op.op == StringName("clear_address")) {
+			const IRAddress &a = address(op, "address");
+			if (a.mode == Address::LOCAL_VARIABLE && a.type.has_type()) {
+				refused.insert(a.slot); // Typed clears show zero, inferred clears show null.
+			}
+		}
 		int64_t written = -1;
 		for (const IRField &field : op.fields) {
 			const String key = field.key;
@@ -1906,7 +2028,43 @@ void ScriptEmitter::infer_local_types() {
 		const Variant::Operator operation = operator_from_name(text(op, "operator"));
 		return operation == Variant::OP_MAX ? int(Variant::NIL) : int(Variant::get_operator_return_type(operation, Variant::Type(left), Variant::Type(right)));
 	};
-	// A loop's variable: an int for a range or a count, else as it is.
+	// An empty local Array populated solely by append(). Keep the
+	// Array and its iterator as Variants, but track the values inserted
+	// into it. A copy, capture or any other use disqualifies the slot.
+	HashMap<uint32_t, Vector<int>> appends;
+	HashSet<uint32_t> escaped;
+	for (int i = 0; i < ops.size(); i++) {
+		const IROp &op = ops[i];
+		for (const IRField &field : op.fields) {
+			field.for_each_address([&](const IRAddress &a) {
+				if (a.mode != Address::LOCAL_VARIABLE || escaped.has(a.slot)) {
+					return;
+				}
+				const String key = field.key;
+				if (field.kind == IRField::ADDRESS && op.op == StringName("assign") && key == "target" && i > 0 &&
+						ops[i - 1].op == StringName("construct_array") && list(ops[i - 1], "args").is_empty() && !appends.has(a.slot)) {
+					const IRAddress &source = address(op, "source");
+					const IRAddress &made = address(ops[i - 1], "target");
+					if (source.mode == Address::TEMPORARY && made.mode == source.mode && made.slot == source.slot && int(a.slot) != function->rest_slot) {
+						appends[a.slot] = Vector<int>();
+						return;
+					}
+				}
+				if (field.kind == IRField::ADDRESS && appends.has(a.slot)) {
+					if (op.op == StringName("for_list_assignment") && key == "list") {
+						return;
+					}
+					if (op.op == StringName("call") && key == "base" && text(op, "function") == "append" && list(op, "args").size() == 1) {
+						appends[a.slot].push_back(i);
+						return;
+					}
+				}
+				escaped.insert(a.slot);
+				appends.erase(a.slot);
+			});
+		}
+	}
+	// A loop's variable: a range, a count or an Array of proven ints.
 	const auto loop_type = [&](int p_op) -> int {
 		const int *source = loop_sources.getptr(p_op);
 		if (source == nullptr) {
@@ -1915,8 +2073,18 @@ void ScriptEmitter::infer_local_types() {
 		if (ops[*source].op == StringName("for_range_assignment")) {
 			return Variant::INT;
 		}
-		const int list = type_of(*source, address(ops[*source], "list"));
-		return list == Variant::INT || list == UNKNOWN ? list : VARIANT;
+		const IRAddress &container = address(ops[*source], "list");
+		if (container.mode == Address::LOCAL_VARIABLE && appends.has(container.slot) && !appends[container.slot].is_empty()) {
+			for (int i : appends[container.slot]) {
+				const int type = type_of(i, list(ops[i], "args")[0]);
+				if (type != Variant::INT) {
+					return type == UNKNOWN ? UNKNOWN : VARIANT;
+				}
+			}
+			return Variant::INT;
+		}
+		const int type = type_of(*source, container);
+		return type == Variant::INT || type == UNKNOWN ? type : VARIANT;
 	};
 	// A utility function's result: max(), min() and clamp() return one of
 	// their arguments, so all ints give an int and all floats a float;
@@ -1984,7 +2152,14 @@ void ScriptEmitter::infer_local_types() {
 			changed = false;
 			// Beside a Variant, an operator is still the engine's, and a typed
 			// operand would cost a Variant built for it each time: keep it one.
+			// Allow a loop counter compared with a dynamic limit to keep
+			// its type for the arithmetic and indexing in the body.
 			for (int i : mixed_operators) {
+				const String symbol = text(ops[i], "operator");
+				if ((symbol == "<=" || symbol == "<" || symbol == ">=" || symbol == ">") &&
+						(address(ops[i], "left").mode == Address::FUNCTION_PARAMETER || address(ops[i], "right").mode == Address::FUNCTION_PARAMETER)) {
+					continue;
+				}
 				const IRAddress &left = address(ops[i], "left");
 				const IRAddress &right = address(ops[i], "right");
 				for (const IRAddress *side : { &left, &right }) {
@@ -2009,7 +2184,10 @@ void ScriptEmitter::infer_local_types() {
 					continue; // A local refused after this write.
 				}
 				const uint32_t key = uint32_t(target);
-				const int result = result_type(i);
+				int result = result_type(i);
+				if (int_slots.has(key) && result != UNKNOWN && result != Variant::INT) {
+					result = VARIANT;
+				}
 				const int joined = types[key] == UNKNOWN ? result : (result == UNKNOWN || result == types[key] ? types[key] : VARIANT);
 				if (joined != types[key]) {
 					types[key] = joined;
@@ -2090,6 +2268,8 @@ void ScriptEmitter::infer_local_types() {
 // function's, which an override may declare with another type.
 void ScriptEmitter::find_object_locals() {
 	object_locals.clear();
+	member_hints.clear();
+	packed_hints.clear();
 	HashSet<uint32_t> refused;
 	for (const IRVariable &local : function->locals) {
 		if (local.type.has_type() || int(local.slot) == function->rest_slot) {
@@ -2122,8 +2302,17 @@ void ScriptEmitter::find_object_locals() {
 					continue;
 				}
 				const int *maker = source.mode == Address::TEMPORARY ? made_by.getptr(source.slot) : nullptr;
+				if (maker && function->ops[*maker].op == StringName("construct") && source.type.kind == GDScriptDataType::BUILTIN &&
+						Variant::get_indexed_element_type(source.type.builtin_type) == Variant::INT && packed_class(source.type.builtin_type)) {
+					packed_hints[slot] = source.type.builtin_type;
+				}
 				if (maker != nullptr && makes_object_of_type(function->ops[*maker])) {
 					type = source.type;
+				} else if (maker && function->ops[*maker].op == StringName("get")) {
+					const GDScriptDataType &array = address(function->ops[*maker], "source").type;
+					if (array.kind == GDScriptDataType::BUILTIN && array.builtin_type == Variant::ARRAY && array.has_container_element_type(0)) {
+						member_hints[slot] = array.get_container_element_type(0);
+					}
 				}
 			}
 			const GDScriptDataType *held = object_locals.getptr(slot);

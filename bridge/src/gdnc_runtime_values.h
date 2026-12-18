@@ -271,6 +271,36 @@ inline GDExtensionObjectPtr held_object(const godot::Variant &p_value) {
 	return godot::gdextension_interface::object_get_instance_from_id(id);
 }
 
+// The receiver of an engine method call: validated in debug builds; read
+// straight from the Variant in release builds, as the interpreter does
+// (OPCODE_CALL_METHOD_BIND and OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN in
+// gdscript_vm.cpp), so calling a method on a freed object is undefined
+// behaviour there in both. Null for null, which is reported.
+inline GDExtensionObjectPtr call_receiver(const godot::Variant &p_base) {
+#ifdef DEBUG_ENABLED
+	return held_object(p_base);
+#else
+	if (type_of(p_base) != godot::Variant::OBJECT) {
+		return nullptr;
+	}
+	GDExtensionObjectPtr object; // Variant::ObjData: the ObjectID, then the Object pointer.
+	std::memcpy(&object, reinterpret_cast<const uint8_t *>(p_base._native_ptr()) + 16, sizeof(object));
+	return object;
+#endif
+}
+
+// Keep resolution and all failure handling on the ordinary pointer
+// path. On a hit generated code can pass native arguments directly.
+inline bool ptrcall_method_bind(MethodBindCache &p_cache, const godot::Variant &p_base, const void **p_args, void *r_ret) {
+	const GDExtensionObjectPtr object = call_receiver(p_base);
+	const GDExtensionMethodBindPtr bind = p_cache.method_bind();
+	if (object && bind) [[likely]] {
+		godot::gdextension_interface::object_method_bind_ptrcall(bind, object, p_args, r_ret);
+		return true;
+	}
+	return ptrcall_method_bind(p_cache, object, p_args, r_ret);
+}
+
 // Native lookup of an object's compiled script instance. The engine's
 // object_get_script_instance() reads Object::script_instance, asks it for
 // its language (a virtual call) and returns its data; compiled code needs

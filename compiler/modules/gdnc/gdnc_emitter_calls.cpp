@@ -1473,6 +1473,16 @@ ScriptEmitter::ParamWrites ScriptEmitter::param_writes(const IRFunction &p_funct
 			if (strcmp(field.key, "target") == 0 || strcmp(field.key, "variable") == 0 || strcmp(field.key, "address") == 0) {
 				writes.written |= bit;
 			} else if (strcmp(field.key, "base") == 0) {
+				// A validated const builtin call cannot change its receiver.
+				// Use the same metadata as calls on constants. A write
+				// elsewhere still vetoes lending the caller's argument.
+				if (op.op == StringName("call_builtin_type") && field.address.type.kind == GDScriptDataType::BUILTIN) {
+					const Variant::Type type = field.address.type.builtin_type;
+					const StringName method = text(op, "method");
+					if (Variant::has_builtin_method(type, method) && Variant::is_builtin_method_const(type, method)) {
+						continue;
+					}
+				}
 				writes.bases |= bit;
 			}
 		}

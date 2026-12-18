@@ -1,4 +1,4 @@
-# Typed local Arrays of bools, ints and floats that never leave their
+# Typed local Arrays of bools, ints, floats and Vector2i that never leave their
 # function, which compiled code holds as plain values
 # (gdnc::NativeArray): each operation it allows (indexing, negative too,
 # size, resize, fill, clear, append), a variable reset by its declaration
@@ -11,6 +11,8 @@ func test():
 	print(sieve(50))
 	print(numbers(5))
 	print(reals())
+	print(points())
+	point_out_of_bounds()
 	print(in_loop())
 	print(declared_only())
 	print(sizes())
@@ -60,6 +62,30 @@ func reals() -> Array:
 		sum += values[i]
 	values.clear()
 	return [sum, values.size()]
+
+
+func points() -> Array:
+	var values: Array[Vector2i] = [Vector2i(-3, 9)]
+	var first := values[0]
+	values.append(Vector2i(7, 8))
+	values[-1] = first + Vector2i(1, 2)
+	var last = values[-1]
+	values.resize(5)
+	var zero := values[4]
+	values.fill(Vector2i(-1, -2))
+	var filled := values[2]
+	values.clear()
+	values.resize(1)
+	var shared: Array[Vector2i] = [Vector2i.ZERO]
+	var alias := shared
+	alias[0] = first
+	return [first, last, zero, filled, values[0], shared[0]]
+
+
+func point_out_of_bounds():
+	var values: Array[Vector2i] = []
+	values.append(Vector2i(3, 4))
+	print(values[1])
 
 
 func in_loop() -> Array:

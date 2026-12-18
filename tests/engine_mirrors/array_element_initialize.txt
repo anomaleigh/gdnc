@@ -1,0 +1,84 @@
+	_FORCE_INLINE_ static void initialize(Variant *r_variant, Variant::Type p_type) {
+		r_variant->clear();
+		r_variant->type = p_type;
+
+		switch (p_type) {
+			case Variant::STRING:
+				init_string(r_variant);
+				break;
+			case Variant::TRANSFORM2D:
+				init_transform2d(r_variant);
+				break;
+			case Variant::QUATERNION:
+				init_quaternion(r_variant);
+				break;
+			case Variant::AABB:
+				init_aabb(r_variant);
+				break;
+			case Variant::BASIS:
+				init_basis(r_variant);
+				break;
+			case Variant::TRANSFORM3D:
+				init_transform3d(r_variant);
+				break;
+			case Variant::PROJECTION:
+				init_projection(r_variant);
+				break;
+			case Variant::COLOR:
+				init_color(r_variant);
+				break;
+			case Variant::STRING_NAME:
+				init_string_name(r_variant);
+				break;
+			case Variant::NODE_PATH:
+				init_node_path(r_variant);
+				break;
+			case Variant::CALLABLE:
+				init_callable(r_variant);
+				break;
+			case Variant::SIGNAL:
+				init_signal(r_variant);
+				break;
+			case Variant::DICTIONARY:
+				init_dictionary(r_variant);
+				break;
+			case Variant::ARRAY:
+				init_array(r_variant);
+				break;
+			case Variant::PACKED_BYTE_ARRAY:
+				init_byte_array(r_variant);
+				break;
+			case Variant::PACKED_INT32_ARRAY:
+				init_int32_array(r_variant);
+				break;
+			case Variant::PACKED_INT64_ARRAY:
+				init_int64_array(r_variant);
+				break;
+			case Variant::PACKED_FLOAT32_ARRAY:
+				init_float32_array(r_variant);
+				break;
+			case Variant::PACKED_FLOAT64_ARRAY:
+				init_float64_array(r_variant);
+				break;
+			case Variant::PACKED_STRING_ARRAY:
+				init_string_array(r_variant);
+				break;
+			case Variant::PACKED_VECTOR2_ARRAY:
+				init_vector2_array(r_variant);
+				break;
+			case Variant::PACKED_VECTOR3_ARRAY:
+				init_vector3_array(r_variant);
+				break;
+			case Variant::PACKED_COLOR_ARRAY:
+				init_color_array(r_variant);
+				break;
+			case Variant::PACKED_VECTOR4_ARRAY:
+				init_vector4_array(r_variant);
+				break;
+			case Variant::OBJECT:
+				init_object(r_variant);
+				break;
+			default:
+				break;
+		}
+	}

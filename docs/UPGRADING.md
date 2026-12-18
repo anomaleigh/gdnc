@@ -335,6 +335,28 @@ diff <old> <new> -- <file>`) and port any change. The tests
 `builtin_variant_parameters.gd`, `conditions.gd` and `null_comparisons.gd`
 cover them.
 
+**Local specialisation.** `local_specialisation.gd` covers the emitter's
+class guards on untyped array elements, iteration over private arrays
+filled with integers, exact-type scalar array literals and comparisons
+with String literals. Check that `Array::append()` still inserts the
+argument unchanged into an untyped Array and that typed construction
+still copies exact-type elements in order before clearing the destination.
+String comparisons must record the first operand types just as other
+dynamic operators do. The local-specialisation check in
+`tools/spike3_check.py` also checks the generated paths and exclusions.
+
+**Read-only arguments.** `param_writes()` in `gdnc_emitter_calls.cpp`
+uses Godot's const method metadata for calls on a builtin parameter.
+Check that the recorder still distinguishes those calls from dynamic
+ones. A write anywhere in the callee must still force a copy.
+`lent_arguments.gd` covers a String read through a method and a String
+edited after such a read, for both a local and a literal.
+
+**Cached engine calls.** `call_receiver()` in `gdnc_runtime_values.h`
+validates the object in debug builds and reads its pointer in release.
+Check both watched method-bind opcodes for changes to that distinction.
+A cache miss uses the same pointer path as a call on self.
+
 **Object results of engine methods.** Compiled code calls an engine method
 returning an object by pointer and stores the result itself
 (`gdnc::object_result()` in `bridge/src/gdnc_runtime_assign.h`, from
@@ -591,7 +613,10 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   which `get_indexed_engine()` and `set_indexed_engine()` also use for
   numeric packed arrays held untyped; `untyped_packed_access.gd`):
   elements are read in place and written in place only while the array
-  alone holds them. Check `core/templates/cowdata.h` (the header, and when
+  alone holds them. `PackedLoop` (`packed_loop.gd`) reuses the elements
+  and size across scalar loops only when both the packed reference and
+  its storage are unique. Check the ownership rules of
+  `Variant::PackedArrayRefBase` and `core/templates/cowdata.h` (the header, and when
   a write copies), `Variant::PackedArrayRef` in `core/variant/variant.h`,
   and the packed arrays' indexed setters in `core/variant/variant_setget.cpp`
   (a new check there, such as read-only packed arrays, must be added).
@@ -777,7 +802,11 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   which relies on how the interpreter counts: up by the step until the end
   is reached, the variable wrapping on overflow. `mirror_check.py`:
   `array_indexed_set`, `array_resize`, `array_fill`, `array_push_back`,
-  `array_clear`.
+  `array_clear`. For `Vector2i` in particular, check that new elements
+  are still zero vectors (`array_element_initialize` and
+  `variant_default_storage`), including after clearing and growing again.
+  The debugger and bounds errors reconstruct a typed Array from the
+  native elements. Check the type and contents in `native_arrays.gd`.
 - **PackedStringArray reads, writes and moves** (`packed_string_get()`,
   `packed_string_set()`, the packed `assign()` of a temporary;
   `packed_string_reads.gd`, `packed_string_writes.gd`,

@@ -72,6 +72,40 @@ def check_emit_golden():
     print("PASS emit-golden")
 
 
+def emit_local_scripts(*scripts):
+    with tempfile.TemporaryDirectory() as folder:
+        project, out = Path(folder) / "project", Path(folder) / "out"
+        project.mkdir()
+        (project / "project.godot").write_text("config_version=5\n")
+        for script in scripts:
+            shutil.copy2(REPO / "tests" / "conformance" / "gdnc" / script, project)
+        result = gdnc_command(project, "emit-all", str(out))
+        if result.returncode:
+            raise CheckFailed(f"local specialisation: {result.stdout}\n{result.stderr}")
+        return "\n".join(path.read_text() for path in out.glob("script_*.cpp"))
+
+
+def check_local_specialisation():
+    """Catch a changed IR that silently enables or disables a guarded path."""
+    cpp = emit_local_scripts("packed_loop.gd", "local_specialisation.gd")
+    for expected in ("PackedLoop<PackedByteArray>", ".try_set(", "gdnc::compiled_self(", "gdnc::to_int(for",
+                     "gdnc::NativeArray<int64_t>", "gdnc::compare_string_literal("):
+        if expected not in cpp:
+            raise CheckFailed(f"local specialisation: missing {expected}")
+    # The Int32 loop resizes its array. The second int literal is
+    # shared. The second untyped list has an alias that adds a float.
+    if "PackedLoop<PackedInt32Array>" in cpp or cpp.count("gdnc::NativeArray<int64_t>") != 1 or cpp.count("gdnc::to_int(for") != 1:
+        raise CheckFailed("local specialisation: check resizing, aliasing and mixed element types")
+
+    cpp = emit_local_scripts("lent_arguments.gd", "native_arrays.gd")
+    if "_measured_native(p_self, gdnc::lent_constant(" not in cpp or cpp.count("_edited_native(p_self, a0.get()") != 2:
+        raise CheckFailed("local specialisation: lend read-only strings and copy written parameters")
+    # points() and point_out_of_bounds() each own one private array.
+    if cpp.count("gdnc::NativeArray<Vector2i>") != 2:
+        raise CheckFailed("local specialisation: check private and shared Vector2i arrays")
+    print("PASS local-specialisation")
+
+
 def check_emit_deterministic():
     """Two emits of the same scripts are byte-identical."""
     first = EMIT_OUT / "deterministic-1"
@@ -292,6 +326,7 @@ def main():
         if not GDNC.exists():
             raise CheckFailed(f"{GDNC} not found; run tools/build_gdnc.py")
         check_emit_golden()
+        check_local_specialisation()
         check_emit_deterministic()
         check_emit_unsupported()
         check_emit_names()

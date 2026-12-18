@@ -258,7 +258,10 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 // with, read and set in place by emit_compiled_member() (none with a
 // setter or getter), and in `r_declared` the script declaring the type.
 const IRMember *ScriptEmitter::compiled_member(const IRAddress &p_base, const StringName &p_name, int &r_declared) const {
-	const GDScriptDataType type = object_type(p_base);
+	GDScriptDataType type = object_type(p_base);
+	if (!type.has_type() && p_base.mode == Address::LOCAL_VARIABLE && member_hints.has(p_base.slot)) {
+		type = member_hints[p_base.slot];
+	}
 	if (p_base.mode == Address::SELF || (type.kind != GDScriptDataType::SCRIPT && type.kind != GDScriptDataType::GDSCRIPT)) {
 		return nullptr;
 	}

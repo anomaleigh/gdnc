@@ -348,4 +348,21 @@ bool evaluate_vector(godot::Variant::Operator p_op, const godot::Variant &p_a, c
 	return evaluate_at_place(p_op, p_a, p_b, r_target, r_place);
 }
 
+// Comparing a dynamic value with a String literal. As in evaluate_at(),
+// the first evaluation records the operands even if their types match:
+// a later invalid comparison depends on whether this site has run.
+[[gnu::always_inline]] inline bool compare_string_literal(godot::Variant::Operator p_op, const godot::Variant &p_a, const godot::Variant &p_literal, godot::Variant &r_target, std::atomic<uint32_t> &r_place) {
+	if (r_place.load(std::memory_order_relaxed) != 0) {
+		if (type_of(p_a) == godot::Variant::STRING) {
+			const bool same = same_string(*internal_pointer<godot::String>(p_a), *internal_pointer<godot::String>(p_literal));
+			assign(r_target, same == (p_op == godot::Variant::OP_EQUAL));
+			return true;
+		}
+		if (evaluate_engine(p_op, p_a, p_literal, r_target)) {
+			return true;
+		}
+	}
+	return evaluate_at_place(p_op, p_a, p_literal, r_target, r_place);
+}
+
 } // namespace gdnc

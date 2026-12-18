@@ -5,6 +5,34 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc6.1 for Godot 4.8 (2026-12-18)
+
+### Changed
+
+Compiled code is now 5.1× faster than interpreted on average, up from 4.8×
+([benchmarks](docs/benchmarks.md)).
+
+- **Loops over a function's own arrays are faster.** A packed array that
+  only its function holds is read and written in place for a whole loop of
+  plain arithmetic, and an untyped packed array's type is checked once per
+  loop. An untyped Array filled only with `append()` of ints is looped over
+  as ints. A sieve of primes takes 61 % less time on macOS typed and 72 %
+  less untyped, and 40 % and 66 % less in Chrome.
+- **Array literals in a function are built directly.** `var a: Array[int] =
+  [1, 2, 3]` and the like, where the array stays in its function, fill it
+  without building a typed Array first: 43 % less time on macOS.
+- **Typed local arrays of `Vector2i` are held as plain values**, as arrays
+  of bools, ints and floats already were: 19 % less time on macOS, 56 to
+  60 % in Chrome.
+- **Members of objects taken from a typed Array are read faster**, when
+  the variable holding them is untyped: 40 % less time on macOS.
+- **Calls to engine methods are faster**: 8 to 10 % less time on macOS.
+- **Comparing an untyped value with text (`state == "run"`) is faster.**
+- **Text passed to your own functions is copied less**, when the function
+  only calls read-only methods on it, such as `text.length()`.
+- **`Rect2.has_point()` is faster in release exports**, which now leave
+  the negative-size check to debug builds, as Godot's own release builds do.
+
 ## 1.0.0-rc6 for Godot 4.8 (2026-12-17)
 
 ### Changed

@@ -51,5 +51,12 @@ func test():
 	var q := Quaternion(Vector3.UP, 0.25)
 	print(q * Vector3(1, 0, 0), " ", q.normalized())
 	print(Rect2(0, 0, 4, 4).has_point(Vector2(1, 1)), " ", AABB(Vector3(), Vector3.ONE).get_center())
+	print(contains(Vector2(4, 4)), " ", contains(Vector2(-4, 4)), " ", contains(Vector2(4, -4)))
 
 	print(i / Vector2i(1, 0))
+
+
+func contains(size: Vector2) -> bool:
+	# Keep the size dynamic. Negative sizes report an engine error in debug.
+	var rect := Rect2(Vector2.ZERO, size)
+	return rect.has_point(Vector2.ONE)

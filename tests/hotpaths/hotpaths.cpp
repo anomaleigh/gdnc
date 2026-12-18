@@ -57,10 +57,14 @@ HOT bool hot_array_get_vector2(const Variant &p_array, int64_t p_index, Vector2 
 HOT bool hot_array_set(Variant &r_array, int64_t p_index, const Variant &p_value) { return gdnc::set_indexed(r_array, p_index, p_value); }
 HOT int64_t hot_array_size(const Variant &p_array) { return gdnc::array_size(p_array); }
 HOT void hot_iter_get_into(const Variant &p_container, const Variant &p_iter, Variant &r_variable, bool &r_valid) { gdnc::iter_get_into(p_container, p_iter, r_variable, r_valid); }
+HOT bool hot_packed_loop_get(const gdnc::PackedLoop<PackedFloat64Array> &p_loop, const Variant &p_array, int64_t p_index, double &r_value) { return p_loop.get(p_array, p_index, r_value); }
+HOT bool hot_packed_loop_set(const gdnc::PackedLoop<PackedFloat64Array> &p_loop, Variant &r_array, int64_t p_index, double p_value) { return p_loop.set(r_array, p_index, p_value); }
 HOT bool hot_packed_float64_get(const Variant &p_array, int64_t p_index, double &r_value) { return gdnc::packed_get<PackedFloat64Array>(p_array, p_index, r_value); }
 HOT bool hot_packed_float64_set(Variant &r_array, int64_t p_index, double p_value) { return gdnc::packed_set<PackedFloat64Array>(r_array, p_index, p_value); }
 HOT bool hot_native_array_get(const gdnc::NativeArray<bool> &p_array, int64_t p_index, bool &r_value) { return p_array.get(p_index, r_value); }
 HOT bool hot_native_array_set(gdnc::NativeArray<int64_t> &r_array, int64_t p_index, int64_t p_value) { return r_array.set(p_index, p_value); }
+HOT bool hot_native_array_get_vector2i(const gdnc::NativeArray<Vector2i> &p_array, int64_t p_index, Vector2i &r_value) { return p_array.get(p_index, r_value); }
+HOT bool hot_native_array_set_vector2i(gdnc::NativeArray<Vector2i> &r_array, int64_t p_index, Vector2i p_value) { return r_array.set(p_index, p_value); }
 HOT void hot_native_array_fill_range(gdnc::NativeArray<int64_t> &r_array, int64_t p_from, int64_t p_to, int64_t p_step) {
 	const bool fits = gdnc::range_fits(p_from, p_to, p_step, p_from, r_array.size());
 	for (int64_t i = p_from; i < p_to; i = gdnc::wrap_add(i, p_step)) {
@@ -68,3 +72,13 @@ HOT void hot_native_array_fill_range(gdnc::NativeArray<int64_t> &r_array, int64_
 	}
 }
 HOT bool hot_dictionary_get(const Variant &p_dictionary, const Variant &p_key, const Variant &p_default, Variant &r_value) { return gdnc::dictionary_get(p_dictionary, p_key, p_default, r_value); }
+
+HOT bool hot_packed_loop_try_set(const gdnc::PackedLoop<PackedInt32Array> &p_loop, int64_t p_index, int64_t p_value) {
+	return p_loop.try_set(p_index, p_value);
+}
+HOT bool hot_ptrcall(gdnc::MethodBindCache &p_cache, const Variant &p_base, double &r_value) {
+	return gdnc::ptrcall_method_bind(p_cache, p_base, nullptr, &r_value);
+}
+HOT bool hot_compare_literal(const Variant &p_value, const Variant &p_literal, Variant &r_result, std::atomic<uint32_t> &r_place) {
+	return gdnc::compare_string_literal(Variant::OP_EQUAL, p_value, p_literal, r_result, r_place);
+}

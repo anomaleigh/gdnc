@@ -199,24 +199,6 @@ static bool call_script_static_by_name(const char *p_method, const Variant &p_ba
 	return true;
 }
 
-// The receiver of an engine method call: validated in debug builds; read
-// straight from the Variant in release builds, as the interpreter does
-// (OPCODE_CALL_METHOD_BIND and OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN in
-// gdscript_vm.cpp), so calling a method on a freed object is undefined
-// behaviour there in both. Null for null, which is reported.
-static GDExtensionObjectPtr call_receiver(const Variant &p_base) {
-#ifdef DEBUG_ENABLED
-	return held_object(p_base);
-#else
-	if (type_of(p_base) != Variant::OBJECT) {
-		return nullptr;
-	}
-	GDExtensionObjectPtr object; // Variant::ObjData: the ObjectID, then the Object pointer.
-	std::memcpy(&object, reinterpret_cast<const uint8_t *>(p_base._native_ptr()) + 16, sizeof(object));
-	return object;
-#endif
-}
-
 bool call_method_bind(MethodBindCache &p_cache, const Variant &p_base, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
 	GDExtensionObjectPtr object = call_receiver(p_base);
 	if (object == nullptr) {
@@ -264,10 +246,6 @@ Variant object_variant(GDExtensionObjectPtr p_object) {
 	LocalVariant value;
 	construct(value.get()._native_ptr(), &p_object);
 	return std::move(value.get()); // godot-cpp's move leaves `value` nil (its zeroed bytes).
-}
-
-bool ptrcall_method_bind(MethodBindCache &p_cache, const Variant &p_base, const void **p_args, void *r_ret) {
-	return ptrcall_bind(p_cache, call_receiver(p_base), p_args, r_ret);
 }
 
 // Whether no extension class other than GDNC's own is `p_class` or extends

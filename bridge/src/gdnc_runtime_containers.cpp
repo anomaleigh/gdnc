@@ -332,6 +332,9 @@ Variant native_array_variant(Variant::Type p_type, const void *p_elements, int64
 			case Variant::INT:
 				array.set(i, static_cast<const int64_t *>(p_elements)[i]);
 				break;
+			case Variant::VECTOR2I:
+				array.set(i, static_cast<const Vector2i *>(p_elements)[i]);
+				break;
 			default:
 				array.set(i, static_cast<const double *>(p_elements)[i]);
 				break;

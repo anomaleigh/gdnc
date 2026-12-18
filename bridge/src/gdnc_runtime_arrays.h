@@ -246,4 +246,55 @@ inline bool packed_set(godot::Variant &r_base, int64_t p_index, T p_value) {
 	return true;
 }
 
+// A numeric local indexed in a loop that cannot run user code or
+// change the array. Both the Variant's packed reference and its data
+// must be private. Otherwise each access uses the normal checked path,
+// including detaching shared data on the first write.
+template <typename A>
+class PackedLoop {
+	uint8_t *data = nullptr;
+	int64_t size = 0;
+
+public:
+	explicit PackedLoop(const godot::Variant &p_base) {
+#ifndef DEBUG_ENABLED
+		if (packed_data_offset < 0 || packed_refcount_offset < 0 || type_of(p_base) != godot::internal::VariantInternalType<A>::type ||
+				reinterpret_cast<const std::atomic<uint32_t> *>(held_pointer(p_base) + packed_refcount_offset)->load(std::memory_order_acquire) != 1) {
+			return;
+		}
+		uint8_t *elements = packed_elements<A>(p_base);
+		if (elements && reinterpret_cast<const std::atomic<uint64_t> *>(elements + string_refcount_offset)->load(std::memory_order_acquire) == 1) {
+			data = elements;
+			size = cow_size(elements);
+		}
+#endif
+	}
+
+	template <typename T>
+	[[gnu::always_inline]] bool get(const godot::Variant &p_base, int64_t p_index, T &r_value) const {
+		if (uint64_t(p_index) >= uint64_t(size)) [[unlikely]] {
+			return packed_get<A>(p_base, p_index, r_value);
+		}
+		PackedElement<A> element;
+		std::memcpy(&element, data + p_index * sizeof(element), sizeof(element));
+		r_value = static_cast<T>(element);
+		return true;
+	}
+
+	template <typename T>
+	[[gnu::always_inline]] bool set(godot::Variant &r_base, int64_t p_index, T p_value) const {
+		return try_set(p_index, p_value) || packed_set<A>(r_base, p_index, p_value);
+	}
+
+	template <typename T>
+	[[gnu::always_inline]] bool try_set(int64_t p_index, T p_value) const {
+		if (uint64_t(p_index) >= uint64_t(size)) [[unlikely]] {
+			return false;
+		}
+		const PackedElement<A> element = static_cast<PackedElement<A>>(p_value);
+		std::memcpy(data + p_index * sizeof(element), &element, sizeof(element));
+		return true;
+	}
+};
+
 } // namespace gdnc

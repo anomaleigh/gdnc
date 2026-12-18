@@ -181,21 +181,22 @@ template <bool nested, bool small, typename State, typename Body>
 	return end == LOOP_RETURNED;
 }
 
-// A typed local Array[bool], Array[int] or Array[float] the compiler proved
+// A local Array of bool, int, float or Vector2i the compiler proved
 // never leaves its function (ScriptEmitter::find_native_arrays()): its
 // elements as plain values, where an Array holds a 24-byte Variant each
 // and checks every write (read-only, typed, shared). Nothing else can
 // reach it, so it is never read-only or shared, and the compiler lets in
 // only values of the element type. It does what the Array's own code does
 // (array.cpp): [index] negative from the end, size(), resize() (an int,
-// new elements false, 0 or 0.0), fill(), clear(), append(). An error
+// new elements zero-initialised), fill(), clear(), append(). An error
 // message, or the debugger, sees an Array copy (variant()).
 godot::Variant native_array_variant(godot::Variant::Type p_type, const void *p_elements, int64_t p_count);
 int64_t native_array_resize_failed(godot::Variant::Type p_type, int p_size);
 void native_array_append_failed();
 template <typename T>
 class NativeArray {
-	static_assert(std::is_same_v<T, bool> || std::is_same_v<T, int64_t> || std::is_same_v<T, double>);
+	static_assert(std::is_same_v<T, bool> || std::is_same_v<T, int64_t> || std::is_same_v<T, double> || std::is_same_v<T, godot::Vector2i>);
+	static_assert(std::is_trivially_copyable_v<T>);
 	T *elements = nullptr;
 	int64_t count = 0;
 	int64_t capacity = 0;
@@ -218,7 +219,7 @@ class NativeArray {
 	}
 
 public:
-	static constexpr godot::Variant::Type TYPE = std::is_same_v<T, bool> ? godot::Variant::BOOL : std::is_same_v<T, int64_t> ? godot::Variant::INT : godot::Variant::FLOAT;
+	static constexpr godot::Variant::Type TYPE = godot::internal::VariantInternalType<T>::type;
 
 	NativeArray() = default;
 	NativeArray(const NativeArray &) = delete;

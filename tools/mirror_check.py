@@ -80,7 +80,7 @@ MIRRORS = [
     ("operator_StringFormat", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorStringFormat<S, void>", "bridge/src/gdnc_runtime_operators.cpp: format_validated(), validated_result()"),
     # Which operators the interpreter evaluates with OPCODE_OPERATOR (operands not both built-in types, int division and modulo).
     ("codegen_binary_operator", "modules/gdscript/gdscript_byte_codegen.cpp", "block", r"^void GDScriptByteCodeGenerator::write_binary_operator\(",
-     "bridge/src/gdnc_runtime_operators.h: evaluate_numbers(), evaluate_at(); bridge/src/gdnc_runtime_operators.cpp: evaluate_at_place(); compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_value_operator()"),
+     "bridge/src/gdnc_runtime_operators.h: evaluate_numbers(), evaluate_at(), compare_string_literal(); bridge/src/gdnc_runtime_operators.cpp: evaluate_at_place(); compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_value_operator()"),
     # Conditions and `not` read in place (booleanize(), evaluate_not()).
     ("variant_booleanize", "core/variant/variant_op.cpp", "block", r"^bool Variant::booleanize\(\) const", f"bridge/src/gdnc_runtime_assign.h: booleanize(); {EMITTER}: condition()"),
     ("variant_is_zero", "core/variant/variant.cpp", "block", r"^bool Variant::is_zero\(\) const", "bridge/src/gdnc_runtime_assign.h: booleanize()"),
@@ -119,8 +119,8 @@ MIRRORS = [
       for name in ("division_no_overflow", "modulo_no_overflow")],
     # Indexed access of packed arrays (packed_get(), packed_set()) and
     # Variant::is_type_shared() (is_shared()).
-    ("setget_typed_numeric", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(", "bridge/src/gdnc_runtime_arrays.h: packed_get(), packed_set(); bridge/src/gdnc_runtime_containers.cpp: get_indexed_engine(), set_indexed_engine()"),
-    ("setget_typed", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED\(", "bridge/src/gdnc_runtime_arrays.h: packed_get(), packed_set(); bridge/src/gdnc_runtime_containers.cpp: packed_string_get(), packed_string_set()"),
+    ("setget_typed_numeric", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED_NUMERIC\(", "bridge/src/gdnc_runtime_arrays.h: packed_get(), packed_set(), PackedLoop; bridge/src/gdnc_runtime_containers.cpp: get_indexed_engine(), set_indexed_engine()"),
+    ("setget_typed", "core/variant/variant_setget.cpp", "define", r"^#define INDEXED_SETGET_STRUCT_TYPED\(", "bridge/src/gdnc_runtime_arrays.h: packed_get(), packed_set(), PackedLoop; bridge/src/gdnc_runtime_containers.cpp: packed_string_get(), packed_string_set()"),
     *[(f"setget_builtin_{kind.lower()}", "core/variant/variant_setget.cpp", "define", rf"^#define INDEXED_SETGET_STRUCT_BUILTIN_{kind}\(", f"{EMITTER}: emit_value_index(); bridge/src/gdnc_runtime_containers.cpp: write_component(), write_column()")
       for kind in ("NUMERIC", "ACCESSOR", "FUNC")],
     ("setget_builtin_types", "core/variant/variant_setget.cpp", "lines:12", r"^INDEXED_SETGET_STRUCT_BUILTIN_NUMERIC\(Vector2,", f"{EMITTER}: emit_value_index(); bridge/src/gdnc_runtime_containers.cpp: set_indexed_engine()"),
@@ -130,10 +130,11 @@ MIRRORS = [
     # When a packed array's elements may be written in place, and how they
     # are counted (packed_set(), packed_size(), string_length()).
     ("cowdata_offsets", "core/templates/cowdata.h", "lines:4", r"static constexpr size_t REF_COUNT_OFFSET", "bridge/src/gdnc_runtime_arrays.h: cow_size(), packed_set()"),
-    ("cowdata_copy_on_write", "core/templates/cowdata.h", "block", r"^\S.* CowData<T>::_copy_on_write\(\)", "bridge/src/gdnc_runtime_arrays.h: packed_set()"),
-    ("cowdata_ptrw", "core/templates/cowdata.h", "block", r"_FORCE_INLINE_ T \*ptrw\(\)", "bridge/src/gdnc_runtime_arrays.h: packed_set()"),
+    ("cowdata_copy_on_write", "core/templates/cowdata.h", "block", r"^\S.* CowData<T>::_copy_on_write\(\)", "bridge/src/gdnc_runtime_arrays.h: packed_set(), PackedLoop"),
+    ("cowdata_ptrw", "core/templates/cowdata.h", "block", r"_FORCE_INLINE_ T \*ptrw\(\)", "bridge/src/gdnc_runtime_arrays.h: packed_set(), PackedLoop"),
     ("engine_cowdata__unref", "core/templates/cowdata.h", "block", r"^void CowData<T>::_unref\(\)", "bridge/src/gdnc_runtime_builtins.h: Constructed; bridge/src/gdnc_runtime_assign.cpp: add_shared_reference()"),
     ("engine_cowdata__ref", "core/templates/cowdata.h", "block", r"^void CowData<T>::_ref\(const CowData &p_from\)", "bridge/src/gdnc_runtime_containers.cpp: packed_string_get(), packed_string_set()"),
+    ("packed_array_ref_base", "core/variant/variant.h", "block", r"struct PackedArrayRefBase \{", "bridge/src/gdnc_runtime_arrays.h: PackedLoop"),
     ("packed_array_ref", "core/variant/variant.h", "block", r"struct PackedArrayRef : public PackedArrayRefBase", "bridge/src/gdnc_runtime_values.h: internal_pointer()"),
     # String and StringName == (same_string(), same_name()).
     ("string_equal", "core/string/ustring.cpp", "block", r"^bool String::operator==\(const String &p_str\) const", "bridge/src/gdnc_runtime_arrays.h: same_string()"),
@@ -194,9 +195,12 @@ MIRRORS = [
     ("array_set", "core/variant/array.cpp", "block", r"^void Array::set\(int p_idx", "bridge/src/gdnc_runtime_indexing.h: set_indexed()"),
     ("array_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_Array \{", "bridge/src/gdnc_runtime_indexing.h: set_indexed(), NativeArray::get(), NativeArray::set()"),
     # A typed local Array[bool/int/float] held natively (gdnc::NativeArray): Array's own rules.
+    ("array_element_initialize", "core/variant/variant_internal.h", "block", r"static void initialize\(Variant \*r_variant, Variant::Type p_type\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::resize()"),
+    ("variant_default_storage", "core/variant/variant.h", "lines:1", r"uint8_t _mem\[sizeof\(ObjData\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::resize()"),
     ("array_resize", "core/variant/array.cpp", "block", r"^Error Array::resize\(int p_new_size\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::resize()"),
     ("array_fill", "core/variant/array.cpp", "block", r"^void Array::fill\(const Variant &p_value\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::fill()"),
-    ("array_push_back", "core/variant/array.cpp", "block", r"^void Array::push_back\(const Variant &p_value\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::append()"),
+    ("array_append", "core/variant/array.h", "lines:1", r"_FORCE_INLINE_ void append\(const Variant &p_value\)", f"{EMITTER}: infer_local_types()"),
+    ("array_push_back", "core/variant/array.cpp", "block", r"^void Array::push_back\(const Variant &p_value\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::append(); compiler/modules/gdnc/gdnc_emitter_flow.cpp: infer_local_types()"),
     ("array_clear", "core/variant/array.cpp", "block", r"^void Array::clear\(\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::clear()"),
     ("string_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_String \{", "bridge/src/gdnc_runtime_containers.cpp: string_set_char()"),
     # A String loop's character (string_character()): substr()'s copy of
@@ -476,8 +480,8 @@ MIRRORS = [
     # A resumed coroutine emits `completed` before its stack is destroyed.
     ("vm_resumed_completed", "modules/gdscript/gdscript_vm.cpp", "lines:9", r"^\tif \(p_state && !awaited\) \{$", "bridge/src/gdnc_coroutine.cpp: GDNCFunctionState::resume()"),
     ("vm_await_stack_copy", "modules/gdscript/gdscript_vm.cpp", "lines:4", r"First `FIXED_ADDRESSES_MAX` stack addresses are special", "compiler/modules/gdnc/gdnc_emitter.cpp: self_reference() in coroutine bodies"),
-    ("vm_call_method_bind", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND\)", "bridge/src/gdnc_runtime_calls.cpp; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_members.cpp"),
-    ("vm_call_method_bind_validated_return", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN\)", "bridge/src/gdnc_runtime_calls.cpp"),
+    ("vm_call_method_bind", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND\)", "bridge/src/gdnc_runtime_values.h: call_receiver(); bridge/src/gdnc_runtime_calls.cpp; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_members.cpp"),
+    ("vm_call_method_bind_validated_return", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN\)", "bridge/src/gdnc_runtime_values.h: call_receiver(); bridge/src/gdnc_runtime_calls.cpp"),
     ("vm_call_native_static", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_NATIVE_STATIC\)", "bridge/src/gdnc_runtime_calls.cpp"),
     ("vm_call_return", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_RETURN\)", "compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_values.cpp"),
     ("vm_call_self_base", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_SELF_BASE\)", "bridge/src/gdnc_runtime_calls.cpp; bridge/src/gdnc_runtime_calls.h; compiler/modules/gdnc/gdnc_emitter_calls.cpp"),
@@ -486,7 +490,7 @@ MIRRORS = [
     ("vm_cast_to_native", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CAST_TO_NATIVE\)", "bridge/src/gdnc_runtime_types.h"),
     ("vm_construct", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT\)", "bridge/src/gdnc_runtime_assign.h; bridge/src/gdnc_runtime_types.h; compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
     ("vm_construct_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_ARRAY\)", "bridge/src/gdnc_runtime_assign.h"),
-    ("vm_construct_typed_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_TYPED_ARRAY\)", "bridge/src/gdnc_runtime_types.h"),
+    ("vm_construct_typed_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_TYPED_ARRAY\)", "bridge/src/gdnc_runtime_types.h; compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_construct_container()"),
     ("vm_get_indexed_validated", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_INDEXED_VALIDATED\)", "bridge/src/gdnc_runtime_types.h"),
     ("vm_get_keyed", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_KEYED\)", "bridge/src/gdnc_runtime_errors.cpp; bridge/src/gdnc_runtime_types.h"),
     ("vm_get_named", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_NAMED\)", "bridge/src/gdnc_runtime_values.h"),
@@ -511,7 +515,7 @@ MIRRORS = [
     # (DebugFrame::enter() asks the breakpoints again on a new frame).
     ("engine_enginedebugger_line_poll", "core/debugger/engine_debugger.h", "block", r"^\tvoid line_poll\(\) \{", "bridge/src/gdnc_debugger.cpp: DEBUG_LINE_INTERVAL"),
     ("main_iteration_debugger", "main/main.cpp", "lines:5", r"EngineDebugger::get_singleton\(\)->iteration\(frame_time", "bridge/src/gdnc_debugger.cpp: DebugFrame::enter()"),
-    ("vm_operator", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_OPERATOR\)", "bridge/src/gdnc_runtime_operators.h: evaluate_numbers(), evaluate_at(); bridge/src/gdnc_runtime_operators.cpp: evaluate_at_place()"),
+    ("vm_operator", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_OPERATOR\)", "bridge/src/gdnc_runtime_operators.h: evaluate_numbers(), evaluate_at(), compare_string_literal(); bridge/src/gdnc_runtime_operators.cpp: evaluate_at_place()"),
     ("vm_return_typed_native", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_RETURN_TYPED_NATIVE\)", "bridge/src/gdnc_runtime_types.cpp"),
     ("vm_return_typed_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_RETURN_TYPED_SCRIPT\)", "bridge/src/gdnc_runtime_types.cpp"),
     ("vm_set_indexed_validated", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_SET_INDEXED_VALIDATED\)", "bridge/src/gdnc_runtime_types.h"),
