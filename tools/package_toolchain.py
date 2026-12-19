@@ -66,6 +66,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_web_engine  # noqa: E402
 import godot_version  # noqa: E402
 import zig_build  # noqa: E402
+import release_notes  # noqa: E402
 from run_compiled import host_target  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -296,6 +297,7 @@ def bridge_digest():
     the editor can tell an addon older than its toolchain
     (gdnc_toolchain.cpp)."""
     digest = hashlib.sha256(version_text().encode())
+    digest.update(release_notes.current_version().encode())
     # Sources only: scons leaves its objects (.os) beside them, which would
     # make the digest depend on what was built in this checkout.
     for source in sorted(zig_build.BRIDGE_SRC.iterdir(), key=lambda path: path.name):

@@ -50,6 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spike1_check import CLI, EXPORTS, GDNC, GODOT, CheckFailed, app_binary, build_bridge, expect_in_output, expect_no_sources, expect_output, export, remove_exports, run, import_project  # noqa: E402
 from spike2_check import gdnc_command  # noqa: E402
 import godot_version  # noqa: E402
+import release_notes  # noqa: E402
 import package_addon  # noqa: E402
 import package_toolchain  # noqa: E402
 import zig_build  # noqa: E402
@@ -317,6 +318,7 @@ EXCLUDING_FILES = {
 
 
 func _ready() -> void:
+	print("gdnc/compiled=", ProjectSettings.get_setting("gdnc/compiled"), " version=", ProjectSettings.get_setting("gdnc/version"))
 	print(ResourceLoader.exists("res://tools/helper.gd"), " ", ResourceLoader.exists("res://shipped.gd"))
 	print(load("res://tools/helper.gd"))
 	var names := PackedStringArray()
@@ -375,6 +377,7 @@ def check_excluded_scripts():
         (project / "export_presets.cfg").write_text(EXCLUDING_PRESET.format(index=0, name="Interpreted", compile="false")
                                                     + "\n" + EXCLUDING_PRESET.format(index=1, name="Compiled", compile="true"))
         import_project(project)
+        version = release_notes.current_version()
         runs = {}
         for preset in ("Interpreted", "Compiled"):
             app = EXPORTS / f"Excluding{preset}.app"
@@ -388,7 +391,13 @@ def check_excluded_scripts():
                     messages[-1] += "\n" + line
                 else:
                     messages.append(line)
-            runs[preset] = (result.stdout.splitlines()[1:], [message for message in messages if not message.startswith("ERROR: Error loading resource:")])
+            output = result.stdout.splitlines()[1:]
+            compiled = "true" if preset == "Compiled" else "false"
+            marker = f"gdnc/compiled={compiled} version={version}"
+            if marker not in output:
+                raise CheckFailed(f"{preset}: expected {marker} in the exported game\n{result.stdout}")
+            output.remove(marker)
+            runs[preset] = (output, [message for message in messages if not message.startswith("ERROR: Error loading resource:")])
         if runs["Compiled"] != runs["Interpreted"]:
             raise CheckFailed(f"excluded-scripts: the compiled export differs from the interpreted one\ninterpreted: {runs['Interpreted']}\ncompiled: {runs['Compiled']}")
         # Neither the left-out script nor its class name exists; the shipped one does.

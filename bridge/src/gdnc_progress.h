@@ -25,16 +25,15 @@ namespace gdnc {
 
 // Runs p_work, on a thread with the progress window titled p_title when the
 // editor has a display and this is the main thread, otherwise right here
-// (command-line exports print their lines as they go). p_exclusive blocks
-// the editor's input meanwhile; an export leaves that to Godot's own
-// export dialog, which already does it. Returns false, without running
-// p_work, while other work is still running.
+// (command-line exports print their lines as they go). The window is modal
+// over the active editor dialog. Returns false, without running p_work,
+// while other work is still running.
 //
 // The window has no title bar, and a Cancel button (Escape too), as
 // Godot's export progress dialog (ProgressDialog) has: pressed, it calls
 // p_on_cancel on the main thread, once, and work_cancelled() turns true
 // for p_work, which then stops at its next check.
-bool run_with_progress(const godot::String &p_title, bool p_exclusive, const std::function<void()> &p_work, void (*p_on_cancel)());
+bool run_with_progress(const godot::String &p_title, const std::function<void()> &p_work, void (*p_on_cancel)());
 
 // Whether the progress window's work was cancelled: true only on the
 // thread running that work, so a background download carries on.

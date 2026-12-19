@@ -18,6 +18,8 @@
 
 using namespace godot;
 
+static const char *const COMPILED_SETTING = "gdnc/compiled";
+static const char *const VERSION_SETTING = "gdnc/version";
 static const char *const OPTION = "gdnc/compile_scripts";
 // Marks an export as a build that ships: its symbol files are kept, where
 // other exports' replace each other (gdnc_export_build.cpp).
@@ -112,6 +114,8 @@ Dictionary GDNCExportPlugin::_get_export_options_overrides(const Ref<EditorExpor
 }
 
 void GDNCExportPlugin::_export_end() {
+	ProjectSettings::get_singleton()->set_setting(COMPILED_SETTING, previous_compiled_setting);
+	ProjectSettings::get_singleton()->set_setting(VERSION_SETTING, previous_version_setting);
 	if (!linked_template.is_empty()) {
 		DirAccess::remove_absolute(linked_template); // As large as the engine, and made again by each export.
 		set_linked_template(String());
@@ -119,7 +123,13 @@ void GDNCExportPlugin::_export_end() {
 }
 
 void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p_is_debug, const String &p_path, uint32_t p_flags) {
-	if (!compiling()) {
+	const bool compile_scripts = compiling();
+	ProjectSettings *settings = ProjectSettings::get_singleton();
+	previous_compiled_setting = settings->get_setting(COMPILED_SETTING);
+	previous_version_setting = settings->get_setting(VERSION_SETTING);
+	settings->set_setting(COMPILED_SETTING, compile_scripts);
+	settings->set_setting(VERSION_SETTING, String(_MKSTR(GDNC_VERSION)));
+	if (!compile_scripts) {
 		return;
 	}
 	context = gdnc::ExportContext();
@@ -200,7 +210,7 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 			context.error = "the export was cancelled.";
 		}
 	};
-	if (context.error.is_empty() && !gdnc::run_with_progress("Exporting", false, work, gdnc::stop_build)) {
+	if (context.error.is_empty() && !gdnc::run_with_progress("Exporting", work, gdnc::stop_build)) {
 		context.error = "GDNC is already compiling the project (Run Compiled or another export); export again once it has finished.";
 	}
 	if (!context.error.is_empty()) {

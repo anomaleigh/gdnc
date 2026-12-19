@@ -50,6 +50,10 @@ class GDNCExportPlugin : public godot::EditorExportPlugin {
 	// The current export's; its error is reported when the build fails.
 	gdnc::ExportContext context;
 
+	// Restored after Godot writes project.binary. Nil removes a temporary setting.
+	godot::Variant previous_compiled_setting;
+	godot::Variant previous_version_setting;
+
 	// Whether the current export compiles (the preset's option).
 	bool compiling() const;
 

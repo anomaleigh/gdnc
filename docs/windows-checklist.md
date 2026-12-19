@@ -61,7 +61,11 @@ the last step names. The commands are for PowerShell.
    a running game holds).
 5. **Debug export.** Project > Export > Add... > Windows Desktop. Leave
    **GDNC > Compile Scripts** on, click Export Project, keep **Export With
-   Debug** ticked, and export to `C:\gdnc-test\out\debug\tour.exe`. The
+   Debug** ticked, and export to `C:\gdnc-test\out\debug\tour.exe`.
+   As soon as **Compiling scripts...** appears, click the exposed part of
+   the Export window or the file dialog if it is still visible. The GDNC
+   window stays in front with Cancel accessible. After compilation and
+   export finish, the Export window accepts clicks again. The
    Output panel shows `GDNC: compiling scripts for windows-x86_64
    (template_debug), build key ...`, then `GDNC: compiled scripts for
    windows-x86_64 in` some seconds, and the folder holds `tour.exe`,

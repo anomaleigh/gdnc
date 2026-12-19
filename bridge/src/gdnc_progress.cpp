@@ -211,7 +211,7 @@ static float draw(const RID &p_item, const Vector2 &p_size, Control *p_base, con
 	return cancel_button.get_end().y + panel->get_margin(SIDE_BOTTOM);
 }
 
-bool run_with_progress(const String &p_title, bool p_exclusive, const std::function<void()> &p_work, void (*p_on_cancel)()) {
+bool run_with_progress(const String &p_title, const std::function<void()> &p_work, void (*p_on_cancel)()) {
 	if (running) {
 		return false;
 	}
@@ -238,8 +238,12 @@ bool run_with_progress(const String &p_title, bool p_exclusive, const std::funct
 	window->set_flag(Window::FLAG_BORDERLESS, true); // As ProgressDialog: no close or minimise button.
 	window->connect("window_input", callable_mp_static(&window_input));
 	window->set_transient(true);
-	window->set_exclusive(p_exclusive);
-	base->add_child(window);
+	window->set_exclusive(true);
+	// The export dialog or its file picker may already be exclusive. Make
+	// this window modal over the innermost dialog so clicks cannot raise it
+	// above the progress window.
+	Window *parent = base->get_last_exclusive_window();
+	parent->add_child(window);
 	RenderingServer *rs = RenderingServer::get_singleton();
 	const RID item = rs->canvas_item_create();
 	rs->canvas_item_set_parent(item, window->find_world_2d()->get_canvas());
@@ -271,7 +275,7 @@ bool run_with_progress(const String &p_title, bool p_exclusive, const std::funct
 	on_cancel = nullptr;
 
 	rs->free_rid(item);
-	base->remove_child(window);
+	parent->remove_child(window);
 	memdelete(window);
 	set_progress(String());
 	running = false;

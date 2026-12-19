@@ -5,6 +5,20 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc6.2 for Godot 4.8 (2026-12-19)
+
+### Added
+
+- Exported games can read the **Compile Scripts** choice and the GDNC
+  add-on version from [`gdnc/compiled` and `gdnc/version`](docs/exporting.md#checking-the-build-at-runtime).
+
+### Fixed
+
+- **The “Compiling scripts…” window stays in front during export.** Clicking
+  the Export window or file dialog just as compilation started could hide
+  the progress window and its Cancel button. Reported by
+  [AntzGames](https://youtube.com/@AntzGames).
+
 ## 1.0.0-rc6.1 for Godot 4.8 (2026-12-18)
 
 ### Changed

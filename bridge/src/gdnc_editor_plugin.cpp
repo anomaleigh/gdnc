@@ -133,7 +133,7 @@ void GDNCEditorPlugin::offer_addon_update() {
 
 void GDNCEditorPlugin::update_addon() {
 	bool updated = false;
-	if (!gdnc::run_with_progress("Updating GDNC", true, [&]() { updated = gdnc::update_addon(); }, nullptr)) {
+	if (!gdnc::run_with_progress("Updating GDNC", [&]() { updated = gdnc::update_addon(); }, nullptr)) {
 		UtilityFunctions::push_warning("GDNC: the addon can't be updated while an export or Run Compiled is running. Restart the editor once it has finished to be asked again.");
 		return;
 	}
@@ -176,7 +176,7 @@ void GDNCEditorPlugin::run_compiled() {
 	const String target = gdnc::target_for(OS::get_singleton()->get_name(), Engine::get_singleton()->get_architecture_name());
 	const String library = target.is_empty() ? String() : gdnc::library_path(gdnc::editor_runtime_features(), error);
 	bool built = false;
-	const bool ran = gdnc::run_with_progress("Run Compiled", true, [&]() {
+	const bool ran = gdnc::run_with_progress("Run Compiled", [&]() {
 		// Until the build is done: no other editor changes the toolchain meanwhile.
 		const gdnc::ToolchainLock lock;
 		gdnc::set_progress("Getting the GDNC toolchain");

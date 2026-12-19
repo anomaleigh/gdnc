@@ -98,6 +98,27 @@ by the next export for the same target (platform and architecture) and
 configuration, so exports made while developing do not pile up (each set
 is tens of MB).
 
+## Checking the build at runtime
+
+The export plugin writes the preset's **Compile Scripts** choice to the
+boolean project setting `gdnc/compiled`. It is `true` for compiled exports
+and `false` for interpreted exports. In both cases, `gdnc/version` contains
+the GDNC add-on version as a string (for example, `"1.0.0-rc6.2"`).
+No setup is needed. The plugin
+leaves the source project's `project.godot` unchanged.
+
+For a benchmark label, use a default of `false` so the same code works
+when running from the editor or exporting without the plugin.
+
+```gdscript
+var compiled := bool(ProjectSettings.get_setting("gdnc/compiled", false))
+var version := str(ProjectSettings.get_setting("gdnc/version", ""))
+$Label.text = "GDNC " + version if compiled else "GDScript"
+```
+
+This reports the export option. **Run Compiled** runs from source and
+does not set either value.
+
 ## A clean export
 
 Turning **Compile Scripts** off exports the scripts as GDScript, but Godot

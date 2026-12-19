@@ -41,6 +41,7 @@ except ImportError:  # Windows
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import godot_version  # noqa: E402
+import release_notes  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 GODOT_CPP = REPO / "thirdparty" / "godot-cpp"
@@ -484,7 +485,7 @@ def compile_objects(target, config, files, obj_dir, debug_roots=()):
     # faster after unrelated changes; docs/benchmarks.md). Not godot-cpp's
     # or the game's: aligning every function was slower
     # (docs/benchmarks-history.md).
-    bridge_flags = ["-falign-functions=64"]
+    bridge_flags = ["-falign-functions=64", f"-DGDNC_VERSION={release_notes.current_version()}"]
     # godot-cpp never includes the bridge's headers, so a bridge change
     # recompiles only the bridge and generated code, not godot-cpp too.
     binding_roots = [GODOT_CPP / "include", gen_dir(target) / "include", GODOT_CPP / "gdextension"]

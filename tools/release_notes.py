@@ -17,6 +17,14 @@ from pathlib import Path
 CHANGELOG = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
 
 
+def current_version():
+    """The release at the top of the changelog, including prerelease suffixes."""
+    match = re.search(r"^## (\d+\.\d+\.\d+(?:-[\w.-]+)?) ", CHANGELOG.read_text(encoding="utf-8"), re.M)
+    if not match:
+        raise ValueError("Missing GDNC release heading in CHANGELOG.md")
+    return match.group(1)
+
+
 def section(text, tag):
     """The body of ``text``'s "## <version> ..." section for ``tag`` (a
     leading "v" dropped), or None."""
