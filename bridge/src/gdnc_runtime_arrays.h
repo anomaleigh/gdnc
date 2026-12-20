@@ -270,6 +270,21 @@ public:
 #endif
 	}
 
+	// Prove the full span once, without overflowing first + length.
+	bool contains(int64_t p_first, uint64_t p_length) const {
+		return p_first >= 0 && p_first < size && p_length <= uint64_t(size - p_first);
+	}
+
+	PackedElement<A> load(uint64_t p_index) const {
+		PackedElement<A> element;
+		std::memcpy(&element, data + p_index * sizeof(element), sizeof(element));
+		return element;
+	}
+
+	void save(uint64_t p_index, PackedElement<A> p_value) const {
+		std::memcpy(data + p_index * sizeof(p_value), &p_value, sizeof(p_value));
+	}
+
 	template <typename T>
 	[[gnu::always_inline]] bool get(const godot::Variant &p_base, int64_t p_index, T &r_value) const {
 		if (uint64_t(p_index) >= uint64_t(size)) [[unlikely]] {

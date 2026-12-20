@@ -185,7 +185,12 @@ var sieve_count := 0
 
 
 func _ready() -> void:
-	for i in range(CALLS):
+	var calls := CALLS
+	# tools/layout_bench.py asks for more calls (++ --calls=N): a steadier settled median.
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--calls="):
+			calls = maxi(2, int(arg.trim_prefix("--calls=")))
+	for i in range(calls):
 		await run_all()
 	print("finished")
 	get_tree().quit()
@@ -221,6 +226,16 @@ func run_all() -> void:
 	report("signal_dispatch", signal_dispatch(N), start)
 	start = Time.get_ticks_usec()
 	report("typed_calls", typed_calls(N), start)
+	start = Time.get_ticks_usec()
+	report("cross_script_calls", cross_script_calls(N), start)
+	start = Time.get_ticks_usec()
+	report("mixed_overrides", mixed_overrides(N), start)
+	start = Time.get_ticks_usec()
+	report("member_leaf", member_leaf(N), start)
+	start = Time.get_ticks_usec()
+	report("packed_argument", packed_argument(N), start)
+	start = Time.get_ticks_usec()
+	report("coroutine_buffer", await coroutine_buffer(N), start)
 	var pieces := make_pieces(64)
 	start = Time.get_ticks_usec()
 	report("game_members", game_members(N, pieces), start)
@@ -348,6 +363,8 @@ func run_all() -> void:
 	report("game_untyped_filter", game_untyped_filter(N), start)
 	start = Time.get_ticks_usec()
 	report("game_untyped_counts", game_untyped_counts(N), start)
+	start = Time.get_ticks_usec()
+	report("game_local_branches", game_local_branches(N), start)
 	start = Time.get_ticks_usec()
 	report("game_untyped_clamps", game_untyped_clamps(), start)
 	start = Time.get_ticks_usec()
@@ -507,6 +524,13 @@ func typed_calls(n: int) -> int:
 	var total := 0
 	for i in range(n / 4):
 		total = add(total, i) % 1_000_003
+	return total
+
+
+func cross_script_calls(n: int) -> int:
+	var total := 0
+	for i in range(n / 4):
+		total = SpawnedNode.combine(total, i) % 1_000_003
 	return total
 
 
@@ -1768,3 +1792,85 @@ func game_untyped_packed_loops(n):
 			if character == " ":
 				count += 1
 	return int(total) + count
+
+
+# One override can suspend. Calls to the ordinary implementations should
+# still use their native entry points.
+class Score:
+	func points(value: int) -> int:
+		return value + 1
+
+
+class DoubleScore extends Score:
+	func points(value: int) -> int:
+		return value * 2
+
+
+class WaitingScore extends Score:
+	signal resumed
+
+	func points(value: int) -> int:
+		if value < 0:
+			await resumed
+		return value
+
+
+func mixed_overrides(n: int) -> int:
+	var scores: Array[Score] = [Score.new(), DoubleScore.new()]
+	var total := 0
+	for i in range(n / 8):
+		total += scores[i & 1].points(i)
+	return total
+
+
+# A leaf between member reads cannot free the piece or replace its script.
+func member_leaf(n: int) -> int:
+	var piece := Piece.new()
+	piece.health = 7
+	var total := 0
+	for i in range(n / 8):
+		total += piece.health + add(i, 1) + piece.id
+	return total
+
+
+func packed_argument(n: int) -> int:
+	var values := PackedInt32Array([2, 3, 5, 7])
+	var total := 0
+	for i in range(n / 8):
+		total += at_index(values, i & 3)
+	return total
+
+
+func at_index(values: PackedInt32Array, index: int) -> int:
+	return values[index]
+
+
+# A packed argument enters the coroutine frame even on the immediate path.
+func coroutine_buffer(n: int) -> int:
+	var data := PackedInt32Array([1, 2, 3])
+	var total := 0
+	for i in range(n / 16):
+		total += await read_buffer(data, false)
+	return total
+
+
+func read_buffer(data: PackedInt32Array, wait: bool) -> int:
+	if wait:
+		await get_tree().process_frame
+	return data[1]
+
+
+# An untyped scratch variable used for a grid index, then for a movement
+# cost. Both paths assign a float before the cost is scaled.
+func game_local_branches(n: int) -> float:
+	var total := 0.0
+	var value = 0
+	for i in range(n / 16):
+		value = i & 255
+		if value < 64:
+			value = i * 0.125
+		else:
+			value = i * 0.25
+		var cost = value
+		total += cost * 0.5 + 1.0
+	return total

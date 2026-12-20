@@ -60,15 +60,45 @@ def check_version():
     print("PASS version")
 
 
+def godot_warnings():
+    """Godot's GDScript warning names (GDScriptWarning::Code), less the
+    DISABLE_DEPRECATED ones, which are never raised."""
+    header = (REPO / "thirdparty" / "godot" / "modules" / "gdscript" / "gdscript_warning.h").read_text()
+    codes = header[header.index("enum Code {"):header.index("WARNING_MAX,")]
+    codes = re.sub(r"#ifndef DISABLE_DEPRECATED.*?#endif", "", codes, flags=re.S)
+    return [code.lower() for code in re.findall(r"^\s+([A-Z_]+),", codes, re.M)]
+
+
 def check_strict_project():
-    """The CLI script compiles under a project that treats warnings as errors.
+    """The CLI script compiles under a project that treats warnings as errors:
+    the errors project's real settings, and every warning at once (which no
+    one script can satisfy, as untyped_declaration and inferred_declaration
+    contradict each other), so the CLI must ignore each of Godot's warnings.
 
     Godot exits with code 0 even when the --script fails to load, so check the
     output, not only the exit code.
     """
-    result = gdnc_command(ERRORS, "version")
-    if "gdnc (Godot " not in result.stdout or "SCRIPT ERROR" in result.stderr:
-        raise CheckFailed(f"strict-project: CLI failed under strict warnings\n{result.stderr}")
+    warnings = godot_warnings()
+    ignored = re.search(r"^@warning_ignore_start\((.*?)\)", CLI.read_text(), re.M | re.S)
+    if not ignored or sorted(re.findall(r'"(\w+)"', ignored[1])) != sorted(warnings):
+        raise CheckFailed(f"strict-project: gdnc_cli.gd's @warning_ignore_start is not Godot's warnings: {warnings}")
+    with tempfile.TemporaryDirectory() as every:
+        (Path(every) / "project.godot").write_text("config_version=5\n\n[debug]\n\n"
+                                                    + "".join(f"gdscript/warnings/{name}=2\n" for name in warnings))
+        for project in (ERRORS, Path(every)):
+            result = gdnc_command(project, "version")
+            if "gdnc (Godot " not in result.stdout or "SCRIPT ERROR" in result.stderr:
+                raise CheckFailed(f"strict-project: CLI failed under strict warnings ({project})\n{result.stderr}")
+        # Ignoring every warning must not hide untyped code: without the
+        # list, the CLI loads with every typing warning an error.
+        typed = Path(every) / "typed"
+        (typed / "cli").mkdir(parents=True)
+        (typed / "cli" / CLI.name).write_text(CLI.read_text().replace(ignored[0], ""))
+        (typed / "project.godot").write_text("config_version=5\n\n[debug]\n\n" + "".join(
+            f"gdscript/warnings/{name}=2\n" for name in warnings if name.startswith(("untyped_", "unsafe_", "inference_on_"))))
+        result = run([str(GDNC), "--headless", "--path", str(typed), "--script", str(typed / "cli" / CLI.name), "--", "version"])
+        if "gdnc (Godot " not in result.stdout or "SCRIPT ERROR" in result.stderr:
+            raise CheckFailed(f"strict-project: gdnc_cli.gd is not fully typed\n{result.stderr}")
     print("PASS strict-project")
 
 

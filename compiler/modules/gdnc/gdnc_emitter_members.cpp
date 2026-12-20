@@ -373,7 +373,10 @@ bool ScriptEmitter::emit_object_named(const IROp &p_op, bool p_set) {
 	const String name = text(p_op, "name");
 	const IRAddress &object = address(p_op, p_set ? "target" : "source");
 	const StringName class_name = engine_class_of(object_type(object));
-	String object_pointer = vformat("gdnc::validated_object(gdnc::as_variant(%s))", read(object));
+	// A held RefCounted cannot have been freed. Keep validation for
+	// Nodes and for receivers without a statically known lifetime.
+	const bool held = class_name != StringName() && ClassDB::is_parent_class(class_name, StringName("RefCounted"));
+	String object_pointer = vformat("gdnc::%s(gdnc::as_variant(%s))", held ? "held_object" : "validated_object", read(object));
 	// A get and then a set of the same object on one line (`node.position
 	// += v`), with only native arithmetic between: the set reuses the
 	// object the get validated (an engine call), as nothing in between can
@@ -650,9 +653,8 @@ bool ScriptEmitter::emit_own_signal_emit(const IROp &p_op, const StringName &p_s
 		pointers.push_back(variant_argument(args[i], i));
 	}
 	line(vformat("const Variant *args[] = { %s };", String(", ").join(pointers)));
-	declare_storage("Variant", "ret");
 	declare_storage("String", "error");
-	line(vformat("if (!gdnc::call_method_bind(cache, self->owner.object(), args, %d, ret, error)) {", pointers.size()));
+	line(vformat("if (!gdnc::call_discarded(cache, self->owner.object(), args, %d, error)) {", pointers.size()));
 	depth++;
 	// Release: OPCODE_CALL_METHOD_BIND goes on.
 	line(fail_runtime_or("error", ""));
@@ -752,7 +754,7 @@ bool ScriptEmitter::emit_member_direct(const IROp &p_op, bool p_set) {
 		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage, kind)));
 		line(vformat("if (gdnc::object_argument(gdnc::as_variant(%s), direct)) {", read(value)));
 		depth++;
-		line("gdnc::ptrcall_method_bind(cache, self->owner.object(), args, nullptr);");
+		line("gdnc::ptrcall_cached(cache, self->owner.object(), args, nullptr);");
 		depth--;
 		line("} else {");
 		depth++;
@@ -765,7 +767,7 @@ bool ScriptEmitter::emit_member_direct(const IROp &p_op, bool p_set) {
 		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage, kind)));
 		line("if (property_typed) {");
 		depth++;
-		line("gdnc::ptrcall_method_bind(cache, self->owner.object(), args, nullptr);");
+		line("gdnc::ptrcall_cached(cache, self->owner.object(), args, nullptr);");
 		depth--;
 		line("} else {");
 		depth++;
@@ -774,13 +776,13 @@ bool ScriptEmitter::emit_member_direct(const IROp &p_op, bool p_set) {
 		line("}");
 	} else if (p_set) {
 		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage, kind)));
-		line("gdnc::ptrcall_method_bind(cache, self->owner.object(), args, nullptr);");
+		line("gdnc::ptrcall_cached(cache, self->owner.object(), args, nullptr);");
 	} else {
 		const String moved = declare_property_result(bind, storage);
 		if (index >= 0) {
 			line("const void *args[] = { &index };");
 		}
-		line(vformat("gdnc::ptrcall_method_bind(cache, self->owner.object(), %s, &direct);", index >= 0 ? "args" : "nullptr"));
+		line(vformat("gdnc::ptrcall_cached(cache, self->owner.object(), %s, &direct);", index >= 0 ? "args" : "nullptr"));
 		store_property_result(bind, storage, moved, value);
 	}
 	depth--;

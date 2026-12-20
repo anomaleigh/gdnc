@@ -24,7 +24,8 @@ while another process holds the project's build lock or one a killed
 build left, a clean export (Compile Scripts off, GDNC's folder
 excluded), which must ship what the project would without GDNC, and an
 export from the addon as published, whose .gdextension names the editor's
-libraries only, which must add the export libraries' lines.
+libraries only, which must add the export libraries' lines (and an export
+with Compile Scripts off take out those of libraries never built).
 
 tests/projects/extension, a project with another GDExtension built on
 godot-cpp, runs interpreted and compiled, in debug and release.
@@ -590,6 +591,27 @@ def check_export_libraries():
         export("Addon", app, project=project, release=True)
         if extension.read_text() != updated:
             raise CheckFailed("export-libraries: a second export changed the .gdextension")
+        # Compile Scripts off for a build GDNC made no library for (only release was compiled): Godot's export
+        # would fail on the debug library's line, so the export takes out the lines of libraries not there, and the
+        # next compiled export that needs one puts them all back.
+        (project / "export_presets.cfg").write_text(EXCLUDING_PRESET.format(index=0, name="Addon", compile="false").replace('"tools/*"', '""'))
+        interpreted = run([GODOT, "--headless", "--path", str(project), "--export-debug", "Addon", str(app)], timeout=600)
+        output = interpreted.stdout + interpreted.stderr
+        if interpreted.returncode != 0 or "ERROR" in output:
+            raise CheckFailed(f"export-libraries: an export with Compile Scripts off failed on a library never built (exit code {interpreted.returncode})\n{output[-3000:]}")
+        result = run([str(app_binary(app)), "--headless"])
+        if [line for line in result.stdout.splitlines()[1:] if line] != ["clean"]:
+            raise CheckFailed(f"export-libraries: the interpreted game printed\n{result.stdout}\n{result.stderr}")
+        kept = extension.read_text().splitlines()
+        taken = [line for line in updated.splitlines() if line not in kept]
+        release = next(line for line in added if line.startswith("macos.template.release ="))
+        if release not in kept or not taken or any((project / line.split('"')[1].removeprefix("res://")).exists() for line in taken) or [line for line in kept if line not in updated.splitlines()]:
+            raise CheckFailed(f"export-libraries: Compile Scripts off did not take out exactly the lines of libraries never built\n{extension.read_text()}")
+        # A compiled export whose library's line was taken out (debug) adds every line missing.
+        (project / "export_presets.cfg").write_text(EXCLUDING_PRESET.format(index=0, name="Addon", compile="true").replace('"tools/*"', '""'))
+        export("Addon", app, project=project, release=False)
+        if sorted(extension.read_text().splitlines()) != sorted(updated.splitlines()):  # At the end of the section again.
+            raise CheckFailed(f"export-libraries: a compiled export did not put the export libraries back\n{extension.read_text()}")
         extension.write_text(shipped)
         # Read-only file and folder: Godot saves a file by replacing it, which a read-only file alone allows.
         extension.chmod(0o444)

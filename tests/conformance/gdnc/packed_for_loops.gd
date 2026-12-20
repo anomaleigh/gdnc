@@ -70,9 +70,91 @@ func suspended() -> int:
 
 
 func test():
+	reused(1)
+	rewritten()
+	inferred()
+	dynamic(false)
+	dynamic(true)
 	print(walk())
 	print(changed())
 	var waiter := func(): print(await suspended())
 	waiter.call()
 	step.emit()
 	step.emit()
+
+
+# Each local keeps a packed array, even when append converts its input.
+func inferred():
+	var ids = PackedInt32Array()
+	ids.append(3.75)
+	var sum = 0
+	for id in ids:
+		sum += id
+		if id == 3:
+			ids.append(4)
+	print(sum, " ", typeof(sum))
+	var samples = PackedFloat32Array()
+	samples.append(2)
+	for sample in samples:
+		print(sample, " ", typeof(sample))
+	var points = PackedVector2Array()
+	points.append(Vector2(1, 2))
+	for point in points:
+		print(point.x + point.y)
+	var names = PackedStringArray()
+	names.append("first")
+	for label in names:
+		print(label)
+	var text = "aβ"
+	for character in text:
+		print(character)
+
+
+# Changing the container or the loop variable must keep dynamic behaviour.
+func dynamic(use_strings):
+	var items = PackedInt32Array()
+	items.append(7)
+	if use_strings:
+		items = ["text"]
+	for item in items:
+		print(item, " ", typeof(item))
+	var values = PackedInt64Array()
+	values.append(9)
+	for value in values:
+		value = "changed"
+		print(value)
+
+
+# The three inner loops share a slot. Skipping either numeric loop must
+# not change the type used by the next one or the next outer iteration.
+func reused(skip):
+	var weights = PackedFloat64Array()
+	weights.append(0.25)
+	var ids = PackedInt64Array()
+	ids.append(1 << 40)
+	var label = "β"
+	var total = 0.0
+	var hits = 0
+	for turn in range(3):
+		if turn != skip:
+			for weight in weights:
+				total += weight
+		for id in ids:
+			if id > 100:
+				hits += 1
+		for letter in label:
+			print(letter)
+	print(total, " ", hits, " ", typeof(total), " ", typeof(hits))
+
+
+# A write other than the iterator assignment disqualifies this slot.
+func rewritten():
+	var ids = PackedInt32Array()
+	ids.append(1)
+	var weights = PackedFloat32Array()
+	weights.append(0.5)
+	for id in ids:
+		id = "other"
+		print(id)
+	for weight in weights:
+		print(weight)

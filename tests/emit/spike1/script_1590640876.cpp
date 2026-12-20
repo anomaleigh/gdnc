@@ -110,7 +110,7 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 		static gdnc::MethodBindCache cache = { "Node", "get_node", INT64_C(2734337346), nullptr };
 		const void *args[] = { gdnc::internal_value<NodePath>(gdnc::as_variant(node_path_2())) };
 		GDExtensionObjectPtr ret = nullptr;
-		if (!gdnc::ptrcall_method_bind(cache, self->owner.object(), args, &ret)) {
+		if (!gdnc::ptrcall_cached(cache, self->owner.object(), args, &ret)) {
 			GDNC_SNAPSHOT(gdnc_frame.snapshot("")); gdnc::runtime_error(SCRIPT_PATH, 17, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
 		}
 		gdnc::LocalVariant object;
@@ -139,7 +139,7 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 		static gdnc::MethodBindCache cache = { "Node", "get_node", INT64_C(2734337346), nullptr };
 		const void *args[] = { gdnc::internal_value<NodePath>(gdnc::as_variant(node_path_2())) };
 		GDExtensionObjectPtr ret = nullptr;
-		if (!gdnc::ptrcall_method_bind(cache, self->owner.object(), args, &ret)) {
+		if (!gdnc::ptrcall_cached(cache, self->owner.object(), args, &ret)) {
 			GDNC_SNAPSHOT(gdnc_frame.snapshot("")); gdnc::runtime_error(SCRIPT_PATH, 18, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
 		}
 		gdnc::LocalVariant object;
@@ -280,7 +280,7 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		{
 			static gdnc::MethodBindCache cache = { "Node", "get_tree", INT64_C(2958820483), nullptr };
 			GDExtensionObjectPtr ret = nullptr;
-			if (!gdnc::ptrcall_method_bind(cache, self->owner.object(), nullptr, &ret)) {
+			if (!gdnc::ptrcall_cached(cache, self->owner.object(), nullptr, &ret)) {
 				GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 26, gdnc::method_bind_error(cache, gdnc::object_variant(self->owner.object()))); gdnc::clear(*r_ret); return;
 			}
 			gdnc::LocalVariant object;

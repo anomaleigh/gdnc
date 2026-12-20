@@ -7,34 +7,24 @@
 # after rc4" from two more full runs that evening, then alone that night;
 # entries dated 12-12 from the rc4.1 full regress and a re-run; reasons
 # verified and fixed cases taken off 12-12 night, with all listed cases
-# re-timed together, 9 runs).
+# re-timed together, 9 runs; entries dated 12-20 from the rc6.3 full
+# regress, re-timed alone).
 iterate_PackedStringArray_u 1.14  # untyped loop over Strings: elements read natively and made in the loop's variable since 12-12 (1.78 -> 1.06-1.14x); the rest is the calls per element (iter_get_other_into(), iter_next_other(), the String copied into r) where the interpreter's are inline
 iterate_String_t 1.12  # each character a new String: made by the engine's UTF-32 constructor in the loop's variable since 12-13 (1.17 -> 1.04-1.12x, where nothing keeps it written over the variable's own, 0.2x); the rest is that call and its release of the String r keeps, where ITERATE_STRING's substr() is inline
 method_Basis_inverse_t 1.40  # emitted code identical to Basis.transposed()'s (level): the same pointer call and copies; the gap is inside the engine, its pointer-call wrapper for inverse() against the validated one (re-timed 12-12). Not inlined: invert() reports an engine error on a zero determinant in debug builds
 method_PackedByteArray_compress_t 1.26  # level when its group runs alone (0.99x, 12-12), 1.23-1.26x within a full run: the engine's method through its pointer call, its cost varying with the allocator's state (compress() allocates its largest output, then shrinks it)
 method_PackedByteArray_compress_u 1.26  # level when its group runs alone (0.99x, 12-12), 1.23-1.26x within a full run: the engine's method through its pointer call, its cost varying with the allocator's state (compress() allocates its largest output, then shrinks it)
-method_PackedByteArray_get_string_from_wchar_t 1.04  # as method_PackedVector3Array_clear_u
 method_PackedColorArray_clear_u 1.06  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
 method_PackedColorArray_reverse_u 1.03  # as method_PackedVector3Array_clear_u
 method_PackedColorArray_sort_u 1.04  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
-method_PackedFloat32Array_clear_u 1.03  # as method_PackedVector3Array_clear_u
-method_PackedFloat64Array_sort_u 1.03  # as method_PackedVector3Array_clear_u
-method_PackedInt32Array_clear_u 1.03  # as method_PackedVector3Array_clear_u
+method_PackedInt32Array_reverse_u 1.03  # as method_PackedVector3Array_clear_u
 method_PackedInt64Array_clear_u 1.04  # as method_PackedVector3Array_clear_u
-method_PackedInt64Array_sort_u 1.03  # as method_PackedVector3Array_clear_u
-method_PackedStringArray_append_array_u 1.04  # as method_PackedVector3Array_clear_u
+method_PackedInt64Array_reverse_u 1.04  # as method_PackedVector3Array_clear_u
 method_PackedStringArray_clear_u 1.09  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
-method_PackedStringArray_erase_u 1.04  # as method_PackedVector3Array_clear_u
-method_PackedStringArray_fill_u 1.04  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
 method_PackedStringArray_reverse_u 1.07  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
 method_PackedStringArray_sort_u 1.07  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
 method_PackedVector2Array_clear_u 1.06  # as method_PackedVector3Array_clear_u
-method_PackedVector2Array_reverse_u 1.05  # as method_PackedVector3Array_clear_u
-method_PackedVector2Array_sort_u 1.06  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
-method_PackedVector3Array_append_array_u 1.03  # as method_PackedVector3Array_clear_u
 method_PackedVector3Array_clear_u 1.07  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
-method_PackedVector3Array_reverse_u 1.04  # as method_PackedVector3Array_clear_u
-method_PackedVector3Array_sort_u 1.04  # as method_PackedVector3Array_clear_u
 method_PackedVector4Array_append_array_u 1.05  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
 method_PackedVector4Array_clear_u 1.09  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
 method_PackedVector4Array_fill_u 1.03  # as method_PackedVector3Array_clear_u
@@ -42,8 +32,6 @@ method_PackedVector4Array_reverse_u 1.05  # as method_PackedVector3Array_clear_u
 method_PackedVector4Array_sort_u 1.06  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
 method_Projection_get_projection_plane_t 1.15  # a direct pointer call to the engine's method, as Basis.inverse() (re-timed 12-12); the gap is the engine's pointer-call wrapper against the validated one
 method_StringName_is_valid_html_color_t 1.09  # typed call through the engine's pointer-call wrapper (PtrToArg conversions of the receiver, arguments and result) where the interpreter's validated call takes them as they are (verified 12-13: the emitted code is the pointer call alone, as Basis.inverse())
-method_StringName_rsplit_t 1.08  # typed call through the engine's pointer-call wrapper (PtrToArg conversions of the receiver, arguments and result) where the interpreter's validated call takes them as they are (verified 12-13: the emitted code is the pointer call alone, as Basis.inverse())
-method_String_rsplit_t 1.04  # typed call through the engine's pointer-call wrapper (PtrToArg conversions of the receiver, arguments and result) where the interpreter's validated call takes them as they are (verified 12-13: the emitted code is the pointer call alone, as Basis.inverse())
 object_as_Node_counted_u 1.17  # `as` a native class: Object::is_class() through its pointer call (is_engine_class()), where OPCODE_CAST_TO_NATIVE asks ClassDB itself (verified 12-13)
 object_as_Node_self_u 1.13  # as object_as_Node_counted_u
 object_implicit_get_class_t 1.63  # as object_implicit_get_class_u
@@ -59,18 +47,14 @@ object_method_get_class_counted_u 1.15  # as object_method_get_class_counted_t
 object_method_get_class_node_t 1.29  # as object_implicit_get_class_u
 object_method_get_class_self_t 2.36  # as object_method_get_class_counted_t
 object_method_get_class_self_u 1.28  # as object_method_get_class_counted_t
-object_method_get_indexed_node_u 1.04  # as object_method_cancel_free_node_u
 object_method_get_method_list_self_t 1.26  # as object_method_has_signal_self_t
 object_method_get_method_list_self_u 1.22  # as object_method_has_signal_self_t
-object_method_get_signal_list_node_t 1.03  # as object_implicit_get_class_u
-object_method_get_signal_list_self_t 1.06  # as object_method_has_signal_self_t
 object_method_get_signal_list_self_u 1.06  # as object_method_has_signal_self_t
 object_method_has_signal_self_t 1.79  # the engine asks the compiled script through ScriptExtension's virtual call (Object::has_signal() -> has_script_signal(), get_method_list()/get_signal_list() -> GDNCScript's lists), where GDScript answers in the engine (verified 12-13)
 object_method_has_signal_self_u 1.53  # as object_method_has_signal_self_t
 object_method_has_user_signal_self_u 1.06  # as object_method_cancel_free_node_u (12-16: the same without the look for a held script's function)
 object_method_is_class_counted_t 1.28  # as object_implicit_get_class_u
 object_method_is_class_counted_u 1.09  # as object_method_cancel_free_node_u
-object_method_is_class_node_u 1.04  # as object_method_cancel_free_node_u
 object_method_is_class_self_t 1.38  # as object_implicit_get_class_u
 object_method_is_class_self_u 1.18  # as object_method_cancel_free_node_u
 object_method_notify_property_list_changed_counted_u 1.04  # as object_method_cancel_free_node_u
@@ -81,14 +65,12 @@ object_method_remove_meta_self_u 1.13  # as object_method_cancel_free_node_u
 object_method_set_block_signals_counted_u 1.14  # as object_method_cancel_free_node_u
 object_method_set_block_signals_node_u 1.35  # as object_method_cancel_free_node_u
 object_method_set_block_signals_self_u 1.10  # as object_method_cancel_free_node_u
-object_method_set_indexed_node_u 1.06  # as object_method_cancel_free_node_u
 object_method_set_message_translation_counted_u 1.20  # as object_method_cancel_free_node_u
 object_method_set_message_translation_node_u 1.12  # as object_method_cancel_free_node_u
 object_method_set_message_translation_self_u 1.13  # as object_method_cancel_free_node_u
-object_method_set_self_u 1.06  # as object_method_cancel_free_node_u; 0.98-1.06x from run to run (12-16)
 object_method_set_meta_self_u 1.06  # as object_method_cancel_free_node_u (12-16: the same without the look for a held script's function)
+object_method_set_translation_domain_node_u 1.08  # as object_method_cancel_free_node_u
 object_method_set_translation_domain_self_u 1.11  # as object_method_cancel_free_node_u
-object_method_tr_counted_t 1.04  # as object_implicit_get_class_u
 object_op_StringName_in_counted_t 1.14  # as object_op_StringName_in_node_t
 object_op_StringName_in_counted_u 1.16  # as object_op_StringName_in_node_t
 object_op_StringName_in_node_t 1.23  # `in` an object (OperatorEvaluatorObjectHasProperty*): the engine's evaluator through variant_evaluate(), and for a Node its lookup by ID first, where the interpreter calls the validated evaluator (verified 12-13)
@@ -97,24 +79,14 @@ object_op_String_in_counted_t 1.09  # as object_op_StringName_in_node_t
 object_op_String_in_counted_u 1.07  # as object_op_StringName_in_node_t
 object_op_String_in_node_t 1.13  # as object_op_StringName_in_node_t
 object_op_String_in_node_u 1.11  # as object_op_StringName_in_node_t
-object_op_eq_freed_null_u 1.07  # as object_op_eq_null_freed_u
-object_op_eq_null_freed_u 1.07  # untyped object == nil: the engine's evaluator through variant_evaluate(); the native comparison of two objects (evaluate_engine()) is not extended to nil, as a test more there costs every other untyped == (verified 12-13)
 object_self_get_class_t 1.19  # as object_implicit_get_class_u
 object_self_get_class_u 1.17  # as object_implicit_get_class_u
-object_weakref_counted_t 1.04  # as object_implicit_get_class_u
 op_Basis_div_int_u 1.04  # untyped division of a transform: computed natively since 12-13 (1.20-1.43 -> 1.00-1.19x); the rest is the result's temporary, made and freed each pass through the engine's constructor and destructor calls, where the interpreter uses the engine's pools directly
-op_NodePath_eq_NodePath_u 1.10  # untyped NodePath ==: the engine's evaluate() (NodePath's insides not read natively); 1.05-1.10x re-timed 12-12
-op_PackedByteArray_eq_PackedByteArray_u 1.04  # compared natively since 12-12 (1.17 -> 1.00-1.04x over three 5-run timings): level within noise
 op_Plane_mul_Transform3D_u 1.48  # untyped Plane * Transform3D: the engine's evaluate(), as above (a pointer-evaluator cache was measured slower elsewhere)
-op_String_eq_StringName_u 1.05  # level within noise: slower in both of the two 12-11 evening full runs, generated code unchanged since the morning's passing runs; re-timed alone after rc4 (9 runs): 1.05x, still slower
 op_String_mod_Plane_t 1.05  # typed String %: the engine's formatter through variant_evaluate(), as op_String_mod_int_t (verified 12-12: the same emitted format_validated())
-op_String_mod_Vector2i_t 1.06  # typed String %: the engine's formatter through variant_evaluate() (the interface call, Variant::evaluate()'s lookup, its Variant result), where the interpreter calls the validated evaluator, which GDExtension does not offer; its pointer evaluator reports no formatting error (re-timed 12-12, 5 runs)
-op_String_mod_bool_t 1.07  # typed String %: the engine's formatter through variant_evaluate() (the interface call, Variant::evaluate()'s lookup, its Variant result), where the interpreter calls the validated evaluator, which GDExtension does not offer; its pointer evaluator reports no formatting error (re-timed 12-12, 5 runs)
-op_String_mod_float_t 1.11  # typed String %: the engine's formatter through variant_evaluate() (the interface call, Variant::evaluate()'s lookup, its Variant result), where the interpreter calls the validated evaluator, which GDExtension does not offer; its pointer evaluator reports no formatting error (re-timed 12-12, 5 runs)
 op_String_mod_int_t 1.08  # typed String %: the engine's formatter through variant_evaluate() (the interface call, Variant::evaluate()'s lookup, its Variant result), where the interpreter calls the validated evaluator, which GDExtension does not offer; its pointer evaluator reports no formatting error (re-timed 12-12, 5 runs)
 op_Transform2D_div_float_u 1.17  # untyped division of a transform: computed natively since 12-13 (1.20-1.43 -> 1.00-1.19x); the rest is the result's temporary, made and freed each pass through the engine's constructor and destructor calls, where the interpreter uses the engine's pools directly
 op_Transform2D_div_int_u 1.19  # untyped division of a transform: computed natively since 12-13 (1.20-1.43 -> 1.00-1.19x); the rest is the result's temporary, made and freed each pass through the engine's constructor and destructor calls, where the interpreter uses the engine's pools directly
-op_Transform3D_div_float_u 1.08  # untyped division of a transform: computed natively since 12-13 (1.20-1.43 -> 1.00-1.19x); the rest is the result's temporary, made and freed each pass through the engine's constructor and destructor calls, where the interpreter uses the engine's pools directly
 op_Transform3D_div_int_u 1.08  # untyped division of a transform: computed natively since 12-13 (1.20-1.43 -> 1.00-1.19x); the rest is the result's temporary, made and freed each pass through the engine's constructor and destructor calls, where the interpreter uses the engine's pools directly
 op_float_pow_float_t 1.12  # `**`: the engine's evaluator (Math::pow: platform maths, not copied)
 op_float_pow_int_t 1.12  # `**`: the engine's evaluator (Math::pow: platform maths, not copied)
@@ -123,4 +95,5 @@ op_int_pow_int_t 1.15  # `**`: the engine's evaluator (Math::pow: platform maths
 set_Color_h_t 1.18  # Color's computed members: the engine's setter through its pointer, where the interpreter calls the validated one; not copied inline: the HSV/8-bit conversions chain multiplies and adds that the engine's own builds may fuse differently (as noted for clamp() in emit_value_method())
 set_Color_s_t 1.10  # Color's computed members: the engine's setter through its pointer, where the interpreter calls the validated one; not copied inline: the HSV/8-bit conversions chain multiplies and adds that the engine's own builds may fuse differently (as noted for clamp() in emit_value_method())
 set_Color_v_t 1.07  # Color's computed members: the engine's setter through its pointer, where the interpreter calls the validated one; not copied inline: the HSV/8-bit conversions chain multiplies and adds that the engine's own builds may fuse differently (as noted for clamp() in emit_value_method())
+set_Vector4i_w_u 1.08  # level alone (1.00x, 9 runs, 12-20) and 1.08x only beside set_Vector4i_w_t and set_Vector4_w_u: its emitted code is set_Vector4i_z_u's (level) with the other name, the engine's Variant::set_named() through the interface; the placement of the build, not the code
 utility_var_to_str_u 1.13  # engine utility through its pointer call, where the interpreter calls its validated one (verified 12-13: the emitted code is godot-cpp's UtilityFunctions::var_to_str() into a String moved into the variable, nothing else)

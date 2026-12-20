@@ -5,6 +5,11 @@
 
 
 func test():
+	agreed(true, 9223372036854775807)
+	agreed(false, 5)
+	agreed(false, -5)
+	disputed(false)
+	disputed(true)
 	print(format_fine())
 	format_too_few_int()
 	format_too_few_float()
@@ -124,3 +129,39 @@ func self_assign() -> Array:
 	z = z * 4
 	var p = 3 ** -1
 	return [x, y, z, p]
+
+
+# The same local holds a large int and then a float on either path.
+# A copy keeps the type proven at the join, even after the source changes.
+func agreed(flag, seed: int):
+	var value = seed
+	var large = value + 1
+	if flag:
+		value = 1.25
+	else:
+		if seed > 0:
+			value = 2.5
+		else:
+			value = -3.5
+	var copy = value
+	value = "done"
+	print(large, " ", copy * 2.0 + 0.5, " ", value)
+
+
+# A skipped assignment, different branch types or a loop back edge can
+# leave a String here. Addition must still concatenate in that case.
+func disputed(flag):
+	var value = 3
+	if flag:
+		value = "x"
+	print(value + value)
+	if flag:
+		value = 2.5
+	else:
+		value = "y"
+	print(value + value)
+	value = 4
+	for i in 2:
+		print(value + value)
+		value = "z"
+	print(value + value)

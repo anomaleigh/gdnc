@@ -155,6 +155,14 @@ bool links_into_web_engine(const HasFeature &p_has_feature, bool p_extensions);
 // with r_error, if the file cannot be written.
 bool add_export_libraries(godot::String &r_error);
 
+// Takes out of the project's GDNC .gdextension the export libraries' lines
+// (those add_export_libraries() adds, exactly) whose library is not there,
+// for an export with Compile Scripts off: Godot's GDExtension export would
+// fail on each (GDExtensionExportPlugin::_export_file()), and a compiled
+// export for one of those libraries puts them all back (compile_scripts()). False, with r_error, if the file cannot be
+// written.
+bool remove_missing_export_libraries(godot::String &r_error);
+
 // The features an export's library is picked with, as Godot's GDExtension
 // export picks the one it ships for architecture `p_arch`
 // (GDExtensionExportPlugin::_export_file()): the export's own, without

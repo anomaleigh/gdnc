@@ -184,6 +184,16 @@ class ScriptEmitter {
 	int packed_loop_access(int p_start) const;
 	HashMap<uint32_t, Variant::Type> packed_hints;
 	bool loops_over_container() const;
+	struct ParallelRange {
+		int test = -1;
+		int step = -1;
+		int finish = -1;
+		int end = -1;
+		HashMap<uint32_t, IRAddress> state;
+	};
+	bool analyse_parallel_range(ParallelRange &r_plan) const;
+	bool emit_parallel_range(Loop &p_loop, const String &p_control);
+	bool emit_packed_range(Loop &p_loop, const String &p_control);
 	void open_loop(Loop &p_loop, const String &p_condition);
 	void close_loop(const Loop &p_loop);
 	bool rewritten_each_pass(const Loop &p_loop, const String &p_name) const;
@@ -334,6 +344,8 @@ class ScriptEmitter {
 	String member_get_body(const IRMember &p_member, const String &p_field, const String &p_self, int p_from = -1);
 	String property_desc(const IRMember &p_member);
 	void collect_dependencies();
+	HashMap<int, String> inline_bodies;
+	bool small_numeric_leaf(const IRFunction &p_function) const;
 	String header() const;
 
 	// gdnc_emitter_values.cpp: constants, names, scripts and variables.
@@ -453,6 +465,7 @@ class ScriptEmitter {
 	void emit_utility_argument_check(const IROp &p_op, const String &p_name);
 	bool emit_inline_utility(const IROp &p_op, const String &p_name, bool p_untyped = false);
 	bool emit_number_utility(const IROp &p_op, const String &p_name);
+	bool emit_decimal_length(int p_start);
 	bool emit_call_utility(const IROp &p_op);
 	bool emit_variant_utility(const IROp &p_op, const StringName &p_name);
 	String variable_receiver(const IRAddress &p_base);
@@ -460,7 +473,7 @@ class ScriptEmitter {
 	bool emit_call(const IROp &p_op, const char *p_name_key = "function");
 	bool emit_devirtualized_call(const IROp &p_op, const String &p_name);
 	bool emit_dynamic_call(const IROp &p_op, const String &p_name);
-	bool emit_untyped_dictionary_read(const IROp &p_op, const String &p_name);
+	bool emit_untyped_container_read(const IROp &p_op, const String &p_name);
 	bool emit_call_self(const IROp &p_op);
 	bool emit_super_call(const IROp &p_op);
 	bool emit_native_super_call(const IROp &p_op);
@@ -563,7 +576,12 @@ class ScriptEmitter {
 	bool written_flag(uint32_t p_slot) const;
 	bool operator_runs_script(const IROp &p_op) const;
 	bool operator_reports_engine_error(const IROp &p_op) const;
+	void split_loop_locals(IRFunction &r_body, const HashMap<uint32_t, Variant::Type> &p_lists) const;
 	void infer_local_types();
+	// Binary op index -> operand kinds proven at this read.
+	HashMap<int, Pair<Kind, Kind>> numeric_reads;
+	Kind forwarded_number(const IROp &p_call) const;
+	void find_numeric_reads();
 	// The untyped locals that only ever hold an object of one type, or null:
 	// slot -> type (find_object_locals()). They stay Variants, read and
 	// written as untyped ones; only their members and properties are looked
@@ -709,7 +727,8 @@ class ScriptEmitter {
 			line(vformat("%s ret = %s;", result_storage, is_native(result) ? zero_value(result) : result_storage + "()"));
 		}
 		const String receiver = base.mode == Address::SELF ? String("self->owner.object()") : read(base);
-		line(vformat("if (!gdnc::ptrcall_method_bind(cache, %s, %s, %s)) {", receiver, arguments, !bind->has_return() ? "nullptr" : result_storage == "Variant" ? "&ret.get()" : "&ret"));
+		const char *call = base.mode == Address::SELF ? "ptrcall_cached" : "ptrcall_method_bind";
+		line(vformat("if (!gdnc::%s(cache, %s, %s, %s)) {", call, receiver, arguments, !bind->has_return() ? "nullptr" : result_storage == "Variant" ? "&ret.get()" : "&ret"));
 		depth++;
 		line(fail_runtime(vformat("gdnc::method_bind_error(cache, %s)", base.mode == Address::SELF ? String("gdnc::object_variant(self->owner.object())") : vformat("gdnc::as_variant(%s)", read(base)))));
 		depth--;

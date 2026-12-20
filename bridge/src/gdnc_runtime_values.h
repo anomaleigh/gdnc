@@ -291,14 +291,19 @@ inline GDExtensionObjectPtr call_receiver(const godot::Variant &p_base) {
 
 // Keep resolution and all failure handling on the ordinary pointer
 // path. On a hit generated code can pass native arguments directly.
-inline bool ptrcall_method_bind(MethodBindCache &p_cache, const godot::Variant &p_base, const void **p_args, void *r_ret) {
-	const GDExtensionObjectPtr object = call_receiver(p_base);
+inline bool ptrcall_cached(MethodBindCache &p_cache, GDExtensionObjectPtr p_object, const void **p_args, void *r_ret) {
 	const GDExtensionMethodBindPtr bind = p_cache.method_bind();
-	if (object && bind) [[likely]] {
-		godot::gdextension_interface::object_method_bind_ptrcall(bind, object, p_args, r_ret);
+	if (p_object && bind) [[likely]] {
+		godot::gdextension_interface::object_method_bind_ptrcall(bind, p_object, p_args, r_ret);
 		return true;
 	}
-	return ptrcall_method_bind(p_cache, object, p_args, r_ret);
+	return ptrcall_method_bind(p_cache, p_object, p_args, r_ret);
+}
+
+// Self properties already have a raw owner. Other receivers must pass
+// the normal lifetime check before taking the same cached path.
+inline bool ptrcall_method_bind(MethodBindCache &p_cache, const godot::Variant &p_base, const void **p_args, void *r_ret) {
+	return ptrcall_cached(p_cache, call_receiver(p_base), p_args, r_ret);
 }
 
 // Native lookup of an object's compiled script instance. The engine's

@@ -204,6 +204,8 @@ bool call_method_bind(MethodBindCache &p_cache, const godot::Variant &p_base, co
 // The same on the calling script's own object (`self`), which is never a
 // script object (call_script_static()), so no Variant of it is built.
 bool call_method_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_self, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, godot::String &r_error);
+// For calls whose result the script does not observe (signal emission).
+bool call_discarded(MethodBindCache &p_cache, GDExtensionObjectPtr p_self, const godot::Variant **p_args, int p_argc, godot::String &r_error);
 // `super.f()` where no script up the chain defines f: the engine class's
 // method bind on the instance's owner, past any script override
 // (OPCODE_CALL_SELF_BASE), its error worded as that opcode words it.

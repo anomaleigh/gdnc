@@ -84,6 +84,7 @@ that names what to fix.
 | A conformance test fails | `conformance.py` | Compiled code now behaves differently from the interpreter. |
 | A patch no longer applies, or the recorder does not compile | `build_gdnc.py` | Steps 4 and 5 above. |
 | A golden file differs | `spike2_check.py`, `spike3_check.py` | Godot's compiler generates different code (step 9). |
+| `strict-project: gdnc_cli.gd's @warning_ignore_start is not Godot's warnings` | `spike2_check.py` | Godot added, renamed or removed a GDScript warning. Copy the list it prints into `compiler/tools/gdnc_cli.gd`, which must ignore every warning so that it loads under any project's settings. |
 
 To fix one, port the change the report names, keeping compiled code
 identical to the interpreter, and rerun the quick regression
@@ -237,6 +238,12 @@ In Safari a long loop called once is already about as fast without batches
 and 71 ms), so they bring little there, and cost game_folded_divisors most
 (2.0 to 4.0 ms). An export is one build for every browser, so the batches
 stay for what they bring in Chrome and Firefox. Phones are not measured.
+
+Loops the release compiler vectorises (`gdnc_emitter_parallel.cpp`) are
+never in batches: measured 2026-12-20 in Chrome, unbatched they were faster
+on the first call too (grit_mandelbrot 7.6 ms against 10.3 batched,
+game_packed 1.2 against 4.3), and in a batch their grouped loop would run
+outside it.
 
 Measure again on every new Godot minor version. Once the first-call gain in
 Chrome and Firefox is no larger than what later calls lose, remove the

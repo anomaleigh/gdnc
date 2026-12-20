@@ -636,6 +636,36 @@ bool ScriptEmitter::emit_variant_utility(const IROp &p_op, const StringName &p_n
 	return true;
 }
 
+// Fuse str(integer).length() only when no other use can observe the
+// String. Retire its previous value at the producer as usual. Require
+// one source line and an argument that needs no additional evaluation.
+bool ScriptEmitter::emit_decimal_length(int p_start) {
+	const Vector<IROp> &ops = function->ops;
+	if (coroutine || p_start < 0 || p_start + 1 >= ops.size()) {
+		return false;
+	}
+	const IROp &str = ops[p_start];
+	const IROp &length = ops[p_start + 1];
+	if (str.op != StringName("call_utility") || length.op != StringName("call_builtin_type") || str.line != length.line ||
+			text(str, "function") != "str" || text(length, "method") != "length" ||
+			list(str, "args").size() != 1 || !list(length, "args").is_empty()) {
+		return false;
+	}
+	const IRAddress &arg = list(str, "args")[0];
+	const IRAddress &temp = address(str, "target");
+	const IRAddress &base = address(length, "base");
+	const IRAddress &result = address(length, "target");
+	HashMap<int, bool> known;
+	if (temp.mode != Address::TEMPORARY || base.mode != temp.mode || base.slot != temp.slot ||
+			base.type.builtin_type != Variant::STRING || kind_of(arg.type) != Kind::INT || arg.fold.is_valid() ||
+			(arg.mode != Address::TEMPORARY && arg.mode != Address::CONSTANT && arg.mode != Address::FUNCTION_PARAMETER && arg.mode != Address::LOCAL_VARIABLE) ||
+			result.mode != Address::TEMPORARY || kind_of(result.type) != Kind::INT || !dead_from(temp.slot, p_start + 2, known)) {
+		return false;
+	}
+	line(current_op == p_start ? vformat("gdnc::clear(%s);", write(temp)) : store(result, vformat("gdnc::utility::decimal_length(%s)", read(arg))));
+	return true;
+}
+
 bool ScriptEmitter::emit_call_utility(const IROp &p_op) {
 	const String name = text(p_op, "function");
 	for (int i = 0; i < name.length(); i++) {
@@ -841,26 +871,24 @@ bool ScriptEmitter::emit_call(const IROp &p_op, const char *p_name_key) {
 	if (emit_value_method(p_op, name) || emit_variant_builtin_method(p_op, name)) {
 		return true;
 	}
-	if (String(p_name_key) == "function" && p_op.op == StringName("call") && (emit_devirtualized_call(p_op, name) || emit_untyped_dictionary_read(p_op, name))) {
+	if (String(p_name_key) == "function" && p_op.op == StringName("call") && (emit_devirtualized_call(p_op, name) || emit_untyped_container_read(p_op, name))) {
 		return true;
 	}
 	return emit_dynamic_call(p_op, name);
 }
 
-// `v.get(key)`, `v.get(key, default)`, `v.has(key)`, `v.size()` and
-// `v.is_empty()` on an untyped value: read natively when it holds a
-// Dictionary the runtime can read (gdnc::dictionary_get(), dictionary_has(),
-// dictionary_size()), as the typed call is
-// (emit_variant_builtin_method()); the call by name otherwise. Returns
-// false, emitting nothing, where it does not apply.
-bool ScriptEmitter::emit_untyped_dictionary_read(const IROp &p_op, const String &p_name) {
+// Guard dynamic container queries with the receiver's actual type.
+// Only dictionaries use the keyed helpers. Strings have length() and
+// is_empty() but no size(). Other receivers retain dispatch by name.
+bool ScriptEmitter::emit_untyped_container_read(const IROp &p_op, const String &p_name) {
 	const IRAddress &base = address(p_op, "base");
 	const IRAddress &target = address(p_op, "target");
 	const Vector<IRAddress> &args = list(p_op, "args");
 	const bool get = p_name == "get" && (args.size() == 1 || args.size() == 2);
 	const bool has = p_name == "has" && args.size() == 1;
 	const bool is_empty = p_name == "is_empty" && args.is_empty();
-	const bool size = (p_name == "size" && args.is_empty()) || is_empty;
+	const bool length = p_name == "length" && args.is_empty();
+	const bool size = (p_name == "size" && args.is_empty()) || is_empty || length;
 	if (base.type.has_type() || base.mode == Address::SELF || target.mode == Address::NIL || !(get || has || size)) {
 		return false;
 	}
@@ -868,8 +896,10 @@ bool ScriptEmitter::emit_untyped_dictionary_read(const IROp &p_op, const String 
 	depth++;
 	const String dictionary = vformat("gdnc::as_variant(%s)", read(base));
 	if (size) {
-		const String count = vformat("gdnc::dictionary_size(%s)", dictionary);
-		line(vformat("if (gdnc::type_of(%s) == Variant::DICTIONARY) {", dictionary));
+		const String count = "gdnc_length";
+		line("int64_t gdnc_length;");
+		const String check = is_empty ? String() : vformat("gdnc::type_of(%s) %s Variant::STRING && ", dictionary, length ? "==" : "!=");
+		line(vformat("if (%sgdnc::length_of(%s, gdnc_length)) {", check, dictionary));
 		depth++;
 		line(store(target, through_variant(is_empty ? "(" + count + " == 0)" : count, is_empty ? Kind::BOOL : Kind::INT, is_variable(target) ? kind_of(target.type) : Kind::VARIANT)));
 		depth--;
@@ -1000,7 +1030,22 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 	const bool object_base = base.mode != Address::SELF && p_name != "free" && (!base.type.has_type() || base.type.kind == GDScriptDataType::NATIVE || base.type.kind == GDScriptDataType::SCRIPT || base.type.kind == GDScriptDataType::GDSCRIPT);
 	if (object_base) {
 		line("#ifndef DEBUG_ENABLED");
-		line(vformat("if (!gdnc::call_named(%s, %s, %s, %d, ret.get(), call_error))", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
+		// Seed a monomorphic call site with the enclosing class where it
+		// defines this name. Check the live class each time. An override,
+		// replaced script or missing native layout takes the usual lookup.
+		// _ready must go through the bridge for @onready initialisation.
+		const int local = !base.type.has_type() && p_name != "_ready" && !p_name.begins_with("@") && kept(p_name) ? function_index(p_name) : -1;
+		if (local >= 0 && !is_lambda(ir, local)) {
+			line(vformat("gdnc::InstanceHead *head = gdnc::compiled_head(%s);", receiver));
+			line(vformat("if (head && head->self && static_cast<gdnc::InstanceHeader *>(head->self)->gdnc_class == %d) {", project.ids[index]));
+			depth++;
+			line("call_error.error = GDEXTENSION_CALL_OK;");
+			line(vformat("%s(head->self, %s, %d, &ret.get(), call_error);", function_symbol(index, local), arguments, list(p_op, "args").size()));
+			depth--;
+			line(vformat("} else if (!head || !gdnc::call_member_named(head, %s, %s, %d, ret.get(), call_error))", cached_name(p_name), arguments, list(p_op, "args").size()));
+		} else {
+			line(vformat("if (!gdnc::call_named(%s, %s, %s, %d, ret.get(), call_error))", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
+		}
 		line("#endif");
 	}
 	// On a value that may hold a compiled script (`s.twice(1)`, or
@@ -1179,15 +1224,44 @@ bool ScriptEmitter::emit_resolved_call(const IROp &p_op, int p_from, const Strin
 		extra_includes.push_back(owner);
 	}
 	const Vector<IRAddress> &args = list(p_op, "args");
-	// Through the native entry points where the function and every
-	// override reached have one taking these arguments with the same check.
+	// Keep the shared guard and the compact MethodFn switch when all
+	// targets agree. A coroutine override, for example, should only cost
+	// its own callers the Variant argument array.
 	String guard;
-	bool native = native_call_possible(owner, function, args, guard);
+	const bool native = native_call_possible(owner, function, args, guard);
+	bool mixed = false;
 	for (const Vector2i &override : override_functions) {
-		String override_guard;
-		native = native && native_call_possible(override.x, override.y, args, override_guard) && override_guard == guard;
+		String other_guard;
+		const bool other = native_call_possible(override.x, override.y, args, other_guard);
+		if (other != native || (native && other_guard != guard)) {
+			mixed = true;
+			break;
+		}
 	}
-	if (!native) {
+	if (mixed) {
+		guard = String(); // Each target checks its own arguments below.
+	}
+	const auto emit_target = [&](int p_owner, int p_function) {
+		String check;
+		if (mixed && !native_call_possible(p_owner, p_function, args, check)) {
+			emit_method_call(p_op, p_owner, p_function, p_self, args, {}, {});
+			return;
+		}
+		if (!check.is_empty()) {
+			line(vformat("if (%s) {", check));
+			depth++;
+		}
+		emit_native_call(p_op, p_owner, p_function, p_self, args);
+		if (!check.is_empty()) {
+			depth--;
+			line("} else {");
+			depth++;
+			emit_method_call(p_op, p_owner, p_function, p_self, args, {}, {});
+			depth--;
+			line("}");
+		}
+	};
+	if (!mixed && !native) {
 		emit_method_call(p_op, owner, function, p_self, args, override_symbols, override_classes);
 		return true;
 	}
@@ -1198,7 +1272,7 @@ bool ScriptEmitter::emit_resolved_call(const IROp &p_op, int p_from, const Strin
 		depth++;
 	}
 	if (override_symbols.is_empty()) {
-		emit_native_call(p_op, owner, function, p_self, args);
+		emit_target(owner, function);
 	} else {
 		line(vformat("switch (%s) {", instance_class(p_self)));
 		for (int i = 0; i < override_symbols.size(); i++) {
@@ -1206,13 +1280,13 @@ bool ScriptEmitter::emit_resolved_call(const IROp &p_op, int p_from, const Strin
 				line(vformat("\tcase %d: // %s", project.ids[descendant], project.classes[descendant].path));
 			}
 			depth += 2;
-			emit_native_call(p_op, override_functions[i].x, override_functions[i].y, p_self, args);
+			emit_target(override_functions[i].x, override_functions[i].y);
 			line("break;");
 			depth -= 2;
 		}
 		line("\tdefault:");
 		depth += 2;
-		emit_native_call(p_op, owner, function, p_self, args);
+		emit_target(owner, function);
 		depth -= 2;
 		line("}");
 	}
@@ -1223,6 +1297,22 @@ bool ScriptEmitter::emit_resolved_call(const IROp &p_op, int p_from, const Strin
 		emit_method_call(p_op, owner, function, p_self, args, override_symbols, override_classes);
 		depth--;
 		line("}");
+	}
+	// The numeric leaf proof excludes callbacks, writes, heap values and
+	// failing operations. Require an unguarded call on self or a static
+	// function and a plain destination too. A dynamic fallback or replacing
+	// a Variant result could run arbitrary code, invalidating every lookup.
+	if (!self_cache.is_empty() && guard.is_empty() && override_symbols.is_empty() && (p_self == "p_self" || p_self == "nullptr") && !project.track_call_stacks) {
+		const IRAddress &target = address(p_op, "target");
+		if ((target.mode == Address::NIL || kind_of(target.type) == kind_of(project.classes[owner].functions[function].return_type)) && small_numeric_leaf(project.classes[owner].functions[function])) {
+			op_keeps_self_cache = true;
+			// A debugger may have run code inside the callee.
+			line("#ifdef DEBUG_ENABLED");
+			for (const KeyValue<String, int> &kept : self_cache) {
+				line(read_self_cache(kept.value, kept.key));
+			}
+			line("#endif");
+		}
 	}
 	return true;
 }
@@ -1513,7 +1603,11 @@ bool ScriptEmitter::lends_argument(const IRFunction &p_callee, int p_position, c
 	}
 	const Variant::Type type = constant ? p_arg.constant.get_type() : p_arg.type.builtin_type;
 	const bool shared = type == Variant::ARRAY || type == Variant::DICTIONARY;
-	if (!shared && type != Variant::STRING && type != Variant::STRING_NAME && type != Variant::NODE_PATH) {
+	// A packed array is copy-on-write. Borrow only for reads, including
+	// const builtin calls. Both indexed writes and mutating methods must
+	// still receive a copy so that they detach from the caller's value.
+	const bool packed = type >= Variant::PACKED_BYTE_ARRAY && type <= Variant::PACKED_VECTOR4_ARRAY;
+	if (!shared && !packed && type != Variant::STRING && type != Variant::STRING_NAME && type != Variant::NODE_PATH) {
 		return false;
 	}
 	if (p_position >= 64) {

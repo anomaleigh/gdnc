@@ -184,6 +184,18 @@ inline double wrapf(double p_value, double p_min, double p_max) {
 inline double snappedf(double p_x, double p_step) {
 	return p_step != 0 ? std::floor(p_x / p_step + 0.5) * p_step : p_x;
 }
+// str(integer).length() counts decimal digits and a possible minus.
+// Take the magnitude unsigned so INT64_MIN is representable.
+inline int64_t decimal_length(int64_t p_value) {
+	uint64_t magnitude = p_value < 0 ? 0 - uint64_t(p_value) : uint64_t(p_value);
+	int64_t length = p_value < 0 ? 2 : 1;
+	while (magnitude >= 10) {
+		magnitude /= 10;
+		length++;
+	}
+	return length;
+}
+
 // str(): join_string() of the arguments, each one's operator String()
 // (Variant::stringify()), without the engine's pointer call for variadic
 // utilities, which first copies the arguments into two new Vectors.

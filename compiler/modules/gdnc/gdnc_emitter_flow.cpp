@@ -458,6 +458,9 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			}
 			if (!conversion) {
 				check_native_ranges(variable, v);
+				if (!loop.batch_bound.is_empty() && !emit_parallel_range(loop, v)) {
+					return false;
+				}
 			}
 			open_loop(loop, v + "more");
 			value = v + "count";
@@ -509,6 +512,12 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 					line(vformat("gdnc::LocalVariant %selement_storage;", v));
 					line(vformat("Variant &%selement = %selement_storage.get();", v, v));
 				}
+			}
+			if (loop.packed_container && !conversion && !emit_packed_range(loop, v)) {
+				return false;
+			}
+			if (loop.int_container && !conversion && !emit_parallel_range(loop, v)) {
+				return false;
 			}
 			open_loop(loop, v + "more");
 			if (loop.int_container) {
@@ -1840,6 +1849,256 @@ void ScriptEmitter::check_native_ranges(const IRAddress &p_variable, const Strin
 	}
 }
 
+// A small helper returning an argument, or choosing between arguments,
+// preserves their common numeric type. Only accept bare returns and
+// choices with no computation that could fail or run user code. All
+// possible receivers must reach this implementation.
+Kind ScriptEmitter::forwarded_number(const IROp &p_call) const {
+	const StringName name = text(p_call, "function");
+	int method = -1;
+	const int owner = find_function(index, name, method);
+	if (owner < 0 || name == StringName("_ready") || !has_native_entry(owner, method)) {
+		return Kind::VARIANT;
+	}
+	const IRFunction &callee = project.classes[owner].functions[method];
+	const Vector<IRAddress> &args = list(p_call, "args");
+	if (callee.return_type.has_type() || args.is_empty() || args.size() != callee.params.size() || callee.ops.size() > 12) {
+		return Kind::VARIANT;
+	}
+	const Kind kind = kind_of(args[0].type);
+	if (kind != Kind::INT && kind != Kind::FLOAT) {
+		return Kind::VARIANT;
+	}
+	for (int i = 0; i < args.size(); i++) {
+		if (callee.params[i].type.has_type() || kind_of(args[i].type) != kind) {
+			return Kind::VARIANT;
+		}
+	}
+	int64_t choice = -1;
+	for (const IROp &op : callee.ops) {
+		if (op.op == StringName("start_block")) {
+			continue;
+		}
+		if (op.op == StringName("return")) {
+			const IRAddress &value = address(op, "value");
+			if (value.mode != Address::FUNCTION_PARAMETER && !(value.mode == Address::TEMPORARY && value.slot == choice)) {
+				return Kind::VARIANT;
+			}
+			if (!callee.is_static) {
+				for (int child = 0; child < project.classes.size(); child++) {
+					int other = -1;
+					if (child != index && inherits(child, index) && find_function(child, name, other) != owner) {
+						return Kind::VARIANT;
+					}
+				}
+			}
+			return kind;
+		}
+		if (op.op == StringName("start_ternary") && choice < 0 && address(op, "target").mode == Address::TEMPORARY) {
+			choice = address(op, "target").slot;
+		} else if (op.op == StringName("ternary_condition") && address(op, "condition").mode == Address::FUNCTION_PARAMETER) {
+			continue;
+		} else if ((op.op == StringName("ternary_true_expr") || op.op == StringName("ternary_false_expr")) && address(op, "value").mode == Address::FUNCTION_PARAMETER) {
+			continue;
+		} else if (op.op != StringName("end_ternary")) {
+			return Kind::VARIANT;
+		}
+	}
+	return Kind::VARIANT;
+}
+
+// The whole-function pass leaves a local in a Variant if it changes type.
+// Keep that storage (and its debugger and lifetime semantics), but remember
+// which numeric type each assignment gives it until control flow or a write
+// invalidates the proof. At a join both paths must agree, including the
+// path that skipped an if without an else.
+void ScriptEmitter::find_numeric_reads() {
+	using Facts = HashMap<uint32_t, Kind>;
+	Facts locals;
+	Vector<Facts> branches;
+	int64_t previous = -1;
+	Kind result = Kind::VARIANT;
+	for (int i = 0; i < function->ops.size(); i++) {
+		const IROp &op = function->ops[i];
+		// A dynamic temporary is usable only by the very next op.
+		const int64_t last = previous;
+		previous = -1;
+		const auto number = [&](const IRAddress &a) {
+			const Kind kind = kind_of(a.type);
+			if (kind == Kind::INT || kind == Kind::FLOAT) {
+				return kind;
+			}
+			if (!a.type.has_type()) {
+				if (a.mode == Address::LOCAL_VARIABLE && locals.has(a.slot)) {
+					return locals[a.slot];
+				}
+				if (a.mode == Address::TEMPORARY && a.slot == last) {
+					return result;
+				}
+			}
+			return Kind::VARIANT;
+		};
+		if (op.op == StringName("call_self") && address(op, "target").mode == Address::TEMPORARY) {
+			result = forwarded_number(op);
+			previous = address(op, "target").slot;
+		} else if (op.op == StringName("if")) {
+			branches.push_back(Facts(locals));
+		} else if (op.op == StringName("else")) {
+			SWAP(branches.write[branches.size() - 1], locals);
+		} else if (op.op == StringName("endif")) {
+			const Facts &other = branches[branches.size() - 1];
+			Facts common;
+			for (const KeyValue<uint32_t, Kind> &entry : locals) {
+				if (other.has(entry.key) && other[entry.key] == entry.value) {
+					common[entry.key] = entry.value;
+				}
+			}
+			locals = common;
+			branches.resize(branches.size() - 1);
+		} else if (op.op == StringName("assign")) {
+			const IRAddress &target = address(op, "target");
+			if (target.mode == Address::LOCAL_VARIABLE) {
+				const Kind kind = number(address(op, "source"));
+				if (!target.type.has_type() && kind != Kind::VARIANT) {
+					locals[target.slot] = kind;
+				} else {
+					locals.erase(target.slot);
+				}
+			}
+		} else if (op.op == StringName("binary_operator")) {
+			const IRAddress &target = address(op, "target");
+			if (target.mode == Address::LOCAL_VARIABLE) {
+				locals.erase(target.slot);
+			}
+			if (target.mode != Address::TEMPORARY || target.type.has_type()) {
+				continue;
+			}
+			const Kind left = number(address(op, "left"));
+			const Kind right = number(address(op, "right"));
+			if (left == Kind::VARIANT || right == Kind::VARIANT) {
+				continue;
+			}
+			const Variant::Operator operation = operator_from_name(text(op, "operator"));
+			if (operation == Variant::OP_ADD || operation == Variant::OP_SUBTRACT || operation == Variant::OP_MULTIPLY) {
+				previous = target.slot;
+				result = left == Kind::INT && right == Kind::INT ? Kind::INT : Kind::FLOAT;
+			} else if (operation < Variant::OP_EQUAL || operation > Variant::OP_GREATER_EQUAL) {
+				continue;
+			}
+			numeric_reads[i] = Pair<Kind, Kind>(left, right);
+		} else if (op.op != StringName("clear_temporaries")) {
+			// Loop back edges and skipped expressions need their own joins.
+			// Drop facts on both sides rather than assume one pass.
+			if (!(op_flags(op.op) & OP_STRAIGHT) && op.op != StringName("clear_address")) {
+				locals.clear();
+			} else {
+				for (const IRField &field : op.fields) {
+					if (field.kind == IRField::ADDRESS && field.address.mode == Address::LOCAL_VARIABLE && !reads_value(op, field.key)) {
+						locals.erase(field.address.slot);
+					}
+				}
+			}
+		}
+	}
+}
+
+// Godot reuses a stack slot for successive loops. Give their iterators
+// separate inference keys when the only writes are the loop headers.
+// Never separate a reference-bearing value from the write that releases it.
+void ScriptEmitter::split_loop_locals(IRFunction &r_body, const HashMap<uint32_t, Variant::Type> &p_lists) const {
+	HashMap<uint32_t, Vector<int>> declarations;
+	uint32_t next_slot = 0;
+	for (int i = 0; i < function->locals.size(); i++) {
+		const IRVariable &local = function->locals[i];
+		next_slot = MAX(next_slot, local.slot + 1);
+		declarations[local.slot].push_back(i);
+	}
+	// Header op and element type for each lifetime of a shared slot.
+	using Header = Pair<int, Variant::Type>;
+	HashMap<uint32_t, Vector<Header>> headers;
+	for (const KeyValue<uint32_t, Vector<int>> &entry : declarations) {
+		if (entry.value.size() > 1 && int(entry.key) != function->rest_slot) {
+			headers[entry.key] = Vector<Header>();
+		}
+	}
+	if (headers.is_empty()) {
+		return;
+	}
+
+	const Vector<IROp> &ops = function->ops;
+	int source = -1;
+	for (int i = 0; i < ops.size(); i++) {
+		const IROp &op = ops[i];
+		if (op.op == StringName("for_list_assignment") || op.op == StringName("for_range_assignment")) {
+			source = i;
+		}
+		for (const IRField &field : op.fields) {
+			field.for_each_address([&](const IRAddress &a) {
+				if (a.mode != Address::LOCAL_VARIABLE || !headers.has(a.slot)) {
+					return;
+				}
+				const String key = field.key;
+				if (a.type.has_type()) {
+					headers.erase(a.slot);
+				} else if (op.op == StringName("for") && key == "variable" && source >= 0) {
+					Variant::Type type = Variant::INT; // range()
+					if (ops[source].op == StringName("for_list_assignment")) {
+						const IRAddress &list = address(ops[source], "list");
+						if (list.mode != Address::LOCAL_VARIABLE || !p_lists.has(list.slot)) {
+							headers.erase(a.slot);
+							return;
+						}
+						const Variant::Type container = p_lists[list.slot];
+						type = container == Variant::STRING ? Variant::STRING : Variant::get_indexed_element_type(container);
+					}
+					headers[a.slot].push_back(Header(i, type));
+				} else if (headers[a.slot].is_empty() || !reads_value(op, key)) {
+					headers.erase(a.slot);
+				}
+			});
+		}
+	}
+
+	// One declaration per header, in source order. Scope changes refer to
+	// declaration indices, so the debugger follows each renamed local too.
+	for (const KeyValue<uint32_t, Vector<Header>> &entry : headers) {
+		const Vector<int> &locals = declarations[entry.key];
+		if (locals.size() != entry.value.size()) {
+			continue;
+		}
+		// Reuse the same storage for equal types (including all Strings).
+		HashMap<Variant::Type, uint32_t> slots;
+		slots[entry.value[0].second] = entry.key;
+		for (int n = 1; n < locals.size(); n++) {
+			const Variant::Type type = entry.value[n].second;
+			if (!slots.has(type)) {
+				slots[type] = next_slot++;
+			}
+			const uint32_t slot = slots[type];
+			if (slot == entry.key) {
+				continue;
+			}
+			r_body.locals.write[locals[n]].slot = slot;
+			const int end = n + 1 < locals.size() ? entry.value[n + 1].first : ops.size();
+			for (int i = entry.value[n].first; i < end; i++) {
+				for (IRField &field : r_body.ops.write[i].fields) {
+					const auto rename = [&](IRAddress &a) {
+						if (a.mode == Address::LOCAL_VARIABLE && a.slot == entry.key) {
+							a.slot = slot;
+						}
+					};
+					if (field.kind == IRField::ADDRESS) {
+						rename(field.address);
+					}
+					for (IRAddress &a : field.list) {
+						rename(a);
+					}
+				}
+			}
+		}
+	}
+}
+
 // Types the untyped locals whose every value is an int, a float, a bool or
 // a plain value (a vector, a Rect2, a Color...: inferable()), and the
 // Variant temporaries computed from them, as the script would have with
@@ -1856,7 +2115,65 @@ void ScriptEmitter::infer_local_types() {
 	constexpr int UNKNOWN = -1; // No write seen yet.
 	constexpr int VARIANT = Variant::VARIANT_MAX; // Stays a Variant.
 	constexpr uint32_t TEMPORARY = 1u << 31; // A key's bit for a temporary.
-	const Vector<IROp> &ops = function->ops;
+	// An empty local Array populated solely by append(). Keep the
+	// Array and its iterator as Variants, but track the values inserted
+	// into it. A copy, capture or any other use disqualifies the slot.
+	HashMap<uint32_t, Vector<int>> appends;
+	// A packed array fixes its element type even when append converts its
+	// argument. Require the same single initialisation and restricted uses
+	// as for an Array. A String literal also fixes the container type.
+	// Only specialise the loop read, never the storage.
+	HashMap<uint32_t, Variant::Type> known_lists;
+	HashSet<uint32_t> escaped;
+	for (int i = 0; i < function->ops.size(); i++) {
+		const IROp &op = function->ops[i];
+		for (const IRField &field : op.fields) {
+			field.for_each_address([&](const IRAddress &a) {
+				if (a.mode != Address::LOCAL_VARIABLE || escaped.has(a.slot)) {
+					return;
+				}
+				const String key = field.key;
+				if (field.kind == IRField::ADDRESS && op.op == StringName("assign") && key == "target" && i > 0 &&
+						!appends.has(a.slot) && !known_lists.has(a.slot) && int(a.slot) != function->rest_slot) {
+					const IROp &maker = function->ops[i - 1];
+					const IRAddress &source = address(op, "source");
+					if (!a.type.has_type() && source.mode == Address::CONSTANT && source.constant.get_type() == Variant::STRING) {
+						known_lists[a.slot] = Variant::STRING;
+						return;
+					}
+					const Variant::Type type = source.type.builtin_type;
+					const bool packed = maker.op == StringName("construct") && !a.type.has_type() && source.type.kind == GDScriptDataType::BUILTIN &&
+							(packed_class(type) || type == Variant::PACKED_STRING_ARRAY);
+					if ((packed || maker.op == StringName("construct_array")) && list(maker, "args").is_empty()) {
+						const IRAddress &made = address(maker, "target");
+						if (source.mode == Address::TEMPORARY && made.mode == source.mode && made.slot == source.slot) {
+							appends[a.slot] = Vector<int>();
+							if (packed) {
+								known_lists[a.slot] = type;
+							}
+							return;
+						}
+					}
+				}
+				if (field.kind == IRField::ADDRESS && (appends.has(a.slot) || known_lists.has(a.slot))) {
+					if (op.op == StringName("for_list_assignment") && key == "list") {
+						return;
+					}
+					if (appends.has(a.slot) && op.op == StringName("call") && key == "base" && text(op, "function") == "append" && list(op, "args").size() == 1) {
+						appends[a.slot].push_back(i);
+						return;
+					}
+				}
+				escaped.insert(a.slot);
+				appends.erase(a.slot);
+				known_lists.erase(a.slot);
+			});
+		}
+	}
+
+	IRFunction body = *function;
+	split_loop_locals(body, known_lists);
+	const Vector<IROp> &ops = body.ops;
 
 	// Keys: a local's slot; or, for a Variant temporary, one use of it,
 	// from its first write to the clear_temporaries GDScript emits after
@@ -1864,7 +2181,7 @@ void ScriptEmitter::infer_local_types() {
 	HashSet<uint32_t> untyped;
 	HashSet<uint32_t> int_slots;
 	HashSet<uint32_t> refused;
-	for (const IRVariable &local : function->locals) {
+	for (const IRVariable &local : body.locals) {
 		// A range variable often reuses an untyped local's slot. Allow
 		// that slot only if both uses prove to be ints.
 		if (int(local.slot) != function->rest_slot && kind_of(local.type) == Kind::INT) {
@@ -2028,43 +2345,7 @@ void ScriptEmitter::infer_local_types() {
 		const Variant::Operator operation = operator_from_name(text(op, "operator"));
 		return operation == Variant::OP_MAX ? int(Variant::NIL) : int(Variant::get_operator_return_type(operation, Variant::Type(left), Variant::Type(right)));
 	};
-	// An empty local Array populated solely by append(). Keep the
-	// Array and its iterator as Variants, but track the values inserted
-	// into it. A copy, capture or any other use disqualifies the slot.
-	HashMap<uint32_t, Vector<int>> appends;
-	HashSet<uint32_t> escaped;
-	for (int i = 0; i < ops.size(); i++) {
-		const IROp &op = ops[i];
-		for (const IRField &field : op.fields) {
-			field.for_each_address([&](const IRAddress &a) {
-				if (a.mode != Address::LOCAL_VARIABLE || escaped.has(a.slot)) {
-					return;
-				}
-				const String key = field.key;
-				if (field.kind == IRField::ADDRESS && op.op == StringName("assign") && key == "target" && i > 0 &&
-						ops[i - 1].op == StringName("construct_array") && list(ops[i - 1], "args").is_empty() && !appends.has(a.slot)) {
-					const IRAddress &source = address(op, "source");
-					const IRAddress &made = address(ops[i - 1], "target");
-					if (source.mode == Address::TEMPORARY && made.mode == source.mode && made.slot == source.slot && int(a.slot) != function->rest_slot) {
-						appends[a.slot] = Vector<int>();
-						return;
-					}
-				}
-				if (field.kind == IRField::ADDRESS && appends.has(a.slot)) {
-					if (op.op == StringName("for_list_assignment") && key == "list") {
-						return;
-					}
-					if (op.op == StringName("call") && key == "base" && text(op, "function") == "append" && list(op, "args").size() == 1) {
-						appends[a.slot].push_back(i);
-						return;
-					}
-				}
-				escaped.insert(a.slot);
-				appends.erase(a.slot);
-			});
-		}
-	}
-	// A loop's variable: a range, a count or an Array of proven ints.
+	// A loop's variable: a range, a count, a packed array or an Array of proven ints.
 	const auto loop_type = [&](int p_op) -> int {
 		const int *source = loop_sources.getptr(p_op);
 		if (source == nullptr) {
@@ -2074,6 +2355,10 @@ void ScriptEmitter::infer_local_types() {
 			return Variant::INT;
 		}
 		const IRAddress &container = address(ops[*source], "list");
+		if (container.mode == Address::LOCAL_VARIABLE && known_lists.has(container.slot)) {
+			const Variant::Type type = known_lists[container.slot];
+			return type == Variant::STRING ? VARIANT : int(Variant::get_indexed_element_type(type));
+		}
 		if (container.mode == Address::LOCAL_VARIABLE && appends.has(container.slot) && !appends[container.slot].is_empty()) {
 			for (int i : appends[container.slot]) {
 				const int type = type_of(i, list(ops[i], "args")[0]);
@@ -2200,14 +2485,22 @@ void ScriptEmitter::infer_local_types() {
 		}
 	}
 
-	bool any = false;
+	// Keep the element proof above separate from the container proof.
+	// Even mixed appends preserve an unescaped [] as an Array. Reuse
+	// normal Array iteration, including its live size and snapshot.
+	for (const KeyValue<uint32_t, Vector<int>> &entry : appends) {
+		if (!known_lists.has(entry.key)) {
+			known_lists[entry.key] = Variant::ARRAY;
+		}
+	}
+	bool any = !known_lists.is_empty();
 	for (const KeyValue<uint32_t, int> &type : types) {
 		any = any || type.value != VARIANT;
 	}
 	if (!any) {
 		return;
 	}
-	inferred_function = *function;
+	inferred_function = body;
 	const auto typed = [&](int p_op, IRAddress &p_address) {
 		const int64_t use = key_of(p_op, p_address);
 		if (use >= 0 && types[uint32_t(use)] != VARIANT) {
@@ -2229,7 +2522,13 @@ void ScriptEmitter::infer_local_types() {
 			}
 			field.list = listed;
 			if (field.kind == IRField::ADDRESS) {
-				typed(i, field.address);
+				if (op.op == StringName("for_list_assignment") && field.key == StringName("list") &&
+						field.address.mode == Address::LOCAL_VARIABLE && known_lists.has(field.address.slot)) {
+					field.address.type.kind = GDScriptDataType::BUILTIN;
+					field.address.type.builtin_type = known_lists[field.address.slot];
+				} else {
+					typed(i, field.address);
+				}
 			}
 		}
 	}

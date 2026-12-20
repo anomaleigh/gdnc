@@ -5,6 +5,72 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc6.3 for Godot 4.8 (2026-12-20)
+
+### Changed
+
+Compiled code is now 6.2× faster than interpreted on average, up from 5.1×
+([benchmarks](docs/benchmarks.md)).
+
+- **Loops over packed arrays are much faster in release exports.** A loop
+  that reads and writes a function's own packed array position by position
+  is checked once before it starts instead of at every step, so the C++
+  compiler can process several elements at a time: 90 % less time for an
+  integer update and 11 % less for a sieve of primes. Loops that wrap
+  around with `i % array.size()`, loops over arrays of `Vector2` and
+  `Vector3`, and `for value in packed_array` loops benefit too.
+- **Untyped variables are faster where their type can be worked out.** An
+  untyped local that starts as an empty packed array or holds text and is
+  only appended to and looped over, loop variables that reuse one slot for
+  different types, and a variable that holds an int or a float on every
+  path through an `if` now use typed code. Benchmarks of these patterns take
+  69 to 74 % less time.
+- **Loops of independent number crunching run several steps at once.** A
+  Mandelbrot set takes 70 % less time. Floating-point sums in such loops
+  still add their terms in exactly the order the script does.
+- **These loop speed-ups now reach web exports too.** A Mandelbrot set
+  takes 60 % less time in Chrome, and packed-array loops up to 87 % less.
+- **Calls between your own scripts are faster.** Small integer functions in
+  another script can be inlined (33 % less time), overridden methods are
+  called directly (25 %), and `call("method")` on a compiled script's own
+  method finds it sooner (29 %).
+- **Passing a packed array to a function that only reads it no longer copies
+  it** (85 % less time), and arrays held across an `await` are moved rather
+  than copied (25 %).
+- **Members read on both sides of a call to a small helper are looked up
+  once** (47 % less time), and engine properties read on `self` are 9 %
+  faster.
+- **Untyped arrays built with `append()` and number recurrences are
+  faster.** An untyped array a function builds and keeps to itself is looped
+  over natively (an untyped sieve of primes takes 81 % less time), loops of
+  independent integer sequences run side by side (Collatz steps 39 % less),
+  a helper that returns one of its number arguments keeps its type at the
+  caller, small float functions in other scripts can be inlined, and
+  engine calls on `self` reuse their cached method (typed loops 50 % less,
+  casts 52 % less).
+
+### Fixed
+
+- **Exports work in projects that treat any GDScript warning as an error.**
+  GDNC's command-line script ran under the project's own warning settings,
+  so a project that made `inferred_declaration` (or `return_value_discarded`)
+  an error stopped it loading, and the export failed with hundreds of
+  “implicitly inferred static type” errors and no game library. It now
+  ignores every GDScript warning, whatever the project sets. Reported by
+  [BLAZEPunky](https://github.com/BLAZEPunky).
+- **Crash reports name the exact line again at engine calls.** `gdnc
+  symbolize` gave the function's first line instead for a crash at a call
+  into the engine, as the tools it reads line numbers with named GDNC's own
+  inlined helper; it now asks them for inlined frames and takes the
+  script's line.
+- **Exports with Compile Scripts off no longer fail for want of GDNC's
+  library.** A compiled export adds every platform's library to GDNC's
+  `.gdextension`, so an interpreted export for a platform it never built a
+  library for (or whose compile failed) stopped in Godot's own export with
+  “Failed to copy shared object”. Such an export now takes those lines out
+  first; a compiled export that needs one puts them all back. Reported by
+  [BLAZEPunky](https://github.com/BLAZEPunky).
+
 ## 1.0.0-rc6.2 for Godot 4.8 (2026-12-19)
 
 ### Added

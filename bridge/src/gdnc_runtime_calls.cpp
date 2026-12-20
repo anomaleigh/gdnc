@@ -69,7 +69,7 @@ static bool resolve_bind(MethodBindCache &p_cache, String &r_error) {
 // by `p_base`), which is null for static methods.
 // `p_base` is the receiver as the script held it, for the error message;
 // null for the script's own object, of which one is built only then.
-static bool call_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_object, const Variant *p_base, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
+static bool call_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_object, const Variant *p_base, const Variant **p_args, int p_argc, Variant *r_ret, String &r_error) {
 	if (!resolve_bind(p_cache, r_error)) {
 		return false;
 	}
@@ -85,8 +85,14 @@ static bool call_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_object, c
 									  : call_error_text(vformat("static function '%s' in type '%s'", p_cache.method, p_cache.class_name), p_args, p_argc, ret, error);
 		return false;
 	}
-	assign(r_ret, std::move(ret));
+	if (r_ret != nullptr) {
+		assign(*r_ret, std::move(ret));
+	}
 	return true;
+}
+
+bool call_discarded(MethodBindCache &p_cache, GDExtensionObjectPtr p_self, const Variant **p_args, int p_argc, String &r_error) {
+	return call_bind(p_cache, p_self, nullptr, p_args, p_argc, nullptr, r_error);
 }
 
 bool call_super_native(MethodBindCache &p_cache, GDExtensionObjectPtr p_self, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
@@ -213,11 +219,11 @@ bool call_method_bind(MethodBindCache &p_cache, const Variant &p_base, const Var
 	if (script_call && call_script_static_by_name(p_cache.method, p_base, p_args, p_argc, r_ret, r_error)) {
 		return r_error.is_empty();
 	}
-	return call_bind(p_cache, object, &p_base, p_args, p_argc, r_ret, r_error);
+	return call_bind(p_cache, object, &p_base, p_args, p_argc, &r_ret, r_error);
 }
 
 bool call_method_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_self, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
-	return call_bind(p_cache, p_self, nullptr, p_args, p_argc, r_ret, r_error);
+	return call_bind(p_cache, p_self, nullptr, p_args, p_argc, &r_ret, r_error);
 }
 
 // Calls the cache's method bind on an engine object with native arguments.
@@ -366,7 +372,7 @@ void call_utility(UtilityCache &p_cache, const void *const *p_args, int p_argc, 
 }
 
 bool call_static_method_bind(MethodBindCache &p_cache, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
-	return call_bind(p_cache, nullptr, nullptr, p_args, p_argc, r_ret, r_error);
+	return call_bind(p_cache, nullptr, nullptr, p_args, p_argc, &r_ret, r_error);
 }
 
 bool is_void_method(const Variant &p_base, const char *p_method) {

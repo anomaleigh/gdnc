@@ -106,10 +106,34 @@
 # Exits with code 0 on success and 1 on failure.
 #
 # The script runs under the project's own GDScript warning settings, which may
-# treat warnings as errors, so it is fully typed. GDNCCompiler is reached
-# through Object.call() because the analyzer cannot see engine singletons'
-# methods on an Object-typed value.
+# treat any warning as an error (some contradict each other, such as
+# untyped_declaration and inferred_declaration), so it ignores every warning
+# of Godot 4.8 (GDScriptWarning::Code, less the three DISABLE_DEPRECATED ones
+# that are never raised; spike2_check.py checks the list against Godot's).
+# GDNCCompiler is reached through Object.call() because the analyzer cannot
+# see engine singletons' methods on an Object-typed value.
 extends SceneTree
+
+@warning_ignore_start(
+	"unassigned_variable", "unassigned_variable_op_assign", "unused_variable",
+	"unused_local_constant", "unused_private_class_variable",
+	"unused_parameter", "unused_signal", "shadowed_variable",
+	"shadowed_variable_base_class", "shadowed_global_identifier",
+	"unreachable_code", "unreachable_pattern", "standalone_expression",
+	"standalone_ternary", "incompatible_ternary", "untyped_declaration",
+	"inferred_declaration", "unsafe_property_access", "unsafe_method_access",
+	"unsafe_cast", "unsafe_call_argument", "unsafe_void_return",
+	"return_value_discarded", "static_called_on_instance", "missing_tool",
+	"redundant_static_unload", "redundant_await", "missing_await",
+	"assert_always_true", "assert_always_false", "integer_division",
+	"narrowing_conversion", "int_as_enum_without_cast",
+	"int_as_enum_without_match", "enum_variable_without_default", "empty_file",
+	"deprecated_keyword", "confusable_identifier",
+	"confusable_local_declaration", "confusable_local_usage",
+	"confusable_capture_reassignment", "confusable_temporary_modification",
+	"inference_on_variant", "native_method_override",
+	"get_node_default_without_onready", "onready_with_export",
+	"onready_with_cast")
 
 ## The runtime headers generated code includes (gdnc_emitter.cpp), precompiled
 ## once per toolchain and flags by `build`. A header missing here still works,
@@ -1766,21 +1790,29 @@ func _exact_lines(symbols: String, info: Dictionary, addresses: Array) -> Dictio
 	for address: int in addresses:
 		hex.append("0x%x" % address)
 	var output: Array = []
+	# With the frames inlined at each address (-i), innermost first: a line
+	# of the script calls the runtime's inline helpers (an engine call's
+	# ptrcall_cached()), which the innermost frame alone would name instead.
+	var answers := PackedStringArray()
 	if _is_mach_o(str(info["target"])):
 		if not _has_apple_tools():
 			return lines
-		var atos := PackedStringArray(["-o", debug_file, "-l", "0x0"])
+		var atos := PackedStringArray(["-i", "-o", debug_file, "-l", "0x0"])
 		atos.append_array(hex)
 		OS.execute("atos", atos, output, true)
+		# Each address's frames, then an empty line.
+		answers = "".join(output).strip_edges().split("\n\n")
 	else:
-		var addr2line := PackedStringArray(["-e", debug_file])
+		var addr2line := PackedStringArray(["-i", "-a", "-e", debug_file])
 		addr2line.append_array(hex)
 		if OS.execute("addr2line", addr2line, output, true) != 0:
 			return lines
-	# One answer per address, in order: atos ends each with "(<file>:<line>)",
-	# addr2line prints "<file>:<line>".
+		# Each address's frames after the address itself (-a).
+		answers = ("\n" + "".join(output).strip_edges()).split("\n0x")
+		answers.remove_at(0)
+	# atos ends each frame with "(<file>:<line>)", addr2line prints
+	# "<file>:<line>"; the first .gd frame is the script's line.
 	var location := RegEx.create_from_string("([^\\s(/\\\\]+\\.gd):(\\d+)")
-	var answers := "".join(output).strip_edges().split("\n")
 	for n in mini(answers.size(), addresses.size()):
 		var found := location.search(answers[n])
 		if found != null:

@@ -127,6 +127,7 @@ PASS res://gdnc/constant_identity.gd
 PASS res://gdnc/constant_nested_read_only.gd
 PASS res://gdnc/constructor_conversions.gd
 PASS res://gdnc/container_lifetimes.gd
+PASS res://gdnc/coroutine_buffer.gd
 PASS res://gdnc/coroutine_completed_order.gd
 PASS res://gdnc/coroutine_frame_values.gd
 PASS res://gdnc/coroutine_frames.gd
@@ -141,6 +142,7 @@ PASS res://gdnc/dictionary_get_default.gd
 PASS res://gdnc/dictionary_literals.gd
 PASS res://gdnc/dictionary_overwrites.gd
 PASS res://gdnc/dictionary_sizes.gd
+PASS res://gdnc/dynamic_receiver.gd
 PASS res://gdnc/editor_only_class.gd
 PASS res://gdnc/empty_constructors.gd
 PASS res://gdnc/empty_locals.gd
@@ -195,6 +197,7 @@ PASS res://gdnc/instance_lookup.gd
 PASS res://gdnc/instance_script_refs.gd
 PASS res://gdnc/int_vector_division.gd
 PASS res://gdnc/int_vector_overflow.gd
+PASS res://gdnc/integer_leaf.gd
 PASS res://gdnc/is_instance_of_gdscript.gd
 PASS res://gdnc/is_instance_of_scripts.gd
 PASS res://gdnc/iterate_errors.gd
@@ -216,8 +219,10 @@ PASS res://gdnc/local_specialisation.gd
 PASS res://gdnc/match_and_logic.gd
 PASS res://gdnc/match_known_types.gd
 PASS res://gdnc/member_bypasses_hooks.gd
+PASS res://gdnc/member_leaf.gd
 PASS res://gdnc/member_lookups_kept.gd
 PASS res://gdnc/method_callable_initializer.gd
+PASS res://gdnc/mixed_dispatch.gd
 PASS res://gdnc/moved_temporaries.gd
 PASS res://gdnc/name_comparisons.gd
 PASS res://gdnc/native_array_edges.gd
@@ -237,6 +242,7 @@ PASS res://gdnc/native_property_variant.gd
 PASS res://gdnc/new_virtual_base.gd
 PASS res://gdnc/node_path_constants.gd
 PASS res://gdnc/null_comparisons.gd
+PASS res://gdnc/numeric_paths.gd
 PASS res://gdnc/object_equality.gd
 PASS res://gdnc/object_locals.gd
 PASS res://gdnc/object_member_sets.gd
@@ -247,16 +253,22 @@ PASS res://gdnc/objects_by_pointer.gd
 PASS res://gdnc/objects_by_pointer_freed.gd
 PASS res://gdnc/operator_place_types.gd
 PASS res://gdnc/operators_and_keywords.gd
+PASS res://gdnc/ordered_sum.gd
 PASS res://gdnc/overridden_calls.gd
 PASS res://gdnc/own_signal_emit.gd
+PASS res://gdnc/packed_arguments.gd
 PASS res://gdnc/packed_array_results.gd
 PASS res://gdnc/packed_for_loops.gd
 PASS res://gdnc/packed_in.gd
 PASS res://gdnc/packed_loop.gd
 PASS res://gdnc/packed_method_results.gd
+PASS res://gdnc/packed_range.gd
 PASS res://gdnc/packed_string_array_moves.gd
 PASS res://gdnc/packed_string_reads.gd
 PASS res://gdnc/packed_string_writes.gd
+PASS res://gdnc/packed_vectors.gd
+PASS res://gdnc/packed_wrap.gd
+PASS res://gdnc/parallel_range.gd
 PASS res://gdnc/platform_classes.gd
 PASS res://gdnc/pointer_call_defaults.gd
 PASS res://gdnc/preload_order.gd

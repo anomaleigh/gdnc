@@ -130,6 +130,14 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 	settings->set_setting(COMPILED_SETTING, compile_scripts);
 	settings->set_setting(VERSION_SETTING, String(_MKSTR(GDNC_VERSION)));
 	if (!compile_scripts) {
+		// Godot would fail on a library a compiled export (or one that
+		// failed) named but never built for this platform.
+		String error;
+		if (!gdnc::remove_missing_export_libraries(error)) {
+			any_export_failed = true;
+			get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_ERROR, "GDNC", error);
+			UtilityFunctions::printerr("GDNC: export failed: ", error);
+		}
 		return;
 	}
 	context = gdnc::ExportContext();

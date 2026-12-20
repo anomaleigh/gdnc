@@ -78,7 +78,10 @@ def check_plugin_export(release):
 
 def main():
     try:
-        # The bridge first: the project loads it, inert, when interpreted.
+        # Imported first: emit-all needs its class names (a fresh checkout
+        # has no .godot). Then the bridge: the project loads it, inert, when
+        # interpreted.
+        import_project(PROJECT)
         emit_all(PROJECT, EMIT_DIR)
         build_bridge(EMIT_DIR, project=PROJECT)
         check_interpreted()

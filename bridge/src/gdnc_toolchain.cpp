@@ -1456,6 +1456,36 @@ bool add_export_libraries(String &r_error) {
 	return true;
 }
 
+bool remove_missing_export_libraries(String &r_error) {
+	const String extension = extension_file();
+	if (extension.is_empty() || !FileAccess::file_exists(extension)) {
+		return true; // Godot's export reports a missing .gdextension itself.
+	}
+	const PackedStringArray ours = export_library_lines(extension.get_base_dir());
+	const PackedStringArray lines = FileAccess::get_file_as_string(extension).split("\n");
+	PackedStringArray kept;
+	PackedStringArray removed;
+	for (const String &line : lines) {
+		const String library = line.get_slice("\"", 1);
+		if (ours.has(line.strip_edges()) && !FileAccess::file_exists(library) && !DirAccess::dir_exists_absolute(library)) { // An .xcframework is a folder.
+			removed.push_back(line.strip_edges());
+		} else {
+			kept.push_back(line);
+		}
+	}
+	if (removed.is_empty()) {
+		return true;
+	}
+	const Ref<FileAccess> file = FileAccess::open(extension, FileAccess::WRITE);
+	if (file.is_null() || !file->store_string(String("\n").join(kept))) {
+		r_error = "cannot take the export libraries not built out of " + extension + " (" + UtilityFunctions::error_string(file.is_null() ? FileAccess::get_open_error() : file->get_error()) +
+				"), which Godot's export would fail on. Make it writable, or remove these lines from its [libraries] section:\n" + String("\n").join(removed);
+		return false;
+	}
+	UtilityFunctions::print("GDNC: took the export libraries not built out of ", extension, " (a compiled export for one of them adds them back)");
+	return true;
+}
+
 HasFeature export_features(const PackedStringArray &p_features, const String &p_arch) {
 	// GDExtensionExportPlugin::_export_file()'s all_archs.
 	static const char *const ARCHS[] = { "x86_32", "x86_64", "arm32", "arm64", "rv64", "ppc64", "wasm32", "loongarch64", "universal" };

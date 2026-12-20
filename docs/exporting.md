@@ -124,12 +124,13 @@ does not set either value.
 Turning **Compile Scripts** off exports the scripts as GDScript, but Godot
 still ships GDNC's `.gdextension` and its library for the platform, if an
 earlier compiled export left one in `addons/gdnc/bin/`; the game loads the
-library, which stays inert. If the project has had a compiled export but
-none for this platform, Godot's export fails, as the library the
-`.gdextension` names is not there ("Failed to open
-...libgdnc..."). An extension cannot leave itself out of an export, so for a clean
-export, with nothing from GDNC, also add `addons/gdnc/*` to the preset's
-**Filters to exclude files/folders** (Resources tab). The game then
+library, which stays inert. The export libraries' lines a compiled export
+added to the `.gdextension` for libraries that were never built (other
+platforms, or a compile that failed) are taken out first, as Godot's export
+would fail on them ("Failed to copy shared object"); a compiled export
+for one of those libraries adds them all back. An extension cannot leave itself out of an export,
+so for a clean export, with nothing from GDNC, also add `addons/gdnc/*` to
+the preset's **Filters to exclude files/folders** (Resources tab). The game then
 ships the same files as the project would without GDNC. The GDNC options
 say so while Compile Scripts is off and the addon is still exported; an
 export that compiles with the addon excluded fails, as its game could not

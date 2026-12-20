@@ -762,12 +762,15 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 	if (op == Variant::OP_MAX) {
 		return fail(p_op.line, vformat("operator '%s'", text(p_op, "operator")));
 	}
-	const Kind target_kind = kind_of(target.type);
-	const Kind left_kind = kind_of(left.type);
-	const Kind right_kind = kind_of(right.type);
+	const Pair<Kind, Kind> *known = numeric_reads.getptr(current_op);
+	const Kind left_kind = known ? known->first : kind_of(left.type);
+	const Kind right_kind = known ? known->second : kind_of(right.type);
 	const bool numeric = (left_kind == Kind::INT || left_kind == Kind::FLOAT) && (right_kind == Kind::INT || right_kind == Kind::FLOAT);
-	const String a = read(left);
-	const String b = read(right);
+	// A proven operation still stores into its original Variant temporary.
+	// Select the native operator by the result type, leaving store() to box it.
+	const Kind target_kind = known ? kind_of_builtin(Variant::get_operator_return_type(op, builtin_type_of(left_kind), builtin_type_of(right_kind))) : kind_of(target.type);
+	const String a = known ? through_variant(read(left), kind_of(left.type), left_kind) : read(left);
+	const String b = known ? through_variant(read(right), kind_of(right.type), right_kind) : read(right);
 
 	// `x == null` and `x != null`, either way round: gdnc::is_null(), which
 	// never fails, as the engine compares every type with nil; no Variant of

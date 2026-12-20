@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spike1_check import COMPILED_SCRIPTS as SPIKE1_SCRIPTS  # noqa: E402
-from spike1_check import GDNC, EXPORTS, CheckFailed, app_binary, build_bridge, expect_output, export, generate, remove_exports, run  # noqa: E402
+from spike1_check import GDNC, EXPORTS, CheckFailed, app_binary, build_bridge, expect_output, export, generate, import_project, remove_exports, run  # noqa: E402
 from spike1_check import EMIT_DIR as SPIKE1_EMIT_DIR, PROJECT as SPIKE1_PROJECT  # noqa: E402
 from spike2_check import gdnc_command  # noqa: E402
 import zig_build  # noqa: E402
@@ -56,6 +56,18 @@ def emit(project, out_dir, *paths):
 def emitted_files(out_dir):
     """Return {file name: text} for everything `gdnc emit` wrote."""
     return {path.name: path.read_text() for path in sorted(out_dir.glob("*"))}
+
+
+def prepare_spike1():
+    """Give the Spike 1 project what spike1_check.py leaves in it, unless it is
+    there: `gdnc emit` reads script UIDs from the project's import (without
+    one it writes nullptr) and loads its bin/ library (without one it
+    reports an error). A checkout that never ran spike1_check.py has neither."""
+    if (SPIKE1 / ".godot").is_dir() and any((SPIKE1 / "bin").glob("libgdnc.*.dylib")):
+        return
+    generate(SPIKE1_PROJECT, SPIKE1_SCRIPTS, SPIKE1_EMIT_DIR)
+    build_bridge(SPIKE1_EMIT_DIR)
+    import_project(SPIKE1)
 
 
 def check_emit_golden():
@@ -96,6 +108,70 @@ def check_local_specialisation():
     # shared. The second untyped list has an alias that adds a float.
     if "PackedLoop<PackedInt32Array>" in cpp or cpp.count("gdnc::NativeArray<int64_t>") != 1 or cpp.count("gdnc::to_int(for") != 1:
         raise CheckFailed("local specialisation: check resizing, aliasing and mixed element types")
+
+    # Only the reassigned container in dynamic() needs Variant iteration.
+    cpp = emit_local_scripts("packed_for_loops.gd")
+    if cpp.count("gdnc::iter_init(") != 1:
+        raise CheckFailed("local specialisation: check packed loop inference and reassignment")
+
+    reused = cpp.split("// func reused(", 1)[-1].split("// func rewritten(", 1)[0]
+    if "_f = for1_element;" not in reused or "_i = for2_element;" not in reused:
+        raise CheckFailed("local specialisation: separate float and int iterator lifetimes")
+
+    cpp = emit_local_scripts("inferred_operands.gd")
+    agreed, _, disputed = cpp.partition("// func agreed(")[2].partition("// func disputed(")
+    if "gdnc::to_float(" not in agreed or "gdnc::evaluate_at(" in agreed:
+        raise CheckFailed("local specialisation: propagate numbers through assignments and agreeing branches")
+    if disputed.count("gdnc::evaluate_at(Variant::OP_ADD") < 4:
+        raise CheckFailed("local specialisation: preserve mixed joins and loop back edges")
+
+    cpp = emit_local_scripts("ordered_sum.gd")
+    for name, expected in (("cancellation", 3), ("feedback", 0), ("conditional", 0), ("simple", 0)):
+        body = cpp.partition(f"// func {name}(")[2].partition("// func ")[0]
+        if not body or body.count("const auto gather =") != expected:
+            raise CheckFailed(f"local specialisation: check ordered reduction in {name}")
+
+    cpp = emit_local_scripts("packed_wrap.gd")
+    for name, expected in (("cycle_values", 2), ("reassigned", 0)):
+        body = cpp.partition(f"// func {name}(")[2].partition("// func ")[0]
+        if not body or body.count(" % period;") != expected:
+            raise CheckFailed(f"local specialisation: check wrapped indices in {name}")
+
+    cpp = emit_local_scripts("packed_vectors.gd")
+    for array in ("PackedVector2Array", "PackedVector3Array"):
+        if f"PackedLoop<{array}> span" not in cpp or f"PackedElement<{array}> item" not in cpp:
+            raise CheckFailed(f"local specialisation: missing indexed or direct loop for {array}")
+    if cpp.count("k < length;") != 5:
+        raise CheckFailed("local specialisation: check packed vector loops")
+
+    cpp = emit_local_scripts("packed_range.gd")
+    for name, expected in (("transform", 3), ("changing_origin", 0), ("changing_index", 0)):
+        body = cpp.partition(f"// func {name}(")[2].partition("// func ")[0]
+        if not body or body.count(".contains(first, length)") < expected or body.count("k < length;") != expected:
+            raise CheckFailed(f"local specialisation: check packed range guards in {name}")
+
+    cpp = emit_local_scripts("numeric_paths.gd")
+    for name, expected in (("rounds", True), ("feedback", False)):
+        body = cpp.partition(f"// func {name}(")[2].partition("// func ")[0]
+        if not body or ("bool all_active =" in body) != expected:
+            raise CheckFailed(f"local specialisation: check integer counter independence in {name}")
+    digits = cpp.partition("// func digits(")[2].partition("// func ")[0]
+    if "gdnc::utility::decimal_length(" not in digits or "gdnc::utility::str(" in digits or "gdnc::utility::str(" not in cpp:
+        raise CheckFailed("local specialisation: fuse only unobserved decimal strings")
+    numeric, _, mixed = cpp.partition("// func numeric_result(")[2].partition("// func mixed_result(")
+    if "gdnc::wrap_add(" not in numeric or "gdnc::evaluate_at(" in numeric or "gdnc::evaluate_at(" not in mixed:
+        raise CheckFailed("local specialisation: check argument types propagated through helper returns")
+    scan = cpp.partition("// func matches_in(")[2].partition("// func ")[0]
+    if ".load(first + k)" not in scan or "gdnc::get_keyed(" not in scan or "Variant::NIL &&" not in scan:
+        raise CheckFailed("local specialisation: missing guarded packed comparison or fallback")
+    if "gdnc::held_object(" not in cpp or "gdnc::length_of(" not in cpp:
+        raise CheckFailed("local specialisation: check reference-counted receiver and dynamic length")
+
+    cpp = emit_local_scripts("parallel_range.gd")
+    for name in ("advance", "settle", "feedback", "carried", "strided"):
+        body = cpp.partition(f"// func {name}(")[2].partition("// func ")[0]
+        if not body or ("bool all_active =" in body) != (name in ("advance", "settle")):
+            raise CheckFailed(f"local specialisation: check independence and stride in {name}")
 
     cpp = emit_local_scripts("lent_arguments.gd", "native_arrays.gd")
     if "_measured_native(p_self, gdnc::lent_constant(" not in cpp or cpp.count("_edited_native(p_self, a0.get()") != 2:
@@ -325,6 +401,7 @@ def main():
                 raise CheckFailed("gdnc build failed (see build/gdnc-build.log)")
         if not GDNC.exists():
             raise CheckFailed(f"{GDNC} not found; run tools/build_gdnc.py")
+        prepare_spike1()
         check_emit_golden()
         check_local_specialisation()
         check_emit_deterministic()

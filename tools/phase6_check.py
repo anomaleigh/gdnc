@@ -409,8 +409,10 @@ def check_linux_crash(toolchain):
     offsets = re.findall(rf"\({re.escape(library.name)}\+([0-9a-f]+)\)", log)
     info = json.loads((store / "functions.json").read_text())
     # In a native arm64 container, with binutils for x86-64 (fast, unlike Rosetta).
+    # With inlined frames (-i), as `symbolize` asks: the crash's frame is inside
+    # the runtime's inline engine-call helper, which -i names main.gd's line under.
     script = ("apt-get update -qq >/dev/null && apt-get install -y -qq binutils-x86-64-linux-gnu >/dev/null && "
-              f"x86_64-linux-gnu-addr2line -e /w/{store.name}/{info['debug_file']} " + " ".join(f"0x{int(offset, 16) - 1:x}" for offset in offsets))
+              f"x86_64-linux-gnu-addr2line -i -e /w/{store.name}/{info['debug_file']} " + " ".join(f"0x{int(offset, 16) - 1:x}" for offset in offsets))
     native = ["docker", "run", "--rm", "--platform", "linux/arm64", "-v", f"{WORK}:/w", "ubuntu:26.04"]
     lines = subprocess.run(native + ["sh", "-c", script], capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS)
     if f"main.gd:{crash_line}" not in lines.stdout:

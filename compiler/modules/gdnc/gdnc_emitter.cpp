@@ -966,6 +966,9 @@ bool ScriptEmitter::emit_op(const IROp &p_op) {
 		return true; // Scopes come from if/else/endif; locals are function-wide.
 	}
 	line(vformat("// %s", op));
+	if ((op == "call_utility" || op == "call_builtin_type") && emit_decimal_length(op == "call_utility" ? current_op : current_op - 1)) {
+		return true;
+	}
 	if (const IRAddress *array = native_array_of(p_op)) {
 		return emit_native_array_op(p_op, *array);
 	}
@@ -1600,6 +1603,37 @@ String ScriptEmitter::debug_snapshot(int p_line) const {
 	return vformat("gdnc_frame.snapshot(%s%s)", c_string(names), arguments);
 }
 
+// These operations need no script-local constants, error paths or other
+// functions. Keep the header small even when a class has many callers.
+bool ScriptEmitter::small_numeric_leaf(const IRFunction &p_function) const {
+	const Kind type = kind_of(p_function.return_type);
+	if (p_function.ops.size() > 8 || !p_function.locals.is_empty() || (type != Kind::INT && type != Kind::FLOAT)) {
+		return false;
+	}
+	for (const IRVariable &param : p_function.params) {
+		if (kind_of(param.type) != type) {
+			return false;
+		}
+	}
+	for (const IROp &op : p_function.ops) {
+		if (op.op == StringName("binary_operator")) {
+			const String symbol = text(op, "operator");
+			if (symbol != "+" && symbol != "-" && symbol != "*") {
+				return false;
+			}
+		} else if (op.op != StringName("return") && op.op != StringName("start_block") && op.op != StringName("end_block")) {
+			return false;
+		}
+		for (const IRField &field : op.fields) {
+			if (field.kind == IRField::ADDRESS && (kind_of(field.address.type) != type || field.address.fold.is_valid() ||
+					(type == Kind::FLOAT && field.address.mode != Address::TEMPORARY && field.address.mode != Address::FUNCTION_PARAMETER && field.address.mode != Address::CONSTANT))) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 // Whether function `p_function` of script `p_script` also gets a native
 // entry point, `<symbol>_native(p_self, [p_argc,] p0, p1..., r_ret)`,
 // which holds its body; its MethodFn then only checks the arguments
@@ -1752,6 +1786,7 @@ bool ScriptEmitter::emit_function(int p_index) {
 	native_arrays.clear();
 	range_checks.clear();
 	inferred_locals.clear();
+	numeric_reads.clear();
 	keyed_index_ops.clear();
 	untyped_format_ops.clear();
 	typed_native_locals.clear();
@@ -1761,6 +1796,7 @@ bool ScriptEmitter::emit_function(int p_index) {
 		return emit_coroutine(p_index);
 	}
 	infer_local_types();
+	find_numeric_reads();
 	find_native_arrays();
 	find_typed_native_locals();
 
@@ -1769,6 +1805,7 @@ bool ScriptEmitter::emit_function(int p_index) {
 	if (has_native_entry(index, p_index)) {
 		// The body, with plain parameters and result; then the MethodFn,
 		// which reads the arguments and calls it.
+		const int body_start = out.length();
 		out += native_signature(index, p_index) + " {\n";
 		depth = 1;
 		line(vformat("%s *self = static_cast<%s *>(p_self);", struct_name(), struct_name()));
@@ -1789,6 +1826,13 @@ bool ScriptEmitter::emit_function(int p_index) {
 		out += "}\n";
 		if (project.line_map) {
 			out += String(GENERATED_LINE_MARKER) + "\n";
+		}
+		// The debug frame refers to the translation unit's own debug symbol.
+		// Give release callers the same emitted body, including its #line map.
+		if (!project.track_call_stacks && small_numeric_leaf(*function)) {
+			const String body = out.substr(body_start);
+			inline_bodies[p_index] = body;
+			out = out.left(body_start) + "#ifdef DEBUG_ENABLED\n" + body + "#endif\n";
 		}
 		out += vformat("\nvoid %s(void *p_self, const Variant *const *p_args, GDExtensionInt p_argc, Variant *r_ret, GDExtensionCallError &r_error) {\n", function_symbol(index, p_index));
 		if (!emit_prologue()) {
@@ -2417,7 +2461,18 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 	for (int i = 0; i < function->params.size(); i++) {
 		const String type = cpp_type(kind_of(function->params[i].type));
 		const String field = frame_field_access(type, vformat("p%d", i));
-		line(type == "Variant" ? vformat("gdnc::assign(%s, p%d);", field, i) : vformat("%s = p%d;", field, i));
+		// The prologue owns the converted value. Transfer plain buffers to
+		// the stack frame. Keep references to objects and containers here
+		// as well, since a reassignment could otherwise release them early.
+		const GDScriptDataType &param = function->params[i].type;
+		const Variant::Type builtin = param.builtin_type;
+		if (type != "Variant") {
+			line(vformat("%s = p%d;", field, i));
+		} else if (param.kind == GDScriptDataType::BUILTIN && (builtin == Variant::STRING || builtin == Variant::STRING_NAME || builtin == Variant::NODE_PATH || (builtin >= Variant::PACKED_BYTE_ARRAY && builtin <= Variant::PACKED_VECTOR4_ARRAY))) {
+			line(vformat("gdnc::assign(%s, std::move(p%d));", field, i));
+		} else {
+			line(vformat("gdnc::assign(%s, p%d);", field, i));
+		}
 	}
 	if (rest_used()) {
 		line(vformat("gdnc::assign(%s, gdnc::rest_arguments(p_args, p_argc, %d)); // ...%s", frame_field_access("Variant", vformat("l%d_v", function->rest_slot)), function->params.size(), rest_name()));
@@ -2763,7 +2818,11 @@ String ScriptEmitter::header() const {
 		h += signature_comment(ir.functions[i]) + "\n";
 		h += vformat("void %s(void *p_self, const Variant *const *p_args, GDExtensionInt p_argc, Variant *r_ret, GDExtensionCallError &r_error);\n", function_symbol(index, i));
 		if (has_native_entry(index, i)) {
-			h += native_signature(index, i) + ";\n";
+			if (const String *body = inline_bodies.getptr(i)) {
+				h += "#ifndef DEBUG_ENABLED\ninline " + *body + "#else\n" + native_signature(index, i) + ";\n#endif\n";
+			} else {
+				h += native_signature(index, i) + ";\n";
+			}
 		}
 	}
 	h += vformat("\n} // namespace %s\n", ns);
@@ -3047,7 +3106,7 @@ Error ScriptEmitter::emit(String &r_cpp, String &r_header, String &r_error) {
 	cpp += "};\n\n";
 	cpp += vformat("} // namespace gdnc_script_%d\n", project.ids[index]);
 	r_cpp = project.line_map ? resolve_line_markers(cpp, vformat("script_%d.cpp", project.ids[index])) : cpp;
-	r_header = header();
+	r_header = project.line_map ? resolve_line_markers(header(), vformat("script_%d.h", project.ids[index])) : header();
 	return OK;
 }
 
