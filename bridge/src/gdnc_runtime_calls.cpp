@@ -275,18 +275,18 @@ static bool no_extension_accessors(const char *p_class) {
 
 // Whether a property access on `p_base` may skip Object::get()/set(): the
 // call site's class allows it (no_extension_accessors()), and the object's
-// script, if any, has no `p_hook` (_get or _set). Script members cannot
+// script, if any, has no corresponding hook (_get or _set). Script members cannot
 // share an engine property's name (the analyser rejects that), so the
 // script instance answers such a name only through that hook.
-static bool direct_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, const StringName &p_hook) {
+bool resolve_property_access(PropertyCache &p_cache, GDExtensionObjectPtr p_base, bool p_set) {
 	if (p_base == nullptr) {
 		return false;
 	}
-	int8_t direct = p_cache.direct.load(std::memory_order_relaxed);
+	int8_t direct = p_cache.direct.load(std::memory_order_acquire);
 	if (direct < 0) {
 		String error;
 		direct = resolve_bind(p_cache.accessor, error) && no_extension_accessors(p_cache.accessor.class_name) ? 1 : 0;
-		p_cache.direct.store(direct, std::memory_order_relaxed);
+		p_cache.direct.store(direct, std::memory_order_release);
 	}
 	if (direct != 1) {
 		return false;
@@ -304,48 +304,11 @@ static bool direct_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base,
 		}
 	}
 	if (const CompiledClass *compiled = instance_class(p_base)) {
-		return !compiled->methods_by_id.has(name_id(&p_hook));
+		return !(p_set ? compiled->has_set_hook : compiled->has_get_hook);
 	}
-	return !gdextension_interface::object_has_script_method(p_base, p_hook._native_ptr());
-}
-
-bool get_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, void *r_value) {
-	static const StringName hook("_get");
-	if (!direct_property(p_cache, p_base, hook)) {
-		return false;
-	}
-	gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_base, nullptr, r_value);
-	return true;
-}
-
-bool set_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, const void *p_value) {
-	static const StringName hook("_set");
-	if (!direct_property(p_cache, p_base, hook)) {
-		return false;
-	}
-	const void *args[] = { p_value };
-	gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_base, args, nullptr);
-	return true;
-}
-
-bool get_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, void *r_value) {
-	static const StringName hook("_get");
-	if (!direct_property(p_cache, p_base, hook)) {
-		return false;
-	}
-	const void *args[] = { &p_index };
-	gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_base, args, r_value);
-	return true;
-}
-
-bool set_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, const void *p_value) {
-	static const StringName hook("_set");
-	if (!direct_property(p_cache, p_base, hook)) {
-		return false;
-	}
-	const void *args[] = { &p_index, p_value };
-	gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_base, args, nullptr);
-	return true;
+	static const StringName get_hook("_get");
+	static const StringName set_hook("_set");
+	return !gdextension_interface::object_has_script_method(p_base, (p_set ? set_hook : get_hook)._native_ptr());
 }
 
 String method_bind_error(const MethodBindCache &p_cache, const Variant &p_base) {

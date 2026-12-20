@@ -242,8 +242,9 @@ def slower(interpreted, compiled):
 def stamp(document, marker, version, date):
     """``document`` with the "Godot <version>, measured <date and time>." line just
     above ``marker`` (the table just written) brought up to date (derived,
-    never typed)."""
-    return re.sub(rf"(?m)^(Machine: .*?\.) Godot \S+, measured [^\n]*?\.(\n\n{re.escape(marker)})", rf"\1 Godot {version}, measured {date}.\2", document)
+    never typed). Only the first, the one replace_table() writes: a table
+    moved to the history keeps its own date."""
+    return re.sub(rf"(?m)^(Machine: .*?\.) Godot \S+, measured [^\n]*?\.(\n\n{re.escape(marker)})", rf"\1 Godot {version}, measured {date}.\2", document, count=1)
 
 
 def replace_table(document, marker, table):
@@ -263,6 +264,7 @@ def self_test():
     assert stamped == one.replace("Godot 0.9, measured d0", "Godot 2.0, measured d2"), stamped
     timed = stamp(stamped, MARKER, "2.1", "2026-11-29 14:32 GMT")
     assert timed == one.replace("Godot 0.9, measured d0", "Godot 2.1, measured 2026-11-29 14:32 GMT") and stamp(timed, MARKER, "2.2", "d3").count("measured d3") == 1, timed
+    assert stamp(one + "\n" + one, MARKER, "2.0", "d2") == stamped + "\n" + one
     parsed = parse("Godot Engine v4.8\nready\ntyped_int -33 25534\nvector_math 1.5 6\n")
     assert parsed == {"typed_int": ("-33", 25534), "vector_math": ("1.5", 6)}, parsed
     assert timings("ready\na 1 90\nb x y 7\na 1 30\na 1 10\na 1 20\n") == {"a": ("1", 20, 90), "b": ("x y", 7, 7)}

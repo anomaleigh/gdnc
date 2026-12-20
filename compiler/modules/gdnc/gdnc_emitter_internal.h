@@ -245,6 +245,7 @@ class ScriptEmitter {
 	// `signal_name.emit(...)` calls whose Signal emit_own_signal() did not
 	// build: the call op's index -> the signal's name.
 	HashMap<int, StringName> own_signal_emits;
+	HashMap<int, StringName> own_signal_awaits;
 	// Set while emit_variant_builtin_method() emits the engine's call behind
 	// a native Dictionary read.
 	bool dictionary_read_fallback = false;
@@ -466,6 +467,7 @@ class ScriptEmitter {
 	bool emit_inline_utility(const IROp &p_op, const String &p_name, bool p_untyped = false);
 	bool emit_number_utility(const IROp &p_op, const String &p_name);
 	bool emit_decimal_length(int p_start);
+	int decimal_join_end() const;
 	bool emit_call_utility(const IROp &p_op);
 	bool emit_variant_utility(const IROp &p_op, const StringName &p_name);
 	String variable_receiver(const IRAddress &p_base);
@@ -544,6 +546,10 @@ class ScriptEmitter {
 	static bool is_straight_line(const IROp &p_op);
 	int lazy_default_use(const IRAddress &p_target) const;
 	bool emit_construct_container(const IROp &p_op, const String &p_op_name);
+	bool open_dictionary_add();
+	void emit_strided_store(const Loop &p_loop);
+	HashMap<int, int> prior_reads;
+	bool cache_array_read(const IRAddress &p_base, const IRAddress &p_index, const IRAddress &p_value);
 	bool emit_indexed(const IROp &p_op, bool p_set);
 	// Typed local Arrays of bools, ints, floats or Vector2i values that never leave their
 	// function, held as a gdnc::NativeArray (find_native_arrays()): local

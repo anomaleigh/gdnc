@@ -237,6 +237,27 @@ bool evaluate_engine(godot::Variant::Operator p_op, const godot::Variant &p_a, c
 // engine compares them, read natively; false, computing nothing, for any
 // other operands or without the packed layout (gdnc_runtime_operators.cpp).
 bool packed_equal(const godot::Variant &p_a, const godot::Variant &p_b, bool &r_equal);
+godot::String decimal_string(int64_t p_value);
+
+class DecimalJoin {
+	// The only owner while building. Reacquire the write pointer after
+	// each resize. Capacity includes the trailing null character.
+	godot::String text;
+	char32_t *data = nullptr;
+	int64_t capacity = 0;
+	int64_t used = 0;
+	const char32_t *separator;
+	int64_t length;
+
+public:
+	explicit DecimalJoin(const godot::Variant &p_separator);
+	DecimalJoin(const DecimalJoin &) = delete;
+	DecimalJoin &operator=(const DecimalJoin &) = delete;
+	void append(int64_t p_value);
+	godot::String finish();
+};
+
+void format_decimal(const godot::Variant &p_format, int p_length, int p_at, int64_t p_value, godot::Variant &r_target);
 // `p_format % p_values` on a String or StringName as the interpreter's
 // validated evaluator computes it (OperatorEvaluatorStringFormat::
 // validated_evaluate()): a formatting error is an engine error, the result

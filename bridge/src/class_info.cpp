@@ -84,6 +84,8 @@ void register_class(const ClassInfo *p_info) {
 	for (const KeyValue<StringName, const PropertyDesc *> &property : compiled.properties) {
 		compiled.properties_by_id.insert(name_id(&property.key), property.value);
 	}
+	compiled.has_get_hook = compiled.methods.has(StringName("_get"));
+	compiled.has_set_hook = compiled.methods.has(StringName("_set"));
 	compiled.ready_name = StringName("_ready");
 	compiled.base_name = to_name(p_info->base_type);
 	// The copy shares the names (the same interned data), so the identities hold.
@@ -251,6 +253,9 @@ void link_classes() {
 					compiled.names.insert(name.key, name.value);
 				}
 			}
+		}
+		for (const KeyValue<uint64_t, ScriptLevel::Name> &name : compiled.names) {
+			compiled.name_bits |= CompiledClass::name_bit(name.key);
 		}
 		fix_property_list(compiled);
 	}

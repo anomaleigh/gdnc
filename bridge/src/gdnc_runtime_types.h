@@ -170,6 +170,10 @@ godot::Variant typed_dictionary(const godot::Dictionary &p_entries, ElementType 
 // On failure, keyed_error() gives the interpreter's message (`p_value` is
 // null for a get).
 bool get_keyed(const godot::Variant &p_base, const godot::Variant &p_index, godot::Variant &r_ret);
+// Update an existing numeric dictionary entry and both expression temporaries.
+// A miss leaves all three values untouched for ordinary dispatch.
+bool dictionary_add(const godot::Variant &p_base, const godot::Variant &p_key, int64_t p_delta, godot::Variant &r_old, godot::Variant &r_sum);
+bool dictionary_add(const godot::Variant &p_base, const godot::Variant &p_key, double p_delta, godot::Variant &r_old, godot::Variant &r_sum);
 bool set_keyed(godot::Variant &r_base, const godot::Variant &p_index, const godot::Variant &p_value);
 [[gnu::cold]] godot::String keyed_error(const godot::Variant &p_base, const godot::Variant &p_index, const godot::Variant *p_value);
 // keyed_error() of a failed write, for a value held natively (a temporary).

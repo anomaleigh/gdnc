@@ -150,6 +150,35 @@ def check_local_specialisation():
         if not body or body.count(".contains(first, length)") < expected or body.count("k < length;") != expected:
             raise CheckFailed(f"local specialisation: check packed range guards in {name}")
 
+    cpp = emit_local_scripts("string_decimal_join.gd")
+    for name in ("series", "reverse", "retained", "seeded", "dynamic_separator"):
+        body = cpp.partition(f"// func {name}(")[2].partition("// func ")[0]
+        if not body or ("gdnc::DecimalJoin" in body) != (name in ("series", "reverse")):
+            raise CheckFailed(f"local specialisation: check decimal join in {name}")
+
+    cpp = emit_local_scripts("node_creation.gd")
+    if cpp.count("gdnc::format_decimal(") != 3 or "gdnc::format_validated(" not in cpp:
+        raise CheckFailed("local specialisation: plain and formatted decimal labels")
+    if '"set_name"' not in cpp or "const StringName direct(" not in cpp:
+        raise CheckFailed("local specialisation: node name conversion")
+
+    cpp = emit_local_scripts("await_self.gd")
+    if cpp.count("gdnc::await_signal(") != 2 or cpp.count("gdnc::await_begin(") != 1:
+        raise CheckFailed("local specialisation: direct and dynamic signal waits")
+
+    cpp = emit_local_scripts("stride_updates.gd")
+    for name, expected in (("mark", True), ("changing_step", False), ("negative_step", False)):
+        body = cpp.partition(f"// func {name}(")[2].partition("// func ")[0]
+        if not body or ("offset += 4 * stride" in body) != expected:
+            raise CheckFailed(f"local specialisation: check strided store guards in {name}")
+    for name, expected in (("square", True), ("rounded", True), ("changed", False)):
+        body = cpp.partition(f"// func {name}(")[2].partition("// func ")[0]
+        if not body or ("if (loaded" in body) != expected:
+            raise CheckFailed(f"local specialisation: check read invalidation in {name}")
+    counters = cpp.partition("// func counters(")[2].partition("// func ")[0]
+    if counters.count("gdnc::dictionary_add(") != 3 or "gdnc::set_keyed(" not in counters:
+        raise CheckFailed("local specialisation: check dictionary update keys and fallback")
+
     cpp = emit_local_scripts("numeric_paths.gd")
     for name, expected in (("rounds", True), ("feedback", False)):
         body = cpp.partition(f"// func {name}(")[2].partition("// func ")[0]

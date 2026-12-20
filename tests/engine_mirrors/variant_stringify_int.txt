@@ -1,0 +1,8 @@
+String Variant::stringify(int p_recursion_count) const {
+	switch (type) {
+		case NIL:
+			return "<null>";
+		case BOOL:
+			return _data._bool ? "true" : "false";
+		case INT:
+			return itos(_data._int);

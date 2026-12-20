@@ -122,6 +122,105 @@ int ScriptEmitter::packed_loop_access(int p_start) const {
 	return -1;
 }
 
+// packed_loop_access has already excluded calls, aliases and non-scalar
+// work. Recognise a single induction variable and a constant store at i
+// or i - origin. Keep the original loop for negative indices, sharing,
+// overflow, split loops and debugging. The counter remains live on exit.
+void ScriptEmitter::emit_strided_store(const Loop &p_loop) {
+	if (p_loop.is_for || project.split_loops) {
+		return;
+	}
+	const Vector<IROp> &ops = function->ops;
+	const IROp *body[6];
+	int n = 0;
+	for (int i = current_op + 1; i < ops.size(); i++) {
+		const IROp &op = ops[i];
+		if (op.op == StringName("endwhile")) {
+			break;
+		}
+		if (op.op == StringName("start_block") || op.op == StringName("end_block") || op.op == StringName("clear_temporaries")) {
+			continue;
+		}
+		if (n == 6) {
+			return;
+		}
+		body[n++] = &op;
+	}
+	if ((n != 5 && n != 6) || body[0]->op != StringName("binary_operator") || body[1]->op != StringName("while") ||
+			body[n - 3]->op != StringName("set") || body[n - 2]->op != StringName("binary_operator") || body[n - 1]->op != StringName("assign")) {
+		return;
+	}
+	const IROp &test = *body[0];
+	const IROp &set = *body[n - 3];
+	const IROp &add = *body[n - 2];
+	const String cmp = text(test, "operator");
+	const IRAddress &counter = address(test, "left");
+	const IRAddress &limit = address(test, "right");
+	const IRAddress &step = address(add, "right");
+	const IRAddress &value = address(set, "source");
+	const IRAddress &at = address(set, "index");
+	const auto induction = [&](const IRAddress &a) {
+		return a.mode == Address::LOCAL_VARIABLE && a.slot == counter.slot && kind_of(a.type) == Kind::INT;
+	};
+	const auto invariant = [&](const IRAddress &a) {
+		return kind_of(a.type) == Kind::INT && !a.fold.is_valid() && (a.mode == Address::CONSTANT || a.mode == Address::FUNCTION_PARAMETER ||
+				(a.mode == Address::LOCAL_VARIABLE && a.slot != counter.slot));
+	};
+	const auto feeds = [](const IROp &op, const IRAddress &a) {
+		const IRAddress &out = address(op, "target");
+		return out.mode == Address::TEMPORARY && a.mode == out.mode && out.slot == a.slot && kind_of(out.type) == kind_of(a.type);
+	};
+	const IRAddress &base = address(set, "target");
+	if ((cmp != "<=" && cmp != "<") || !induction(counter) || !invariant(limit) || !invariant(step) ||
+			!feeds(test, address(*body[1], "condition")) || !induction(address(add, "left")) || text(add, "operator") != "+" ||
+			!feeds(add, address(*body[n - 1], "source")) || !induction(address(*body[n - 1], "target")) ||
+			value.mode != Address::CONSTANT || !invariant(value) ||
+			(base.type.has_type() && Variant::get_indexed_element_type(base.type.builtin_type) != Variant::INT)) {
+		return;
+	}
+	String first = read(counter);
+	if (n == 6) {
+		const IROp &sub = *body[2];
+		if (sub.op != StringName("binary_operator") || text(sub, "operator") != "-" || !induction(address(sub, "left")) ||
+				!invariant(address(sub, "right")) || !feeds(sub, at)) {
+			return;
+		}
+		first = vformat("gdnc::wrap_sub(%s, %s)", first, read(address(sub, "right")));
+	} else if (!induction(at)) {
+		return;
+	}
+	line("#ifndef DEBUG_ENABLED");
+	line(vformat("if (%s %s %s && %s > 0) {", read(counter), cmp, read(limit), read(step)));
+	depth++;
+	line(vformat("const int64_t first = %s;", first));
+	line(vformat("const int64_t last = %s;", cmp == "<" ? vformat("gdnc::wrap_sub(%s, 1)", read(limit)) : read(limit)));
+	line(vformat("const uint64_t distance = uint64_t(last) - uint64_t(%s);", read(counter)));
+	line(vformat("if (last <= gdnc::wrap_sub(INT64_MAX, %s) && distance < INT64_MAX && packed%d.contains(first, distance + 1)) {", read(step), p_loop.id));
+	depth++;
+	line(vformat("const uint64_t stride = uint64_t(%s);", read(step)));
+	line("uint64_t offset = 0;");
+	line("if (stride <= distance / 3) {");
+	depth++;
+	line("for (; offset <= distance - 3 * stride; offset += 4 * stride) {");
+	depth++;
+	for (int k = 0; k < 4; k++) {
+		line(vformat("packed%d.save(first + offset + %d * stride, %s);", p_loop.id, k, read(value)));
+	}
+	depth--;
+	line("}");
+	depth--;
+	line("}");
+	line("for (; offset <= distance; offset += stride) {");
+	line(vformat("\tpacked%d.save(first + offset, %s);", p_loop.id, read(value)));
+	line("}");
+	line(vformat("%s = gdnc::wrap_add(%s, int64_t(offset));", read(counter), read(counter)));
+	depth--;
+	line("}");
+	depth--;
+	line("}");
+	line("#endif");
+}
+
 // The start of a loop's C++ `while`.
 void ScriptEmitter::open_loop(Loop &p_loop, const String &p_condition) {
 	if (!coroutine && (!p_loop.is_for || (p_loop.range && kind_of(address(function->ops[current_op], "variable").type) == Kind::INT))) {
@@ -132,6 +231,7 @@ void ScriptEmitter::open_loop(Loop &p_loop, const String &p_condition) {
 			line("{");
 			depth++;
 			line(vformat("const gdnc::PackedLoop<%s> packed%d(%s);", packed_class(base.type.has_type() ? base.type.builtin_type : packed_hints[base.slot]), p_loop.id, read(base)));
+			emit_strided_store(p_loop);
 		}
 	}
 	if (p_loop.split) {
@@ -319,6 +419,81 @@ void ScriptEmitter::close_loop(const Loop &p_loop) {
 	each("%n = %mgdnc_loop.%n%e;");
 	depth--;
 	line("}");
+}
+
+// A fresh local PackedStringArray filled by a pure integer range loop
+// and consumed only by a literal separator's join(). Keep normal loop
+// control and arithmetic. Only the intermediate strings and array writes
+// disappear. A later use, alias or callback must see the ordinary array.
+int ScriptEmitter::decimal_join_end() const {
+	const Vector<IROp> &ops = function->ops;
+	const int start = current_op;
+	if (coroutine || project.split_loops || !loops.is_empty() || start < 3 || start + 9 >= ops.size() ||
+			ops[start - 3].op != StringName("construct") || !list(ops[start - 3], "args").is_empty() ||
+			ops[start - 2].op != StringName("assign") || ops[start - 1].op != StringName("start_block") ||
+			ops[start + 1].op != StringName("for_range_assignment") || ops[start + 2].op != StringName("for") ||
+			ops[start + 3].op != StringName("start_block")) {
+		return -1;
+	}
+	const IRAddress &parts = address(ops[start - 2], "target");
+	const IRAddress &made = address(ops[start - 3], "target");
+	const auto same = [](const IRAddress &a, const IRAddress &b) {
+		return a.mode == b.mode && a.slot == b.slot && a.type == b.type && a.fold.is_null() && b.fold.is_null();
+	};
+	if (parts.mode != Address::LOCAL_VARIABLE || parts.type.builtin_type != Variant::PACKED_STRING_ARRAY ||
+			made.mode != Address::TEMPORARY || made.type.builtin_type != Variant::PACKED_STRING_ARRAY ||
+			!same(made, address(ops[start - 2], "source"))) {
+		return -1;
+	}
+	int i = start + 4;
+	while (i < ops.size() && ops[i].op == StringName("binary_operator")) {
+		const String op = text(ops[i], "operator");
+		if ((op != "+" && op != "-" && op != "*" && op != "&" && op != "|" && op != "^") ||
+				address(ops[i], "target").mode != Address::TEMPORARY) {
+			return -1;
+		}
+		i++;
+	}
+	if (i + 5 >= ops.size() || ops[i].op != StringName("call_utility") || text(ops[i], "function") != "str" ||
+			list(ops[i], "args").size() != 1 || ops[i + 1].op != StringName("call_builtin_type") ||
+			ops[i + 2].op != StringName("end_block") || ops[i + 3].op != StringName("endfor") ||
+			ops[i + 4].op != StringName("end_block") || ops[i + 5].op != StringName("call_builtin_type")) {
+		return -1;
+	}
+	const IROp &append = ops[i + 1];
+	const IROp &join = ops[i + 5];
+	const IRAddress &value = address(ops[i], "target");
+	const IRAddress &separator = address(join, "base");
+	if (text(append, "method") != "append" || address(append, "target").mode != Address::NIL ||
+			!same(parts, address(append, "base")) || list(append, "args").size() != 1 ||
+			value.mode != Address::TEMPORARY || value.type.builtin_type != Variant::STRING ||
+			!same(value, list(append, "args")[0]) || text(join, "method") != "join" ||
+			separator.mode != Address::CONSTANT || separator.fold.is_valid() || separator.constant.get_type() != Variant::STRING ||
+			list(join, "args").size() != 1 || !same(parts, list(join, "args")[0]) || !same(value, address(join, "target"))) {
+		return -1;
+	}
+	for (int j = start + 1; j < ops.size(); j++) {
+		if (j == i + 1 || j == i + 5) {
+			continue;
+		}
+		bool unsafe = false;
+		for (const IRField &field : ops[j].fields) {
+			field.for_each_address([&](const IRAddress &a) {
+				if (a.mode == parts.mode && a.slot == parts.slot) {
+					unsafe = true;
+				}
+				if (j <= i && !(j == i && same(value, a)) &&
+						(kind_of(a.type) != Kind::INT || a.fold.is_valid() || (a.mode != Address::CONSTANT &&
+								a.mode != Address::LOCAL_VARIABLE && a.mode != Address::FUNCTION_PARAMETER && a.mode != Address::TEMPORARY))) {
+					unsafe = true;
+				}
+			});
+		}
+		if (unsafe) {
+			return -1;
+		}
+	}
+	return i + 5;
 }
 
 bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
@@ -1291,6 +1466,74 @@ String ScriptEmitter::index_failure(const String &p_base, const String &p_index,
 	return fail_runtime_or(vformat("gdnc::keyed_error(%s, gdnc::as_variant(%s), nullptr)", p_base, p_index), store(p_value, read_local_variant_expr("Variant()", kind_of(p_value.type))));
 }
 
+// Keep a successful scalar read across pure arithmetic and nested ifs.
+// Stop at every possible mutation or callback, and before leaving the
+// first read's scope. Failed reads retain each destination's own value.
+bool ScriptEmitter::cache_array_read(const IRAddress &p_base, const IRAddress &p_index, const IRAddress &p_value) {
+	if (coroutine || project.split_loops || keyed_index_ops.has(current_op) || p_value.mode != Address::TEMPORARY ||
+			!is_scalar(kind_of(p_value.type)) || (p_base.mode != Address::LOCAL_VARIABLE && p_base.mode != Address::MEMBER && p_base.mode != Address::FUNCTION_PARAMETER) ||
+			(p_index.mode != Address::LOCAL_VARIABLE && p_index.mode != Address::FUNCTION_PARAMETER)) {
+		return false;
+	}
+	const auto same = [](const IRAddress &a, const IRAddress &b) {
+		return a.mode == b.mode && a.slot == b.slot && a.type == b.type && !a.fold.is_valid() && !b.fold.is_valid();
+	};
+	const Vector<IROp> &ops = function->ops;
+	bool found = false;
+	int branches = 0;
+	int blocks = 0;
+	for (int i = current_op + 1; i < ops.size() && i - current_op <= 24; i++) {
+		const IROp &op = ops[i];
+		const StringName name = op.op;
+		if (name == StringName("start_block")) {
+			blocks++;
+		} else if (name == StringName("end_block") && --blocks < 0) {
+			break;
+		}
+		if (name == StringName("get")) {
+			const IRAddress &value = address(op, "target");
+			if (!same(p_base, address(op, "source")) || !same(p_index, address(op, "index")) || keyed_index_ops.has(i) ||
+					value.mode != Address::TEMPORARY || value.type != p_value.type) {
+				break;
+			}
+			prior_reads[i] = current_op;
+			found = true;
+			continue;
+		}
+		if (name == StringName("if")) {
+			branches++;
+		} else if (name == StringName("endif")) {
+			if (--branches < 0) {
+				break;
+			}
+		} else if (name == StringName("else")) {
+			if (branches == 0) {
+				break;
+			}
+		} else if (name != StringName("binary_operator") && name != StringName("assign") && name != StringName("construct") &&
+				name != StringName("clear_temporaries") && name != StringName("start_block") && name != StringName("end_block") &&
+				name != StringName("start_for") && !(name == StringName("call_utility") && text(op, "function") == "floori")) {
+			break;
+		}
+		bool barrier = false;
+		for (const IRField &field : op.fields) {
+			field.for_each_address([&](const IRAddress &a) {
+				if (!is_scalar(kind_of(a.type)) || a.fold.is_valid() || (a.mode != Address::TEMPORARY && a.mode != Address::LOCAL_VARIABLE &&
+						a.mode != Address::FUNCTION_PARAMETER && a.mode != Address::CONSTANT)) {
+					barrier = true;
+				}
+				if (strcmp(field.key, "target") == 0 && a.mode == p_index.mode && a.slot == p_index.slot) {
+					barrier = true;
+				}
+			});
+		}
+		if (barrier) {
+			break;
+		}
+	}
+	return found;
+}
+
 // `source[index]` and `target[index] = source` (write_get()/write_set()).
 // write_get()/write_set() with an int index on a typed base held as a
 // Variant (Array, packed arrays...), where the interpreter takes
@@ -1339,6 +1582,20 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 	const bool plain = numbers ? (value_kind == Kind::INT || value_kind == Kind::FLOAT) : value_kind == kind_of_builtin(Variant::get_indexed_element_type(type));
 	const bool array_native = !p_set && type == Variant::ARRAY && is_native(value_kind);
 	if ((packed != nullptr && plain) || array_native) {
+		const int *prior = !p_set ? prior_reads.getptr(current_op) : nullptr;
+		const bool keep = !p_set && !prior && cache_array_read(base, index, value);
+		if (prior) {
+			line("#ifndef DEBUG_ENABLED");
+			line(vformat("if (loaded%d) {", *prior));
+			line("\t" + store(value, vformat("cached%d", *prior)));
+			line("} else");
+			line("#endif");
+		} else if (keep) {
+			// Uninitialised declarations allow a continue to jump past.
+			line(vformat("%s cached%d;", cpp_type(value_kind), current_op));
+			line(vformat("bool loaded%d;", current_op));
+			line(vformat("loaded%d = false;", current_op));
+		}
 		line("{");
 		depth++;
 		String base_variant;
@@ -1370,6 +1627,10 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 			line("} else {");
 			depth++;
 			line(store(value, "element"));
+			if (keep) {
+				line(vformat("cached%d = element;", current_op));
+				line(vformat("loaded%d = true;", current_op));
+			}
 			depth--;
 			line("}");
 		}
@@ -1458,6 +1719,56 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 	}
 	depth--;
 	line("}");
+	return true;
+}
+
+// Only a local dictionary, a stable local key and a literal increment.
+// Keep the original three operations together as the complete fallback.
+bool ScriptEmitter::open_dictionary_add() {
+	const Vector<IROp> &ops = function->ops;
+	if (coroutine || project.split_loops || current_op + 2 >= ops.size()) {
+		return false;
+	}
+	const IROp &get = ops[current_op];
+	const IROp &add = ops[current_op + 1];
+	const IROp &set = ops[current_op + 2];
+	if (set.op != StringName("set") || add.op != StringName("binary_operator") || text(add, "operator") != "+" ||
+			get.line != add.line || get.line != set.line) {
+		return false;
+	}
+	const bool method = get.op == StringName("call_builtin_type");
+	const IRAddress &base = address(set, "target");
+	const IRAddress &key = address(set, "index");
+	const IRAddress &delta = address(add, "right");
+	const IRAddress &old = address(get, "target");
+	const IRAddress &sum = address(add, "target");
+	if (base.mode != Address::LOCAL_VARIABLE || base.type.kind != GDScriptDataType::BUILTIN || base.type.builtin_type != Variant::DICTIONARY ||
+			key.mode != Address::LOCAL_VARIABLE || key.slot == base.slot || (kind_of(key.type) != Kind::INT && kind_of(key.type) != Kind::VARIANT) || delta.mode != Address::CONSTANT ||
+			(kind_of(delta.type) != Kind::INT && kind_of(delta.type) != Kind::FLOAT) || delta.fold.is_valid()) {
+		return false;
+	}
+	if (method && (text(get, "method") != "get" || address(get, "base").type.builtin_type != Variant::DICTIONARY ||
+						  list(get, "args").size() != 2 || list(get, "args")[1].mode != Address::CONSTANT || !is_scalar(kind_of(list(get, "args")[1].type)))) {
+		return false;
+	}
+	const auto same = [](const IRAddress &a, const IRAddress &b) {
+		return a.mode == b.mode && a.slot == b.slot && kind_of(a.type) == kind_of(b.type);
+	};
+	if (!same(base, address(get, method ? "base" : "source")) || !same(key, method ? list(get, "args")[0] : address(get, "index")) ||
+			old.mode != Address::TEMPORARY || sum.mode != Address::TEMPORARY || old.slot == sum.slot ||
+			kind_of(old.type) != Kind::VARIANT || kind_of(sum.type) != Kind::VARIANT ||
+			!same(old, address(add, "left")) || !same(sum, address(set, "source"))) {
+		return false;
+	}
+	line("{");
+	depth++;
+	line("#ifndef DEBUG_ENABLED");
+	const String key_value = kind_of(key.type) == Kind::INT ? vformat("gdnc::LocalVariant(int64_t(%s)).get()", read(key)) : read(key);
+	line(vformat("if (!gdnc::dictionary_add(%s, %s, %s(%s), %s, %s))",
+			read(base), key_value, cpp_type(kind_of(delta.type)), read(delta), write(old), write(sum)));
+	line("#endif");
+	line("{");
+	depth++;
 	return true;
 }
 

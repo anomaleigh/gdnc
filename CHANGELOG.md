@@ -5,6 +5,41 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc6.4 for Godot 4.8 (2026-12-20)
+
+### Changed
+
+Compiled code is now 6.4× faster than interpreted on average, up from 6.2×
+([benchmarks](docs/benchmarks.md)). Release-export timings on macOS,
+compared with rc6.3:
+
+- **Joining numbers into text is much faster.** `str()` of an integer
+  writes its digits directly. A loop that appends integer strings to a
+  local `PackedStringArray` and joins it once now writes straight into
+  the final string, with no array in between (56 % less time).
+- **Sieve-style loops and dictionary updates are faster.** Packed-array
+  writes at a fixed step are grouped (sieves of primes 31 % less time),
+  an array element read more than once is read once (8 %), and
+  `counts[key] += 1` on a local dictionary looks the key up once
+  (dictionary benchmarks 12 to 25 % less).
+- **Engine properties are read and written directly** on objects that have
+  no script (property benchmarks 9 to 16 % less time).
+- **Numbered node names are formatted directly.** `"Enemy%d" % i` with a
+  single plain `%d` no longer goes through the general formatter, and
+  duplicating a node skips its script's property table for names the
+  script doesn't have (spawning numbered nodes 26 % less time).
+- **`await` on a script's own signal is quicker to set up** (7 % less
+  time).
+
+### Fixed
+
+- **The editor finds a new GDNC release even when the last one is still
+  waiting.** A release downloaded in the background is put in place by the
+  next export or Run Compiled. Until then, opening the editor didn't look
+  for anything newer, so a later release (and its addon update) went
+  unnoticed until something was exported. It now checks against the
+  waiting release and replaces it with a newer one.
+
 ## 1.0.0-rc6.3 for Godot 4.8 (2026-12-20)
 
 ### Changed

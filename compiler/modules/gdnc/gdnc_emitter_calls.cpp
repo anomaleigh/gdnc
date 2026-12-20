@@ -75,6 +75,10 @@ String ScriptEmitter::property_storage(const MethodBind *p_bind, bool p_set, con
 	if (!is_heap_parameter(type, p_set ? p_bind->get_argument_info(value_argument) : p_bind->get_return_info())) {
 		return String();
 	}
+	// Node names and other StringName properties commonly receive Strings.
+	if (p_set && type == Variant::STRING_NAME && is_heap_builtin(p_value) && p_value.type.builtin_type == Variant::STRING) {
+		return "StringName";
+	}
 	const bool exact = p_set ? (is_heap_builtin(p_value) && p_value.type.builtin_type == type) : takes_heap_result(p_value, type);
 	return exact ? String(Variant::get_type_name(type)) : String();
 }
@@ -104,6 +108,10 @@ String ScriptEmitter::property_argument(const IRAddress &p_value, const String &
 		const String converted = p_kind == Kind::FLOAT ? vformat("gdnc::number_of(%s)", value) : read_local_variant_expr(value, p_kind);
 		line(vformat("const bool property_typed = %s;", test));
 		line(vformat("const %s direct = property_typed ? %s : %s;", p_storage, converted, zero_value(p_kind)));
+		return "&direct";
+	}
+	if (p_storage == "StringName" && p_value.type.builtin_type == Variant::STRING) {
+		line(vformat("const StringName direct(*gdnc::internal_value<String>(gdnc::as_variant(%s)));", read(p_value)));
 		return "&direct";
 	}
 	if (!is_native(value_kind)) {

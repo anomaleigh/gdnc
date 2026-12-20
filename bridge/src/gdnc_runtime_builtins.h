@@ -203,7 +203,9 @@ inline int64_t decimal_length(int64_t p_value) {
 // godot-cpp Variant would cost an engine call to destroy.
 template <typename T>
 inline godot::String stringify(const T &p_value) {
-	if constexpr (std::is_same_v<T, int64_t> || std::is_same_v<T, double> || std::is_same_v<T, bool>) {
+	if constexpr (std::is_same_v<T, int64_t>) {
+		return decimal_string(p_value);
+	} else if constexpr (std::is_same_v<T, double> || std::is_same_v<T, bool>) {
 		return LocalVariant(p_value).get().stringify();
 	} else if constexpr (inline_value_type<T> != godot::Variant::NIL) {
 		return LocalVariant(inline_value_type<T>, p_value).get().stringify();

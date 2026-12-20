@@ -111,6 +111,7 @@ PASS res://gdnc/autoload_access.gd
 PASS res://gdnc/autoload_access_thread.gd
 PASS res://gdnc/await.gd
 PASS res://gdnc/await_instance_freed.gd
+PASS res://gdnc/await_self.gd
 PASS res://gdnc/await_signal_sources.gd
 PASS res://gdnc/await_waiting_list.gd
 PASS res://gdnc/bool_comparisons.gd
@@ -240,6 +241,7 @@ PASS res://gdnc/native_property_direct.gd
 PASS res://gdnc/native_property_scripted.gd
 PASS res://gdnc/native_property_variant.gd
 PASS res://gdnc/new_virtual_base.gd
+PASS res://gdnc/node_creation.gd
 PASS res://gdnc/node_path_constants.gd
 PASS res://gdnc/null_comparisons.gd
 PASS res://gdnc/numeric_paths.gd
@@ -318,7 +320,9 @@ PASS res://gdnc/static_init_threads_cycle.gd
 PASS res://gdnc/static_members.gd
 PASS res://gdnc/str_joined.gd
 PASS res://gdnc/str_values.gd
+PASS res://gdnc/stride_updates.gd
 PASS res://gdnc/string_concatenation.gd
+PASS res://gdnc/string_decimal_join.gd
 PASS res://gdnc/string_format_errors.gd
 PASS res://gdnc/string_in.gd
 PASS res://gdnc/string_index_reads.gd

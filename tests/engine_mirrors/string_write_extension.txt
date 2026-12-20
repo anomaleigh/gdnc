@@ -1,0 +1,7 @@
+static char32_t *gdextension_string_operator_index(GDExtensionStringPtr p_self, GDExtensionInt p_index) {
+	String *self = (String *)p_self;
+	if (unlikely(p_index < 0 || p_index >= self->length() + 1)) {
+		return nullptr;
+	}
+	return &self->ptrw()[p_index];
+}

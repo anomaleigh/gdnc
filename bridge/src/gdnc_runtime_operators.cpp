@@ -6,6 +6,7 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <algorithm>
 #include <cstring>
 
 using namespace godot;
@@ -463,6 +464,91 @@ bool evaluate_engine(Variant::Operator p_op, const Variant &p_a, const Variant &
 		assign(r_target, std::move(result.get()));
 	}
 	return valid;
+}
+
+// At most 19 digits and a sign. Unsigned magnitude also handles INT64_MIN.
+static char32_t *write_decimal(char32_t *out, int64_t p_value) {
+	uint64_t magnitude = uint64_t(p_value);
+	if (p_value < 0) {
+		*out++ = '-';
+		magnitude = 0 - magnitude;
+	}
+	char32_t digits[19];
+	int count = 0;
+	do {
+		digits[count++] = '0' + magnitude % 10;
+		magnitude /= 10;
+	} while (magnitude);
+	while (count) {
+		*out++ = digits[--count];
+	}
+	return out;
+}
+
+String decimal_string(int64_t p_value) {
+	char32_t digits[21];
+	*write_decimal(digits, p_value) = 0;
+	return String(digits);
+}
+
+// Only constructed with an interned String constant, alive for the loop.
+DecimalJoin::DecimalJoin(const Variant &p_separator) {
+	const String &value = *internal_pointer<String>(p_separator);
+	length = value.length();
+	separator = length ? value.ptr() : nullptr;
+}
+
+void DecimalJoin::append(int64_t p_value) {
+	// At most 20 characters for a signed integer. String::resize()
+	// includes the terminator and leaves the new memory uninitialised.
+	const int64_t prefix = used ? length : 0;
+	const int64_t required = used + prefix + 21;
+	if (required > capacity) {
+		if (capacity < 0) {
+			return;
+		}
+		// Godot's String length is signed 32-bit. Do not double past it.
+		const int64_t growth = capacity ? std::min<int64_t>(capacity * 2, INT32_MAX) : 64;
+		const int64_t next = std::max(required, growth);
+		if (next > INT32_MAX || text.resize(next) != OK) {
+			capacity = -1;
+			return;
+		}
+		data = text.ptrw();
+		capacity = next;
+		data[capacity - 1] = 0;
+	}
+	if (prefix) {
+		std::memcpy(data + used, separator, prefix * sizeof(char32_t));
+		used += prefix;
+	}
+	used = write_decimal(data + used, p_value) - data;
+}
+
+String DecimalJoin::finish() {
+	if (capacity <= 0) {
+		return String();
+	}
+	data[used] = 0;
+	if (text.resize(used + 1) != OK) {
+		return String();
+	}
+	return std::move(text);
+}
+
+// The plain signed decimal case of String::sprintf(). The emitter limits
+// the literal to 64 code points. The magnitude is unsigned for INT64_MIN.
+void format_decimal(const Variant &p_format, int p_length, int p_at, int64_t p_value, Variant &r_target) {
+	const char32_t *pattern = internal_pointer<String>(p_format)->ptr();
+	char32_t text[64 + 20 + 1];
+	char32_t *out = text;
+	std::memcpy(out, pattern, p_at * sizeof(char32_t));
+	out += p_at;
+	out = write_decimal(out, p_value);
+	const int suffix = p_length - p_at - 2;
+	std::memcpy(out, pattern + p_at + 2, suffix * sizeof(char32_t));
+	out[suffix] = 0;
+	assign(r_target, String(text));
 }
 
 void format_validated(const Variant &p_format, const Variant &p_values, Variant &r_target) {

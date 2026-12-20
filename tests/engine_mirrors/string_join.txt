@@ -1,0 +1,40 @@
+String String::join(const Vector<String> &p_parts) const {
+	if (p_parts.is_empty()) {
+		return String();
+	} else if (p_parts.size() == 1) {
+		return p_parts[0];
+	}
+
+	const int this_length = length();
+
+	int new_size = (p_parts.size() - 1) * this_length;
+	for (const String &part : p_parts) {
+		new_size += part.length();
+	}
+	new_size += 1;
+
+	String ret;
+	ret.resize_uninitialized(new_size);
+	char32_t *ret_ptrw = ret.ptrw();
+	const char32_t *this_ptr = ptr();
+
+	bool first = true;
+	for (const String &part : p_parts) {
+		if (first) {
+			first = false;
+		} else if (this_length) {
+			memcpy(ret_ptrw, this_ptr, this_length * sizeof(char32_t));
+			ret_ptrw += this_length;
+		}
+
+		const int part_length = part.length();
+		if (part_length) {
+			memcpy(ret_ptrw, part.ptr(), part_length * sizeof(char32_t));
+			ret_ptrw += part_length;
+		}
+	}
+
+	*ret_ptrw = 0;
+
+	return ret;
+}

@@ -46,3 +46,13 @@ func test():
 	plain.visible = false
 	print(plain.position, " ", plain.rotation, " ", plain.visible, " ", plain.fuel)
 	plain.free()
+
+	# Reuse each accessor cache across receivers with different hooks.
+	for receiver in [Node2D.new(), HookedChild.new(), Plain.new(), Hooked.new(), Node2D.new()]:
+		exercise(receiver)
+		receiver.free()
+
+
+func exercise(receiver: Node2D):
+	receiver.rotation = 0.5
+	print(receiver.position, " ", receiver.rotation)

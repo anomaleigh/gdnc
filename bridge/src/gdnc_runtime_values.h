@@ -332,6 +332,58 @@ struct InstanceLookup {
 	std::atomic<bool> callbacks_native{ false };
 };
 extern InstanceLookup instance_lookup;
+
+// Only the accessor is cached. Check the current receiver on every access
+// because scripts can be attached or replaced between calls.
+inline bool direct_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, bool p_set) {
+	if (p_base && p_cache.direct.load(std::memory_order_acquire) == 1) {
+		const int32_t offset = instance_lookup.script_instance_offset.load(std::memory_order_acquire);
+		if (offset >= 0) {
+			const void *script;
+			std::memcpy(&script, static_cast<const uint8_t *>(p_base) + offset, sizeof(script));
+			if (script == nullptr) {
+				return true;
+			}
+		}
+	}
+	return resolve_property_access(p_cache, p_base, p_set);
+}
+
+inline bool get_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, void *r_value) {
+	if (!direct_property(p_cache, p_base, false)) {
+		return false;
+	}
+	godot::gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_base, nullptr, r_value);
+	return true;
+}
+
+inline bool get_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, void *r_value) {
+	if (!direct_property(p_cache, p_base, false)) {
+		return false;
+	}
+	const void *args[] = { &p_index };
+	godot::gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_base, args, r_value);
+	return true;
+}
+
+inline bool set_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, const void *p_value) {
+	if (!direct_property(p_cache, p_base, true)) {
+		return false;
+	}
+	const void *args[] = { p_value };
+	godot::gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_base, args, nullptr);
+	return true;
+}
+
+inline bool set_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, const void *p_value) {
+	if (!direct_property(p_cache, p_base, true)) {
+		return false;
+	}
+	const void *args[] = { &p_index, p_value };
+	godot::gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_base, args, nullptr);
+	return true;
+}
+
 // The info table of the instance a compiled script itself carries (GDNCScript::set_compiled_class()).
 [[gnu::visibility("hidden")]] extern const GDExtensionScriptInstanceInfo3 held_script_info;
 

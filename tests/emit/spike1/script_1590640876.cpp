@@ -118,7 +118,7 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 		gdnc::assign_to_counted(t0_v, std::move(object.get()));
 	}
 	// binary_operator
-	gdnc::format_validated(gdnc::as_variant(string_3()), gdnc::as_variant(self->m0), t1_v);
+	gdnc::format_decimal(gdnc::as_variant(string_3()), 8, 6, self->m0, t1_v);
 	// set_named
 	{
 		bool valid = false;

@@ -550,6 +550,18 @@ bool ScriptEmitter::emit_own_signal(const IROp &p_op) {
 	if (!declared || ClassDB::has_property(StringName(ir.native_base), name)) {
 		return false;
 	}
+	// An immediately awaited self signal needs only the owner and name.
+	// Still release the previous temporary at the original write.
+	const IRAddress &target = address(p_op, "target");
+	if (coroutine && target.mode == Address::TEMPORARY && is_variant_variable(target) && current_op + 1 < function->ops.size()) {
+		const IROp &next = function->ops[current_op + 1];
+		if (next.op == StringName("await") && address(next, "operand").mode == Address::TEMPORARY &&
+				address(next, "operand").slot == target.slot) {
+			own_signal_awaits[current_op + 1] = name;
+			line(vformat("gdnc::clear(%s);", write(target)));
+			return true;
+		}
+	}
 	// Read only to emit it: the call emits by name instead
 	// (emit_own_signal_emit()), and the Signal is never built.
 	const int emit = own_signal_emit_call(current_op);

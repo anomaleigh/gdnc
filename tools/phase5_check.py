@@ -303,7 +303,9 @@ def check_update(env, fetched, data, toolchain, served, expect_fetched):
     it downloads the host pack and every cached runtime into a staging
     folder of its own, moved to gdnc/update/ when complete (an old staging
     folder of another editor is removed), and the next export switches the
-    cache to them. An addon from another
+    cache to them. A waiting update is what later checks compare with: a
+    release newer than it replaces it, so an editor that opens again before
+    exporting still finds it. An addon from another
     release than the toolchain is reported, and updated when accepted
     (check_addon_update())."""
     installed = data / "gdnc" / host_pack_name()
@@ -346,6 +348,17 @@ def check_update(env, fetched, data, toolchain, served, expect_fetched):
             raise CheckFailed("update: the update was not kept apart from the cache until the next export")
         if "GDNC: the newer GDNC release is downloaded" not in opened.stdout:
             raise CheckFailed(f"update: the editor did not report the update\n{opened.stdout[-3000:]}")
+        # Opened again before any export: nothing newer than the waiting
+        # update is fetched; a newer release replaces it.
+        fetched.clear()
+        opened = open_editor_until(env, "GDNC: no newer GDNC release", verbose=True)
+        if opened.returncode != 0 or [path for path in fetched if path.endswith(".zip")]:
+            raise CheckFailed(f"update: with release 3 waiting, opening the editor fetched {sorted(fetched)}\n{opened.stdout[-3000:]}")
+        serve_packs(toolchain, served, "release 3.1")
+        opened = open_editor_until(env, "GDNC: the newer GDNC release is downloaded")
+        if opened.returncode != 0 or not (update / "VERSION").read_text().endswith("release 3.1\n") or not (installed / "VERSION").read_text().endswith("release 2\n"):
+            raise CheckFailed(f"update: release 3.1 did not replace the waiting release 3\n{opened.stdout[-3000:]}")
+        fetched.clear()
         check_addon_update(env, served, extension, (update / "BRIDGE").read_text().strip())
         fetched.clear()
         extension.write_text(original)
@@ -354,8 +367,8 @@ def check_update(env, fetched, data, toolchain, served, expect_fetched):
         if "GDNC: now using the newer GDNC release" not in result.stdout or update.exists():
             raise CheckFailed(f"update: the export did not switch to the update\n{result.stdout[-3000:]}")
         for version in (installed / "VERSION", installed / "runtime" / "macos-arm64" / "VERSION", installed / "runtime" / "windows-x86_64" / "VERSION"):
-            if not version.read_text().endswith("release 3\n"):
-                raise CheckFailed(f"update: {version} is not release 3's")
+            if not version.read_text().endswith("release 3.1\n"):
+                raise CheckFailed(f"update: {version} is not release 3.1's")
         run_app("update", OUT / "Update.app")
     finally:
         extension.write_text(original)

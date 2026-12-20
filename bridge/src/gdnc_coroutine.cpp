@@ -182,6 +182,13 @@ struct ResumeCallable {
 	GDNCFunctionState *state;
 	uint32_t suspension; // The frame's await this connection resumes (CoroutineFrame::suspensions).
 
+	// The bound Variant keeps the state alive. Its first suspension has
+	// a constant generation, even if the callable is saved and used later.
+	static void first(void *p_self, const GDExtensionConstVariantPtr *p_args, GDExtensionInt p_argc, GDExtensionVariantPtr r_return, GDExtensionCallError *r_error) {
+		r_error->error = GDEXTENSION_CALL_OK;
+		static_cast<GDNCFunctionState *>(p_self)->resume((const Variant **)p_args, p_argc - 1, 1, *static_cast<Variant *>(r_return));
+	}
+
 	static void call(void *p_self, const GDExtensionConstVariantPtr *p_args, GDExtensionInt p_argc, GDExtensionVariantPtr r_return, GDExtensionCallError *r_error) {
 		const ResumeCallable *self = static_cast<const ResumeCallable *>(p_self);
 		r_error->error = GDEXTENSION_CALL_OK;
@@ -206,11 +213,16 @@ struct ResumeCallable {
 void make_resume_callable(GDNCFunctionState *p_state, uint32_t p_suspension, GDExtensionUninitializedTypePtr r_callable) {
 	static const char token = 0; // Not godot-cpp's own, by which its get_custom() would take this for a CallableCustom.
 	GDExtensionCallableCustomInfo2 info = {};
-	info.callable_userdata = new ResumeCallable{ p_state, p_suspension };
+	if (p_suspension == 1) {
+		info.callable_userdata = p_state;
+		info.call_func = &ResumeCallable::first;
+	} else {
+		info.callable_userdata = new ResumeCallable{ p_state, p_suspension };
+		info.call_func = &ResumeCallable::call;
+		info.free_func = &ResumeCallable::destroy;
+	}
 	info.token = const_cast<char *>(&token);
 	info.object_id = p_state->get_instance_id();
-	info.call_func = &ResumeCallable::call;
-	info.free_func = &ResumeCallable::destroy;
 	info.to_string_func = &ResumeCallable::to_string;
 	info.get_argument_count_func = &ResumeCallable::argument_count;
 	gdextension_interface::callable_custom_create2(r_callable, &info);
@@ -413,6 +425,12 @@ bool is_function_state(const Variant &p_value) {
 	return Object::cast_to<GDNCFunctionState>(existing_wrapper(held_object(p_value))) != nullptr;
 }
 
+static Await suspend_signal(CoroutineFrame *p_frame, Signal *awaited, GDExtensionObjectPtr p_owner, const StringName *p_name, String &r_error);
+
+Await await_signal(CoroutineFrame *p_frame, GDExtensionObjectPtr p_owner, const StringName &p_name, String &r_error) {
+	return suspend_signal(p_frame, nullptr, p_owner, &p_name, r_error);
+}
+
 Await await_object(CoroutineFrame *p_frame, const Variant &p_operand, String &r_error) {
 	// As OPCODE_AWAIT: a signal, or the `completed` signal of a coroutine's
 	// state (compiled, or an interpreted script's), is awaited; a freed
@@ -439,6 +457,24 @@ Await await_object(CoroutineFrame *p_frame, const Variant &p_operand, String &r_
 		assign(p_frame->await_result.get(), p_operand);
 		return Await::READY;
 	}
+	return suspend_signal(p_frame, awaited, nullptr, nullptr, r_error);
+}
+
+// Signal::connect() looks up the object by ID, then calls Object::connect().
+// A signal declared on self already has its receiver and interned name.
+static Error connect_self(GDExtensionObjectPtr p_owner, const StringName &p_name, const Callable &p_resume) {
+	static const GDExtensionMethodBindPtr connect = internal::get_method_bind(StringName("Object"), "connect", 1518946055);
+	if (!connect || !p_owner) {
+		return ERR_UNCONFIGURED;
+	}
+	const int64_t flags = Object::CONNECT_ONE_SHOT;
+	const void *args[] = { &p_name, &p_resume, &flags };
+	int64_t result = FAILED;
+	gdextension_interface::object_method_bind_ptrcall(connect, p_owner, args, &result);
+	return Error(result);
+}
+
+static Await suspend_signal(CoroutineFrame *p_frame, Signal *awaited, GDExtensionObjectPtr p_owner, const StringName *p_name, String &r_error) {
 	// The state's Variant, bound below, holds it. A new state's reference,
 	// the one make() gives it with, passes to that Variant; one awaiting
 	// again is held by the connection being emitted, which resumed it.
@@ -488,9 +524,9 @@ Await await_object(CoroutineFrame *p_frame, const Variant &p_operand, String &r_
 		*p_frame->stopped = CoroutineStop::WAITING;
 	}
 	remember_suspended(waiting);
-	if (awaited->connect(resume, Object::CONNECT_ONE_SHOT) != OK) {
+	if ((awaited ? awaited->connect(resume, Object::CONNECT_ONE_SHOT) : connect_self(p_owner, *p_name, resume)) != OK) {
 #ifdef DEBUG_ENABLED
-		r_error = "Error connecting to signal: " + String(awaited->get_name()) + " during await.";
+		r_error = "Error connecting to signal: " + String(awaited ? awaited->get_name() : *p_name) + " during await.";
 		forget_suspended(waiting);
 		if (p_frame->stopped != nullptr) {
 			*p_frame->stopped = CoroutineStop::RETURNED; // With the error's empty value.

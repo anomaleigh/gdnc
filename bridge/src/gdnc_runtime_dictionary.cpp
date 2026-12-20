@@ -75,15 +75,19 @@ bool get_keyed(const Variant &p_base, const Variant &p_index, Variant &r_ret) {
 // Dictionary untyped, so that ContainerTypeValidate::validate() passes it
 // through (objects aside: their class and script are checked). False,
 // having done nothing, for anything else.
-static bool dictionary_overwrite(const Variant &p_dictionary, const Variant &p_key, const Variant &p_value) {
+static bool can_overwrite(const Variant &p_dictionary, Variant::Type p_type) {
 	if (dictionary_layout.typed_value < 0) {
 		return false;
 	}
 	const uint8_t *dictionary = dictionary_private(p_dictionary);
 	int32_t typed;
 	std::memcpy(&typed, dictionary + dictionary_layout.typed_value, sizeof(typed));
-	const Variant::Type type = type_of(p_value);
-	if (pointer_in(dictionary, dictionary_layout.read_only) != nullptr || (typed != Variant::NIL && (typed != type || type == Variant::OBJECT))) {
+	return pointer_in(dictionary, dictionary_layout.read_only) == nullptr &&
+			(typed == Variant::NIL || (typed == p_type && p_type != Variant::OBJECT));
+}
+
+static bool dictionary_overwrite(const Variant &p_dictionary, const Variant &p_key, const Variant &p_value) {
+	if (!can_overwrite(p_dictionary, type_of(p_value))) {
 		return false;
 	}
 	const uint8_t *element;
@@ -92,6 +96,41 @@ static bool dictionary_overwrite(const Variant &p_dictionary, const Variant &p_k
 	}
 	assign(const_cast<Variant &>(dictionary_value(element)), p_value);
 	return true;
+}
+
+// One lookup for d[k] += amount or d[k] = d.get(k, default) + amount.
+// The element is borrowed only while writing trivial values. In particular,
+// releasing an Object from a previous temporary could invalidate the map.
+template <typename T>
+static bool add_number(const Variant &p_base, const Variant &p_key, T p_delta, Variant &r_old, Variant &r_sum) {
+	constexpr Variant::Type type = std::is_same_v<T, int64_t> ? Variant::INT : Variant::FLOAT;
+	if (type_of(p_base) != Variant::DICTIONARY || !is_trivial(type_of(r_old)) || !is_trivial(type_of(r_sum)) || !can_overwrite(p_base, type)) {
+		return false;
+	}
+	const uint8_t *element;
+	if (dictionary_element(p_base, p_key, element) != DictionaryFind::FOUND || type_of(dictionary_value(element)) != type) {
+		return false;
+	}
+	Variant &value = const_cast<Variant &>(dictionary_value(element));
+	const T old = to_native<T>(value);
+	T sum;
+	if constexpr (std::is_same_v<T, int64_t>) {
+		sum = wrap_add(old, p_delta);
+	} else {
+		sum = old + p_delta;
+	}
+	write_trivial(r_old, type, old);
+	write_trivial(r_sum, type, sum);
+	write_trivial(value, type, sum);
+	return true;
+}
+
+bool dictionary_add(const Variant &p_base, const Variant &p_key, int64_t p_delta, Variant &r_old, Variant &r_sum) {
+	return add_number(p_base, p_key, p_delta, r_old, r_sum);
+}
+
+bool dictionary_add(const Variant &p_base, const Variant &p_key, double p_delta, Variant &r_old, Variant &r_sum) {
+	return add_number(p_base, p_key, p_delta, r_old, r_sum);
 }
 
 bool set_keyed(Variant &r_base, const Variant &p_index, const Variant &p_value) {

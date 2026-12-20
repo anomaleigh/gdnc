@@ -137,6 +137,13 @@ MIRRORS = [
     ("packed_array_ref_base", "core/variant/variant.h", "block", r"struct PackedArrayRefBase \{", "bridge/src/gdnc_runtime_arrays.h: PackedLoop"),
     ("packed_array_ref", "core/variant/variant.h", "block", r"struct PackedArrayRef : public PackedArrayRefBase", "bridge/src/gdnc_runtime_values.h: internal_pointer()"),
     # String and StringName == (same_string(), same_name()).
+    ("variant_stringify_int", "core/variant/variant.cpp", "lines:8", r"^String Variant::stringify\(", "bridge/src/gdnc_runtime_builtins.h: stringify()"),
+    ("string_itos", "core/string/ustring.cpp", "block", r"^String itos\(", "bridge/src/gdnc_runtime_operators.cpp: write_decimal()"),
+    ("string_num_int64", "core/string/ustring.cpp", "block", r"^String String::num_int64\(", "bridge/src/gdnc_runtime_operators.cpp: write_decimal()"),
+    ("string_resize_extension", "core/extension/gdextension_interface.cpp", "block", r"^static GDExtensionInt gdextension_string_resize\(", "bridge/src/gdnc_runtime_operators.cpp: DecimalJoin"),
+    ("string_write_extension", "core/extension/gdextension_interface.cpp", "block", r"^static char32_t \*gdextension_string_operator_index\(", "bridge/src/gdnc_runtime_operators.cpp: DecimalJoin"),
+    ("string_join", "core/string/ustring.cpp", "block", r"^String String::join\(", "bridge/src/gdnc_runtime_operators.cpp: DecimalJoin"),
+    ("string_sprintf", "core/string/ustring.cpp", "block", r"^String String::sprintf\(", "bridge/src/gdnc_runtime_operators.cpp: format_decimal(); compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
     ("string_equal", "core/string/ustring.cpp", "block", r"^bool String::operator==\(const String &p_str\) const", "bridge/src/gdnc_runtime_arrays.h: same_string()"),
     ("span_equal", "core/templates/span.h", "block", r"^bool operator==\(const Span<LHS> &p_lhs, const Span<RHS> &p_rhs\)", "bridge/src/gdnc_runtime_arrays.h: same_string(); bridge/src/gdnc_runtime_operators.cpp: same_packed()"),
     ("string_length", "core/string/ustring.h", "block", r"_FORCE_INLINE_ int length\(\) const", "bridge/src/gdnc_runtime_arrays.h: string_length()"),
@@ -153,6 +160,9 @@ MIRRORS = [
     ("register_string_op", "core/variant/variant_op.cpp", "define", r"^#define register_string_op\(", "bridge/src/gdnc_runtime_operators.cpp: evaluate_native_in()"),
     # A signal of the script emitted through Object.emit_signal
     # (emit_own_signal_emit()), as Signal.emit() would.
+    ("signal_connect", "core/variant/callable.cpp", "block", r"^Error Signal::connect\(", "bridge/src/gdnc_coroutine.cpp: connect_self()"),
+    ("object_connect", "core/object/object.cpp", "lines:1", r"^Error Object::connect\(", "bridge/src/gdnc_coroutine.cpp: connect_self()"),
+    ("object_connect_binding", "core/object/object.cpp", "lines:1", r'ClassDB::bind_method\(D_METHOD\("connect",', "bridge/src/gdnc_coroutine.cpp: connect_self()"),
     ("signal_emit", "core/variant/callable.cpp", "block", r"^Error Signal::emit\(", f"{EMITTER}: emit_own_signal_emit()"),
     ("object_emit_signal", "core/object/object.cpp", "block", r"^Error Object::_emit_signal\(", f"{EMITTER}: emit_own_signal_emit()"),
     # Dictionary reads with int, StringName and String keys in the engine's memory
@@ -401,13 +411,13 @@ MIRRORS = [
     # A call by name on an object with a compiled script reaches it with a nil result first (gdnc::call_named()).
     ("engine_variant_callp", "core/variant/variant_call.cpp", "block", r"^void Variant::callp\(", "bridge/src/gdnc_runtime_values.h: call_named()"),
     ("engine_scriptinstanceextension_callp", "core/object/script_language_extension.h", "block", r"virtual Variant callp\(const StringName &p_method, const Variant \*\*p_args, int p_argcount, Callable::CallError &r_error\) override \{", "bridge/src/gdnc_instance.cpp: call_member_named()"),
-    ("engine_object_get", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get\(", "bridge/src/gdnc_runtime_calls.cpp; bridge/src/gdnc_runtime_calls.h; bridge/src/gdnc_runtime_values.h; compiler/modules/gdnc/gdnc_emitter_members.cpp"),
+    ("engine_object_get", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get\(", "bridge/src/class_info.cpp; bridge/src/gdnc_runtime_calls.cpp; bridge/src/gdnc_runtime_calls.h; bridge/src/gdnc_runtime_values.h; compiler/modules/gdnc/gdnc_emitter_members.cpp"),
     ("engine_object_get_method_list", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_method_list\(", "bridge/src/gdnc_script.cpp"),
     ("engine_object_get_property_list", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_property_list\(", "bridge/src/gdnc_script.cpp"),
     ("engine_object_get_script", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_script\(", "bridge/src/gdnc_runtime_constants.h"),
     ("engine_object_get_signal_list", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_signal_list\(", "bridge/src/gdnc_script.cpp"),
     ("engine_object_is_class", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::is_class\(", "bridge/src/gdnc_runtime_constants.h"),
-    ("engine_object_set", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::set\(", "bridge/src/gdnc_instance.cpp; bridge/src/gdnc_runtime_values.h"),
+    ("engine_object_set", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::set\(", "bridge/src/gdnc_instance.cpp; bridge/src/gdnc_runtime_calls.cpp; bridge/src/gdnc_runtime_values.h; bridge/src/class_info.cpp"),
     ("engine_object_set_script", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::set_script\(", "bridge/src/gdnc_instance.cpp"),
     ("engine_object_to_string", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::to_string\(", "bridge/src/gdnc_coroutine.h"),
     ("engine_objectdb_get_instance", "core/object/object.h", "block", r"^\s+[^;()\n]*\bget_instance\([^;]*\{\s*$", "bridge/src/gdnc_callable.cpp; bridge/src/gdnc_coroutine.cpp"),
@@ -450,8 +460,8 @@ MIRRORS = [
     ("engine_variant_caster", "core/variant/variant_caster.h", "block", r"^struct VariantCaster \{", "compiler/modules/gdnc/gdnc_emitter_calls.cpp: property_argument()"),
     ("engine_variant_construct_registered", "core/variant/variant_construct.cpp", "block", r"^void Variant::_register_variant_constructors\(", "bridge/src/gdnc_runtime_types.cpp: cast_builtin(); bridge/src/gdnc_runtime_assign.cpp: construct_call()"),
     # An indexed engine property's accessor, called with its index first (gdnc::get/set_indexed_property()).
-    ("engine_object_get_native", "core/object/object.cpp", "block", r"^bool Object::get_native\(", "bridge/src/gdnc_runtime_calls.cpp: get_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
-    ("engine_object_set_native", "core/object/object.cpp", "block", r"^bool Object::set_native\(", "bridge/src/gdnc_runtime_calls.cpp: set_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
+    ("engine_object_get_native", "core/object/object.cpp", "block", r"^bool Object::get_native\(", "bridge/src/gdnc_runtime_values.h: get_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
+    ("engine_object_set_native", "core/object/object.cpp", "block", r"^bool Object::set_native\(", "bridge/src/gdnc_runtime_values.h: set_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
     # The interpreter's own message builders (static in gdscript_vm.cpp), which runtime messages copy.
     ("vm_get_var_type", "modules/gdscript/gdscript_vm.cpp", "block", r"^static String _get_var_type\(", "bridge/src/gdnc_runtime_errors.cpp: debug_type_name()"),
     ("vm_get_element_type", "modules/gdscript/gdscript_vm.cpp", "block", r"^static String _get_element_type\(", "bridge/src/gdnc_runtime_errors.cpp: element_type_name(); compiler/modules/gdnc/gdnc_emitter_operators.cpp: container_type_text()"),
@@ -595,7 +605,6 @@ NOT_COPIES = {
     "String::utf8": "called",
     "FileAccess::get_open_error": "called",
     "TLSOptions::client": "called",
-    "Variant::stringify": "called by str()",
     "Script::callp": "Script defines none: Object::callp, watched",
     "OPCODE_CALL_ASYNC": "shares OPCODE_CALL's handler, watched as vm_call",
     "ClassDB::get_method": "what OPCODE_CALL asks, watched as vm_call; not copied",

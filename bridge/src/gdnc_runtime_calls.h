@@ -57,6 +57,8 @@ enum class CoroutineStop : uint8_t {
 	// with the new state that took its frame (await_object()).
 	HANDED_ON,
 };
+// An immediately awaited signal declared by the receiver's script.
+Await await_signal(CoroutineFrame *p_frame, GDExtensionObjectPtr p_owner, const godot::StringName &p_name, godot::String &r_error);
 // await_begin() for a Signal or an object operand.
 Await await_object(CoroutineFrame *p_frame, const godot::Variant &p_operand, godot::String &r_error);
 
@@ -238,17 +240,18 @@ bool call_held_script_function(const godot::Variant &p_base, const godot::String
 // result. On failure, method_bind_error() describes it.
 inline bool ptrcall_method_bind(MethodBindCache &p_cache, const godot::Variant &p_base, const void **p_args, void *r_ret);
 bool ptrcall_method_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_base, const void **p_args, void *r_ret);
+bool resolve_property_access(PropertyCache &p_cache, GDExtensionObjectPtr p_base, bool p_set);
 // Reads (`r_value`) or writes (`p_value`) the property of `p_cache` on
 // `p_base` by ptrcall, where that is exactly what Object::get()/set() would
 // do. Returns false, having done nothing, where it is not (or the base is
 // not a valid object): the caller then takes the lookup by name.
-bool get_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, void *r_value);
-bool set_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, const void *p_value);
+inline bool get_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, void *r_value);
+inline bool set_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, const void *p_value);
 // The same for an indexed property (Light3D's light_energy is
 // get_param(PARAM_ENERGY)): the getter or setter takes `p_index` first, as
 // Object::get_native()/set_native() pass it.
-bool get_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, void *r_value);
-bool set_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, const void *p_value);
+inline bool get_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, void *r_value);
+inline bool set_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, const void *p_value);
 [[gnu::cold]] godot::String method_bind_error(const MethodBindCache &p_cache, const godot::Variant &p_base);
 
 // Calls a static engine method (e.g. FileAccess.file_exists) through its

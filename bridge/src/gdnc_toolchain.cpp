@@ -848,22 +848,29 @@ static String published_checksum(const String &p_name, const String &p_folder, S
 // editor counts it as left by an editor closed during its download.
 static const uint64_t STALE_STAGING_SECONDS = 24 * 3600;
 
-// Whether the published packs differ from the cached ones (the host pack and
-// each runtime in it); if so, downloads them all into a staging folder of
+// Whether the published packs differ from the newest ones here (the host
+// pack and each runtime in it): an update waiting in update_dir() if there
+// is one, else the cache. If so, downloads them all into a staging folder of
 // this process's own (other editors may be downloading too), then moves it
-// into update_dir(), where the next export finds it. Exports meanwhile use
-// the cache: the ToolchainLock is held only to read the cache and to move
-// the update into place.
+// into update_dir() in place of the one it was compared with, where the next
+// export finds it. Exports meanwhile use the cache: the ToolchainLock is
+// held only to read the cache and to move the update into place.
 static void check_for_update(const String &p_cache) {
 	const String update = update_dir();
 	const String staging = update + vformat(".%d", OS::get_singleton()->get_process_id());
 	PackedStringArray targets;
 	PackedStringArray cached; // The checksum of each pack: the host's, then each target's runtime's.
+	// A waiting update is never applied while the addon is from another
+	// release (apply_update()): compared with the cache instead, a newer
+	// release than it would never be found.
+	bool waiting = false;
 	{
 		const ToolchainLock lock(&prefetch_stopping);
-		if (prefetch_stopping || FileAccess::file_exists(update.path_join(UPDATE_READY))) {
+		if (prefetch_stopping) {
 			return;
 		}
+		waiting = FileAccess::file_exists(update.path_join(UPDATE_READY));
+		const String newest = waiting ? update : p_cache;
 		// Staging folders and checksums (published_checksum()) of editors
 		// closed during their download.
 		const String folder = update.get_base_dir();
@@ -885,16 +892,16 @@ static void check_for_update(const String &p_cache) {
 				DirAccess::remove_absolute(path);
 			}
 		}
-		const String runtimes = p_cache.path_join("runtime");
+		const String runtimes = newest.path_join("runtime");
 		for (const String &target : DirAccess::dir_exists_absolute(runtimes) ? DirAccess::get_directories_at(runtimes) : PackedStringArray()) {
 			// Not one install_pack() or discard_tree() left (`<target>.partial`, `.old.<pid>`).
-			if (!target.contains(".") && runtime_state(p_cache, target) == RUNTIME_MATCHING) {
+			if (!target.contains(".") && runtime_state(newest, target) == RUNTIME_MATCHING) {
 				targets.push_back(target);
 			}
 		}
-		cached.push_back(FileAccess::get_file_as_string(p_cache.path_join(PACK_CHECKSUM)));
+		cached.push_back(FileAccess::get_file_as_string(newest.path_join(PACK_CHECKSUM)));
 		for (const String &target : targets) {
-			cached.push_back(FileAccess::get_file_as_string(runtime_dir(p_cache, target).path_join(PACK_CHECKSUM)));
+			cached.push_back(FileAccess::get_file_as_string(runtime_dir(newest, target).path_join(PACK_CHECKSUM)));
 		}
 	}
 	String error;
@@ -930,8 +937,11 @@ static void check_for_update(const String &p_cache) {
 	}
 	{
 		const ToolchainLock lock(&prefetch_stopping);
-		if (prefetch_stopping || FileAccess::file_exists(update.path_join(UPDATE_READY))) {
-			remove_tree(staging); // Another editor's is there (or the editor is closing).
+		// Another editor's is there unless it is the one compared with (or the editor is closing).
+		const bool replaceable = !FileAccess::file_exists(update.path_join(UPDATE_READY)) ||
+				(waiting && FileAccess::get_file_as_string(update.path_join(PACK_CHECKSUM)) == cached[0]);
+		if (prefetch_stopping || !replaceable) {
+			remove_tree(staging);
 			return;
 		}
 		// An incomplete one from an older GDNC, if any.

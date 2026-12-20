@@ -158,7 +158,7 @@ GDExtensionBool instance_set(GDExtensionScriptInstanceDataPtr p_instance, GDExte
 	const uint64_t id = name_id(p_name);
 	if (!instance->compiled->set_hooks) {
 		// No _set() anywhere: the walk below in one lookup (CompiledClass::names).
-		const ScriptLevel::Name *found = instance->compiled->names.getptr(id);
+		const ScriptLevel::Name *found = instance->compiled->lookup_name(id);
 		if (found == nullptr || (found->kind != ScriptLevel::MEMBER && found->kind != ScriptLevel::STATIC)) {
 			return false;
 		}
@@ -195,7 +195,7 @@ GDExtensionBool instance_get(GDExtensionScriptInstanceDataPtr p_instance, GDExte
 	const uint64_t id = name_id(p_name);
 	if (!instance->compiled->get_hooks) {
 		// No _get() anywhere: the walk below in one lookup (CompiledClass::names).
-		const ScriptLevel::Name *found = instance->compiled->names.getptr(id);
+		const ScriptLevel::Name *found = instance->compiled->lookup_name(id);
 		return found != nullptr && name_value(instance, *found, p_name, ret);
 	}
 	if (const PropertyDesc *property = find_property(p_instance, p_name)) {

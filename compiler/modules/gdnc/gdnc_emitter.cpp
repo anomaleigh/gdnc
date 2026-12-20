@@ -1432,7 +1432,11 @@ bool ScriptEmitter::emit_await(const IROp &p_op) {
 	line(vformat("frame->resume_point = %d;", point));
 	line(vformat("frame->await_line = %d;", op_line));
 	line("gdnc::LocalString await_error;");
-	line(vformat("const gdnc::Await awaited = gdnc::await_begin(frame, gdnc::as_variant(%s), await_error.get());", read(address(p_op, "operand"))));
+	if (const StringName *signal = own_signal_awaits.getptr(current_op)) {
+		line(vformat("const gdnc::Await awaited = gdnc::await_signal(frame, self->owner.object(), %s, await_error.get());", cached_name(*signal)));
+	} else {
+		line(vformat("const gdnc::Await awaited = gdnc::await_begin(frame, gdnc::as_variant(%s), await_error.get());", read(address(p_op, "operand"))));
+	}
 	// A freed object, or a signal that cannot be connected to, stops the function.
 	line("if (awaited == gdnc::Await::FAILED) {");
 	depth++;
@@ -1761,6 +1765,7 @@ bool ScriptEmitter::emit_function(int p_index) {
 	lent_temporaries.clear();
 	lent_op = -1;
 	own_signal_emits.clear();
+	own_signal_awaits.clear();
 	lazy_defaults.clear();
 	paired_property_set = -1;
 	next_loop_id = 0;
@@ -1785,6 +1790,7 @@ bool ScriptEmitter::emit_function(int p_index) {
 	resume_points = 0;
 	native_arrays.clear();
 	range_checks.clear();
+	prior_reads.clear();
 	inferred_locals.clear();
 	numeric_reads.clear();
 	keyed_index_ops.clear();
@@ -2320,6 +2326,8 @@ bool ScriptEmitter::emit_ops_body() {
 	// declares it; later writes, deeper in that block, run after it.
 	int block_depth = 0;
 	HashMap<uint32_t, int> flag_set_at;
+	int dictionary_end = -1;
+	int join_end = -1;
 	for (int op_index = 0; op_index < function->ops.size(); op_index++) {
 		const IROp &op = function->ops[op_index];
 		current_op = op_index;
@@ -2370,8 +2378,43 @@ bool ScriptEmitter::emit_ops_body() {
 		}
 		current_line = op.line;
 		op_keeps_self_cache = false;
+		if ((op.op == StringName("get") || op.op == StringName("call_builtin_type")) && open_dictionary_add()) {
+			dictionary_end = op_index + 2;
+		}
+		if (op.op == StringName("start_for") && (join_end = decimal_join_end()) >= 0) {
+			const IRAddress &separator = address(function->ops[join_end], "base");
+			line("#ifndef DEBUG_ENABLED");
+			line("{");
+			line(vformat("gdnc::DecimalJoin joined(gdnc::as_variant(%s));", read(separator)));
+			line("#endif");
+		}
+		const bool decimal = op_index == join_end - 5;
+		const bool append = op_index == join_end - 4;
+		const bool join = op_index == join_end;
+		if (decimal || append || join) {
+			line("#ifdef DEBUG_ENABLED");
+		}
 		if (!emit_op(op)) {
 			return false;
+		}
+		if (decimal) {
+			line("#else");
+			line(vformat("joined.append(%s);", read(list(op, "args")[0])));
+			line(vformat("gdnc::clear(%s);", write(address(op, "target"))));
+		} else if (join) {
+			line("#else");
+			line(store(address(op, "target"), "joined.finish()"));
+			line("}");
+			join_end = -1;
+		}
+		if (decimal || append || join) {
+			line("#endif");
+		}
+		if (op_index == dictionary_end) {
+			depth--;
+			line("}");
+			depth--;
+			line("}");
 		}
 		// A local's flag for the debugger: written (a `for` writes its
 		// variable at the top of each pass), or, for an inferred local,

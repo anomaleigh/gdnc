@@ -260,6 +260,13 @@ struct CompiledClass {
 	// level only (an overridden method gives the same Callable), so one
 	// lookup gives the walk's answer.
 	godot::HashMap<uint64_t, ScriptLevel::Name> names;
+	// During duplication Godot asks the script about every native property.
+	// Reject definite misses before hashing. Collisions use the full table.
+	uint64_t name_bits = 0;
+	static uint64_t name_bit(uint64_t p_id) { return uint64_t(1) << ((p_id >> 5) & 63); }
+	const ScriptLevel::Name *lookup_name(uint64_t p_id) const {
+		return (name_bits & name_bit(p_id)) != 0 ? names.getptr(p_id) : nullptr;
+	}
 	bool get_hooks = false;
 	bool set_hooks = false;
 	// Whether any level has its own _validate_property().
@@ -285,6 +292,9 @@ struct CompiledClass {
 	// these names alive, so a StringName with one of these identities is that
 	// name.
 	godot::HashMap<uint64_t, const MethodDesc *> methods_by_id;
+	// Includes inherited hooks, just like methods_by_id.
+	bool has_get_hook = false;
+	bool has_set_hook = false;
 	godot::HashMap<uint64_t, const PropertyDesc *> properties_by_id;
 	godot::StringName ready_name; // "_ready", held for its identity.
 	godot::StringName base_name; // ClassInfo::base_type, made once for every new().

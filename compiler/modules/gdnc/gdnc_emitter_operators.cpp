@@ -110,7 +110,20 @@ bool ScriptEmitter::emit_value_operator(const IRAddress &p_target, Variant::Oper
 	// `%` formatting a String or StringName: OPERATOR_VALIDATED's evaluator,
 	// whose formatting errors are engine errors, the script going on.
 	if (p_op == Variant::OP_MODULE && p_right != nullptr && (left_type == Variant::STRING || left_type == Variant::STRING_NAME) && Variant::get_ptr_operator_evaluator(p_op, left_type, right_type) != nullptr) {
-		const String format = vformat("gdnc::format_validated(gdnc::as_variant(%s), gdnc::as_variant(%s), %%s);", read(p_left), read(*p_right));
+		// Numbered names and labels with one plain decimal placeholder.
+		// Leave flags, escaping, other operands and errors to Godot.
+		String format;
+		if (p_left.mode == Address::CONSTANT && p_left.fold.is_null() && p_left.constant.get_type() == Variant::STRING &&
+				right_type == Variant::INT && kind_of(p_right->type) == Kind::INT) {
+			const String pattern = p_left.constant;
+			const int at = pattern.find("%d");
+			if (at >= 0 && pattern.length() <= 64 && pattern.count("%") == 1) {
+				format = vformat("gdnc::format_decimal(gdnc::as_variant(%s), %d, %d, %s, %%s);", read(p_left), pattern.length(), at, read(*p_right));
+			}
+		}
+		if (format.is_empty()) {
+			format = vformat("gdnc::format_validated(gdnc::as_variant(%s), gdnc::as_variant(%s), %%s);", read(p_left), read(*p_right));
+		}
 		if (is_variant_variable(p_target)) {
 			line(vformat(format, write(p_target)));
 			return true;

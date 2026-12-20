@@ -1,0 +1,3 @@
+String itos(int64_t p_val) {
+	return String::num_int64(p_val);
+}

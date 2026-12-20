@@ -404,6 +404,13 @@ watches that exit (`vm_resumed_completed`), the cancel and
 `coroutine_thread_resume.gd`, `coroutine_reload.gd` and
 `coroutine_signal_callback.gd` cover them.
 
+For an immediately awaited signal declared on self, check `connect_self()`
+against the monitored `Signal::connect()` and `Object::connect()` signature
+and binding. Verify the hash and argument types against the generated
+godot-cpp Object wrapper. The first callback uses its bound state directly
+and resumes generation one. Later callbacks retain the suspension number.
+`await_self.gd` covers overlapping waits and the dynamic Signal fallback.
+
 **A script's methods and signals as values.** `on_ping` or `pinged` read
 as a value builds its Callable or Signal (the engine's constructor from an
 object and a name) straight into the Variant that receives it, then writes
@@ -420,6 +427,33 @@ new type. `mirror_check.py` watches `reference()`. No conformance test
 covers the order: only code run by the release itself (an object's
 `NOTIFICATION_PREDELETE`) could see it, by reading the variable whose
 object is being freed.
+
+**Integer strings and joins.** Review the monitored integer branch of
+`Variant::stringify()`, `itos()`, `String::num_int64()` and `String::join()`
+against `write_decimal()` and `DecimalJoin` in gdnc_runtime_operators.cpp.
+Check that the godot-cpp String resize operation still includes the trailing
+null and that ptrw returns writable UTF-32 storage. The compiler requires
+a fresh local array and a single join consumer. `string_decimal_join.gd`
+covers signed limits, empty and descending ranges, Unicode separators and
+cases that must retain the regular array.
+
+**Numbered node names.** Check the monitored `String::sprintf()` against
+`format_decimal()` for plain signed decimal formatting. Only a literal
+of at most 64 characters with one bare `%d` and an integer operand takes
+this path. `node_creation.gd` checks signed limits, Unicode, formatting
+fallbacks, String to StringName setters and duplication of inherited
+script properties. The name filter in `CompiledClass::lookup_name()`
+uses the same interned IDs as the full table and only rejects misses.
+If the table gains entries after `link_classes()`, update the filter too.
+
+**Engine property dispatch.** When the monitored `Object::get()` or
+`Object::set()` changes, check the order of script and extension hooks
+relative to native accessors. Review `direct_property()` in
+`gdnc_runtime_values.h` and `resolve_property_access()` in
+`gdnc_runtime_calls.cpp`. The fast path requires a validated script
+instance offset and a receiver with no script. For compiled scripts,
+`register_class()` records inherited `_get` and `_set` methods.
+`native_property_scripted.gd` exercises both paths at one call site.
 
 **Indexed engine properties.** A property sharing its accessor with
 others (`light_energy` is `get_param(PARAM_ENERGY)`) is read and written by
