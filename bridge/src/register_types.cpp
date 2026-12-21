@@ -60,6 +60,11 @@ void initialize_gdnc_module(ModuleInitializationLevel p_level) {
 	if (!precision_matches) {
 		return;
 	}
+#ifdef DEBUG_ENABLED
+	// Only in the debug library, which is the one the editor loads (an
+	// editor has the "debug" feature, never "release"): release games, which
+	// never reach this level, then ship none of the editor's code, which
+	// the linker drops unreferenced.
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		// The export plugin and the "Run Compiled" button; the runtime stays
 		// inactive in the editor. Internal (unexposed): the editor's
@@ -73,6 +78,7 @@ void initialize_gdnc_module(ModuleInitializationLevel p_level) {
 		EditorPlugins::add_by_type<GDNCEditorPlugin>();
 		return;
 	}
+#endif
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
@@ -194,10 +200,12 @@ void uninitialize_gdnc_module(ModuleInitializationLevel p_level) {
 	if (!precision_matches) {
 		return;
 	}
+#ifdef DEBUG_ENABLED // As in initialize_gdnc_module().
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		EditorPlugins::remove_by_type<GDNCEditorPlugin>();
 		return;
 	}
+#endif
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}

@@ -20,11 +20,13 @@ export presets, and the development toolchain bundle
   export works.
 - failure: a script the compiler refuses fails the export: a non-zero exit
   code, the compiler's message, and no library left behind.
-- linux: exports for Linux x86-64 and arm64 run in Docker and print the
-  expected output (x86-64 through Rosetta for Linux).
+- linux: exports for Linux x86-64 and arm64 ship the library as game.so,
+  named after the export, run in Docker and print the expected output
+  (x86-64 through Rosetta for Linux).
 - build-key: two exports compile in different per-build keys, and each
   game reports (with --verbose) the key fingerprint its export logged.
-- windows: an export for Windows contains the x86-64 DLL and no sources.
+- windows: an export for Windows contains the x86-64 DLL, named game.dll
+  after the export, and no sources.
   (It cannot be run here.)
 - stop-file: a build stopped mid-compile (the editor's Cancel) leaves no
   library, lock or broken object behind.
@@ -732,7 +734,9 @@ def check_failure(toolchain):
 PRESS_RUN_COMPILED = """@tool
 extends EditorPlugin
 # For tools/phase5_check.py: presses GDNC's Run Compiled button once the
-# editor is up, waits for the game it starts to end, then quits.
+# editor is up, waits for the game it starts to end, then quits. First it
+# changes main.gd in the script editor and leaves it unsaved: Run Compiled
+# saves it, as Play does, before it compiles.
 
 
 func _enter_tree() -> void:
@@ -741,6 +745,9 @@ func _enter_tree() -> void:
 
 func _press() -> void:
 	await get_tree().create_timer(1.0).timeout
+	EditorInterface.edit_script(load("res://main.gd"))
+	var code := EditorInterface.get_script_editor().get_current_editor().get_base_editor() as CodeEdit
+	code.text = code.text.replace('print("main ready, gold "', 'print("main ready (unsaved edit), gold "')
 	var button := _find(EditorInterface.get_base_control())
 	if button == null:
 		print("press-run-compiled: no Run Compiled button")
@@ -769,12 +776,15 @@ func _find(node: Node) -> Button:
 def check_run_compiled_button(toolchain, main_scene=True):
     """The editor's Run Compiled button runs the game compiled as the editor's
     Play button runs it (EditorRun, which prints the command under
-    --verbose), connected to the editor's debugger. Without a main scene,
-    where Play would ask for one and then run it interpreted, it says so and
-    runs nothing."""
+    --verbose), connected to the editor's debugger, with the script edit
+    left unsaved saved and compiled first. Without a main scene, where Play
+    would ask for one and then run it interpreted, it says so and runs
+    nothing."""
     plugin = PROJECT / "addons" / "press_run_compiled"
     settings = PROJECT / "project.godot"
     original = settings.read_text()
+    main_script = PROJECT / "main.gd"
+    original_main = main_script.read_text()
     plugin.mkdir(parents=True, exist_ok=True)
     (plugin / "plugin.cfg").write_text('[plugin]\n\nname="Press Run Compiled"\ndescription="For tools/phase5_check.py."\nauthor="GDNC"\nversion="1"\nscript="plugin.gd"\n')
     (plugin / "plugin.gd").write_text(PRESS_RUN_COMPILED)
@@ -790,6 +800,7 @@ def check_run_compiled_button(toolchain, main_scene=True):
         result = subprocess.run([GODOT, "--headless", "--editor", "--verbose", "--path", str(PROJECT)], capture_output=True, text=True, timeout=600, env=env)
     finally:
         settings.write_text(original)
+        main_script.write_text(original_main)  # Saved with the edit.
         shutil.rmtree(plugin)
     output = result.stdout + result.stderr
     started = [line for line in output.splitlines() if line.startswith("Running: ")]
@@ -798,7 +809,7 @@ def check_run_compiled_button(toolchain, main_scene=True):
             raise CheckFailed(f"run-compiled-no-main-scene: Run Compiled did not refuse a project with no main scene (exit code {result.returncode})\n{output[-4000:]}")
         print("PASS run-compiled-no-main-scene")
         return
-    expected = ("GDNC: running the project compiled.", "Remote Debugger: Connected!", "GDNC: bridge active")
+    expected = ("GDNC: running the project compiled.", "Remote Debugger: Connected!", "GDNC: bridge active", "main ready (unsaved edit), gold")
     if result.returncode != 0 or len(started) != 1 or "--remote-debug" not in started[0] or not all(text in output for text in expected):
         raise CheckFailed(f"run-compiled-button: the game did not run compiled under the editor's debugger (exit code {result.returncode})\n{output[-4000:]}")
     print("PASS run-compiled-button")
@@ -955,8 +966,9 @@ def check_linux(toolchain):
         directory = LINUX / f"phase5-{arch}"
         shutil.rmtree(directory, ignore_errors=True)
         result = export(f"Linux {arch}", directory / "game", env)
-        if result.returncode != 0 or not (directory / zig_build.library_name(target, "template_debug")).exists():
-            raise CheckFailed(f"linux {arch}: export failed\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")
+        if result.returncode != 0 or not (directory / "game.so").exists() or list(directory.glob("libgdnc*")):
+            # The library ships under the export's name (issue #15), and the game below loads it.
+            raise CheckFailed(f"linux {arch}: export failed or did not ship game.so\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}\n{sorted(p.name for p in directory.glob('*'))}")
         expect_no_sources(directory / "game.pck")
         command = ["docker", "run", "--rm", "--platform", ARCHITECTURES[target][1], "-v", f"{LINUX}:/w", "ubuntu:26.04",
                    f"/w/{directory.name}/game", "--headless", "--main-pack", f"/w/{directory.name}/game.pck"]
@@ -995,8 +1007,8 @@ def check_windows(toolchain):
     env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
     directory = OUT / "windows"
     result = export("Windows", directory / "game.exe", env, release=True)
-    dll = directory / zig_build.library_name("windows-x86_64", "template_release")
-    if result.returncode != 0 or not dll.exists():
+    dll = directory / "game.dll"  # Named after the export (issue #15).
+    if result.returncode != 0 or not dll.exists() or list(directory.glob("libgdnc*")):
         raise CheckFailed(f"windows: export failed or has no DLL\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}\n{sorted(p.name for p in directory.glob('*'))}")
     header = dll.read_bytes()[:4096]
     pe = int.from_bytes(header[0x3C:0x40], "little")

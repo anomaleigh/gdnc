@@ -2035,92 +2035,350 @@ L3:
 L4:
 	ret
 
-== hot_dictionary_get (74 instructions)
-	sub	sp, sp, #0x30
-	stp	x20, x19, [sp, #0x10]
-	stp	x29, x30, [sp, #0x20]
-	add	x29, sp, #0x20
-	mov	x19, x3
-	mov	x20, x2
+== hot_dictionary_get (312 instructions)
+	sub	sp, sp, #0x70
+	stp	x20, x19, [sp, #0x50]
+	stp	x29, x30, [sp, #0x60]
+	add	x29, sp, #0x60
 	ldr	w8, [x1]
 	cmp	w8, #0x15
 	b.eq	L4
 	cmp	w8, #0x4
-	b.eq	L1
+	b.eq	L2
 	cmp	w8, #0x2
-	b.ne	L3
-	ldr	x2, [x1, #0x8]
-	add	x4, sp, #0x8
-	mov	w1, #0x2
-	mov	x3, #0x0
-	bl	gdnc::dictionary_element(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&)@BRANCH26
-	cbnz	w0, L2
-	b	L6
-L1:
-	add	x2, sp, #0x8
-	bl	gdnc::dictionary_string_element(godot::Variant const&, godot::Variant const&, unsigned char const*&)@BRANCH26
-	cbz	w0, L6
-L2:
-	cmp	w0, #0x1
-	b.ne	L3
-	mov	w9, #0xf7ef
-	movk	w9, #0x90, lsl #16
-	ldr	x8, [sp, #0x8]
-	ldr	w10, [x19]
-	mov	w11, #0x1
-	lsl	x10, x11, x10
-	tst	x10, x9
-	b.eq	L7
-	ldur	w10, [x8, #0x28]
-	lsr	x9, x9, x10
-	tbz	w9, #0x0, L7
-	ldur	q0, [x8, #0x28]
-	ldur	x8, [x8, #0x38]
-	str	x8, [x19, #0x10]
-	str	q0, [x19]
-	b	L9
-L3:
-	mov	w0, #0x0
-	b	L10
-L4:
+	b.ne	L15
+	adrp	x9, gdnc::dictionary_layout@GOT_LOAD_PAGE21
+	ldr	x9, [x9] ; gdnc::dictionary_layout@GOT_LOAD_PAGEOFF12
+	ldrb	w8, [x9]
+	cmp	w8, #0x1
+	b.ne	L15
+	ldr	x19, [x1, #0x8]
 	adrp	x8, gdnc::internal_inline_native@PAGE21
 	ldrb	w8, [x8] ; gdnc::internal_inline_native@PAGEOFF12
 	cmp	w8, #0x1
-	b.ne	L11
+	b.ne	L30
+	add	x0, x0, #0x8
+L1:
+	ldr	x10, [x0]
+	ldrsw	x8, [x9, #0x8]
+	ldr	w8, [x10, x8]
+	tst	w8, #0xfffffffd
+	b.ne	L15
+	mvn	x8, x19
+	add	x8, x8, x19, lsl #18
+	eor	x8, x8, x8, lsr #31
+	mov	w11, #0x15
+	mul	x8, x8, x11
+	eor	x8, x8, x8, lsr #11
+	add	x8, x8, x8, lsl #6
+	lsr	x11, x8, #22
+	eor	w8, w11, w8
+	cmp	w8, #0x1
+	csinc	w8, w8, wzr, hi
+	ldrsw	x9, [x9, #0x4]
+	add	x10, x10, x9
+	ldr	x9, [x10]
+	ldr	w11, [x10, #0x24]
+	cmp	x9, #0x0
+	ccmp	w11, #0x0, #0x4, ne
+	b.eq	L7
+	ldr	w11, [x10, #0x20]
+	cmp	w11, #0x1c
+	b.hi	L15
+	ldr	x10, [x10, #0x8]
+	adrp	x12, godot::hash_table_size_primes@PAGE21
+	add	x12, x12, #0x0 ; godot::hash_table_size_primes@PAGEOFF12
+	ldr	w11, [x12, x11, lsl #2]
+	udiv	w12, w8, w11
+	msub	w12, w12, w11, w8
+	add	w13, w12, #0x1
+	cmp	w13, w11
+	csinc	w13, wzr, w12, eq
+	ldr	w14, [x10, w12, uxtw #2]
+	cbz	w14, L7
+	cmp	w14, w8
+	b.ne	L12
+	ldr	x14, [x9, x12, lsl #3]
+	ldr	w15, [x14, #0x10]
+	cmp	w15, #0x2
+	b.ne	L12
+	ldr	x15, [x14, #0x18]
+	cmp	x15, x19
+	b.ne	L12
+	b	L27
+L2:
+	mov	x19, x2
+	sub	x2, x29, #0x18
+	mov	x20, x3
+	bl	gdnc::dictionary_string_element(godot::Variant const&, godot::Variant const&, unsigned char const*&)@BRANCH26
+	mov	x2, x19
+	mov	x3, x20
+	cbz	w0, L7
+	cmp	w0, #0x1
+	b.ne	L15
+	ldur	x14, [x29, #-0x18]
+L3:
+	mov	w8, #0xf7ef
+	movk	w8, #0x90, lsl #16
+	ldr	w9, [x3]
+	mov	w10, #0x1
+	lsl	x9, x10, x9
+	tst	x9, x8
+	b.eq	L8
+	ldur	w9, [x14, #0x28]
+	lsr	x8, x8, x9
+	tbz	w8, #0x0, L8
+	ldur	q0, [x14, #0x28]
+	ldur	x8, [x14, #0x38]
+	str	x8, [x3, #0x10]
+	str	q0, [x3]
+	mov	w0, #0x1
+	b	L16
+L4:
+	adrp	x19, gdnc::internal_inline_native@PAGE21
+	ldrb	w8, [x19] ; gdnc::internal_inline_native@PAGEOFF12
+	cmp	w8, #0x1
+	b.ne	L28
 	add	x8, x1, #0x8
 L5:
-	ldr	x3, [x8]
-	add	x4, sp, #0x8
-	mov	w1, #0x15
-	mov	x2, #0x0
-	bl	gdnc::dictionary_element(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&)@BRANCH26
-	cbnz	w0, L2
+	adrp	x10, gdnc::dictionary_layout@GOT_LOAD_PAGE21
+	ldr	x10, [x10] ; gdnc::dictionary_layout@GOT_LOAD_PAGEOFF12
+	ldrb	w9, [x10]
+	cmp	w9, #0x1
+	b.ne	L15
+	ldr	x8, [x8]
+	ldrb	w9, [x19] ; gdnc::internal_inline_native@PAGEOFF12
+	cmp	w9, #0x1
+	b.ne	L29
+	add	x0, x0, #0x8
 L6:
-	mov	x0, x19
-	mov	x1, x20
-	b	L8
+	ldr	x11, [x0]
+	ldrsw	x9, [x10, #0x8]
+	ldr	w9, [x11, x9]
+	cmp	w9, #0x15
+	ccmp	w9, #0x0, #0x4, ne
+	b.ne	L15
+	cbz	x8, L15
+	ldrsw	x9, [x10, #0xc]
+	ldr	w9, [x8, x9]
+	cmp	w9, #0x1
+	csinc	w9, w9, wzr, hi
+	ldrsw	x10, [x10, #0x4]
+	add	x11, x11, x10
+	ldr	x10, [x11]
+	ldr	w12, [x11, #0x24]
+	cmp	x10, #0x0
+	ccmp	w12, #0x0, #0x4, ne
+	b.ne	L14
 L7:
-	add	x1, x8, #0x28
-	mov	x0, x19
+	mov	x0, x3
+	mov	x1, x2
+	b	L9
 L8:
-	bl	gdnc::assign_counted(godot::Variant&, godot::Variant const&)@BRANCH26
+	add	x1, x14, #0x28
+	mov	x0, x3
 L9:
+	bl	gdnc::assign_counted(godot::Variant&, godot::Variant const&)@BRANCH26
 	mov	w0, #0x1
+	b	L16
 L10:
-	ldp	x29, x30, [sp, #0x20]
-	ldp	x20, x19, [sp, #0x10]
-	add	sp, sp, #0x30
-	ret
+	cmp	w12, w14
+	ccmp	w13, w14, #0x2, hs
+	b.hs	L7
 L11:
+	add	w14, w13, #0x1
+	cmp	w14, w11
+	csinc	w13, wzr, w13, eq
+L12:
+	ldr	w14, [x10, w13, uxtw #2]
+	cbz	w14, L7
+	cmp	w14, w8
+	b.ne	L13
+	ldr	x14, [x9, x13, lsl #3]
+	ldr	w15, [x14, #0x10]
+	cmp	w15, #0x2
+	b.ne	L11
+	ldr	x15, [x14, #0x18]
+	cmp	x15, x19
+	b.ne	L11
+	b	L27
+L13:
+	udiv	w15, w14, w11
+	msub	w14, w15, w11, w14
+	cmp	w13, w12
+	b.lo	L10
+	cmp	w12, w14
+	ccmp	w13, w14, #0x0, lo
+	b.lo	L11
+	b	L7
+L14:
+	ldr	w12, [x11, #0x20]
+	cmp	w12, #0x1c
+	b.ls	L17
+L15:
+	mov	w0, #0x0
+L16:
+	ldp	x29, x30, [sp, #0x60]
+	ldp	x20, x19, [sp, #0x50]
+	add	sp, sp, #0x70
+	ret
+L17:
+	ldr	x11, [x11, #0x8]
+	adrp	x13, godot::hash_table_size_primes@PAGE21
+	add	x13, x13, #0x0 ; godot::hash_table_size_primes@PAGEOFF12
+	ldr	w12, [x13, x12, lsl #2]
+	udiv	w13, w9, w12
+	msub	w13, w13, w12, w9
+	add	w14, w13, #0x1
+	cmp	w14, w12
+	csinc	w15, wzr, w13, eq
+	ldr	w14, [x11, w13, uxtw #2]
+	cbz	w14, L7
+	cmp	w14, w9
+	b.ne	L19
+	ldr	x14, [x10, x13, lsl #3]
+	mov	x0, x14
+	ldr	w16, [x0, #0x10]!
+	cmp	w16, #0x4
+	b.eq	L15
+	cmp	w16, #0x15
+	b.ne	L19
+	ldrb	w16, [x19] ; gdnc::internal_inline_native@PAGEOFF12
+	tbz	w16, #0x0, L31
+	add	x0, x14, #0x18
+L18:
+	ldr	x16, [x0]
+	cmp	x16, x8
+	b.eq	L27
+L19:
+	ldr	w14, [x11, w15, uxtw #2]
+	cbz	w14, L7
+	adrp	x16, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
+	ldr	x16, [x16] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
+	b	L22
+L20:
+	cmp	w13, w14
+	ccmp	w15, w14, #0x0, lo
+	b.hs	L7
+L21:
+	add	w14, w15, #0x1
+	cmp	w14, w12
+	csinc	w15, wzr, w15, eq
+	ldr	w14, [x11, w15, uxtw #2]
+	cbz	w14, L7
+L22:
+	cmp	w14, w9
+	b.ne	L23
+	ldr	x14, [x10, x15, lsl #3]
+	mov	x0, x14
+	ldr	w17, [x0, #0x10]!
+	cmp	w17, #0x15
+	b.eq	L24
+	cmp	w17, #0x4
+	b.ne	L21
+	b	L15
+L23:
+	udiv	w17, w14, w12
+	msub	w14, w17, w12, w14
+	cmp	w15, w13
+	b.hs	L20
+	cmp	w13, w14
+	ccmp	w15, w14, #0x2, hs
+	b.lo	L21
+	b	L7
+L24:
+	ldrb	w17, [x19] ; gdnc::internal_inline_native@PAGEOFF12
+	cmp	w17, #0x1
+	b.ne	L26
+	add	x0, x14, #0x18
+L25:
+	ldr	x17, [x0]
+	cmp	x17, x8
+	b.ne	L21
+	b	L27
+L26:
+	ldr	x16, [x16, #0xa8]
+	stp	x8, x3, [x29, #-0x28]
+	mov	x20, x2
+	str	w9, [sp, #0x1c]
+	str	x10, [sp, #0x30]
+	stp	x13, x11, [sp, #0x8]
+	str	w12, [sp, #0x2c]
+	str	x14, [sp, #0x20]
+	str	x15, [sp]
+	blr	x16
+	adrp	x16, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
+	ldr	x16, [x16] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
+	ldp	x15, x13, [sp]
+	ldr	x14, [sp, #0x20]
+	ldr	w12, [sp, #0x2c]
+	ldr	x11, [sp, #0x10]
+	ldr	x10, [sp, #0x30]
+	ldr	w9, [sp, #0x1c]
+	ldp	x8, x3, [x29, #-0x28]
+	mov	x2, x20
+	b	L25
+L27:
+	stur	x14, [x29, #-0x18]
+	b	L3
+L28:
 	adrp	x8, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
 	ldr	x8, [x8] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
 	ldr	x8, [x8, #0xa8]
-	str	x0, [sp]
+	stp	x0, x3, [x29, #-0x28]
 	mov	x0, x1
+	mov	x20, x2
 	blr	x8
+	mov	x2, x20
 	mov	x8, x0
-	ldr	x0, [sp]
+	ldp	x0, x3, [x29, #-0x28]
 	b	L5
+L29:
+	adrp	x9, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
+	ldr	x9, [x9] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
+	ldr	x9, [x9, #0xd8]
+	stp	x8, x3, [x29, #-0x28]
+	mov	x20, x2
+	blr	x9
+	adrp	x10, gdnc::dictionary_layout@GOT_LOAD_PAGE21
+	ldr	x10, [x10] ; gdnc::dictionary_layout@GOT_LOAD_PAGEOFF12
+	ldp	x8, x3, [x29, #-0x28]
+	mov	x2, x20
+	b	L6
+L30:
+	adrp	x8, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
+	ldr	x8, [x8] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
+	ldr	x8, [x8, #0xd8]
+	stur	x3, [x29, #-0x20]
+	mov	x20, x2
+	blr	x8
+	adrp	x9, gdnc::dictionary_layout@GOT_LOAD_PAGE21
+	ldr	x9, [x9] ; gdnc::dictionary_layout@GOT_LOAD_PAGEOFF12
+	mov	x2, x20
+	ldur	x3, [x29, #-0x20]
+	b	L1
+L31:
+	adrp	x16, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
+	ldr	x16, [x16] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
+	ldr	x16, [x16, #0xa8]
+	stp	x8, x3, [x29, #-0x28]
+	mov	x20, x2
+	str	w9, [sp, #0x1c]
+	str	x10, [sp, #0x30]
+	stp	x13, x11, [sp, #0x8]
+	str	w12, [sp, #0x2c]
+	str	x14, [sp, #0x20]
+	str	x15, [sp]
+	blr	x16
+	ldp	x15, x13, [sp]
+	ldr	x14, [sp, #0x20]
+	ldr	w12, [sp, #0x2c]
+	ldr	x11, [sp, #0x10]
+	ldr	x10, [sp, #0x30]
+	ldr	w9, [sp, #0x1c]
+	ldp	x8, x3, [x29, #-0x28]
+	mov	x2, x20
+	b	L18
 
 == hot_packed_loop_try_set (8 instructions)
 	ldr	x8, [x0, #0x8]

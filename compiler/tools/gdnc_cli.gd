@@ -139,8 +139,13 @@ extends SceneTree
 ## once per toolchain and flags by `build`. A header missing here still works,
 ## it is just parsed per file.
 const PCH_HEADER := "#include \"class_info.h\"\n#include \"gdnc_runtime.h\"\n#include <godot_cpp/variant/utility_functions.hpp>\n"
-## Runs the compiler jobs at low priority (macOS, Linux); Windows has none.
-const NICE := "/usr/bin/nice"
+## Runs the compiler jobs at low priority: macOS's scheduler barely weighs
+## `nice` but gives way to the user at the utility QoS class (measured: same
+## build time, the foreground got 2.6x the processor time). Windows has none.
+const LOW_PRIORITY: Dictionary[String, Array] = {
+	"/usr/sbin/taskpolicy": ["-c", "utility"],
+	"/usr/bin/nice": ["-n", "10"],
+}
 ## A generated file's include of another script's header.
 const GENERATED_INCLUDE := "#include \"script_"
 ## Targets built as several slices and combined: a universal macOS library,
@@ -641,6 +646,10 @@ func _build_in_cache(compiler: Object, cache: String, target: String, config: St
 	name_options["strip"] = config == "template_release"
 	name_options["split_loops"] = config == "template_release" and target.begins_with("web-")
 	_protect_with(name_options, key)
+	# A release game raises no GDScript warnings, so none fails a script
+	# there; off before the walk, which loads built-in scripts.
+	if config == "template_release":
+		compiler.call("ignore_warnings")
 	# The scripts the export ships: its files, and the built-in scripts of its scenes and resources.
 	# Left out before the walk, which loads scenes with built-in scripts:
 	# nothing a left-out file holds may reach the caches.
@@ -1249,19 +1258,23 @@ func _link_with_symbols(cc: String, link: PackedStringArray, target: String, con
 
 
 ## Runs `program` once per argument list in `jobs`, one at a time per
-## processor but one, at low priority where the system has `nice`, so an
+## processor but one, at low priority where the system allows, so an
 ## export leaves the editor and the rest of the machine responsive while
 ## it compiles (requirements.md, export). Returns the output of the first
 ## failure, or "".
 func _run_parallel(program: String, jobs: Array[PackedStringArray]) -> String:
-	if FileAccess.file_exists(NICE):
-		var niced: Array[PackedStringArray] = []
+	for runner: String in LOW_PRIORITY:
+		if not FileAccess.file_exists(runner):
+			continue
+		var lowered: Array[PackedStringArray] = []
 		for job in jobs:
-			var args := PackedStringArray(["-n", "10", program])
+			var args := PackedStringArray(LOW_PRIORITY[runner])
+			args.append(program)
 			args.append_array(job)
-			niced.append(args)
-		jobs = niced
-		program = NICE
+			lowered.append(args)
+		jobs = lowered
+		program = runner
+		break
 	var state := { "next": 0, "failure": "" }
 	var mutex := Mutex.new()
 	var worker := func() -> void:
@@ -1677,13 +1690,15 @@ func _symbolize(args: PackedStringArray) -> int:
 	var functions: Array = info_dict["functions"]
 
 	# Godot's crash handlers print "[<n>] <address> (<module>+<offset>) - <symbol>"
-	# (platform/*/crash_handler_*.cpp), offsets in hex without 0x.
-	var frame_pattern := RegEx.create_from_string("^\\[(\\d+)\\] \\S+ \\((libgdnc[^+()]*)\\+(?:0x)?([0-9a-fA-F]+)\\)")
+	# (platform/*/crash_handler_*.cpp), offsets in hex without 0x. The module
+	# is the library's file name, which may hold parentheses ("Game (3D).dll").
+	var frame_pattern := RegEx.create_from_string("^\\[(\\d+)\\] \\S+ \\((.+?)\\+(?:0x)?([0-9a-fA-F]+)\\) - ")
+	var names := _library_names(symbols, library)
 	var lines := text.split("\n")
 	var frames := {}  # Line index -> address to look up.
 	for n in lines.size():
 		var frame := frame_pattern.search(lines[n].strip_edges())
-		if frame != null:
+		if frame != null and (frame.get_string(2).begins_with("libgdnc") or names.has(frame.get_string(2))):
 			# A return address is just after the call: look up the call.
 			frames[n] = maxi(frame.get_string(3).hex_to_int() - 1, 0)
 	var exact := _exact_lines(symbols, info_dict, frames.values())
@@ -1710,6 +1725,22 @@ func _symbolize(args: PackedStringArray) -> int:
 			var first_line: int = found["line"]  # JSON numbers parse as floats.
 			print("%s %s:%d in %s (the function's first line)" % [frame_number, found["source"], first_line, found["function"]])
 	return 0
+
+
+## The file names other than libgdnc... that the game's GDNC library of the
+## symbol files `symbols` may have in a crash log: the name a Windows or Linux
+## export shipped it under (its export record's `library=`, in `symbols` or
+## the build folder above a slice's), and that of `library` if given.
+func _library_names(symbols: String, library: String) -> PackedStringArray:
+	var names := PackedStringArray()
+	if not library.is_empty():
+		names.append(library.get_file())
+	for folder: String in [symbols, symbols.get_base_dir()]:
+		for line: String in FileAccess.get_file_as_string(folder.path_join("export.txt")).split("\n", false):
+			if line.begins_with("library="):
+				names.append(line.trim_prefix("library=").strip_edges())
+				return names
+	return names
 
 
 ## The symbol directory for a crash log `text`: by the build key fingerprint

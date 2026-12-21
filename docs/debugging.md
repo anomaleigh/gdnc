@@ -211,7 +211,8 @@ never deleted; delete the ones you no longer need. See also
 [profiling.md](profiling.md).
 
 When a release game crashes, Godot prints a backtrace whose GDNC frames
-read `[4] 7f3a2b1c (libgdnc.linux.template_release.x86_64.so+43510) - ???`.
+read `[4] 7f3a2b1c (Game.x86_64.so+43510) - ???` (a Windows or Linux
+game's library has the export's name; elsewhere it is `libgdnc...`).
 Save the log and run:
 
 ```sh

@@ -112,6 +112,10 @@ bool update_addon();
 void remove_replaced_addon_files();
 void start_prefetch();
 void stop_prefetch();
+// Whether this editor was started to export from the command line
+// (`--export-release`, `--export-debug`, `--export-pack`...), with or
+// without --headless.
+bool command_line_export();
 
 // Builds the open project's GDNC library for p_target and p_config
 // (template_debug or template_release) at the absolute path p_library, with

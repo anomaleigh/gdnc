@@ -7,9 +7,9 @@
 
 #include <godot_cpp/classes/confirmation_dialog.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
-#include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/editor_file_system.hpp>
 #include <godot_cpp/classes/editor_interface.hpp>
+#include <godot_cpp/classes/editor_settings.hpp>
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/image.hpp>
@@ -18,6 +18,7 @@
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/resource_uid.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
+#include <godot_cpp/classes/script_editor.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/timer.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -27,10 +28,10 @@ using namespace godot;
 static const char *const RUN_COMPILED_TOOLTIP = "Run Compiled (GDNC): compile the project and run the compiled build.";
 
 GDNCEditorPlugin::GDNCEditorPlugin() {
-	// Here rather than in _enter_tree(): extension editor plugins are created
-	// before GDScript registers its export plugin (EditorNode::EditorNode()
-	// in editor/editor_node.cpp), so this one runs first and can skip .gd
-	// files before GDScript turns them into .gdc (gdnc_export_plugin.h).
+	// Export plugins run sorted by name (EditorExportPlatform::
+	// export_project_files()): "GDNC" comes before "GDScript", so this one
+	// skips .gd files before GDScript turns them into .gdc
+	// (gdnc_export_plugin.h), but after "GDExtension".
 	export_plugin.instantiate();
 	add_export_plugin(export_plugin);
 }
@@ -65,7 +66,8 @@ void GDNCEditorPlugin::_exit_tree() {
 	// has already set that code when the tree is torn down; quitting again
 	// only replaces it (SceneTree::quit() in scene/main/scene_tree.cpp sets
 	// the OS exit code at once; OS.exit_code is not exposed to extensions).
-	if (GDNCExportPlugin::any_export_failed && DisplayServer::get_singleton()->get_name() == "headless") {
+	// With or without --headless: CI under a virtual display has a window.
+	if (GDNCExportPlugin::any_export_failed && gdnc::command_line_export()) {
 		get_tree()->quit(1);
 	}
 
@@ -172,6 +174,14 @@ void GDNCEditorPlugin::run_compiled() {
 	// (EditorRunBar::play_main_scene()), but before the build: it holds the
 	// library the build replaces, which Windows will not replace in use.
 	EditorInterface::get_singleton()->stop_playing_scene();
+	// Saved as Play saves before it runs the game, when the editor setting
+	// asks (EditorNode::try_autosave()): scenes, then scripts. Here before
+	// the build reads the files; play_main_scene() saving them only after
+	// would run the scripts as they were last saved.
+	if (bool(EditorInterface::get_singleton()->get_editor_settings()->get_setting("run/auto_save/save_before_running"))) {
+		EditorInterface::get_singleton()->save_all_scenes();
+		EditorInterface::get_singleton()->get_script_editor()->save_all_scripts();
+	}
 	String error;
 	const String target = gdnc::target_for(OS::get_singleton()->get_name(), Engine::get_singleton()->get_architecture_name());
 	const String library = target.is_empty() ? String() : gdnc::library_path(gdnc::editor_runtime_features(), error);

@@ -1,0 +1,23 @@
+void GDScriptParser::push_warning(int p_start_line, int p_start_column, int p_end_line, int p_end_column, GDScriptWarning::Code p_code, const Vector<String> &p_symbols) {
+	ERR_FAIL_INDEX(p_code, GDScriptWarning::WARNING_MAX);
+
+	if (is_project_ignoring_warnings || is_script_ignoring_warnings) {
+		return;
+	}
+
+	const GDScriptWarning::WarnLevel warn_level = warning_levels[p_code];
+	if (warn_level == GDScriptWarning::IGNORE) {
+		return;
+	}
+
+	PendingWarning pw;
+	pw.start_line = p_start_line;
+	pw.start_column = p_start_column;
+	pw.end_line = p_end_line;
+	pw.end_column = p_end_column;
+	pw.code = p_code;
+	pw.treated_as_error = warn_level == GDScriptWarning::ERROR;
+	pw.symbols = p_symbols;
+
+	pending_warnings.push_back(pw);
+}

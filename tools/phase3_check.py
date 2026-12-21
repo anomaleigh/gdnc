@@ -292,6 +292,31 @@ def check_apostrophe_path():
     print("PASS apostrophe-path")
 
 
+def check_warnings_as_errors():
+    """A project treating GDScript warnings as errors: its release build compiles a script that breaks them, as a
+    release game loads it (release templates raise no warnings); its debug build fails with Godot's error, as a debug
+    game fails to load the script."""
+    project = EXPORTS / "Strict"
+    shutil.rmtree(project, ignore_errors=True)
+    try:
+        project.mkdir(parents=True)
+        (project / "project.godot").write_text("config_version=5\n\n[debug]\n\ngdscript/warnings/untyped_declaration=2\n"
+                                               "gdscript/warnings/inferred_declaration=2\n")
+        (project / "tool.gd").write_text("extends RefCounted\n\n\nfunc total() -> int:\n\tvar sum := 0\n\tfor k in [1, 2]:\n\t\tsum += k\n\treturn sum\n")
+        import_project(project)
+        for config in ("template_release", "template_debug"):
+            library = project / f"lib{config}.dylib"
+            built = gdnc_command(project, "build", "--toolchain", os.environ["GDNC_TOOLCHAIN"], "--target", "macos-arm64", "--config", config, str(library))
+            output = built.stdout + built.stderr
+            if config == "template_release" and (built.returncode != 0 or not library.exists() or "SCRIPT ERROR" in output):
+                raise CheckFailed(f"warnings-as-errors: the release build failed (exit code {built.returncode})\n{output[-3000:]}")
+            if config == "template_debug" and (built.returncode == 0 or 'Variable "sum" has an implicitly inferred static type. (Warning treated as error.)' not in output):
+                raise CheckFailed(f"warnings-as-errors: the debug build did not fail with Godot's error (exit code {built.returncode})\n{output[-3000:]}")
+    finally:
+        shutil.rmtree(project, ignore_errors=True)
+    print("PASS warnings-as-errors")
+
+
 EXCLUDING_PRESET = """\
 [preset.{index}]
 
@@ -684,6 +709,7 @@ def main():
         check_unload()
         check_library_folder_kept()
         check_apostrophe_path()
+        check_warnings_as_errors()
         check_excluded_scripts()
         check_clean_export()
         check_export_libraries()

@@ -38,7 +38,18 @@ struct ExportContext {
 	godot::String linked_template;
 	// Set by compile_scripts() when it fails; the export then fails with it.
 	godot::String error;
+	// Windows and Linux: the file name the game's library ships under beside
+	// the game, after the export file (shipped_library_name()); empty to ship
+	// it under the name the .gdextension gives it.
+	godot::String shipped_library;
 };
+
+// The file name a Windows or Linux game's library ships under, after the
+// export file `p_path`: `Game.exe` -> `Game.dll`, `Game.x86_64` ->
+// `Game.x86_64.so` (so two architectures in one folder keep apart). Empty
+// for other platforms, and for a .pck or .zip, which an export of the game
+// data alone writes and ships no library with.
+godot::String shipped_library_name(const godot::String &p_os, const godot::String &p_path);
 
 // Builds the game's library for every target of `p_context`, into the path
 // the project's GDNC .gdextension names (or linked_template), and its symbol files; sets

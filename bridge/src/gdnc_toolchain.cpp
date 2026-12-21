@@ -1149,6 +1149,15 @@ static void prefetch_work() {
 	check_addon(FileAccess::file_exists(update.path_join(UPDATE_READY)) ? update : toolchain);
 }
 
+bool command_line_export() {
+	for (const String &argument : OS::get_singleton()->get_cmdline_args()) {
+		if (argument.begins_with("--export-")) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void start_prefetch() {
 	if (prefetch_thread.is_valid() || host_target().is_empty() || !local_toolchain().is_empty()) {
 		return;
@@ -1156,10 +1165,8 @@ void start_prefetch() {
 	// A command-line export (CI) runs once and quits: it downloads what its
 	// targets need itself (find_toolchain()), and would only wait behind a
 	// download of this machine's runtime, or of an update it never uses.
-	for (const String &argument : OS::get_singleton()->get_cmdline_args()) {
-		if (argument.begins_with("--export-")) {
-			return;
-		}
+	if (command_line_export()) {
+		return;
 	}
 	// godot-cpp registers each engine singleton on its first lookup, which is
 	// not thread-safe: look up here the one only the thread would use first.

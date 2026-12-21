@@ -5,6 +5,40 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc6.5 for Godot 4.8 (2026-12-21)
+
+### Changed
+
+- **Release libraries are smaller.** They no longer carry the editor's
+  code, which only the editor uses (a test project's release library went
+  from 1.43 MB to 1.11 MB).
+- **The Mac stays responsive while GDNC compiles.** Compiling now runs at
+  macOS's low "utility" priority rather than `nice`, which macOS barely
+  heeds: builds take the same time, and other apps got 2.6 times the
+  processor time during a test build.
+- **A Windows or Linux game's library is named after the game.** An
+  export to `Game.exe` ships `Game.dll` beside it, and one to `Game.x86_64`
+  ships `Game.x86_64.so`, in place of `libgdnc...` (raised by Barugon on
+  GitHub). `gdnc symbolize` reads crash logs under either name.
+- **Dictionary reads with int and StringName keys are faster** in
+  compiled untyped code: `for key in dict`, `dict[key]`, `has()` and
+  `get()` look the key up inline (a benchmark counting keys took a third
+  less time).
+
+### Fixed
+
+- **Run Compiled runs your latest edits.** It now saves scripts and scenes
+  before it compiles, as the editor's Play does, so a change not yet saved
+  is part of the build.
+- **Release exports build when a script breaks a warning the project
+  treats as an error.** A release game raises no GDScript warnings, so it
+  loads such a script; the release build now compiles it too, where it
+  stopped the export with no library. A debug build still fails on it,
+  as a debug game fails to load it.
+- **A failed command-line export now exits with an error** when the editor
+  runs with a window too (for example in CI under a virtual display), not
+  only with `--headless`.
+
 ## 1.0.0-rc6.4 for Godot 4.8 (2026-12-20)
 
 ### Changed

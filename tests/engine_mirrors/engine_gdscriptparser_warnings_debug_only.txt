@@ -1,0 +1,4 @@
+	void push_error(const String &p_message, const GDScriptTokenizer::Token &p_origin);
+
+#ifdef DEBUG_ENABLED
+public:

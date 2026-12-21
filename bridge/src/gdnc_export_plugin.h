@@ -11,7 +11,9 @@
 //     (gdnc_export_files.h), for the preset's platform and
 //     architecture with `gdnc build` (debug or release follows "Export With
 //     Debug"), into the path the project's GDNC .gdextension names, which
-//     Godot's own GDExtension export then ships;
+//     Godot's own GDExtension export then ships; for Windows and Linux,
+//     GDNC ships it instead, under the export file's name (`Game.dll`,
+//     `Game.x86_64.so`), with a .gdextension naming that file;
 //   - adds the "gdnc" feature, which activates the runtime bridge in the
 //     exported game (register_types.cpp);
 //   - leaves every .gd file out;
@@ -61,6 +63,11 @@ class GDNCExportPlugin : public godot::EditorExportPlugin {
 	// the template that holds both, which _get_export_options_overrides()
 	// gives Godot in place of the preset's.
 	godot::String linked_template;
+	// The copy of the library Godot's GDExtension plugin ships beside the
+	// game under the project's name, when GDNC ships it under the game's:
+	// that plugin sorts first by name, so skip() comes too late to stop it,
+	// and _export_end(), after the copy, removes it.
+	godot::String unshipped_library;
 	// Sets linked_template, and has Godot ask for the overrides again.
 	void set_linked_template(const godot::String &p_path);
 

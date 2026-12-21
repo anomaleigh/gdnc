@@ -411,6 +411,41 @@ The figures before the latest, and what changed since. Every earlier
 measurement, newest first, is in [benchmarks-history.md](benchmarks-history.md),
 with the work behind each speed-up (code placement among it).
 
+## Dictionary lookups always inline (2026-12-21)
+
+The native Dictionary lookup for int and StringName keys is now always
+inlined where a key's type is checked (`dictionary_element()`), as is
+`Dictionary.has()` beside `get()`. Before, clang's own choice
+sat just under its limit (a cost of 320 against 325): it left the lookup
+out of line in some compiled scripts' `for key in dict`, `dict[key]` and
+`has()`, and a different build flag or a small edit tipped the runtime's
+own copies out of line too. String keys keep their out-of-line lookup.
+
+Interleaved A/B against the previous build (five runs each, macOS arm64):
+
+| Benchmark | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| grit_count_keys | 10.0 ms | 6.6 ms | −34.6 % |
+| untyped_logic | 20.8 ms | 19.3 ms | −7.3 % |
+| dict_name_keys | 2.2 ms | 2.1 ms | −6.8 % |
+| dict_get_default | 12.2 ms | 11.7 ms | −4.5 % |
+
+Geometric mean over all benchmarks −0.65 % (three A/B rounds of this
+work, −0.62 % to −0.68 %).
+
+Not adopted: release builds at a real `-O3`. zig passes clang `-O2` for
+both `-O2` and `-O3` (`zig c++ -###` shows it), so release code has
+always been built at `-O2`; `-Xclang -O3` reaches clang. Measured with
+`layout_bench.py` (five layouts, 45 pairs) on top of the change above and
+with `get_named()` kept out of line, it gained 2.0 to 2.4 % over all
+benchmarks (game_folded_divisors −68 %, game_sieve_array −10 %,
+dynamic_calls −9 %), but game_typed_paths (+4.1 %), game_self_lambdas
+(+3.8 %), untyped_len (+3.3 %) and game_loops (+1.9 %) took longer at
+every layout. Their inlining and every optimisation remark clang records
+are the same at both levels, so no targeted fix was found. It was this
+work that showed how close the Dictionary lookup's inlining was to its
+limit.
+
 ## Integer text, strided writes, dictionary updates, property dispatch and awaits (2026-12-20)
 
 The work of 1.0.0-rc6.4: `str()` of an int writes its digits directly, and

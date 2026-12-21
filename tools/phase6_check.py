@@ -17,7 +17,8 @@ and the development toolchain bundle (tools/package_toolchain.py
 - export: a macOS release export stores its symbol files under its build
   key fingerprint; the game reports a null call with its main.gd line; and
   `gdnc symbolize` resolves a backtrace frame of the game's library, found
-  by --library and by the fingerprint. (A real crash would show macOS's
+  by --library and by the fingerprint, and under a Windows or Linux
+  export's recorded name, and leaves another module's frame. (A real crash would show macOS's
   "quit unexpectedly" dialog: Godot's crash handler ends in abort(). The
   frame is built from nm's address of the function instead.)
 - names: for tests/projects/phase3 and tests/projects/debugger, no name
@@ -327,6 +328,21 @@ def check_export(toolchain):
         output = gdnc(toolchain, CRASH, "symbolize", *args, str(crash))
         if f"[4] {expected}" not in output.stdout:
             raise CheckFailed(f"export: symbolize by {label} did not print '{expected}'\n{output.stdout[-2000:]}\n{output.stderr[-2000:]}")
+    # A Windows or Linux export ships the library under the game's name and
+    # records it (library=); that name may hold parentheses. Another module's
+    # frame at the same offset stays as it is.
+    export_record = store / "export.txt"
+    kept = export_record.read_text()
+    export_record.write_text(kept + "library=Crash (3D).x86_64.so\n")
+    try:
+        other = f"[5] 1043{address:06x} (libc.so.6+{address:x}) - ???"
+        crash = WORK / "crash.txt"
+        crash.write_text(f"GDNC: build key {fingerprint}\n{frame.replace(library.name, 'Crash (3D).x86_64.so')}\n{other}\n")
+        output = gdnc(toolchain, CRASH, "symbolize", str(crash))
+        if f"[4] {expected}" not in output.stdout or other not in output.stdout:
+            raise CheckFailed(f"export: symbolize of a library shipped as 'Crash (3D).x86_64.so' did not print '{expected}' and keep the libc frame\n{output.stdout[-2000:]}\n{output.stderr[-2000:]}")
+    finally:
+        export_record.write_text(kept)
     print("PASS export", flush=True)
     check_symbol_retention(toolchain, fingerprint)
 

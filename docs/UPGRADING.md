@@ -122,6 +122,15 @@ GDScript behaviours that exist only in editor builds. On every upgrade:
 - `conformance.py` compares against exported games, so a difference shows
   up as a failing test either way.
 
+GDScript warnings exist only in debug builds (`push_warning()` and the
+warning levels are under `#ifdef DEBUG_ENABLED` in
+`modules/gdscript/gdscript_parser.h`), so a release game loads a script
+that a project's settings make fail in the editor. The compiler, an editor
+build, turns them off for release builds (`GDNCCompiler::ignore_warnings()`,
+which sets `debug/gdscript/warnings/enable` and calls
+`GDScriptParser::update_project_settings()`); `mirror_check.py` watches all
+three, and phase3's `warnings-as-errors` builds such a script.
+
 ## The editor's documentation threads
 
 Engine patch `compiler/patches/0005-editor-help-shutdown-thread.patch`

@@ -25,7 +25,11 @@ default; the others are below. With it on, the export:
 2. writes the game's GDNC library to the path the project's GDNC
    `.gdextension` lists for the platform (in the addon,
    `addons/gdnc/bin/libgdnc.<platform>.template_<debug|release>...`).
-   Godot's own GDExtension export then ships it. The addon's
+   Godot's own GDExtension export then ships it, except on Windows and
+   Linux, where GDNC ships it beside the game under the export file's name
+   (`Game.exe` gets `Game.dll`, `Game.x86_64` gets `Game.x86_64.so`) with
+   a `.gdextension` naming that file. An export of the game data alone (a
+   `.pck` or `.zip`) keeps the `libgdnc` name, as it ships no library. The addon's
    `.gdextension` names the editor's libraries only, as Godot's Asset
    Library requires of a download: when it names none for the export, the
    export first adds a line for each export library at the end of its

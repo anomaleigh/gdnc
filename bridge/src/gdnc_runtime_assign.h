@@ -268,7 +268,7 @@ inline bool iter_next(const godot::Variant &p_container, godot::Variant &r_iter,
 			return false;
 	}
 }
-inline bool dictionary_has(const godot::Variant &p_dictionary, const godot::Variant &p_key, bool &r_has) {
+[[gnu::always_inline]] inline bool dictionary_has(const godot::Variant &p_dictionary, const godot::Variant &p_key, bool &r_has) {
 	const uint8_t *element;
 	const DictionaryFind found = dictionary_element(p_dictionary, p_key, element);
 	r_has = found == DictionaryFind::FOUND;

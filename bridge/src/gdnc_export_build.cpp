@@ -33,6 +33,9 @@ static void write_export_record(const String &p_symbols, const ExportContext &p_
 	file->store_string("# shipped=true keeps them; otherwise the next export for the same target and configuration replaces them.\n");
 	file->store_string(vformat("target=%s\nconfig=%s\npreset=%s\npath=%s\ndate=%s\nshipped=%s\n", String(",").join(p_context.targets), p_context.config, p_context.preset, p_context.path,
 			Time::get_singleton()->get_datetime_string_from_system(false, true), p_context.keep_symbols ? "true" : "false"));
+	if (!p_context.shipped_library.is_empty()) {
+		file->store_string("library=" + p_context.shipped_library + "\n"); // The name crash logs give it (`gdnc symbolize`).
+	}
 }
 
 // The keys and values of `p_folder`'s export record, or an empty Dictionary
@@ -62,6 +65,20 @@ static void remove_unshipped_symbols(const String &p_root, const String &p_curre
 			remove_tree(folder);
 		}
 	}
+}
+
+String shipped_library_name(const String &p_os, const String &p_path) {
+	const String extension = p_path.get_extension().to_lower();
+	if (extension == "pck" || extension == "zip") {
+		return String();
+	}
+	if (p_os == "Windows") {
+		return p_path.get_file().get_basename() + ".dll";
+	}
+	if (p_os == "Linux") {
+		return p_path.get_file() + ".so";
+	}
+	return String();
 }
 
 void compile_scripts(ExportContext &p_context) {

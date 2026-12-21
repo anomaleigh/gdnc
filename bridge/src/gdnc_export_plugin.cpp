@@ -8,6 +8,7 @@
 #include "gdnc_script.h"
 #include "gdnc_toolchain.h"
 
+#include <godot_cpp/classes/config_file.hpp>
 #include <godot_cpp/classes/crypto.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/file_access.hpp>
@@ -68,6 +69,9 @@ TypedArray<Dictionary> GDNCExportPlugin::_get_export_options(const Ref<EditorExp
 	return options;
 }
 
+// Where an export's library is copied under the game's name (_export_begin()).
+static const char *const SHIPPED_FOLDER = "res://.godot/gdnc/shipped";
+
 // The filter that leaves GDNC's addon out of an export: its .gdextension's folder.
 static String addon_filter() {
 	return gdnc::extension_file().get_base_dir().trim_prefix("res://") + "/*";
@@ -116,6 +120,10 @@ Dictionary GDNCExportPlugin::_get_export_options_overrides(const Ref<EditorExpor
 void GDNCExportPlugin::_export_end() {
 	ProjectSettings::get_singleton()->set_setting(COMPILED_SETTING, previous_compiled_setting);
 	ProjectSettings::get_singleton()->set_setting(VERSION_SETTING, previous_version_setting);
+	if (!unshipped_library.is_empty()) {
+		DirAccess::remove_absolute(unshipped_library);
+		unshipped_library = String();
+	}
 	if (!linked_template.is_empty()) {
 		DirAccess::remove_absolute(linked_template); // As large as the engine, and made again by each export.
 		set_linked_template(String());
@@ -212,6 +220,7 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 	context.keep_symbols = bool(get_option(KEEP_SYMBOLS));
 	context.preset = get_export_preset()->get_preset_name();
 	context.path = p_path;
+	context.shipped_library = gdnc::shipped_library_name(os, p_path);
 	const auto work = [&]() {
 		gdnc::compile_scripts(context);
 		if (gdnc::work_cancelled()) {
@@ -220,6 +229,21 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 	};
 	if (context.error.is_empty() && !gdnc::run_with_progress("Exporting", work, gdnc::stop_build)) {
 		context.error = "GDNC is already compiling the project (Run Compiled or another export); export again once it has finished.";
+	}
+	if (context.error.is_empty() && !context.shipped_library.is_empty()) {
+		// Godot copies a library beside the game under its own file name, so
+		// this copy has the game's (_export_file()). Only the current
+		// export's copy is kept.
+		const String folder = ProjectSettings::get_singleton()->globalize_path(SHIPPED_FOLDER);
+		DirAccess::make_dir_recursive_absolute(folder);
+		for (const String &old : DirAccess::get_files_at(folder)) {
+			DirAccess::remove_absolute(folder.path_join(old));
+		}
+		String unused;
+		const String built = ProjectSettings::get_singleton()->globalize_path(gdnc::library_path(gdnc::export_features(context.features, context.archs[0]), unused));
+		if (DirAccess::copy_absolute(built, folder.path_join(context.shipped_library)) != OK) {
+			context.error = "cannot copy " + built + " to " + folder.path_join(context.shipped_library) + ".";
+		}
 	}
 	if (!context.error.is_empty()) {
 		// The editor's export dialog shows the message; the command line
@@ -236,6 +260,34 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 void GDNCExportPlugin::_export_file(const String &p_path, const String &p_type, const PackedStringArray &p_features) {
 	if (!compiling()) {
 		return;
+	}
+	if (!context.shipped_library.is_empty() && context.error.is_empty() && p_path == gdnc::extension_file()) {
+		// The game's .gdextension names the library by the game's name, which
+		// Godot's loader finds beside the game by file name
+		// (OS_Unix/OS_Windows::open_dynamic_library()). Godot's GDExtension
+		// plugin has already seen this file (plugins run sorted by name,
+		// EditorExportPlatform::export_project_files()) and shipped the
+		// library under the project's name too; _export_end() removes that.
+		String unused;
+		const String library = gdnc::library_path(gdnc::export_features(context.features, context.archs[0]), unused);
+		Ref<ConfigFile> config;
+		config.instantiate();
+		bool named = false;
+		if (config->load(p_path) == OK && config->has_section("libraries")) {
+			for (const String &key : config->get_section_keys("libraries")) {
+				if (String(config->get_value("libraries", key)) == library) {
+					config->set_value("libraries", key, library.get_base_dir().path_join(context.shipped_library));
+					named = true;
+				}
+			}
+		}
+		if (named) { // Else Godot's plugin ships it under the project's name, as before.
+			skip();
+			add_file(p_path, config->encode_to_text().to_utf8_buffer(), false);
+			add_shared_object(String(SHIPPED_FOLDER).path_join(context.shipped_library), PackedStringArray(), String());
+			unshipped_library = context.path.get_base_dir().path_join(library.get_file());
+			return;
+		}
 	}
 	if (p_path.get_extension().to_lower() == "gd") { // Every script compile_project() found, in any case.
 		// Left out; where GDScript's export leaves `x.gdc` and `x.gd.remap`

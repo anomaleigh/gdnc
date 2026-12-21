@@ -386,12 +386,22 @@ void GDNCCompiler::_bind_methods() {
 	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("find_builtin_scripts", "file"), &GDNCCompiler::find_builtin_scripts);
 	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("skips_folder", "path"), &GDNCCompiler::skips_folder);
 	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("exit_with_parent", "pid"), &GDNCCompiler::exit_with_parent);
+	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("ignore_warnings"), &GDNCCompiler::ignore_warnings);
 	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("write_fat", "out", "slices"), &GDNCCompiler::write_fat);
 	ClassDB::bind_method(D_METHOD("dump_ir", "path"), &GDNCCompiler::dump_ir);
 	ClassDB::bind_method(D_METHOD("get_last_error"), &GDNCCompiler::get_last_error);
 	ClassDB::bind_method(D_METHOD("emit_cpp", "paths", "out_dir", "line_map", "strict", "strip_names"), &GDNCCompiler::emit_cpp, DEFVAL(false), DEFVAL(false), DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("names_report", "paths", "options"), &GDNCCompiler::names_report, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("report", "paths"), &GDNCCompiler::report);
+}
+
+// Release templates are built without DEBUG_ENABLED, where
+// GDScriptParser::push_warning() and the warning levels do not exist.
+// update_project_settings() applies the setting now: Godot's own call
+// (settings_changed) comes a frame later.
+void GDNCCompiler::ignore_warnings() {
+	ProjectSettings::get_singleton()->set_setting("debug/gdscript/warnings/enable", false);
+	GDScriptParser::update_project_settings();
 }
 
 bool GDNCCompiler::skips_folder(const String &p_path) {

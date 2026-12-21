@@ -175,12 +175,14 @@ inline int64_t dictionary_size(const godot::Variant &p_dictionary) {
 	return size;
 }
 
-inline DictionaryFind dictionary_element(const godot::Variant &p_dictionary, const godot::Variant &p_key, const uint8_t *&r_element) {
+// Forced inline: clang's own choice sat at its limit (cost 320 of 325), and
+// the next build flag or edit to tip it made get_keyed() and iter_next() 20-30 % slower.
+[[gnu::always_inline]] inline DictionaryFind dictionary_element(const godot::Variant &p_dictionary, const godot::Variant &p_key, const uint8_t *&r_element) {
 	switch (type_of(p_key)) {
 		case godot::Variant::INT:
-			return dictionary_element(p_dictionary, godot::Variant::INT, to_int(p_key), nullptr, r_element);
+			[[clang::always_inline]] return dictionary_element(p_dictionary, godot::Variant::INT, to_int(p_key), nullptr, r_element);
 		case godot::Variant::STRING_NAME:
-			return dictionary_element(p_dictionary, godot::Variant::STRING_NAME, 0, name_data(*internal_pointer<godot::StringName>(p_key)), r_element);
+			[[clang::always_inline]] return dictionary_element(p_dictionary, godot::Variant::STRING_NAME, 0, name_data(*internal_pointer<godot::StringName>(p_key)), r_element);
 		case godot::Variant::STRING:
 			return dictionary_string_element(p_dictionary, p_key, r_element);
 		default:

@@ -43,6 +43,12 @@ public:
 	// (`gdnc build --parent-pid`).
 	static void exit_with_parent(int64_t p_pid);
 
+	// Turns the project's GDScript warnings off in this process, as release
+	// export templates have none: a project treating one as an error then
+	// fails no script that its release game would load (`gdnc build
+	// --config template_release`).
+	static void ignore_warnings();
+
 	// Writes the universal (fat) Mach-O file `p_out` holding the thin
 	// libraries `p_slices`, as Godot's macOS export writes one
 	// (LipO::create_file()); returns an error, or an empty string.

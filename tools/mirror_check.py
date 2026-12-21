@@ -285,6 +285,10 @@ MIRRORS = [
     ("engine_gdscript_reload_guard", "modules/gdscript/gdscript.cpp", "lines:20", r"^Error GDScript::reload\(bool p_keep_state\) \{", "bridge/src/gdnc_script.cpp: _reload()"),
     # The profiler's counters, atomic: functions run on any thread.
     ("engine_gdscriptfunction_profile", "modules/gdscript/gdscript_function.h", "lines:11", r"^\tstruct Profile \{$", "bridge/src/gdnc_debugger.h: DebugFunction's counters"),
+    # Release templates raise no GDScript warnings (only under DEBUG_ENABLED), and the project's setting turns them all off.
+    ("engine_gdscriptparser_warnings_debug_only", "modules/gdscript/gdscript_parser.h", "lines:4", r"^\tvoid push_error\(const String &p_message, const GDScriptTokenizer::Token &p_origin\);$", "compiler/modules/gdnc/gdnc_compiler.cpp: GDNCCompiler::ignore_warnings()"),
+    ("engine_gdscriptparser_push_warning", "modules/gdscript/gdscript_parser.cpp", "block", r"^void GDScriptParser::push_warning\(int p_start_line,", "compiler/modules/gdnc/gdnc_compiler.cpp: GDNCCompiler::ignore_warnings()"),
+    ("engine_gdscriptparser_update_project_settings", "modules/gdscript/gdscript_parser.cpp", "lines:3", r"^void GDScriptParser::update_project_settings\(\) \{$", "compiler/modules/gdnc/gdnc_compiler.cpp: GDNCCompiler::ignore_warnings()"),
     # The parser fills its annotation table on first use without a lock; GDNC compiles under one of its own.
     ("engine_gdscriptparser_constructor", "modules/gdscript/gdscript_parser.cpp", "lines:4", r"^GDScriptParser::GDScriptParser\(\) \{$", "bridge/src/gdnc_runtime_constants.cpp: intern_native_class()"),
     # A script compiles and initialises holding the cache's one lock: one thread at a time.
@@ -371,6 +375,8 @@ MIRRORS = [
     ("web_template_scripts", "platform/web/SCsub", "lines:20", r"^js_engine = env\.CreateEngineFile\(", "compiler/tools/gdnc_cli.gd: _link_web_template(); tools/zig_build.py: link_web_template()"),
     # Whether Play starts the main scene at once (Run Compiled refuses where it would not).
     ("editor_ensure_main_scene", "editor/editor_node.cpp", "block", r"^bool EditorNode::ensure_main_scene\(", "bridge/src/gdnc_editor_plugin.cpp: main_scene_problem()"),
+    # What Play saves before it runs the game (Run Compiled saves it before its build).
+    ("editor_try_autosave", "editor/editor_node.cpp", "block", r"^void EditorNode::try_autosave\(", "bridge/src/gdnc_editor_plugin.cpp: run_compiled()"),
     ("gdextension_export_all_archs", "editor/export/gdextension_export_plugin.h", "lines:10", r"^\tHashSet<String> all_archs;$", "bridge/src/gdnc_toolchain.cpp: export_features()"),
     # A script that fails to load: GDScript::reload()'s analysis errors, and its loader's error.
     ("engine_gdscript_reload_analysis_errors", "modules/gdscript/gdscript.cpp", "lines:5", r"^\t\tconst List<GDScriptParser::ParserError>::Element \*e = parser\.get_errors\(\)\.front\(\);", "bridge/src/class_info.cpp: fails_to_load_here()"),
