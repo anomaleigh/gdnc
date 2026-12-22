@@ -273,11 +273,28 @@ static bool no_extension_accessors(const char *p_class) {
 	return true;
 }
 
+bool test_class(ObjectClass &p_cache, const char *p_class, GDExtensionObjectPtr p_object) {
+	void *tag = p_cache.tag.load(std::memory_order_relaxed);
+	if (tag == nullptr) {
+		const StringName name(p_class);
+		tag = gdextension_interface::classdb_get_class_tag(name._native_ptr());
+		p_cache.tag.store(tag, std::memory_order_relaxed);
+	}
+	if (tag == nullptr || gdextension_interface::object_cast_to(p_object, tag) == nullptr) {
+		return false;
+	}
+	const void *vtable;
+	std::memcpy(&vtable, p_object, sizeof(vtable));
+	p_cache.passed.store(vtable, std::memory_order_relaxed);
+	return true;
+}
+
 // Whether a property access on `p_base` may skip Object::get()/set(): the
-// call site's class allows it (no_extension_accessors()), and the object's
-// script, if any, has no corresponding hook (_get or _set). Script members cannot
-// share an engine property's name (the analyser rejects that), so the
-// script instance answers such a name only through that hook.
+// call site's class allows it (no_extension_accessors()), the object is of
+// that class, and its script, if any, has no corresponding hook (_get or
+// _set). Script members cannot share an engine property's name (the analyser
+// rejects that), so the script instance answers such a name only through
+// that hook.
 bool resolve_property_access(PropertyCache &p_cache, GDExtensionObjectPtr p_base, bool p_set) {
 	if (p_base == nullptr) {
 		return false;
@@ -288,7 +305,7 @@ bool resolve_property_access(PropertyCache &p_cache, GDExtensionObjectPtr p_base
 		direct = resolve_bind(p_cache.accessor, error) && no_extension_accessors(p_cache.accessor.class_name) ? 1 : 0;
 		p_cache.direct.store(direct, std::memory_order_release);
 	}
-	if (direct != 1) {
+	if (direct != 1 || !is_of_class(p_cache.receiver, p_cache.accessor.class_name, p_base)) {
 		return false;
 	}
 	// object_has_script_method() is false without a script instance, which

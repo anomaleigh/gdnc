@@ -980,19 +980,18 @@ bool ScriptEmitter::emit_devirtualized_call(const IROp &p_op, const String &p_na
 	}
 	line("{");
 	depth++;
+	line("#ifndef DEBUG_ENABLED");
 	line(vformat("void *callee = gdnc::compiled_self(gdnc::as_variant(%s));", read(base)));
 	line("const int32_t callee_class = callee != nullptr ? static_cast<gdnc::InstanceHeader *>(callee)->gdnc_class : -1;");
-	line("#ifdef DEBUG_ENABLED");
-	line("if (false) {");
-	line("#else");
 	line(vformat("if (%s) {", String(" || ").join(classes)));
-	line("#endif");
 	depth++;
 	if (!emit_resolved_call(p_op, declared, "callee", true)) {
 		return false;
 	}
 	depth--;
-	line("} else {");
+	line("} else");
+	line("#endif");
+	line("{");
 	depth++;
 	emit_dynamic_call(p_op, p_name);
 	depth--;

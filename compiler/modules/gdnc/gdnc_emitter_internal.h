@@ -291,6 +291,7 @@ class ScriptEmitter {
 	bool emit_return(const IROp &p_op);
 	int param_position(uint32_t p_slot) const;
 	static int param_position(const IRFunction &p_function, uint32_t p_slot);
+	bool overwritten_next(const IROp &p_op) const;
 	bool emit_op(const IROp &p_op);
 	void declare_storage(const String &p_type, const String &p_name);
 	String declare_heap_result(const String &p_storage, const String &p_name, const MethodBind *p_bind = nullptr);
@@ -459,6 +460,7 @@ class ScriptEmitter {
 	static Kind setter_kind(const MethodBind *p_bind);
 	bool emit_untyped_field(const IROp &p_op);
 	bool is_object_argument(const IRAddress &p_arg, const PropertyInfo &p_info) const;
+	String object_value_argument(const IRAddress &p_value, const MethodBind *p_bind);
 	void emit_variant_method_call(const IROp &p_op, const String &p_class, const String &p_method);
 	bool emit_method_bind(const IROp &p_op);
 	bool emit_call_native_static(const IROp &p_op);

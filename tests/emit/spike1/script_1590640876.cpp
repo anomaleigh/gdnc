@@ -170,7 +170,6 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 	// clear_temporaries
 	gdnc::clear(t2_v);
 	gdnc::clear(t0_v);
-	return;
 }
 
 void fn0__ready(void *p_self, const Variant *const *p_args, GDExtensionInt p_argc, Variant *r_ret, GDExtensionCallError &r_error) {
@@ -300,7 +299,6 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		gdnc::clear(t1_v);
 		// endif
 	}
-	return;
 }
 
 void fn1__process(void *p_self, const Variant *const *p_args, GDExtensionInt p_argc, Variant *r_ret, GDExtensionCallError &r_error) {
@@ -350,7 +348,6 @@ void fn2_implicit_new(void *p_self, const Variant *const *p_args, GDExtensionInt
 	GDNC_LINE(11, gdnc_frame.snapshot(""));
 	// assign
 	self->m1 = INT64_C(0);
-	return;
 }
 
 extern const gdnc::ClassInfo class_info = {

@@ -129,6 +129,7 @@ PASS res://gdnc/constant_nested_read_only.gd
 PASS res://gdnc/constructor_conversions.gd
 PASS res://gdnc/container_lifetimes.gd
 PASS res://gdnc/coroutine_buffer.gd
+PASS res://gdnc/coroutine_call_stack.gd
 PASS res://gdnc/coroutine_completed_order.gd
 PASS res://gdnc/coroutine_frame_values.gd
 PASS res://gdnc/coroutine_frames.gd
@@ -353,10 +354,12 @@ PASS res://gdnc/typed_local_initial_value.gd
 PASS res://gdnc/typed_loop_elements.gd
 PASS res://gdnc/typed_member_conversion.gd
 PASS res://gdnc/typed_object_values.gd
+PASS res://gdnc/typed_object_wrong_class.gd
 PASS res://gdnc/typed_packed_results.gd
 PASS res://gdnc/typed_script_containers.gd
 PASS res://gdnc/typed_sets_by_name.gd
 PASS res://gdnc/unary_operator_errors.gd
+PASS res://gdnc/unset_container_loops.gd
 PASS res://gdnc/untyped_arguments.gd
 PASS res://gdnc/untyped_array_for.gd
 PASS res://gdnc/untyped_array_index.gd

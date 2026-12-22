@@ -248,6 +248,10 @@ public:
 		enter();
 	}
 	~DebugFrame() { exit(); }
+	// Counts this call for the profiler, now rather than when it leaves
+	// the stack: a finished coroutine stays on it while those awaiting it
+	// run (GDNCFunctionState::finish()).
+	void count_call();
 
 	DebugFrame(const DebugFrame &) = delete;
 	DebugFrame &operator=(const DebugFrame &) = delete;

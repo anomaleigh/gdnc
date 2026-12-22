@@ -1,0 +1,3 @@
+	virtual bool is_class_ptr(void *p_ptr) const override { \
+		return (p_ptr == get_class_ptr_static()) || m_inherits::is_class_ptr(p_ptr); \
+	} \

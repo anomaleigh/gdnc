@@ -47,7 +47,8 @@ struct ExportContext {
 // The file name a Windows or Linux game's library ships under, after the
 // export file `p_path`: `Game.exe` -> `Game.dll`, `Game.x86_64` ->
 // `Game.x86_64.so` (so two architectures in one folder keep apart). Empty
-// for other platforms, and for a .pck or .zip, which an export of the game
+// for other platforms, for a Windows game named as a DLL Godot loads
+// (`hid.exe`), and for a .pck or .zip, which an export of the game
 // data alone writes and ships no library with.
 godot::String shipped_library_name(const godot::String &p_os, const godot::String &p_path);
 

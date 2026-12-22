@@ -24,6 +24,8 @@ func test():
 	array_shrunk()
 	array_emptied()
 	overflowed_index()
+	doubled_index(5)
+	doubled_index(10)
 	print("done")
 
 
@@ -179,6 +181,18 @@ func past_the_end_with_offset(count: int) -> void:
 			total += 100
 		total += i
 	print(total)
+
+
+# The loop's variable on both sides: the index goes up by two a pass.
+func doubled_index(count: int) -> void:
+	var values: Array[int] = []
+	values.resize(10)
+	for i in range(0, count):
+		values[i + i] = i
+	var total := 0
+	for i in range(0, count):
+		total += values[i + i]
+	print("doubled ", total)
 
 
 func below_zero(count: int) -> void:

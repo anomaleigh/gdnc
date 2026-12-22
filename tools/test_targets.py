@@ -227,9 +227,10 @@ class Host:
     workers = 8
     caches_interpreted = True
 
-    def __init__(self, project, config="template_debug"):
+    def __init__(self, project, config="template_debug", verify=False):
         self.project = project
         self.config = config  # template_release: both apps exported in release
+        self.verify = verify  # check the compiler's proofs at run time (bridge/SConstruct)
         self.export_flag = "--export-release" if config == "template_release" else "--export-debug"
         self.apps = {}
 
@@ -240,7 +241,7 @@ class Host:
 
     def build(self, emit_dir):
         """Build the library from ``emit_dir``; return (ok, compiler output)."""
-        build = subprocess.run(["scons", "-C", str(REPO / "bridge"), f"target={self.config}", f"compiled={emit_dir}", f"-j{os.cpu_count()}", "-k"],  # -k: one build names every test that does not compile
+        build = subprocess.run(["scons", "-C", str(REPO / "bridge"), f"target={self.config}", f"compiled={emit_dir}", f"verify={int(self.verify)}", f"-j{os.cpu_count()}", "-k"],  # -k: one build names every test that does not compile
                                capture_output=True, text=True, timeout=1800)
         if build.returncode == 0:
             for library in (REPO / "bridge" / "bin").glob("libgdnc.*.dylib"):
@@ -1083,11 +1084,12 @@ WINDOWS_BUNDLE = REPO / "build" / "windows"
 WEB_TEMPLATES = REPO / "build" / "web-spike" / "templates"
 
 
-def target(name, project, release=False):
-    """The target called ``name`` (one of TARGETS) for ``project``."""
+def target(name, project, release=False, verify=False):
+    """The target called ``name`` (one of TARGETS) for ``project``; with
+    ``verify`` the host's library checks the compiler's proofs."""
     config = "template_release" if release else "template_debug"
     if name == "host":
-        return Host(project, config)
+        return Host(project, config, verify)
     if name.startswith("windows-"):
         return Windows(project, name, config)
     if name == "ios-simulator":

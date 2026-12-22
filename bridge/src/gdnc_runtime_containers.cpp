@@ -473,7 +473,7 @@ static int64_t native_iter_size(const Variant &p_container) {
 		case Variant::PACKED_COLOR_ARRAY:
 		case Variant::PACKED_VECTOR4_ARRAY:
 			// Every element type keeps its elements at the same place.
-			return packed_data_offset >= 0 ? cow_size(packed_elements<PackedByteArray>(p_container)) : -1;
+			return packed_array_offset >= 0 && packed_data_offset >= 0 ? cow_size(pointer_in(held_pointer(p_container), packed_array_offset + packed_data_offset)) : -1;
 		default:
 			return -1;
 	}
@@ -539,9 +539,9 @@ void string_character(const Variant &p_string, int64_t p_index, Variant &r_targe
 		if (character != 0 && (character & 0xfffff800) != 0xd800 && character <= 0x10ffff) {
 			release(r_target);
 			std::memset(reinterpret_cast<uint8_t *>(r_target._native_ptr()) + 8, 0, sizeof(Variant) - 8);
-			gdextension_interface::string_new_with_utf32_chars_and_len(internal_pointer<String>(r_target), &character, 1);
 			const int32_t type = Variant::STRING;
 			std::memcpy(r_target._native_ptr(), &type, sizeof(type));
+			gdextension_interface::string_new_with_utf32_chars_and_len(internal_pointer<String>(r_target), &character, 1);
 			return;
 		}
 	}

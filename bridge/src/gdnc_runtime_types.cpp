@@ -11,6 +11,13 @@
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 
+#include <cstdio>
+#include <cstdlib>
+#if defined(GDNC_VERIFY) && defined(__APPLE__)
+#include <execinfo.h>
+#include <unistd.h>
+#endif
+
 using namespace godot;
 
 namespace gdnc {
@@ -324,6 +331,19 @@ Variant typed_dictionary(const Dictionary &p_entries, ElementType p_key, Element
 	}
 	return dictionary;
 }
+
+#ifdef GDNC_VERIFY
+void proof_failed(const char *p_what) {
+	std::fprintf(stderr, "ERROR: GDNC: the compiler left out a check that was needed: %s.\n", p_what);
+	std::fflush(stdout);
+	std::fflush(stderr);
+#ifdef __APPLE__ // The only place such a library is built for (tools/test_targets.py).
+	void *frames[24];
+	backtrace_symbols_fd(frames, backtrace(frames, 24), STDERR_FILENO);
+#endif
+	std::_Exit(70); // Not abort(), which opens macOS's crash dialog.
+}
+#endif
 
 void report_mistyped_variable(Variant::Type p_expected, Variant::Type p_actual) {
 #ifdef DEBUG_ENABLED

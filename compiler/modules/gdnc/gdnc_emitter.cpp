@@ -955,6 +955,19 @@ int ScriptEmitter::param_position(const IRFunction &p_function, uint32_t p_slot)
 	return -1;
 }
 
+// Whether `p_op` gives a member its type's empty value just before a
+// constant is assigned to it (`var open := false`, the last or only typed
+// member of a script): nothing can see the first value.
+bool ScriptEmitter::overwritten_next(const IROp &p_op) const {
+	const IRAddress &target = address(p_op, "target");
+	if (target.mode != Address::MEMBER || !list(p_op, "args").is_empty() || current_op + 1 >= function->ops.size()) {
+		return false;
+	}
+	const IROp &next = function->ops[current_op + 1];
+	return next.op == StringName("assign") && address(next, "target").mode == target.mode && address(next, "target").slot == target.slot &&
+			address(next, "source").mode == Address::CONSTANT;
+}
+
 bool ScriptEmitter::emit_op(const IROp &p_op) {
 	const String op = p_op.op;
 	// Code before the first statement (default arguments) runs at the `func` line.
@@ -964,6 +977,9 @@ bool ScriptEmitter::emit_op(const IROp &p_op) {
 	}
 	if (op == "start_block" || op == "end_block") {
 		return true; // Scopes come from if/else/endif; locals are function-wide.
+	}
+	if (op == "construct" && overwritten_next(p_op)) {
+		return true;
 	}
 	line(vformat("// %s", op));
 	if ((op == "call_utility" || op == "call_builtin_type") && emit_decimal_length(op == "call_utility" ? current_op : current_op - 1)) {
@@ -1451,6 +1467,15 @@ bool ScriptEmitter::emit_await(const IROp &p_op) {
 	depth--;
 	line("}");
 	out += vformat("resume_%d:\n", point);
+	// The run's new frame, at the await's line as the interpreter's is.
+	const String at_line = vformat("gdnc_frame.line = %d;", op_line);
+	if (project.track_call_stacks) {
+		line(at_line);
+	} else {
+		line("#ifdef DEBUG_ENABLED");
+		line(at_line);
+		line("#endif");
+	}
 	const IRAddress &target = address(p_op, "target");
 	line(store(target, target.mode != Address::NIL && is_variable(target) ? read_local_variant_expr("frame->await_result.get()", kind_of(target.type)) : String("frame->await_result.get()")));
 	return true;
@@ -1828,7 +1853,6 @@ bool ScriptEmitter::emit_function(int p_index) {
 		if (out.find("self_variant.get()", self_variant_at) != -1) {
 			out = out.insert(self_variant_at, "\t" + String(SELF_VARIANT) + "\n");
 		}
-		line("return;");
 		out += "}\n";
 		if (project.line_map) {
 			out += String(GENERATED_LINE_MARKER) + "\n";
@@ -1880,7 +1904,6 @@ bool ScriptEmitter::emit_function(int p_index) {
 	if (out.find("self_variant.get()", self_variant_at) != -1) {
 		out = out.insert(self_variant_at, "\t" + String(SELF_VARIANT) + "\n");
 	}
-	line("return;");
 	out += "}\n";
 	if (project.line_map) {
 		out += String(GENERATED_LINE_MARKER) + "\n"; // Back to the .cpp file; see resolve_line_markers().
@@ -2360,7 +2383,9 @@ bool ScriptEmitter::emit_ops_body() {
 			const char *kind = "GDNC_LINE";
 			if (line_leaves_function(op_index)) {
 				kind = project.track_call_stacks ? "GDNC_TRACKED_CALL_LINE" : "GDNC_CALL_LINE";
-			} else if (line_runs_engine_code(op_index)) {
+			} else if (coroutine || line_runs_engine_code(op_index)) {
+				// A coroutine's every line: its last is read after it ends,
+				// under the functions awaiting it (gdnc::CoroutineFinish).
 				kind = project.track_call_stacks ? "GDNC_TRACKED_ENGINE_LINE" : "GDNC_ENGINE_LINE";
 			}
 			line(vformat("%s(%d, %s);", kind, op.line, debug_snapshot(op.line)));
@@ -2487,7 +2512,9 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 		out = saved;
 		return false;
 	}
-	line("return;");
+	if (!out.ends_with("return;\n")) {
+		line("return;"); // A statement for a resume label at the end.
+	}
 	const String body = out;
 
 	out = String();
@@ -2589,6 +2616,7 @@ bool ScriptEmitter::emit_coroutine(int p_index) {
 	// no jump crosses its construction.
 	depth = 1;
 	out += debug_frame(p_index);
+	out += "\tconst gdnc::CoroutineFinish gdnc_finish(frame->run);\n";
 	out += "\tswitch (frame->resume_point) {\n";
 	for (int point = 1; point <= resume_points; point++) {
 		out += vformat("\t\tcase %d:\n\t\t\tgoto resume_%d;\n", point, point);

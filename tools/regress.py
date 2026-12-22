@@ -171,7 +171,7 @@ STEPS = [
     ("matrix_self_test", "quick", check("matrix_check", "--self-test")),
     ("spike2", "quick", check("spike2_check")),
     ("spike3", "quick", check("spike3_check", "--skip-build")),
-    ("conformance", "quick", check("conformance")),
+    ("conformance", "quick", check("conformance", "--verify")),
     ("testbed_monsters", "quick", testbed_steps("monsters")),
     ("testbed_battle-board", "quick", testbed_steps("battle-board")),
     ("phase3", "quick", check("phase3_check")),

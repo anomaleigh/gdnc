@@ -188,24 +188,32 @@ void DebugFrame::exit() {
 			}
 		}
 	}
-	// start_time is 0 if profiling started while this frame ran.
-	if (unlikely(profiling) && start_time != 0) {
-		const uint64_t total = now_usec() - start_time;
-		const uint64_t self_time = total > callee_time ? total - callee_time : 0;
-		function.call_count++;
-		function.total_time += total;
-		function.self_time += self_time;
-		function.frame_call_count++;
-		function.frame_total_time += total;
-		function.frame_self_time += self_time;
-		// Every frame of a debug build is a DebugFrame.
-		if (caller() != nullptr) {
-			static_cast<DebugFrame *>(caller())->callee_time += total;
-		}
+	if (unlikely(profiling)) {
+		count_call();
 	}
 	if (locals != nullptr) {
 		release_locals(locals);
 	}
+}
+
+void DebugFrame::count_call() {
+	uint64_t spent = callee_time; // Counted before, or profiling started while this frame ran: its callees' alone.
+	if (start_time != 0) {
+		spent = now_usec() - start_time;
+		const uint64_t self_time = spent > callee_time ? spent - callee_time : 0;
+		function.call_count++;
+		function.total_time += spent;
+		function.self_time += self_time;
+		function.frame_call_count++;
+		function.frame_total_time += spent;
+		function.frame_self_time += self_time;
+	}
+	// Every frame of a debug build is a DebugFrame.
+	if (caller() != nullptr) {
+		static_cast<DebugFrame *>(caller())->callee_time += spent;
+	}
+	start_time = 0;
+	callee_time = 0;
 }
 
 bool debug_line(DebugFrame &p_frame) {

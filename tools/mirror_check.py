@@ -161,6 +161,8 @@ MIRRORS = [
     # A signal of the script emitted through Object.emit_signal
     # (emit_own_signal_emit()), as Signal.emit() would.
     ("signal_connect", "core/variant/callable.cpp", "block", r"^Error Signal::connect\(", "bridge/src/gdnc_coroutine.cpp: connect_self()"),
+    # Each engine class overrides it, so each has a vtable of its own.
+    ("object_is_class_ptr", "core/object/object.h", "lines:3", r"^\tvirtual bool is_class_ptr\(void \*p_ptr\) const override", "bridge/src/gdnc_runtime_calls.h: ObjectClass"),
     ("object_connect", "core/object/object.cpp", "lines:1", r"^Error Object::connect\(", "bridge/src/gdnc_coroutine.cpp: connect_self()"),
     ("object_connect_binding", "core/object/object.cpp", "lines:1", r'ClassDB::bind_method\(D_METHOD\("connect",', "bridge/src/gdnc_coroutine.cpp: connect_self()"),
     ("signal_emit", "core/variant/callable.cpp", "block", r"^Error Signal::emit\(", f"{EMITTER}: emit_own_signal_emit()"),

@@ -41,6 +41,7 @@ inline const godot::Variant &array_at(const godot::Variant &p_array, int64_t p_i
 	if (array_data_offset < 0) {
 		return static_cast<const godot::Array &>(*internal_value<godot::Array>(p_array))[p_index];
 	}
+	GDNC_PROVED(uint64_t(p_index) < uint64_t(array_size(p_array)), "an Array's index");
 	return array_data(p_array)[p_index];
 }
 
@@ -255,6 +256,14 @@ class PackedLoop {
 	uint8_t *data = nullptr;
 	int64_t size = 0;
 
+#ifdef GDNC_VERIFY
+	// Whether `p_base` still holds the data taken on entry, alone.
+	bool unchanged(const godot::Variant &p_base) const {
+		return data == nullptr || (type_of(p_base) == godot::internal::VariantInternalType<A>::type && packed_elements<A>(p_base) == data && cow_size(data) == size &&
+				reinterpret_cast<const std::atomic<uint64_t> *>(data + string_refcount_offset)->load(std::memory_order_acquire) == 1);
+	}
+#endif
+
 public:
 	explicit PackedLoop(const godot::Variant &p_base) {
 #ifndef DEBUG_ENABLED
@@ -276,17 +285,20 @@ public:
 	}
 
 	PackedElement<A> load(uint64_t p_index) const {
+		GDNC_PROVED(p_index < uint64_t(size), "a packed array's index");
 		PackedElement<A> element;
 		std::memcpy(&element, data + p_index * sizeof(element), sizeof(element));
 		return element;
 	}
 
 	void save(uint64_t p_index, PackedElement<A> p_value) const {
+		GDNC_PROVED(p_index < uint64_t(size), "a packed array's index");
 		std::memcpy(data + p_index * sizeof(p_value), &p_value, sizeof(p_value));
 	}
 
 	template <typename T>
 	[[gnu::always_inline]] bool get(const godot::Variant &p_base, int64_t p_index, T &r_value) const {
+		GDNC_PROVED(unchanged(p_base), "a packed array unchanged in a loop");
 		if (uint64_t(p_index) >= uint64_t(size)) [[unlikely]] {
 			return packed_get<A>(p_base, p_index, r_value);
 		}
@@ -298,6 +310,7 @@ public:
 
 	template <typename T>
 	[[gnu::always_inline]] bool set(godot::Variant &r_base, int64_t p_index, T p_value) const {
+		GDNC_PROVED(unchanged(r_base), "a packed array unchanged in a loop");
 		return try_set(p_index, p_value) || packed_set<A>(r_base, p_index, p_value);
 	}
 

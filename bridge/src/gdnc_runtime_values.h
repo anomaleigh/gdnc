@@ -58,10 +58,30 @@ constexpr bool is_held_on_heap(godot::Variant::Type p_type) {
 	}
 }
 
+// GDNC_PROVED(`p_holds`, `p_what`): what the compiler proved, or a caller
+// tested, before leaving out a check. A wrong proof reads or writes memory
+// that is not the value's, which need not show. A library built with
+// `verify=1` (bridge/SConstruct: fuzz.py, conformance.py --verify) makes the
+// check here and stops the game; any other compiles nothing.
+#ifdef GDNC_VERIFY
+[[noreturn, gnu::cold]] void proof_failed(const char *p_what);
+#define GDNC_PROVED(p_holds, p_what) \
+	do { \
+		if (!(p_holds)) [[unlikely]] { \
+			gdnc::proof_failed(p_what); \
+		} \
+	} while (false)
+#else
+#define GDNC_PROVED(p_holds, p_what)
+#endif
+
+inline godot::Variant::Type type_of(const godot::Variant &p_value);
+
 // The value of type T inside `p_variant`, which holds a T.
 template <typename T>
 inline T *internal_pointer(const godot::Variant &p_variant) {
 	constexpr godot::Variant::Type type = godot::internal::VariantInternalType<T>::type;
+	GDNC_PROVED(type_of(p_variant) == type, "a value's type");
 	uint8_t *data = reinterpret_cast<uint8_t *>(p_variant._native_ptr()) + 8;
 	if constexpr (is_packed_array(type)) {
 		if (packed_array_offset >= 0) [[likely]] {
@@ -341,7 +361,7 @@ inline bool direct_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base,
 		if (offset >= 0) {
 			const void *script;
 			std::memcpy(&script, static_cast<const uint8_t *>(p_base) + offset, sizeof(script));
-			if (script == nullptr) {
+			if (script == nullptr && is_of_class(p_cache.receiver, p_cache.accessor.class_name, p_base)) {
 				return true;
 			}
 		}

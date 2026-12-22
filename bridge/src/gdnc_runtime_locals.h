@@ -191,6 +191,12 @@ inline bool object_argument(const godot::Variant &p_value, GDExtensionObjectPtr 
 	return r_object != nullptr || type_of(p_value) != godot::Variant::OBJECT || object_id_of(p_value) == 0;
 }
 
+// The same for the value of a property, whose setter by name takes only an
+// object of its class `p_class`; false too for one of another class.
+inline bool object_argument(const godot::Variant &p_value, GDExtensionObjectPtr &r_object, ObjectClass &p_cache, const char *p_class) {
+	return object_argument(p_value, r_object) && (r_object == nullptr || is_of_class(p_cache, p_class, r_object));
+}
+
 inline GDExtensionObjectPtr object_pointer_of(const godot::Variant &p_value) {
 	GDExtensionObjectPtr object;
 	std::memcpy(&object, reinterpret_cast<const uint8_t *>(p_value._native_ptr()) + 16, sizeof(object));
@@ -357,6 +363,41 @@ using LocalStringName = LocalText<godot::StringName>;
 // copy runs from then on. Copies are made with new and freed with delete,
 // not memnew()/memdelete(), which are engine calls: the engine's memory
 // figures count neither the interpreter's states' stacks nor these.
+struct CoroutineFrame;
+
+// One run of a resumed coroutine, on its resumer's stack
+// (GDNCFunctionState::resume()).
+struct CoroutineRun {
+	::GDNCFunctionState *state;
+	CoroutineFrame *frame;
+	godot::Variant &result; // The resumer's: the function's result, once it finished.
+	CoroutineStop stopped = CoroutineStop::RETURNED;
+};
+// The function finished: its state emits `completed`
+// (GDNCFunctionState::finish()).
+void finish_coroutine(CoroutineRun &p_run);
+
+// At the top of a coroutine's body, destroyed as it returns: a finished
+// run's `completed` is emitted while the function is still on the call
+// stack and holds its instance, as GDScriptFunction::call() emits it before
+// exit_function(). Reads only the run: a frame that waits again may
+// already run on another thread. Null in a first run, whose caller has the
+// result.
+class CoroutineFinish {
+	CoroutineRun *run;
+
+public:
+	explicit CoroutineFinish(CoroutineRun *p_run) :
+			run(p_run) {}
+	~CoroutineFinish() {
+		if (run != nullptr && run->stopped != CoroutineStop::WAITING) {
+			finish_coroutine(*run);
+		}
+	}
+	CoroutineFinish(const CoroutineFinish &) = delete;
+	CoroutineFinish &operator=(const CoroutineFinish &) = delete;
+};
+
 struct CoroutineFrame {
 	virtual ~CoroutineFrame(); // Leaves the instance's waiting list (forget_suspended()).
 	// A copy of this frame on the heap, not waiting, with no state yet.
@@ -366,12 +407,12 @@ struct CoroutineFrame {
 	// How many times it has suspended: the await an await's connection
 	// resumes (GDNCFunctionState::resume()).
 	uint32_t suspensions = 0;
-	// How a resumed run stopped, for the resumer that set this
-	// (GDNCFunctionState::resume()): await_object() writes it
+	// The run of a resumed frame, for the resumer that set this
+	// (GDNCFunctionState::resume()): await_object() writes how it stopped
 	// before it connects the signal, as the signal may then resume the
 	// frame on another thread at once, so nothing reads the frame after.
 	// Null in a first run, whose stack frame suspends into a copy.
-	CoroutineStop *stopped = nullptr;
+	CoroutineRun *run = nullptr;
 	// The value the last await produced, and the return value once the body
 	// returns: LocalVariants, so a frame costs no engine call for them while
 	// they are empty (godot-cpp's Variant makes one to build and one to

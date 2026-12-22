@@ -5,6 +5,37 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc6.6 for Godot 4.8 (2026-12-22)
+
+### Fixed
+
+- **An array indexed by a loop's variable plus itself is checked again.**
+  In `for i in range(...)`, `array[i + i]` on a local `Array[int]`,
+  `Array[float]`, `Array[bool]` or `Array[Vector2i]` could read or write
+  past the array's end, giving wrong values or a crash, where GDScript
+  reports the index (since rc6.2).
+- **A loop over a variable that was never set no longer crashes the game.**
+  With `var items` given `[]`, text or an empty packed array only inside an
+  `if` that did not run, `for item in items:` now reports "Unable to
+  iterate on object of type 'Nil'" as GDScript does (since rc6.3).
+- **A typed variable that holds the wrong object no longer corrupts memory
+  in release builds.** After `var sprite: Sprite2D = other` with a node that
+  is no `Sprite2D`, which GDNC reports there and Godot's release builds let
+  pass, `sprite.offset` used the object as a `Sprite2D`, and could crash the
+  game. It now fails as an unknown property does; so does such an object as
+  a property's value (`sprite.texture = not_a_texture`), which sets null as
+  Godot does. Debug builds always stopped at the assignment.
+- **The call stack after an `await` is complete.** `get_stack()` and the
+  backtrace under an error now also list the finished function that
+  resumed the current one, with its line, as GDScript's do.
+- **A Windows game named as a system library Godot uses** (`hid.exe`,
+  `version.exe`) keeps the `libgdnc...` name for its library, so that
+  Windows cannot load it in the system one's place.
+- **Starting a game no longer reads memory past the end of an engine
+  object.** The start-up check that finds where Godot keeps reference
+  counts looked further than the object reaches. No crash from it is
+  known, but a system that guards memory strictly could stop the game.
+
 ## 1.0.0-rc6.5 for Godot 4.8 (2026-12-21)
 
 ### Changed

@@ -255,6 +255,7 @@ public:
 	// compiler makes one loop without checks and one with them.
 	[[gnu::always_inline]] bool get(int64_t p_index, T &r_value, bool p_fits) const {
 		if (p_fits) {
+			GDNC_PROVED(uint64_t(p_index) < uint64_t(count), "a local Array's index in a range loop");
 			r_value = elements[p_index];
 			return true;
 		}
@@ -262,6 +263,7 @@ public:
 	}
 	[[gnu::always_inline]] bool set(int64_t p_index, T p_value, bool p_fits) {
 		if (p_fits) {
+			GDNC_PROVED(uint64_t(p_index) < uint64_t(count), "a local Array's index in a range loop");
 			elements[p_index] = p_value;
 			return true;
 		}

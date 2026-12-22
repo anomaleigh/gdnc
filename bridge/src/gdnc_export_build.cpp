@@ -67,13 +67,31 @@ static void remove_unshipped_symbols(const String &p_root, const String &p_curre
 	}
 }
 
+// The DLLs Godot's Windows templates load, linked or by name (LoadLibrary()
+// in its sources), without `.dll`. Windows looks beside the game before its
+// own folder for most, so a game's library must not take these names.
+// tools/phase5_check.py compares the linked ones with the template's.
+static const char *const WINDOWS_LIBRARIES[] = {
+	"advapi32", "avrt", "bcrypt", "cfgmgr32", "combase", "comctl32", "coremessaging", "crypt32", "d3d11", "d3d12", "d3d12core",
+	"d3d9", "dbghelp", "dcomp", "dinput8", "dsound", "dwmapi", "dwrite", "dxgi", "gdi32", "hid", "imm32", "iphlpapi", "kernel32",
+	"kernelbase", "msvcrt", "ntdll", "nvapi", "nvapi64", "ole32", "oleaut32", "opengl32", "propsys", "psapi", "sapi", "shcore",
+	"shell32", "shlwapi", "uiautomationcore", "user32", "userenv", "uxtheme", "version", "vulkan-1", "winmm", "wintab32", "ws2_32",
+	"wsock32", "xinput1_3", "xinput1_4", "xinput9_1_0"
+};
+
 String shipped_library_name(const String &p_os, const String &p_path) {
 	const String extension = p_path.get_extension().to_lower();
 	if (extension == "pck" || extension == "zip") {
 		return String();
 	}
 	if (p_os == "Windows") {
-		return p_path.get_file().get_basename() + ".dll";
+		const String name = p_path.get_file().get_basename();
+		for (const char *library : WINDOWS_LIBRARIES) {
+			if (name.to_lower() == library) {
+				return String();
+			}
+		}
+		return name + String(".dll");
 	}
 	if (p_os == "Linux") {
 		return p_path.get_file() + ".so";

@@ -58,6 +58,10 @@ public:
 	void set_frame(gdnc::CoroutineFrame *p_frame) { frame = p_frame; }
 	void set_suspension(uint32_t p_suspension) { suspension = p_suspension; }
 	void set_successor(const godot::Ref<GDNCFunctionState> &p_state) { successor = p_state; }
+	// The function finished, called as its body returns
+	// (gdnc::CoroutineFinish): its result into the resumer's, then
+	// `completed` emitted with it.
+	void finish(gdnc::CoroutineRun &p_run);
 	// Its waiting frame `p_frame` taken by a clear (gdnc::clear_suspended(),
 	// cancel_suspended()), under the lock a resume claims it under.
 	void set_cleared(const gdnc::CoroutineFrame *p_frame);

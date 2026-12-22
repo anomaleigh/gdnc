@@ -1002,6 +1002,30 @@ def key_fingerprint(key):
     return hashlib.sha256(key.hex().encode()).hexdigest()[:8]
 
 
+def linked_dlls(exe):
+    """The DLLs in the import table of ``exe``, in lower case without `.dll`."""
+    data = exe.read_bytes()
+
+    def number(at, size=4):
+        return int.from_bytes(data[at:at + size], "little")
+
+    pe = number(0x3C)
+    optional = pe + 24
+    sections = [optional + number(pe + 20, 2) + 40 * i for i in range(number(pe + 6, 2))]
+
+    def offset(address):
+        return next(address - number(s + 12) + number(s + 20) for s in sections if 0 <= address - number(s + 12) < number(s + 16))
+
+    names = set()
+    # The import directory: after 112 bytes in a 64-bit header, 96 in a 32-bit one.
+    entry = offset(number(optional + (112 if number(optional, 2) == 0x20B else 96) + 8))
+    while name := number(entry + 12):
+        start = offset(name)
+        names.add(data[start:data.index(b"\0", start)].decode().lower().removesuffix(".dll"))
+        entry += 20
+    return sorted(names)
+
+
 def check_windows(toolchain):
     """A Windows export holds the compiled x86-64 DLL and no sources."""
     env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
@@ -1015,6 +1039,20 @@ def check_windows(toolchain):
     if header[:2] != b"MZ" or header[pe:pe + 4] != b"PE\0\0" or header[pe + 4:pe + 6] != b"\x64\x86":  # IMAGE_FILE_MACHINE_AMD64
         raise CheckFailed(f"windows: {dll.name} is not an x86-64 DLL")
     expect_no_sources(directory / "game.pck")
+    # Not named as a DLL the template links: Windows could load it instead.
+    listed = (REPO / "bridge" / "src" / "gdnc_export_build.cpp").read_text().split("WINDOWS_LIBRARIES[] = {")[1].split("};")[0]
+    # The official templates (docs/UPGRADING.md, step 7): this export's is a stand-in.
+    templates = [path for path in (REPO / "build" / "templates").glob("windows_*.exe") if "console" not in path.name]
+    if not templates:
+        raise CheckFailed("windows: no Windows export templates in build/templates/ (docs/UPGRADING.md, step 7)")
+    linked = {name for path in templates for name in linked_dlls(path)}
+    missing = sorted(name for name in linked if not name.startswith("api-ms-") and f'"{name}"' not in listed)
+    if missing:
+        raise CheckFailed(f"windows: the template links DLLs missing from WINDOWS_LIBRARIES (gdnc_export_build.cpp): {missing}")
+    directory = OUT / "windows-system-name"
+    result = export("Windows", directory / "HID.exe", env, release=True)
+    if result.returncode != 0 or list(directory.glob("[Hh][Ii][Dd].dll")) or not list(directory.glob("libgdnc*.dll")):
+        raise CheckFailed(f"windows: HID.exe must ship its library as libgdnc\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}\n{sorted(p.name for p in directory.glob('*'))}")
     print("PASS windows")
 
 

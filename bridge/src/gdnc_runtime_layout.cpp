@@ -22,42 +22,41 @@ namespace gdnc {
 int32_t refcount_offset = -1;
 
 // Finds RefCounted::refcount in the engine object (refcount_offset): the
-// one 32-bit word that equals get_reference_count() while references are
+// first 32-bit word that equals get_reference_count() while references are
 // taken one at a time through the engine, then confirmed by a native
-// reference and release that the engine reports back. Anything ambiguous
-// leaves native reference counting off.
+// reference and release that the engine reports back. Anything else leaves
+// native reference counting off. The scan stops at the count: past it may
+// lie beyond the object, whose size the engine does not tell.
 static void find_refcount_offset() {
 	refcount_offset = -1;
 	Ref<RefCounted> probe;
 	probe.instantiate();
 	const GDExtensionObjectPtr object = probe->_owner;
-	const auto word = [&](int p_offset) {
-		uint32_t value;
-		std::memcpy(&value, static_cast<const uint8_t *>(object) + p_offset, sizeof(value));
-		return value;
-	};
-	// Past the object's own header, within what any engine RefCounted spans.
-	constexpr int SCAN_BYTES = 512;
-	std::vector<int> candidates;
-	for (int offset = 8; offset + 4 <= SCAN_BYTES; offset += 4) {
-		candidates.push_back(offset);
-	}
+	// Held until the end: the native check below needs a count of 2 or more
+	// (try_reference()).
 	std::vector<Variant> holders;
-	for (int step = 0; step < 6; step++) {
-		const uint32_t expected = uint32_t(probe->get_reference_count());
-		std::vector<int> kept;
-		for (int offset : candidates) {
-			if (word(offset) == expected) {
-				kept.push_back(offset);
+	const auto follows_count = [&](int p_offset) {
+		holders.clear();
+		for (int step = 0; step < 6; step++) {
+			uint32_t word;
+			std::memcpy(&word, static_cast<const uint8_t *>(object) + p_offset, sizeof(word));
+			if (word != uint32_t(probe->get_reference_count())) {
+				return false;
 			}
+			holders.push_back(Variant(probe));
 		}
-		candidates = kept;
-		holders.push_back(Variant(probe));
+		return true;
+	};
+	// Reached only if the engine no longer keeps the count as such a word.
+	constexpr int SCAN_BYTES = 512;
+	int found = 8; // Past the object's own header.
+	while (!follows_count(found)) {
+		found += 4;
+		if (found + 4 > SCAN_BYTES) {
+			return;
+		}
 	}
-	if (candidates.size() != 1) {
-		return;
-	}
-	refcount_offset = candidates[0];
+	refcount_offset = found;
 	const int before = probe->get_reference_count();
 	const bool referenced = try_reference(object) && probe->get_reference_count() == before + 1;
 	const bool released = referenced && try_unreference(object) && probe->get_reference_count() == before;

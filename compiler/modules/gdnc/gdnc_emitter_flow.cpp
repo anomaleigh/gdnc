@@ -2117,6 +2117,9 @@ void ScriptEmitter::check_native_ranges(const IRAddress &p_variable, const Strin
 	if (!unchanged(p_variable)) {
 		return;
 	}
+	// Added to the variable: not the variable itself (`i + i`), which the
+	// body leaves alone but each pass changes.
+	const auto offset = [&](const IRAddress &p_address) { return !same(p_address, p_variable) && unchanged(p_address); };
 	HashMap<String, String> declared; // The call -> its bool.
 	for (int i = current_op + 1; i < end; i++) {
 		const IRAddress *array = ops[i].op == StringName("get") || ops[i].op == StringName("set") ? native_array_of(ops[i]) : nullptr;
@@ -2142,9 +2145,9 @@ void ScriptEmitter::check_native_ranges(const IRAddress &p_variable, const Strin
 			if (kind_of(left.type) != Kind::INT || kind_of(right.type) != Kind::INT) {
 				continue;
 			}
-			if (same(left, p_variable) && unchanged(right) && (operation == Variant::OP_ADD || operation == Variant::OP_SUBTRACT)) {
+			if (same(left, p_variable) && offset(right) && (operation == Variant::OP_ADD || operation == Variant::OP_SUBTRACT)) {
 				first = vformat("gdnc::%s(%sfrom, %s)", operation == Variant::OP_ADD ? "wrap_add" : "wrap_sub", p_v, read(right));
-			} else if (same(right, p_variable) && unchanged(left) && operation == Variant::OP_ADD) {
+			} else if (same(right, p_variable) && offset(left) && operation == Variant::OP_ADD) {
 				first = vformat("gdnc::wrap_add(%s, %sfrom)", read(left), p_v);
 			}
 		}
@@ -2436,8 +2439,27 @@ void ScriptEmitter::infer_local_types() {
 	// Only specialise the loop read, never the storage.
 	HashMap<uint32_t, Variant::Type> known_lists;
 	HashSet<uint32_t> escaped;
+	// The block depth of each slot's initialisation, while that block is
+	// open: a loop elsewhere may find the local still null (`var x`, then
+	// `if c: x = []`), so its slot is dropped.
+	HashMap<uint32_t, int> made_at_depth;
+	int made_depth = 0;
 	for (int i = 0; i < function->ops.size(); i++) {
 		const IROp &op = function->ops[i];
+		if (op.op == StringName("start_block")) {
+			made_depth++;
+		} else if (op.op == StringName("end_block")) {
+			made_depth--;
+			Vector<uint32_t> ended;
+			for (const KeyValue<uint32_t, int> &made : made_at_depth) {
+				if (made.value > made_depth) {
+					ended.push_back(made.key);
+				}
+			}
+			for (uint32_t slot : ended) {
+				made_at_depth.erase(slot);
+			}
+		}
 		for (const IRField &field : op.fields) {
 			field.for_each_address([&](const IRAddress &a) {
 				if (a.mode != Address::LOCAL_VARIABLE || escaped.has(a.slot)) {
@@ -2450,6 +2472,7 @@ void ScriptEmitter::infer_local_types() {
 					const IRAddress &source = address(op, "source");
 					if (!a.type.has_type() && source.mode == Address::CONSTANT && source.constant.get_type() == Variant::STRING) {
 						known_lists[a.slot] = Variant::STRING;
+						made_at_depth[a.slot] = made_depth;
 						return;
 					}
 					const Variant::Type type = source.type.builtin_type;
@@ -2459,6 +2482,7 @@ void ScriptEmitter::infer_local_types() {
 						const IRAddress &made = address(maker, "target");
 						if (source.mode == Address::TEMPORARY && made.mode == source.mode && made.slot == source.slot) {
 							appends[a.slot] = Vector<int>();
+							made_at_depth[a.slot] = made_depth;
 							if (packed) {
 								known_lists[a.slot] = type;
 							}
@@ -2467,7 +2491,7 @@ void ScriptEmitter::infer_local_types() {
 					}
 				}
 				if (field.kind == IRField::ADDRESS && (appends.has(a.slot) || known_lists.has(a.slot))) {
-					if (op.op == StringName("for_list_assignment") && key == "list") {
+					if (op.op == StringName("for_list_assignment") && key == "list" && made_at_depth.has(a.slot)) {
 						return;
 					}
 					if (appends.has(a.slot) && op.op == StringName("call") && key == "base" && text(op, "function") == "append" && list(op, "args").size() == 1) {
@@ -2873,9 +2897,9 @@ void ScriptEmitter::infer_local_types() {
 // result of an op that cannot give an object of another class: new(), an
 // engine method or a cast, all of one type. A typed variable's value does
 // not: a release build goes on after a failed check with the wrong object
-// in it (ASSIGN_TYPED_NATIVE), on which an engine getter called directly
-// could crash, where the lookup by name reports an error. Nor does a script
-// function's, which an override may declare with another type.
+// in it (ASSIGN_TYPED_NATIVE), and direct access is of no use there: the
+// lookup by name reports the error. Nor does a script function's, which an
+// override may declare with another type.
 void ScriptEmitter::find_object_locals() {
 	object_locals.clear();
 	member_hints.clear();

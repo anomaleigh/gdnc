@@ -222,7 +222,7 @@ GDExtensionBool instance_get(GDExtensionScriptInstanceDataPtr p_instance, GDExte
 
 // One entry of the property list, before it is handed to the engine.
 struct ListedProperty {
-	Variant::Type type = Variant::NIL;
+	int type = Variant::NIL; // An int: a hook may give a number that is no Variant::Type.
 	StringName name;
 	StringName class_name;
 	uint32_t hint = PROPERTY_HINT_NONE;
@@ -256,7 +256,7 @@ bool validate_listed(const Instance *p_instance, ListedProperty &r_property) {
 		}
 		ListedProperty validated;
 		if (dict.has("type")) {
-			validated.type = Variant::Type(int(dict["type"]));
+			validated.type = int(dict["type"]);
 		}
 		if (dict.has("name")) {
 			validated.name = dict["name"];
@@ -311,7 +311,7 @@ bool add_hook_properties(const Instance *p_instance, const MethodDesc *p_hook, s
 		ERR_CONTINUE(!d.has("type"));
 		ListedProperty pinfo;
 		pinfo.name = d["name"];
-		pinfo.type = Variant::Type(int(d["type"]));
+		pinfo.type = int(d["type"]);
 		if (d.has("hint")) {
 			pinfo.hint = int(d["hint"]);
 		}
@@ -403,7 +403,7 @@ GDExtensionBool instance_validate_property(GDExtensionScriptInstanceDataPtr p_in
 	StringName &name = *static_cast<StringName *>(p_property->name);
 	StringName &class_name = *static_cast<StringName *>(p_property->class_name);
 	String &hint_string = *static_cast<String *>(p_property->hint_string);
-	ListedProperty property{ Variant::Type(p_property->type), name, class_name, p_property->hint, hint_string, p_property->usage };
+	ListedProperty property{ int(p_property->type), name, class_name, p_property->hint, hint_string, p_property->usage };
 	if (!validate_listed(instance, property)) {
 		return false;
 	}
@@ -854,10 +854,9 @@ void find_lookup_layout(GDExtensionObjectPtr p_object, const void *p_script_inst
 	if (!lookup_layout.compare_exchange_strong(expected, LAYOUT_SEARCHING)) {
 		return;
 	}
-	// Object's own fields end where RefCounted's count starts; an Object
-	// is never smaller than that.
-	constexpr int32_t OBJECT_SCAN_BYTES = 256;
-	const int32_t script_instance_offset = find_pointer(p_object, refcount_offset > 0 ? refcount_offset : OBJECT_SCAN_BYTES, p_script_instance);
+	// Object's own fields end where RefCounted's count starts; with that
+	// not found, their size is unknown and the lookup stays the engine's.
+	const int32_t script_instance_offset = find_pointer(p_object, refcount_offset, p_script_instance);
 	instance_lookup.native_info_offset = find_pointer(p_script_instance, 64, p_info);
 	instance_lookup.instance_data_offset = find_pointer(p_script_instance, 256, p_instance);
 	instance_lookup.info = &instance_info;
@@ -871,7 +870,7 @@ void find_lookup_layout(GDExtensionObjectPtr p_object, const void *p_script_inst
 		instance_lookup.script_instance_offset.store(script_instance_offset, std::memory_order_release);
 	}
 	if (found) {
-		find_callback_layout(refcount_offset > 0 ? refcount_offset : OBJECT_SCAN_BYTES);
+		find_callback_layout(refcount_offset);
 	}
 	lookup_layout.store(found ? LAYOUT_NATIVE : LAYOUT_ENGINE, std::memory_order_release);
 	instance_lookup.callbacks_native.store(found && instance_lookup.bindings_offset >= 0, std::memory_order_release);

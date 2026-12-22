@@ -40,7 +40,6 @@ void fn0_add_native(void *p_self, int64_t p0, gdnc::NativeResult<int64_t> *r_ret
 	GDNC_LINE(10, gdnc_frame.snapshot("n", gdnc::debug_value(p0)));
 	// return
 	gdnc::assign(*r_ret, static_cast<int64_t>(self->m0)); return;
-	return;
 }
 
 void fn0_add(void *p_self, const Variant *const *p_args, GDExtensionInt p_argc, Variant *r_ret, GDExtensionCallError &r_error) {
@@ -77,11 +76,8 @@ void fn1_implicit_new(void *p_self, const Variant *const *p_args, GDExtensionInt
 #endif
 	// L5: var total := 0
 	GDNC_ENGINE_LINE(5, gdnc_frame.snapshot(""));
-	// construct
-	self->m0 = 0;
 	// assign
 	self->m0 = INT64_C(0);
-	return;
 }
 
 extern const gdnc::ClassInfo class_info = {

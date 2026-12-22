@@ -20,8 +20,10 @@ target, to a folder the target's runtime pack holds (package_toolchain.py):
 
 Godot's source is the pinned one, unchanged, from a clean copy, with the
 official template's options plus one module of our own, which starts GDNC
-(bridge/web_engine/gdnc_linked). The link takes the bridge too, so the engine
-keeps every function of the C and C++ libraries the bridge uses.
+(bridge/web_engine/gdnc_linked). The link takes the bridge too, last, so the
+engine keeps every function of the C and C++ libraries the bridge uses, and
+its own copy of every inline function both have: check_borrowed() stops the
+build otherwise, as a later bridge may no longer have one.
 
 Needs SCons and Emscripten (zig_build.emscripten()). Takes a few minutes for
 each target; the build folder is deleted afterwards.
@@ -47,6 +49,31 @@ REPO = Path(__file__).resolve().parent.parent
 MODULES = REPO / "bridge" / "web_engine"
 # Defines what every game's generated code does for the bridge.
 STAND_IN = zig_build.BRIDGE_SRC / "no_compiled" / "register.cpp"
+
+
+# The one function of the bridge the engine calls (gdnc_linked/register_types.cpp).
+ENTRY = "gdnc_library_init"
+
+
+def symbols(listing):
+    """(defined, undefined) global symbols in llvm-nm's output ``listing``."""
+    defined, undefined = set(), set()
+    for line in listing.splitlines():
+        *_, kind, name = ["", "", *line.split()]
+        if kind in ("U", "w", "v"):
+            undefined.add(name)
+        elif kind.isupper() and len(kind) == 1:
+            defined.add(name)
+    return defined, undefined
+
+
+def check_borrowed(engine, runtime):
+    """Stop where the engine, llvm-nm's output ``engine``, needs a function
+    only GDNC's runtime, ``runtime``, defines, other than ENTRY."""
+    defined, undefined = symbols(engine)
+    borrowed = sorted((undefined - defined - {ENTRY}) & symbols(runtime)[0])
+    if borrowed:
+        raise RuntimeError(f"the web engine counts on GDNC's runtime for {len(borrowed)} functions: {', '.join(borrowed)}")
 
 
 def engine_flags(command, source):
@@ -111,9 +138,9 @@ def build(target, runtime, out):
         # a source archive lacks.
         (source / ".git").mkdir()
         (source / ".git" / "HEAD").write_text(godot_commit())
-        env = {**os.environ, "PATH": os.pathsep.join([str(Path(em[-1]).parent), os.environ["PATH"]]), "EMSDK_PYTHON": em[0]}
+        env = {**os.environ, "PATH": os.pathsep.join([str(Path(em[-1]).parent), os.environ["PATH"]]), "EMSDK_PYTHON": em[0], "GDNC_LINK_LAST": f"@{inputs}"}
         scons = ["scons", "platform=web", "target=template_release", "production=yes", f"threads={'yes' if threads else 'no'}", "verbose=yes",
-                 f"custom_modules={work / 'modules'}", f"linkflags=@{inputs} -Wl,--lto-obj-path={pieces}/engine.o", f"-j{os.cpu_count()}"]
+                 f"custom_modules={work / 'modules'}", f"linkflags=-Wl,--lto-obj-path={pieces}/engine.o", f"-j{os.cpu_count()}"]
         built = subprocess.run(scons, cwd=source, env=env, capture_output=True, text=True)
         if built.returncode != 0:
             raise RuntimeError(f"Godot's web build failed:\n{built.stdout[-3000:]}\n{built.stderr[-3000:]}")
@@ -128,6 +155,9 @@ def build(target, runtime, out):
         names = [piece.rename(pieces / f"{number:05}.o").name for number, piece in sorted(numbered.items())]
         (work / "pieces.rsp").write_text("\n".join(names))
         subprocess.run([*em[:-1], str(Path(em[-1]).with_name("emar.py")), "rcs", str(out.resolve() / "engine.a"), f"@{work / 'pieces.rsp'}"], cwd=pieces, check=True)
+        listings = [subprocess.run([str(Path(em[-1]).parent.parent / "bin" / "llvm-nm"), str(library)], capture_output=True, text=True, check=True).stdout
+                    for library in (out.resolve() / "engine.a", Path(runtime).resolve())]
+        check_borrowed(*listings)
         (loader,) = (source / "bin").glob("godot.web.*.engine.js")
         shutil.copy2(loader, out / "engine.js")
         (out / "LINK_FLAGS").write_text("\n".join(link_flags) + "\n", newline="\n")
@@ -149,6 +179,14 @@ def self_test():
     flags, files = engine_flags(shlex.split("-o bin/a.js -flto=thin -Os @/w/g.rsp -sX=1 --js-library /s/platform/web/a.js bin/b.o bin/c.a -Wl,--lto-obj-path=/w/e.o \"-sE=['_free', '_main']\""), Path("/s"))
     assert flags == ["-sX=1", "--js-library", "{engine}/js/platform_web_a.js", "-sE=['_free', '_main']"], flags
     assert files == [(Path("/s/platform/web/a.js"), "platform_web_a.js")], files
+    runtime = f"b.o:\n00000001 T {ENTRY}\n00000002 W inline\n00000003 t local\n"
+    check_borrowed(f"a.o:\n         U {ENTRY}\n         U inline\n         U local\n         U malloc\nc.o:\n00000001 W inline\n", runtime)
+    try:
+        check_borrowed("a.o:\n         U inline\n", runtime)
+    except RuntimeError as error:
+        assert "inline" in str(error), error
+    else:
+        raise AssertionError("a borrowed function passed")
 
 
 if __name__ == "__main__":

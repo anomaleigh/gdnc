@@ -835,6 +835,7 @@ def main():
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--strip-names", action="store_true", help="compile with release name stripping")
     parser.add_argument("--release", action="store_true", help="release exports, names stripped")
+    parser.add_argument("--verify", action="store_true", help="check at run time what the compiler proved to leave out checks (this Mac only)")
     parser.add_argument("--diff", action="store_true", help="print how each failing test's runs differ")
     parser.add_argument("--target", choices=test_targets.TARGETS, default="host", help="where the tests run (tools/test_targets.py)")
     args = parser.parse_args()
@@ -852,7 +853,7 @@ def main():
         tests = find_tests(PROJECT)
         if args.only:
             tests = [test for test in tests if fnmatch.fnmatch(test, args.only)]
-        results = run_all(tests, test_targets.target(args.target, PROJECT, release=args.release), strip_names=args.strip_names, show_diff=args.diff)
+        results = run_all(tests, test_targets.target(args.target, PROJECT, release=args.release, verify=args.verify), strip_names=args.strip_names, show_diff=args.diff)
     except CheckFailed as failure:
         print(f"FAIL {failure}")
         return 1

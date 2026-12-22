@@ -25,6 +25,13 @@ variables and functions) used typed, untyped and by name (get(), call(),
 methods, one-shot, disconnected), coroutines started and awaited, and
 static variables and functions of the script.
 
+It also covers what the emitter optimises: loops of up to 40 passes over
+typed Arrays that never leave their function and packed arrays (some
+shared), indexed by arithmetic on the loop's variable that may go out of
+range, and locals given a container only where a block runs. The library
+checks the compiler's proofs as it runs (test_targets.py, verify). A new
+optimisation adds the code it takes here.
+
 The full regression runs a fixed set (--seed 1 --count 200), so it always
 checks the same scripts, here and on 32-bit Linux; --minutes runs new seeds
 until the time is up. --target runs the scripts elsewhere, as
@@ -44,6 +51,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import sys
 import time
@@ -65,6 +73,25 @@ FAILURES = WORK / "failures"
 SHRINK_ROUNDS = 30
 SHRINK_CANDIDATES = 200  # scripts per shrinking round: one build and one export
 TARGET = "host"  # where the scripts run (--target)
+# Each optimisation of the emitter and what its generated C++ holds: the fixed
+# set must take every one (check_reached()), as a pass says nothing of code
+# the scripts never reach.
+OPTIMISATIONS = {
+    "local Arrays held natively": r"NativeArray<",
+    "a range loop's bounds checked once": r"range_fits\(",
+    "a range loop over packed arrays": r"PackedLoop<\w+> span",
+    "a packed array indexed in a loop": r"PackedLoop<\w+> packed",
+    "sums in order": r"gather = ",
+    "an index wrapped to the size": r"int64_t period",
+    "stores a step apart": r"uint64_t stride",
+    "a loop over a packed array's elements": r"const uint8_t \*data = ",
+    "an element read again": r"loaded\d+ = true",
+    "a Dictionary's number added to": r"dictionary_add\(",
+    "numbers joined into text": r"DecimalJoin",
+    "a number formatted": r"format_decimal\(",
+    "independent recurrences": r"\blanes?\b",
+    "results written in place": r"ResultSlot",
+}
 
 
 # The program tree. Kept as a tree, not text, so the shrinker can take
@@ -111,6 +138,25 @@ class Program:
             out += ["", "", head, *lines(body, "\t")]
         out += ["", "", "func test():", *lines(self.test, "\t"), *("\t" + line for line in self.end)]
         return "\n".join(out) + "\n"
+
+
+def nested(stmts):
+    """Statements whose heads are source lines, indented by tabs, as the tree
+    they are: a line's deeper lines are its body."""
+    out = []
+    while stmts:
+        stmt = stmts.pop(0)
+        body = []
+        while stmts and stmts[0].clauses[0][0].startswith("\t"):
+            body.append(stmts.pop(0))
+        for inner in body:
+            inner.clauses[0][0] = inner.clauses[0][0][1:]
+        clause = [stmt.clauses[0][0], [], nested(body) if body else None]
+        if clause[0] == "else:":
+            out[-1].clauses.append(clause)
+        else:
+            out.append(S([clause], fixed=clause[0].startswith("\t") or " += step" in clause[0]))
+    return out
 
 
 def lines(stmts, indent):
@@ -696,6 +742,178 @@ class Generator:
         self.classes.append(klass)
         return S([[f"class {klass.name}:", [], body]])
 
+    # Loops as the emitter's optimisations take them: enough passes for the
+    # vectorised code, no print() of an array (which would keep it from being
+    # held natively), and indexes that are not kept in range.
+
+    def hot_index(self, i, risky):
+        """An index made from the loop's variable: in range or counted from
+        the end for the sizes hot_function() gives, unless ``risky``. An error
+        ends the function, hiding the rest of it, so of a risky function's
+        indexes most are the variable itself."""
+        rng = self.rng
+        if risky and rng.random() < 0.7:
+            return E("int", i, const=False)
+        forms = [i, i, i, f"{i} + 1", f"1 + {i}", f"{i} + off", f"off + {i}", f"{i} + {i}", f"{i} - {i}", f"{i} * 2", f"-{i}", f"{i} - off"]
+        if risky:
+            forms += [f"{i} - 5", f"{i} * 3", f"{i} + {i} + {i}", f"{i} + 40", f"-{i} - 3"]
+        return E("int", rng.choice(forms), const=False)
+
+    def hot_value(self, type_, i, arrays, risky, depth=2):
+        """An int or float expression over the loop's variable, the
+        accumulators and the arrays' elements."""
+        rng = self.rng
+        if type_ == "bool":
+            kind = rng.choice(["int", "float"])
+            return E("bool", "({} " + rng.choice(["<", ">", "<=", ">=", "==", "!="]) + " {})", [self.hot_value(kind, i, arrays, risky, 1) for _ in range(2)], const=False)
+        if type_ == "Vector2":
+            return E("Vector2", "Vector2({}, {})", [self.hot_value("float", i, arrays, risky, 1) for _ in range(2)], const=False)
+        if depth > 0 and rng.random() < 0.6:
+            operators = ["+", "-", "*"] + (["&", "|", "^"] if type_ == "int" else [])
+            return E(type_, "({} " + rng.choice(operators) + " {})", [self.hot_value(type_, i, arrays, risky, depth - 1) for _ in range(2)], const=False)
+        elements = [name for name, element in arrays.items() if element == type_]
+        if elements and rng.random() < 0.6:
+            return E(type_, rng.choice(elements) + "[{}]", [self.hot_index(i, risky)], const=False)
+        if type_ == "int":
+            return E("int", rng.choice([i, i, "n", "off", "3", "7", "-2", "total"]), const=False)
+        return E("float", rng.choice(["0.5", "1.1", "-0.25", "sum", "x", f"float({i})"]), const=False)
+
+    def hot_statement(self, i, arrays, risky, depth):
+        rng = self.rng
+        choice = rng.randrange(12)
+        if choice < 4:
+            name, element = rng.choice(list(arrays.items()))
+            return [simple(name + "[{}] = {}", self.hot_index(i, risky), self.hot_value(element, i, arrays, risky))]
+        if choice < 6:
+            return [simple(f"total {rng.choice(['+=', '-=', '^='])} {{}}", self.hot_value("int", i, arrays, risky))]
+        if choice < 8:
+            return [simple("sum += {}", self.hot_value("float", i, arrays, risky))]
+        if choice == 8:
+            return [simple("x = {}", self.hot_value("float", i, arrays, risky))]
+        if depth <= 0:
+            return [simple("counts[total & 3] = counts.get(total & 3, 0) + 1")]
+        if choice == 9:
+            clauses = [["if {}:", [self.hot_value("bool", i, arrays, risky)], self.hot_statement(i, arrays, risky, depth - 1)]]
+            if rng.random() < 0.4:
+                clauses.append(["else:", [], self.hot_statement(i, arrays, risky, depth - 1)])
+            return [S(clauses)]
+        if choice == 10:
+            word = rng.choice(["continue", "break"])
+            return [S([["if {}:", [self.hot_value("bool", i, arrays, risky)], [simple(word)]]])]
+        # A recurrence per pass, as a fractal's.
+        steps, y = self.name("k"), self.name("y")
+        return [simple(f"var {steps} := 0"), simple(f"var {y} := float({i}) * 0.1"),
+                S([[f"while {steps} < {rng.randint(1, 20)} and {y} < {rng.choice(['4.0', '50.0'])}:", [],
+                    [simple(f"{y} = {y} * {y} + {rng.choice(['0.3', '1.1', 'x * 0.01'])}"), simple(f"{steps} += 1", fixed=True)]]]),
+                simple(f"total += {steps}")]
+
+    def hot_function(self, risky):
+        """(function, the statements calling it)."""
+        rng = self.rng
+        name = self.name("hot")
+        passes = rng.choice([0, 1, 7, 8, 9, 16, 23, 40])
+        size = passes + rng.choice([0, 0, 1, 2, passes // 2]) if risky else 4 * passes + 12
+        types = {"Array[int]": "int", "Array[float]": "float", "PackedByteArray": "int", "PackedInt32Array": "int", "PackedInt64Array": "int",
+                 "PackedFloat32Array": "float", "PackedFloat64Array": "float", "PackedVector2Array": "Vector2"}
+        arrays, body = {}, []
+        for _ in range(rng.randint(1, 3)):
+            type_, array = rng.choice(list(types) + ["Array[int]", "Array[float]"] * 2), self.name("v")
+            packed = type_.startswith("Packed")
+            typed = not packed or rng.random() < 0.75
+            body += [simple(f"var {array}{': ' + type_ if typed else ''} = {type_ + '()' if packed else '[]'}", fixed=True),
+                     simple(f"{array}.resize({size})", fixed=True)]
+            fill = {"int": "q * 5 - 9", "float": "q * 0.3 - 2.0", "Vector2": "Vector2(q, 0.5 * q)"}[types[type_]]
+            filled = rng.random()  # Not always by a loop, which leaves its last index in a slot the next loop's variable takes.
+            if filled < 0.4:
+                body.append(S([[f"for q in {size}:", [], [simple(f"{array}[q] = {fill}")]]]))
+            elif filled < 0.75:
+                body.append(simple(f"{array}.fill({ {'int': '3', 'float': '0.75', 'Vector2': 'Vector2(1, 2)'}[types[type_]] })"))
+            arrays[array] = types[type_]
+            if packed and rng.random() < 0.25:  # Two names of one packed array.
+                other = self.name("v")
+                body.append(simple(f"var {other} := {array}" if typed else f"var {other} = {array}", fixed=True))
+                arrays[other] = types[type_]
+        body += [simple(line, fixed=True) for line in ("var total := 0", "var sum := 0.0", "var x := 1.0", "var counts := {{0: 0, 1: 5}}")]
+        for _ in range(1 if risky else rng.randint(1, 2)):
+            i = self.name("i")
+            low = rng.choice([0, 0, 0, 1, 3])
+            head = rng.choice([f"for {i} in range({low}, n):", f"for {i} in range(n):", f"for {i} in n:", f"for {i} in range({low}, n, {rng.choice([2, 3])}):",
+                               f"for {i} in range(n - 1, -1, -1):", "while", "wrap"])
+            loop = []
+            for _ in range(rng.randint(1, 3)):
+                loop += self.hot_statement(i, arrays, risky, 1)
+            if head == "while":
+                # Its step first: a `continue` must not skip it.
+                body += [simple(f"var {i} := -1", fixed=True), S([[f"while {i} < n - 1:", [], [simple(f"{i} += {rng.choice([1, 1, 2, 5])}", fixed=True), *loop]]])]
+            elif head == "wrap":
+                array, element = rng.choice(list(arrays.items()))
+                j = self.name("j")
+                target = f"{array}[{j}] = {{}}"
+                body.append(S([[f"for {i} in range(n * 2):", [], [simple(f"var {j} := {i} % {array}.size()", fixed=True), simple(target, self.hot_value(element, j, arrays, False)), *loop[:1]]]]))
+            else:
+                body.append(S([[head, [], loop]]))
+        # The result, read back without letting an array out.
+        for array, element in arrays.items():
+            value = {"int": f"{array}[q]", "float": f"hash({array}[q])", "Vector2": f"hash({array}[q])"}[element]
+            body.append(S([[f"for q in range(0, {array}.size()):", [], [simple(f"total = total * 31 + {value}")]]], fixed=True))
+        body += [simple("print(total, {{}}, var_to_bytes(sum), var_to_bytes(x), counts)".replace("{{}}", '" "'), fixed=True)]
+        calls = [simple(f"{name}({passes}, {off})") for off in rng.sample([0, 1, 2, 5], 2)]
+        return [f"func {name}(n: int, off: int) -> void:", body], calls
+
+    def idiom_function(self):
+        """A common shape of loop or call the emitter has its own code for,
+        with random bounds and values: (function, the statements calling it)."""
+        rng = self.rng
+        name, i = self.name("idiom"), self.name("i")
+        number = rng.choice([i, f"{i} * 7 - 20", f"({i} * {rng.choice(['9223372036854775807', '-3', '1000003'])}) ^ off", f"{i} & off"])
+        kind = rng.randrange(7)
+        if kind == 0:  # A store every few elements, as a sieve's.
+            type_ = rng.choice(["PackedByteArray", "PackedInt32Array", "PackedInt64Array"])
+            compare = rng.choice(["<", "<="])
+            size = "n + 1" if compare == "<=" else "n"
+            origin = rng.choice([0, 0, 3])
+            where = f"{i} - {origin}" if origin else i
+            body = [f"var v{': ' + type_ if rng.random() < 0.7 else ''} = {type_}()", f"v.resize(maxi({size}{f' - {origin}' if origin else ''}, 0))", f"var {i} := {origin} + off", f"var step := {rng.choice(['1', '2', '3', 'off + 1'])}",
+                    f"while {i} {compare} n:", f"\tv[{where}] = {rng.choice([0, 1, 300, -1])}", f"\t{i} += step", f"print({i}, v)"]
+        elif kind == 1:  # A packed array gone over by its elements.
+            type_ = rng.choice(["PackedByteArray", "PackedInt32Array", "PackedInt64Array", "PackedFloat32Array", "PackedFloat64Array"])
+            step = rng.choice(["total += e", "total += e * 2", "if e > 3:\n\t\ttotal += e", "total = maxf(total, e)" if "Float" in type_ else "total = maxi(total, e)", "total = total * 0.5 + e" if "Float" in type_ else "total ^= e"])
+            body = [f"var v := {type_}()", "for q in n:", f"\tv.append(q * {rng.choice(['3', '0.7' if 'Float' in type_ else '5'])} - off)", f"var total := {'0.0' if 'Float' in type_ else '0'}",
+                    "for e in v:", *("\t" + line.replace("\t\t", "\t", 1) for line in step.split("\n")), "print(var_to_bytes(total), v.size())"]
+        elif kind == 2:  # Counting in a Dictionary.
+            key = rng.choice([f"{i} % 4", f"str({i} % 3)", f"StringName(str({i} % 3))"])
+            by = rng.choice(["1", "2", "0.5", "-1"])
+            start = rng.choice(["0", "0", "1.5"])
+            add = rng.choice([f"d[k] = d.get(k, {start}) + {by}", f"if d.has(k):\n\t\td[k] += {by}\n\telse:\n\t\td[k] = {start}", f"if k in d:\n\t\td[k] = d[k] + {by}\n\telse:\n\t\td[k] = {start}"])
+            body = ["var d: Dictionary = {{}}", f"for {i} in n + off:", f"\tvar k {rng.choice(['=', ':='])} {key}", *("\t" + line.removeprefix("\t") for line in add.split("\n")), "print(d, d.values().map(typeof))"]
+        elif kind == 3:  # Numbers joined into text.
+            body = ["var parts := PackedStringArray()", f"for {i} in range({rng.choice(['0', '-3', 'off'])}, n):", f"\tparts.append(str({number}))", f"var text := {rng.choice(STRING_LITERALS[:4] + ['\", \"'])}.join(parts)", "print(text, text.length())"]
+        elif kind == 4:  # One number in a text.
+            body = [f"for {i} in n:", f"\tprint(\"{rng.choice(['', 'a_', 'ünï '])}%d{rng.choice(['', ' b', '/'])}\" % ({number}))"]
+        elif kind == 5:  # An index wrapped to the array's size.
+            type_, element = rng.choice([("PackedInt32Array", "k"), ("PackedInt64Array", "k * 3"), ("PackedFloat32Array", "k * 0.3"), ("PackedFloat64Array", "k * 0.3")])
+            zero = "0.0" if "Float" in type_ else "0"
+            body = [f"var v: {type_} = {type_}()", f"v.resize({rng.randint(1, 13)})", f"var total := {zero}", f"for {i} in range(off, n):", f"\tvar k := {i} % v.size()", f"\tv[k] = v[k] + {element}" if rng.random() < 0.5 else f"\ttotal += v[k] + {element}", "print(v, var_to_bytes(total))"]
+        else:  # Engine calls giving an Array, a Dictionary or a NodePath.
+            body = ["var node := Node.new()", "for q in n:", "\tnode.add_child(Node.new())", '\tnode.add_to_group("g" + str(q))', "var children := node.get_children()", "print(children.size(), node.get_groups().size())",
+                    "for child in children:", "\tprint(child.get_index(), node.get_path_to(child).is_empty())", "children.clear()", "print(node.get_children().size(), node.get_signal_connection_list(\"ready\"))", "node.free()"]
+        code = [simple(line.replace("{{", "{").replace("}}", "}").replace("{", "{{").replace("}", "}}")) for text in body for line in text.split("\n")]
+        return [f"func {name}(n: int, off: int) -> void:", nested(code)], [simple(f"{name}({n}, {rng.choice([0, 1, 2])})") for n in rng.sample([0, 1, 5, 9, 16, 33], 2)]
+
+    def unset_function(self):
+        """A local given a container only in a block that may not run, then
+        gone over (after it, or in the block)."""
+        rng = self.rng
+        name, items, item = self.name("unset"), self.name("v"), self.name("e")
+        value = rng.choice(["[]", "PackedInt32Array()", "PackedFloat64Array()", '"ab"', "[1, 2]", "{{1: 2}}"])
+        make = [simple(f"{items} = {value}", fixed=True)] + ([simple(f"{items}.append({rng.randint(0, 9)})")] if value.endswith(("[]", "()")) else [])
+        block = rng.choice([[["if run > 0:", [], make]], [["if run == 0:", [], [simple('print("not set")')]], ["else:", [], make]],
+                            [["match run:", [], None], ["\t1:", [], make], ["\t_:", [], [simple("pass")]]], [["for q in run:", [], make]],
+                            [["while run > 0:", [], [*make, simple("run -= 1", fixed=True)]]]])
+        body = [simple(f"var {items}", fixed=True), S(block), S([[f"for {item} in {items}:", [], [simple(f"print({item})")]]])]
+        runs = [1, 0] if rng.random() < 0.3 else [1]
+        return [f"func {name}(run: int) -> void:", body], [simple(f"{name}({run})") for run in runs]
+
     def program(self, seed, index):
         rng = self.rng
         prog = Program(f"# tools/fuzz.py --print {seed} {index}")
@@ -730,6 +948,13 @@ class Generator:
             self.coroutines.append(func)
         self.in_test = True
         prog.test = self.block([members], 2, frozenset()) + self.block([members], 2, frozenset())
+        # An error keeps the script out of the release run, so only some
+        # scripts may make one.
+        risky = rng.random() < 0.4
+        made = [self.hot_function(risky) for _ in range(rng.randint(5, 9) if risky else rng.randint(2, 4))] + [self.idiom_function() for _ in range(rng.randint(1, 3))] + [self.unset_function() for _ in range(rng.random() < 0.3)]
+        for function, calls in made:
+            prog.funcs.append(function)
+            prog.test += calls
         # A lambda using `self` connected to the script's own signal makes a
         # cycle the test would leak, and with it the script its other lambdas
         # hold interpreted, which compiled lambdas do not (docs/debugging.md).
@@ -868,7 +1093,7 @@ def run_scripts(scripts, release, show_diff=False):
     conformance.CHECK_CUT_SHORT = False
     conformance.make_project(scripts)
     tests = [f"res://gdnc/{name}" for name in scripts]
-    results = conformance.run_all(tests, test_targets.target(TARGET, conformance.PROJECT, release=release), strip_names=release, show_diff=show_diff)
+    results = conformance.run_all(tests, test_targets.target(TARGET, conformance.PROJECT, release=release, verify=True), strip_names=release, show_diff=show_diff)
     return {test.removeprefix("res://gdnc/"): result for test, result in results.items()}, interpreted_clean(scripts) if not release else set(scripts)
 
 
@@ -889,6 +1114,13 @@ def refused(reason):
     return reason is not None and "gdnc:" in reason
 
 
+def check_reached(emitted):
+    """Raise CheckFailed for an optimisation the ``emitted`` C++ never takes."""
+    missing = [name for name, pattern in OPTIMISATIONS.items() if not re.search(pattern, emitted)]
+    if missing:
+        raise CheckFailed(f"the fixed scripts no longer reach: {', '.join(missing)}. Generate code that does, or update OPTIMISATIONS.")
+
+
 def fuzz(seed, count, only, release, shrink_limit):
     """Generate, run and compare one batch; return the failures as (name, mode, reason)."""
     indices = [only] if only is not None else range(count)
@@ -896,6 +1128,8 @@ def fuzz(seed, count, only, release, shrink_limit):
     scripts = {name: program.text() for name, program in programs.items()}
     failures = []
     results, clean = run_scripts(scripts, release=False, show_diff=True)
+    if seed == 1 and only is None and count >= 200:  # What regress.py runs.
+        check_reached("\n".join(path.read_text() for path in (WORK / "emit").glob("*.cpp")))
     modes = [("debug", results)]
     if release and clean:
         released, _ = run_scripts({name: scripts[name] for name in sorted(clean)}, release=True, show_diff=True)
@@ -942,8 +1176,9 @@ def self_test():
         for mutation in mutations(program)[:50]:
             apply(program, mutation).text()
     texts = "".join(generate(1, i).text() for i in range(300))
-    for feature in ("\nclass K", "\nsignal s", "static func", "static var", ".connect(", ".emit(", "= await c", "\t\tawait s", "Node2D.new()", ".position +=", "\tcontinue\n", "\tbreak\n", ".call(\"", ".get(\"", " is K"):
+    for feature in ("\nclass K", "\nsignal s", "static func", "static var", ".connect(", ".emit(", "= await c", "\t\tawait s", "Node2D.new()", ".position +=", "\tcontinue\n", "\tbreak\n", ".call(\"", ".get(\"", " is K", "] = Vector2(", "for q in run:", ": Array[float] = []", "= PackedByteArray()"):
         assert feature in texts, feature
+    assert re.search(r"\[(i\d+) \+ \1\]", texts), "an index of the loop's variable plus itself"
 
     # match patterns one tab in, their bodies two.
     match = S([["match {}:", [E("int", "x")], None], ["\t1:", [], [simple("print(1)")]]])
@@ -955,6 +1190,12 @@ def self_test():
     runner = lambda texts: [("FAIL", "output differs") if "BAD" in text else ("PASS", None) for text in texts]  # noqa: E731
     small = shrink(program, "output differs", runner, log=lambda _: None).text()
     assert small.splitlines()[-1] == "\tprint(BAD)", small
+
+    try:
+        check_reached("NativeArray<int64_t>")
+        raise AssertionError("an optimisation never reached must fail")
+    except CheckFailed as failure:
+        assert "numbers joined" in str(failure) and "held natively" not in str(failure), failure
 
     assert refused("res://gdnc/a.gd:3: gdnc: unsupported thing") and not refused("res://gdnc/a.gd:3: Parse Error: x") and not refused(None)
     print("PASS self-test")
