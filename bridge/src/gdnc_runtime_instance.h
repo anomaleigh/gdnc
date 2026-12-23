@@ -48,6 +48,11 @@ godot::Error class_set_property(GDExtensionObjectPtr p_object, const godot::Stri
 // A new engine object of `p_class` into `r_object` (nil), as GDScript makes
 // `Base.new()` and a script's base; left nil if it cannot be made.
 void construct_object(const godot::StringName &p_class, godot::Variant &r_object);
+// The engine's half of an object of one of GDNC's own classes, of engine
+// class `p_base`: with the lock threads take to connect its signals or
+// connect to it (Object::_postinitialize()), which the constructor godot-cpp
+// calls leaves out. Counted once init_ref() is called, as Ref does.
+godot::GodotObject *construct_with_signal_lock(const godot::StringName &p_base);
 
 // The first members of every compiled script's Instance struct (the
 // generated header's `struct Instance` derives from it).

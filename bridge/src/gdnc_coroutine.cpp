@@ -24,13 +24,14 @@ void GDNCFunctionState::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("completed", PropertyInfo(Variant::NIL, "result", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT)));
 }
 
-// As godot-cpp's Wrapped constructor and _postinitialize().
+// As godot-cpp's Wrapped constructor and _postinitialize(), but for its
+// signals' lock (construct_with_signal_lock()): threads may await one state.
 GDNCFunctionState *GDNCFunctionState::make() {
-	const GDExtensionObjectPtr object = gdextension_interface::classdb_construct_object3(RefCounted::get_class_static()._native_ptr());
-	GDNCFunctionState *state = new (DefaultAllocator{}) GDNCFunctionState(static_cast<GodotObject *>(object));
+	GodotObject *object = gdnc::construct_with_signal_lock(RefCounted::get_class_static());
+	GDNCFunctionState *state = new (DefaultAllocator{}) GDNCFunctionState(object);
+	state->init_ref();
 	gdextension_interface::object_set_instance(object, get_class_static()._native_ptr(), state);
 	gdextension_interface::object_set_instance_binding(object, gdextension_interface::token, state, &_gde_binding_callbacks);
-	static_cast<Object *>(state)->notification(NOTIFICATION_POSTINITIALIZE);
 	return state;
 }
 

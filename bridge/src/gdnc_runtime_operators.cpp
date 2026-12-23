@@ -518,6 +518,7 @@ void DecimalJoin::append(int64_t p_value) {
 		capacity = next;
 		data[capacity - 1] = 0;
 	}
+	GDNC_PROVED(used + prefix + 21 <= capacity && data == text.ptr() && text.length() + 1 == capacity, "numbers joined into text");
 	if (prefix) {
 		std::memcpy(data + used, separator, prefix * sizeof(char32_t));
 		used += prefix;

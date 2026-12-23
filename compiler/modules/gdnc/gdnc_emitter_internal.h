@@ -634,7 +634,10 @@ class ScriptEmitter {
 	// (is_object_argument()), each with exactly the method's types, or any
 	// value for a Variant parameter or result, and every argument is given
 	// or has a default can_pass_defaults() passes. A freed object takes the Variant call
-	// (`p_variant_call`), which reports it. Emits the call inside the
+	// (`p_variant_call`), which reports it, and so does one of another class,
+	// which a typed variable can hold in a release build: a pointer call
+	// would use it as the parameter's class, where the Variant call casts it
+	// (Object::cast_to()) and passes null. Emits the call inside the
 	// caller's block and returns true; otherwise emits nothing and returns
 	// false, and the Variant call is used.
 	template <typename VariantCall>
@@ -696,7 +699,13 @@ class ScriptEmitter {
 				line(vformat("GDExtensionObjectPtr o%d = self->owner.object();", i)); // Alive while its function runs.
 			} else if (is_object_argument(args[i], bind->get_argument_info(i))) {
 				line(vformat("GDExtensionObjectPtr o%d = nullptr;", i));
-				objects_valid.push_back(vformat("gdnc::object_argument(gdnc::as_variant(%s), o%d)", read(args[i]), i));
+				const StringName class_name = bind->get_argument_info(i).class_name;
+				String test; // Any object is an Object.
+				if (class_name != StringName("Object")) {
+					line(vformat("static gdnc::ObjectClass o%d_class;", i));
+					test = vformat(", o%d_class, %s", i, c_string(class_name));
+				}
+				objects_valid.push_back(vformat("gdnc::object_argument(gdnc::as_variant(%s), o%d%s)", read(args[i]), i, test));
 			}
 		}
 		if (!objects_valid.is_empty()) {

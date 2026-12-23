@@ -290,6 +290,7 @@ bool ScriptEmitter::emit_packed_range(Loop &p_loop, const String &p_control) {
 	}
 	depth++;
 	if (direct) {
+		line(vformat("GDNC_PROVED(gdnc::packed_elements<%s>(%sarray) == data && gdnc::cow_size(data) == int64_t(length), \"a packed array unchanged in a loop\");", p_loop.packed_container, p_control));
 		line(vformat("gdnc::PackedElement<%s> item;", p_loop.packed_container));
 		line("std::memcpy(&item, data + k * sizeof(item), sizeof(item));");
 		line(store(index, "item"));

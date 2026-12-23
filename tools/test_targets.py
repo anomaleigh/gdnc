@@ -904,6 +904,7 @@ icons/icon_1024x1024="{icon}"
 
 # The web target's exports, as the Linux target's, with the checks' own page
 # shell (WEB_SHELL); no service worker, so each page loads what was exported.
+# 16 threads ready, as the browser starts none while a script waits: the tests start 8, the engine its own, and the default is 8.
 WEB_PRESET = """[preset.{index}]
 
 name="{name}"
@@ -922,6 +923,7 @@ custom_template/debug="{template}"
 custom_template/release="{template}"
 variant/extensions_support={extensions}
 variant/thread_support={threads}
+threads/emscripten_pool_size=16
 vram_texture_compression/for_desktop=true
 html/export_icon=false
 html/custom_html_shell="{shell}"

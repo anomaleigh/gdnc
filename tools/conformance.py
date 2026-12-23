@@ -132,6 +132,9 @@ WEB_SET_ASIDE = {
 WEB_NOTHREADS_SET_ASIDE = {
     "res://gdnc/autoload_access_thread.gd": "needs threads",
     "res://gdnc/native_class_value_threads.gd": "needs threads",
+    "res://gdnc/threads_first_use.gd": "needs threads",
+    "res://gdnc/threads_shared_signals.gd": "needs threads",
+    "res://gdnc/threads_shared_values.gd": "needs threads",
 }
 
 
@@ -607,16 +610,17 @@ def classify(tests):
     return errors
 
 
-def run_all(tests, target, strip_names=False, show_diff=False):
+def run_all(tests, target, strip_names=False, show_diff=False, split_loops=False):
     """Run ``tests`` on ``target`` (test_targets), with names stripped if
-    ``strip_names``; return {test: (status, reason)}."""
+    ``strip_names`` and loops in batches, as on the web, if ``split_loops``;
+    return {test: (status, reason)}."""
     if not GDNC.exists():
         raise CheckFailed(f"{GDNC} not found; run tools/build_gdnc.py")
     # Emitting every test at once almost always works; only when it fails is
     # each test compiled alone, to find which ones cannot be.
     everything = sorted({RUNNER, AUTOLOAD, *tests, *(helper for test in tests for helper in needed_helpers(test))})
     flags = ["--strip-names", "--strip-names-aggressively"] if strip_names else []
-    if target.name.startswith("web") and getattr(target, "config", None) == "template_release":
+    if split_loops or (target.name.startswith("web") and getattr(target, "config", None) == "template_release"):
         flags.append("--split-loops")  # As web release exports are built.
     unsupported = classify(tests) if emit(everything, EMIT_DIR, flags) else {}
     supported = [test for test in tests if test not in unsupported]
@@ -836,6 +840,7 @@ def main():
     parser.add_argument("--strip-names", action="store_true", help="compile with release name stripping")
     parser.add_argument("--release", action="store_true", help="release exports, names stripped")
     parser.add_argument("--verify", action="store_true", help="check at run time what the compiler proved to leave out checks (this Mac only)")
+    parser.add_argument("--split-loops", action="store_true", help="run loops in batches, as web release exports do; with --verify, of a few passes")
     parser.add_argument("--diff", action="store_true", help="print how each failing test's runs differ")
     parser.add_argument("--target", choices=test_targets.TARGETS, default="host", help="where the tests run (tools/test_targets.py)")
     args = parser.parse_args()
@@ -853,7 +858,7 @@ def main():
         tests = find_tests(PROJECT)
         if args.only:
             tests = [test for test in tests if fnmatch.fnmatch(test, args.only)]
-        results = run_all(tests, test_targets.target(args.target, PROJECT, release=args.release, verify=args.verify), strip_names=args.strip_names, show_diff=args.diff)
+        results = run_all(tests, test_targets.target(args.target, PROJECT, release=args.release, verify=args.verify), strip_names=args.strip_names, show_diff=args.diff, split_loops=args.split_loops)
     except CheckFailed as failure:
         print(f"FAIL {failure}")
         return 1

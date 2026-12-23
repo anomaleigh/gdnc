@@ -41,6 +41,11 @@ protected:
 	void _get_property_list(godot::List<godot::PropertyInfo> *p_list) const;
 
 public:
+	// As godot-cpp's Wrapped constructor, but for its signals' lock
+	// (gdnc::construct_with_signal_lock()): a lambda without `self` or a static
+	// function connected to a signal connects to its script, on any thread.
+	GDNCScript();
+
 	// Also gives this script object a script instance of its own, which
 	// answers calls on it by name (Object::callp() asks only that) with its
 	// static functions, as GDScript::callp() does: `s.twice(1)` on a script

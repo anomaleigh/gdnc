@@ -305,7 +305,28 @@ static const CompiledClass *file_class(const char *p_path) {
 	return find_class(String::utf8(p_path).get_slice("::", 0));
 }
 
+// GDScript::_static_default_init() for the class and its inner classes, once:
+// a script's are all set before any static initialiser runs, so one that reads
+// another class's typed variable finds its type's empty value, which compiled
+// code counts on. Called by the thread initialising (static_init_owner).
+static void default_statics(const CompiledClass *p_compiled) {
+	if (p_compiled->statics_defaulted) {
+		return;
+	}
+	p_compiled->statics_defaulted = true;
+	if (p_compiled->info->static_default != nullptr) {
+		p_compiled->info->static_default();
+	}
+	for (const char *path : p_compiled->info->inner_classes) {
+		if (const CompiledClass *inner = find_class(String::utf8(path))) {
+			default_statics(inner);
+		}
+	}
+}
+
 static void run_static_init(const CompiledClass *p_compiled) {
+	const CompiledClass *file = file_class(p_compiled->info->path);
+	default_statics(file != nullptr ? file : p_compiled);
 	for (const char *dependency : p_compiled->info->dependencies) {
 		const CompiledClass *other = find_class(String::utf8(dependency));
 		// A script loading its dependencies, one of which depends on it back,
@@ -344,6 +365,9 @@ static void reset_statics(const CompiledClass *p_compiled) {
 	if (p_compiled->info->static_free != nullptr) {
 		p_compiled->info->static_free();
 		p_compiled->info->static_create();
+		if (p_compiled->info->static_default != nullptr) {
+			p_compiled->info->static_default();
+		}
 	}
 	for (const CompiledClass *inner : inner_classes_of(p_compiled)) {
 		reset_statics(inner);

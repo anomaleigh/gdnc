@@ -1,0 +1,6 @@
+void Object::_postinitialize() {
+	if (_uses_signal_mutex()) {
+		signal_mutex = memnew(Mutex);
+	}
+	notification(NOTIFICATION_POSTINITIALIZE);
+}

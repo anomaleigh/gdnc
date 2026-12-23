@@ -1403,10 +1403,13 @@ bool ScriptEmitter::object_value_check(const IRAddress &p_value, const GDScriptD
 	if (p_type.kind == GDScriptDataType::NATIVE) {
 		const StringName value_class = engine_class_of(p_value.type);
 		// Of the type's class or a subclass, as the value's type shows (a
-		// script's instances are of its engine class): only a freed object
-		// fails.
-		r_check = value_class != StringName() && ClassDB::is_parent_class(value_class, p_type.native_type)
-				? vformat("!gdnc::is_freed(gdnc::as_variant(%s))", variable)
+		// script's instances are of its engine class), but tested all the
+		// same: a release build can hold an object of another class there.
+		// By name for an extension's class (is_native_argument()) and for
+		// those a compiled script answers as a GDScript (is_engine_class()).
+		const bool by_tag = ClassDB::get_api_type(p_type.native_type) == ClassDB::API_CORE && !ClassDB::is_parent_class(p_type.native_type, "ScriptExtension") && !ClassDB::is_parent_class(p_type.native_type, "GDScript");
+		r_check = by_tag && value_class != StringName() && ClassDB::is_parent_class(value_class, p_type.native_type)
+				? vformat("gdnc::is_native_argument(gdnc::as_variant(%s), []() -> gdnc::ObjectClass & { static gdnc::ObjectClass passed; return passed; }(), %s)", variable, c_string(p_type.native_type))
 				: vformat("gdnc::is_native_argument(gdnc::as_variant(%s), %s)", variable, native_class_name(p_type.native_type));
 		return true;
 	}

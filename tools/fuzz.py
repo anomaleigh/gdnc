@@ -6,9 +6,11 @@ analyzer accepts it) that gives the same output on every run, printing
 every value it assigns. The scripts run as conformance tests
 (tools/conformance.py: exported games, interpreted and compiled, output,
 script errors, engine errors and leaks compared), in debug, then in
-release with names stripped. Release runs only take the scripts whose
-debug run raised no error, since Godot's release interpreter can crash
-after one (and a crash opens macOS's "quit unexpectedly" dialog).
+release with names stripped, then in release with loops run in batches, as
+on the web. Release runs only take the scripts whose debug run raised no
+error but an index out of range (RELEASE_GOES_ON), since Godot's release
+interpreter can crash after others (and a crash opens macOS's "quit
+unexpectedly" dialog).
 
 A script that differs is shrunk: statements, blocks, functions and parts
 of expressions are taken out while the same difference remains, and the
@@ -28,15 +30,22 @@ static variables and functions of the script.
 It also covers what the emitter optimises: loops of up to 40 passes over
 typed Arrays that never leave their function and packed arrays (some
 shared), indexed by arithmetic on the loop's variable that may go out of
-range, and locals given a container only where a block runs. The library
+range or past the end, sums whose order shows, packed arrays sharing their
+elements, arguments their function changes, and locals given a container
+only where a block runs. Typed variables are given objects of other
+classes, freed ones and null (trust_function()), which a release build goes
+on with. Classes extend each other, overriding methods, calling super,
+with default and rest arguments, accessors and constants; 3D and 2D maths
+works on typed and untyped values; and threads run both at once. The library
 checks the compiler's proofs as it runs (test_targets.py, verify). A new
 optimisation adds the code it takes here.
 
 The full regression runs a fixed set (--seed 1 --count 200), so it always
 checks the same scripts, here and on 32-bit Linux; --minutes runs new seeds
 until the time is up. --target runs the scripts elsewhere, as
-tools/conformance.py does (tools/test_targets.py): debug runs only, as the
-scripts divide by zero, which crashes Godot's release interpreter on x86.
+tools/conformance.py does (tools/test_targets.py): debug runs only except on
+ARM, as the scripts divide by zero, which crashes Godot's release
+interpreter on x86.
 
 Usage:
     python3 tools/fuzz.py [--seed N] [--count N] [--only I] [--no-release] [--target T] [--keep]
@@ -73,9 +82,17 @@ FAILURES = WORK / "failures"
 SHRINK_ROUNDS = 30
 SHRINK_CANDIDATES = 200  # scripts per shrinking round: one build and one export
 TARGET = "host"  # where the scripts run (--target)
+# The scripts divide by zero, which crashes Godot's release interpreter on x86.
+RELEASE_TARGETS = ("host", "ios-simulator", "linux-arm64", "linux-arm32")
+# Errors after which Godot's release interpreter goes on, the read or write
+# having done nothing (docs/debugging.md, "Release builds after a runtime error").
+# Not "Invalid access of index", an untyped read: it gives null, and the code
+# after it may crash the interpreter.
+RELEASE_GOES_ON = re.compile(r"SCRIPT ERROR: (Out of bounds [gs]et index '|Invalid assignment of index '-?\d+' \(on base: '(Array|Packed))")
 # Each optimisation of the emitter and what its generated C++ holds: the fixed
 # set must take every one (check_reached()), as a pass says nothing of code
 # the scripts never reach.
+BATCHES = {"loops in batches": r"gdnc::run_loop<"}  # The same, in the batches run.
 OPTIMISATIONS = {
     "local Arrays held natively": r"NativeArray<",
     "a range loop's bounds checked once": r"range_fits\(",
@@ -89,7 +106,8 @@ OPTIMISATIONS = {
     "a Dictionary's number added to": r"dictionary_add\(",
     "numbers joined into text": r"DecimalJoin",
     "a number formatted": r"format_decimal\(",
-    "independent recurrences": r"\blanes?\b",
+    "independent recurrences": r"bool all_active",
+    "a script argument's class tested": r"is_native_argument\(",
     "results written in place": r"ResultSlot",
 }
 
@@ -205,6 +223,8 @@ class Klass:
 
 class Generator:
     def __init__(self, seed, index):
+        self.more = []  # Functions the made ones call.
+        self.more_classes = []  # Classes they use.
         self.rng = random.Random(f"{seed}-{index}")
         self.count = 0
         # What the code being generated may call: inside a static function
@@ -866,7 +886,7 @@ class Generator:
         rng = self.rng
         name, i = self.name("idiom"), self.name("i")
         number = rng.choice([i, f"{i} * 7 - 20", f"({i} * {rng.choice(['9223372036854775807', '-3', '1000003'])}) ^ off", f"{i} & off"])
-        kind = rng.randrange(7)
+        kind = rng.randrange(12)
         if kind == 0:  # A store every few elements, as a sieve's.
             type_ = rng.choice(["PackedByteArray", "PackedInt32Array", "PackedInt64Array"])
             compare = rng.choice(["<", "<="])
@@ -894,11 +914,64 @@ class Generator:
             type_, element = rng.choice([("PackedInt32Array", "k"), ("PackedInt64Array", "k * 3"), ("PackedFloat32Array", "k * 0.3"), ("PackedFloat64Array", "k * 0.3")])
             zero = "0.0" if "Float" in type_ else "0"
             body = [f"var v: {type_} = {type_}()", f"v.resize({rng.randint(1, 13)})", f"var total := {zero}", f"for {i} in range(off, n):", f"\tvar k := {i} % v.size()", f"\tv[k] = v[k] + {element}" if rng.random() < 0.5 else f"\ttotal += v[k] + {element}", "print(v, var_to_bytes(total))"]
+        elif kind == 6:  # Recurrences independent of each other, as a fractal's, or counting steps.
+            if rng.random() < 0.6:
+                limit = rng.choice([1, 3, 12, 30])
+                body = ["var total := 0.0", f"for {i} in {rng.choice(['n', 'range(off, n)', 'range(-off, n)'])}:", f"\tvar x := {i} * {rng.choice(['0.125', '0.1', '0.3'])}", f"\tvar y := {rng.choice(['0.75', '1.1', f'{i} * 0.01'])}", "\tvar k := 0",
+                        f"\twhile k < {limit} and x < {rng.choice(['2.5', '40.0'])}:", *rng.choice([["\t\tvar old := y", "\t\ty = y * 0.875 + 0.03", "\t\tx += old"], ["\t\tx = x * x + 0.3"], ["\t\ty = y * 1.1 + x * 0.1", "\t\tx += y"]]), "\t\tk += 1",
+                        *rng.choice([[f"\tif k == {limit}:", "\t\ttotal = total * 0.5 + x", "\telse:", "\t\ttotal = total * 0.25 - x"], ["\ttotal = total * 0.9 + x * k"], ["\ttotal += x"]]), "print(var_to_bytes(total))"]
+            else:
+                body = ["var steps := 0", f"for {i} in range(1, n + off):", f"\tvar v := {i}", "\twhile v > 1:", "\t\tif v % 2 == 0:", "\t\t\tv = v / 2", "\t\telse:", "\t\t\tv = v * 3 + 1", "\t\tsteps += 1", "print(steps)"]
+        elif kind == 7:  # A packed array gone over by index, to its end or past it.
+            type_ = rng.choice(["PackedByteArray", "PackedInt32Array", "PackedInt64Array", "PackedFloat32Array", "PackedFloat64Array"])
+            zero, value = ("0.0", f"{i} * 0.7") if "Float" in type_ else ("0", f"{i} * 3 - off")
+            body = [f"var v := {type_}()", f"v.resize(maxi(n - {rng.choice(['off', '1', '3', '0'])}, 0))", f"var total := {zero}", f"for {i} in {rng.choice(['n', 'range(n)', 'range(off, n)'])}:",
+                    *rng.choice([[f"\tv[{i}] = {value}"], [f"\tv[{i}] = v[{i}] + {value}"], [f"\ttotal += v[{i}] + {value}"], [f"\tv[{i}] = {value}", f"\ttotal += v[{i}]"]]), "print(v, var_to_bytes(total))"]
+        elif kind == 8:  # A sum whose order shows: huge terms beside small ones.
+            type_ = rng.choice(["PackedFloat64Array", "PackedFloat32Array"])
+            body = [f"var v := {type_}()", f"var w := {type_}()", "for q in n:", "\tv.append((q * 7 % 5 - 2) * 1.0e16 + q * 0.1)", "\tw.append(q * 0.3 - off)", "var total := 0.1", f"for {i} in {rng.choice(['n', 'range(n)', 'range(off, n)'])}:",
+                    f"\ttotal += v[{i}] * {rng.choice(['0.7', '1.1'])} + w[{i}] * 0.3 - {rng.choice(['0.1', f'{i} * 0.01'])}", *rng.choice([[], [f"\ttotal += w[{i}] * 0.9"]]), "print(var_to_bytes(total))"]
+        elif kind == 9:  # A packed array whose elements another shares until one is written.
+            type_ = rng.choice(["PackedByteArray", "PackedInt32Array", "PackedInt64Array", "PackedFloat32Array", "PackedFloat64Array"])
+            body = [f"var v := {type_}()", "v.resize(n + off)", f"v.fill({rng.choice(['1', '7'])})", f"var w := {rng.choice(['v.duplicate()', f'{type_}(v)', 'v.slice(0)'])}", f"for {i} in {rng.choice(['n', 'range(off, n)'])}:", f"\t{rng.choice(['v', 'w'])}[{i}] = {i} * 2", "print(v, w)",
+                    f"var {i}b := off", f"while {i}b < n:", f"\tw[{i}b] = 5", f"\t{i}b += {rng.choice(['1', '2', '3'])}", f"print(v, w, {i}b)"]
+        elif kind == 10:  # An argument its function gives another value, or changes: does the caller's change?
+            type_ = rng.choice(["PackedInt32Array", "PackedInt64Array", "Array[int]", "Array"])
+            change = rng.choice([[f"\tv = {'[7, off]' if type_.startswith('Array') else type_ + '([7, off])'}"], ["\tv.append(n)"], ["\tv[0] = n"], ["\tprint(v.size(), v.has(3))"]])
+            body = [f"var v: {type_} = [1, 2, 3]", "for q in off:", f"\t{name}_with(v, n, off)", "\tprint(v)", f"{name}_with(v, n, off)", "print(v)"]
+            self.more.append([f"func {name}_with(v: {type_}, n: int, off: int) -> void:", nested([simple(line) for line in ["if n > off:", *change, "print(v, off)"]])])
         else:  # Engine calls giving an Array, a Dictionary or a NodePath.
             body = ["var node := Node.new()", "for q in n:", "\tnode.add_child(Node.new())", '\tnode.add_to_group("g" + str(q))', "var children := node.get_children()", "print(children.size(), node.get_groups().size())",
                     "for child in children:", "\tprint(child.get_index(), node.get_path_to(child).is_empty())", "children.clear()", "print(node.get_children().size(), node.get_signal_connection_list(\"ready\"))", "node.free()"]
         code = [simple(line.replace("{{", "{").replace("}}", "}").replace("{", "{{").replace("}", "}}")) for text in body for line in text.split("\n")]
         return [f"func {name}(n: int, off: int) -> void:", nested(code)], [simple(f"{name}({n}, {rng.choice([0, 1, 2])})") for n in rng.sample([0, 1, 5, 9, 16, 33], 2)]
+
+    def trust_function(self):
+        """Typed variables given objects of other classes, freed ones and
+        null. Debug stops at the assignment; a release build goes on with
+        the object in the variable, where compiled code may not count on its
+        class. Only uses Godot's release interpreter defines: no method
+        called on the variable, no freed object given to the engine, no
+        failed read printed (docs/debugging.md) or used (`+=` on the null it
+        gives crashes the interpreter)."""
+        rng = self.rng
+        name, held = self.name("trust"), self.name("hold")
+        type_, field, value = rng.choice([("Sprite2D", "offset", "Vector2(3, 4)"), ("Node2D", "position", "Vector2(1, 2)"), ("Control", "offset_left", "2.0"), ("Gradient", "interpolation_mode", "1"), ("Texture2D", "resource_name", '"t"'), ("Resource", "resource_name", '"r"')])
+        uses = [[f"typed.{field} = {value}"], [f"var got{{}} := typed.{field}"], [f"{name}_takes(typed)"], [f"print(typed is {type_})"], ["print(is_instance_valid(typed))"],
+                ["if is_instance_valid(typed):", "\tprint(host.is_ancestor_of(typed))" if type_ in ("Sprite2D", "Node2D", "Control") else '\thost.set_meta("k", typed)']]
+        if type_ == "Texture2D":
+            uses.append(["if is_instance_valid(typed):", "\thost.texture = typed", "\tprint(host.texture == null)"])
+        body = [f"var typed: {type_} = object"]
+        for k in range(rng.randint(2, 6)):
+            body += [line.replace("{}", str(k)) for line in rng.choice(uses)]
+        body.append(f'print("{name} done")')
+        code = lambda text: nested([simple(line.replace("{", "{{").replace("}", "}}")) for line in text])  # noqa: E731
+        self.more.append([f"func {name}(object, host: Sprite2D) -> void:", code(body)])
+        self.more.append([f"func {name}_takes(p: {type_}) -> void:", code([f'print("{name} took ", p != null)'])])
+        things = rng.sample(["Node.new()", "RefCounted.new()", "Sprite2D.new()", "Gradient.new()", "Node2D.new()", "Control.new()", "ImageTexture.new()", "null", "Area2D.new()"], 5)
+        outer = ["var host := Sprite2D.new()", f"var things := [{', '.join(things)}]", "for thing in things:", f"\t{name}(thing, host)", "var gone := Sprite2D.new()", "gone.free()", f"{name}(gone, host)",
+                 "for thing in things:", "\tif thing is Node:", "\t\tthing.free()", "host.free()", f'print("{held} done")']
+        return [f"func {held}() -> void:", code(outer)], [simple(f"{held}()")]
 
     def unset_function(self):
         """A local given a container only in a block that may not run, then
@@ -913,6 +986,84 @@ class Generator:
         body = [simple(f"var {items}", fixed=True), S(block), S([[f"for {item} in {items}:", [], [simple(f"print({item})")]]])]
         runs = [1, 0] if rng.random() < 0.3 else [1]
         return [f"func {name}(run: int) -> void:", body], [simple(f"{name}({run})") for run in runs]
+
+    # Functions that give their results as text, printing nothing, so that
+    # threads can run them at once (pool_function()). None raises an error.
+
+    def code(self, text):
+        """Statements of plain GDScript lines."""
+        return nested([simple(line.replace("{", "{{").replace("}", "}}")) for line in text])
+
+    def family_function(self):
+        """Classes extending each other: overridden methods, super, default
+        and rest arguments, constants, enums, accessors, _get()/_set(), casts,
+        used through variables of the base class, untyped ones and by name."""
+        rng = self.rng
+        name, base, middle, last = self.name("kin"), self.name("F"), self.name("F"), self.name("F")
+        parent = rng.choice(["", "", " extends Resource", " extends Node", " extends Node2D"])
+        # An engine property the hooks may answer for, which comes before the engine's own: its name, and what they give and take.
+        engine, own = parent.removeprefix(" extends "), rng.random() < 0.5
+        prop, give, take = ("resource_name", "str(total)", "str(value).length()") if engine == "Resource" else ("process_priority", "total", "value")
+        typed = lambda name, type_: f"{name}: {type_}" if rng.random() < 0.7 else name  # noqa: E731
+        returns = lambda type_: f" -> {type_}" if rng.random() < 0.7 else ""  # noqa: E731
+        value = lambda: rng.choice(["0", "1", "3", "-2", "7", "1000003", "9223372036854775807"])  # noqa: E731
+        shape = lambda body: [f"\tfunc shape(x: int, y: int = {rng.choice(['STEP', '4', '-1'])}, z: int = {value()}) -> int:", f"\t\t{body}"]  # noqa: E731
+        first = [f"class {base}{parent}:", f"\tconst STEP{rng.choice([' ', ': int ', ' :'])}= {rng.choice(['3', '1 + 2', '-5'])}", "\tenum Mode { OFF, ON = 5, LAST }",
+                 f"\tvar {typed('total', 'int')} = {value()}", "\tvar text: String = \"t\"", "\tvar writes := 0", f"\tvar {typed('level', 'int')} = {rng.choice(['2', '60'])}:",
+                 "\t\tset(value):", f"\t\t\tlevel = {rng.choice(['clampi(value, -50, 50)', 'value', 'value * 2'])}", "\t\t\twrites += 1", *rng.choice([[], ["\t\tget:", "\t\t\treturn level + STEP"]]),
+                 f"\tfunc _init(start: int = {value()}) -> void:", "\t\ttotal = start", *shape(rng.choice(["return x * y + z + total", "return (x ^ y) - z", "total += x\n\t\treturn total + z"])),
+                 f"\tfunc label(t = \"L\"){returns('String')}:", "\t\treturn str(t) + text", f"\tfunc chain({typed('x', 'int')}){returns('int')}:", f"\t\treturn shape(x) + {rng.choice(['shape(x, 5)', 'self.shape(x, 2, 1)', 'level'])}",
+                 f"\tfunc gather({typed('first', 'int')}, ...rest: Array){returns('String')}:", "\t\treturn str(first, rest, rest.size())",
+                 f"\tstatic func make(k: int = 1) -> {base}:", f"\t\treturn {base}.new(k)", "\tfunc _get(property: StringName) -> Variant:", *([f"\t\tif property == &\"{prop}\":", f"\t\t\treturn {give}"] if engine and own else []), "\t\treturn total if property == &\"ghost\" else null",
+                 "\tfunc _set(property: StringName, value: Variant) -> bool:", "\t\tif property == &\"ghost\":", "\t\t\ttotal = value", "\t\t\treturn true", *([f"\t\tif property == &\"{prop}\":", f"\t\t\ttotal = {take}", f"\t\t\treturn {rng.choice(['true', 'value == null'])}"] if engine and own else []), "\t\treturn false", "\tfunc _to_string() -> String:", "\t\treturn \"<\" + label() + \">\""]
+        over = {"shape": lambda: shape(rng.choice(["return super(x, y, z) + 100", "return super.shape(x, y) - z", "return x - y"])),
+                "label": lambda: [f"\tfunc label(t = \"M\"){returns('String')}:", f"\t\treturn {rng.choice(['super(t)', 'super.label()', 'str(t)'])} + \"!\""],
+                "chain": lambda: [f"\tfunc chain({typed('x', 'int')}){returns('int')}:", f"\t\treturn {rng.choice(['super(x + 1)', 'super.chain(x) * 2', 'shape(x, x)'])}"],
+                "_init": lambda: [f"\tfunc _init(start: int = {value()}) -> void:", f"\t\tsuper({rng.choice(['start', 'start + 1', ''])})", "\t\ttext += \"i\""]}
+        second = [f"class {middle} extends {base}:", "\tvar more: float = 0.5", *(line for part in rng.sample(sorted(over), rng.randint(1, 4)) for line in over[part]())]
+        third = [f"class {last} extends {middle}:", "\tvar held: Array[int] = [1, 2]", *(line for part in rng.sample(sorted(over), rng.randint(0, 3)) for line in over[part]())]
+        for part in (first, second, third):
+            self.more_classes += self.code([line for text in part for line in text.split("\n")])
+        uses = [["out.append(one.shape(n))"], [f"out.append(one.shape(n, {value()}))"], ["out.append(one.chain(n))"], ["out.append(one.label())", "out.append(one.label(n))"], ["one.level += n", "out.append([one.level, one.writes])"], [f"one.level = {value()}", "out.append(one.level)"],
+                ["one.set(\"level\", n)", "out.append(one.get(\"level\"))"], ["loose.ghost = n + 1", "out.append(loose.ghost)"], [f"var cast@ := one as {middle}", "out.append(cast@.more if cast@ != null else -1.0)"], [f"var cast@: {last} = loose as {last}", "if cast@:", "\tcast@.held.append(n)", "\tout.append(cast@.held)"],
+                [f"if loose is {middle}:", "\tloose.more *= 1.5", "\tout.append(loose.more)"], ["var call@ := one.shape", "out.append(call@.call(2))", "out.append(call@.bind(9).call(n))"], ["out.append(one.gather(1, \"a\", n))", "out.append(loose.gather(n))"], ["out.append(one.callv(\"shape\", [n, 2, 3]))", "out.append(one.call(\"label\", \"q\"))"],
+                [f"out.append({rng.choice([base, middle, last])}.Mode.LAST + {rng.choice([base, middle, last])}.STEP)"], ["out.append(str(one))"], ["one.total -= 3", "out.append(loose.total)"], ["loose.text += \"z\"", "out.append(one.text)"], [f"out.append([one is {base}, one is {middle}, loose is {last}])"],
+                [f"match [n % 3, one is {last}]:", "\t[0, _]:", "\t\tout.append(\"zero\")", "\t[var k, true] when k > 1:", "\t\tout.append(k)", "\t_:", "\t\tout.append(\"other\")"]]
+        if engine:
+            to = "str(n)" if engine == "Resource" else "n"
+            uses += [[f"{var}.{prop} = {to}", f"out.append([one.{prop}, loose.{prop}, one.total])"] for var in ("one", "loose")]
+            uses += [[f"var plain@: {engine} = one", f"plain@.{prop} = {to}", f"out.append([plain@.{prop}, one.total])"], [f"one.set(\"{prop}\", {to})", f"out.append(one.get(\"{prop}\"))"]]
+        body = ["var out := []", f"var all: Array[{base}] = [{base}.new(), {middle}.new(), {last}.new({'' if rng.random() < 0.5 else 'n'}), {base}.make(n)]", "for one in all:", "\tvar loose = one"]
+        for k, use in enumerate(rng.sample(uses, rng.randint(4, 10))):
+            body += ["\t" + line.replace("@", str(k)) for line in use]
+        body += rng.choice([[], [f"out.append(all.map(func(o: {base}) -> int: return o.shape(1)))"], [f"all.sort_custom(func(a: {base}, b: {base}) -> bool: return a.shape(2) < b.shape(2))", f"out.append(all.map(func(o): return o.shape(0)))"]])
+        body += ["for one in all:", "\tone.free()"] if "Node" in parent else []
+        return [f"func {name}(n: int) -> String:", self.code([*body, "return str(out)"])], name
+
+    def space_function(self):
+        """3D and 2D maths on typed and untyped variables: vectors,
+        transforms, colours, boxes, their members and parts of members."""
+        rng = self.rng
+        name = self.name("space")
+        makes = {"v": "Vector3(n, 1.5, -2)", "w": "Vector3i(n, 2, -3)", "p": "Vector2(n * 0.5, 3)", "basis": "Basis(Vector3(0, 1, 0), n * 0.3)", "moved": "Transform3D(Basis(), Vector3(1, n, 2))", "flat": "Transform2D(n * 0.2, Vector2(3, n))",
+                 "turn": "Quaternion(Vector3(0, 0, 1), 0.4)", "tint": "Color(0.2, 0.4, n * 0.1, 0.5)", "box": "AABB(Vector3(n, 0, 0), Vector3(2, 3, 4))", "area": "Rect2(n, 1, 4, 5)", "plane": "Plane(Vector3(0, 1, 0), n)"}
+        steps = ["v = v * 0.5 + moved * Vector3.UP", "v.x += i", "v[i % 3] -= 0.25", "v = v.cross(Vector3(1, 2, 3)).limit_length(50.0)", "v = basis * v", "v = -v + Vector3(w)", "w += Vector3i.ONE", "w.y *= 2", "w = w % Vector3i(7, 5, 3)", "w = w.clamp(Vector3i(-9, -9, -9), Vector3i(9, 9, 9))",
+                 "moved.origin.y -= 0.25", "moved.basis = moved.basis.rotated(Vector3.UP, 0.1)", "moved = moved * Transform3D(basis, Vector3(0.5, 0, 0))", "moved.basis.x.z += 0.125", "v = moved.affine_inverse() * v", "basis = basis * Basis(turn)", "basis = basis.orthonormalized()", "basis.y = Vector3(0, 1, 0.5)",
+                 "flat = flat * Transform2D(0.1, Vector2.ONE)", "flat.origin.x += 1.5", "flat.x.y = 0.25", "p = flat * p", "p = p.lerp(Vector2(1, 2), 0.25)", "p.x = v.z", "turn = turn * Quaternion(Vector3(1, 0, 0), 0.2)", "turn = turn.slerp(Quaternion(), 0.3)", "tint.a *= 0.9", "tint = tint.lerp(Color.RED, 0.25)",
+                 "tint.r = p.y", "tint = tint * Color(0.5, 1, 1) + Color(0.1, 0, 0)", "box.position += v", "box = box.merge(AABB(v, Vector3.ONE))", "box.size.z = 6.5", "area.size.x += 1", "area = area.expand(p)", "area.position = p", "plane.d += 0.5", "plane = plane.normalized()"]
+        shows = ["v.length()", "v.dot(Vector3(1, 2, 3))", "v.max_axis_index()", "v == Vector3(w)", "w.x + w.z", "v < Vector3.ONE", "tint.to_html()", "tint.v", "box.has_point(v)", "box.get_volume()", "area.has_point(p)", "area.end", "plane.distance_to(v)", "basis.determinant()", "basis.get_euler()", "moved.origin", "flat.get_rotation()", "turn.get_angle()", "p.angle()", "{w: i}", "[v, tint].has(v)"]
+        body = ["var out := []", *(f"var {var}{rng.choice([' := ', ' := ', ' = '])}{make}" for var, make in makes.items()), f"for i in {rng.randint(1, 6)}:", *("\t" + step for step in rng.sample(steps, rng.randint(3, 12))), f"\tout.append({rng.choice(shows)})"]
+        body += [f"out.append({show.replace('{w: i}', '{w: n}')})" for show in rng.sample(shows, rng.randint(2, 6))]
+        return [f"func {name}(n: int) -> String:", self.code([*body, f"return var_to_str([{', '.join(makes)}]) + str(out)"])], name
+
+    def pool_function(self, names):
+        """The functions ``names`` run by several threads at once, each with
+        its own data, before or after test() runs them itself."""
+        rng = self.rng
+        name = self.name("pool")
+        work = [f"{rng.choice(names)}.bind({rng.randint(0, 3)})" for _ in range(rng.randint(2, 6))]
+        body = ["var threads: Array[Thread] = []", f"for work: Callable in [{', '.join(work)}]:", "\tvar thread := Thread.new()", "\tthread.start(work)", "\tthreads.append(thread)", "for thread in threads:", "\tprint(thread.wait_to_finish())"]
+        return [f"func {name}() -> void:", self.code(body)], [simple(f"{name}()")]
 
     def program(self, seed, index):
         rng = self.rng
@@ -948,13 +1099,19 @@ class Generator:
             self.coroutines.append(func)
         self.in_test = True
         prog.test = self.block([members], 2, frozenset()) + self.block([members], 2, frozenset())
-        # An error keeps the script out of the release run, so only some
-        # scripts may make one.
+        # An error ends its function in debug, and most keep the script out of
+        # the release runs, so only some scripts may make one.
         risky = rng.random() < 0.4
-        made = [self.hot_function(risky) for _ in range(rng.randint(5, 9) if risky else rng.randint(2, 4))] + [self.idiom_function() for _ in range(rng.randint(1, 3))] + [self.unset_function() for _ in range(rng.random() < 0.3)]
+        made = [self.hot_function(risky) for _ in range(rng.randint(5, 9) if risky else rng.randint(2, 4))] + [self.idiom_function() for _ in range(rng.randint(2, 5))] + [self.unset_function() for _ in range(rng.random() < 0.3)] + [self.trust_function() for _ in range(rng.random() < 0.3)]
+        texts = [make() for make in rng.choices((self.family_function, self.space_function), k=rng.randint(1, 3))]
+        made += [(function, [simple(f"print({name}({n}))") for n in rng.sample(range(5), 2)]) for function, name in texts]
+        if rng.random() < 0.4:
+            made.insert(rng.choice([0, len(made)]), self.pool_function([name for _, name in texts]))
         for function, calls in made:
             prog.funcs.append(function)
             prog.test += calls
+        prog.funcs += self.more
+        prog.members += self.more_classes
         # A lambda using `self` connected to the script's own signal makes a
         # cycle the test would leak, and with it the script its other lambdas
         # hold interpreted, which compiled lambdas do not (docs/debugging.md).
@@ -1071,39 +1228,50 @@ def shrink(program, reason, run, log=print):
 
 # Running.
 
+def goes_on(stderr):
+    """Whether a debug run's errors are all ones a release run goes on after:
+    RELEASE_GOES_ON, or any in a trust_function(), which does only what is safe after them."""
+    lines = stderr.splitlines()
+    return all(RELEASE_GOES_ON.match(line) or (line.startswith("SCRIPT ERROR:") and re.match(r"\s+at: trust\d+ \(", after))
+               for line, after in zip(lines, lines[1:] + [""]) if line.startswith(("SCRIPT ERROR:", "ERROR:")))
+
+
 def interpreted_clean(names):
-    """The names whose interpreted (debug) run printed no error, read from
-    the interpreted results conformance.run_all() cached."""
+    """The names whose interpreted (debug) run a release run can repeat
+    (goes_on()), read from the interpreted results conformance.run_all() cached."""
     clean = set()
     for name in names:
         entry = hashlib.sha256(f"res://gdnc/{name}".encode()).hexdigest() + ".json"
         for path in conformance.INTERPRETED_CACHE.glob(f"*/{entry}"):
             stderr = json.loads(path.read_text())["stderr"]
-            if "SCRIPT ERROR" not in stderr and "ERROR:" not in stderr:
+            if goes_on(stderr):
                 clean.add(name)
     return clean
 
 
-def run_scripts(scripts, release, show_diff=False):
-    """Run ``scripts`` ({file name: source}) as conformance tests; return
-    ({name: (status, reason)}, names whose interpreted run had no error)."""
-    mode = "release" if release else "debug"
+def run_scripts(scripts, mode, show_diff=False):
+    """Run ``scripts`` ({file name: source}) as conformance tests in ``mode``
+    ("debug", "release", or "batches": release with loops in batches); return
+    ({name: (status, reason)}, names a release run can repeat)."""
+    release = mode != "debug"
     conformance.PROJECT, conformance.EMIT_DIR = WORK / "project", WORK / "emit"
-    conformance.INTERPRETED_CACHE = WORK / f"interpreted-{mode}"
+    conformance.INTERPRETED_CACHE = WORK / f"interpreted-{TARGET}-{'release' if release else 'debug'}"
     conformance.CHECK_CUT_SHORT = False
     conformance.make_project(scripts)
     tests = [f"res://gdnc/{name}" for name in scripts]
-    results = conformance.run_all(tests, test_targets.target(TARGET, conformance.PROJECT, release=release, verify=True), strip_names=release, show_diff=show_diff)
+    target = test_targets.target(TARGET, conformance.PROJECT, release=release, verify=True)
+    target.caches_interpreted = True  # interpreted_clean() reads the debug run's, on every target.
+    results = conformance.run_all(tests, target, strip_names=release, show_diff=show_diff, split_loops=mode == "batches")
     return {test.removeprefix("res://gdnc/"): result for test, result in results.items()}, interpreted_clean(scripts) if not release else set(scripts)
 
 
-def run_texts(texts, release):
-    """(status, reason) for each text; in release only those whose debug
-    interpreted run raised no error run (the others are SKIP)."""
+def run_texts(texts, mode):
+    """(status, reason) for each text; in release only those a release run
+    can repeat (interpreted_clean()) run (the others are SKIP)."""
     scripts = {f"shrink_{i}.gd": text for i, text in enumerate(texts)}
-    results, clean = run_scripts(scripts, release=False)
-    if release:
-        released, _ = run_scripts({name: scripts[name] for name in scripts if name in clean}, release=True)
+    results, clean = run_scripts(scripts, "debug")
+    if mode != "debug":
+        released, _ = run_scripts({name: scripts[name] for name in scripts if name in clean}, mode)
         results = {name: released.get(name, ("SKIP", None)) for name in scripts}
     return [results[name] for name in scripts]
 
@@ -1114,9 +1282,9 @@ def refused(reason):
     return reason is not None and "gdnc:" in reason
 
 
-def check_reached(emitted):
+def check_reached(emitted, optimisations=OPTIMISATIONS):
     """Raise CheckFailed for an optimisation the ``emitted`` C++ never takes."""
-    missing = [name for name, pattern in OPTIMISATIONS.items() if not re.search(pattern, emitted)]
+    missing = [name for name, pattern in optimisations.items() if not re.search(pattern, emitted)]
     if missing:
         raise CheckFailed(f"the fixed scripts no longer reach: {', '.join(missing)}. Generate code that does, or update OPTIMISATIONS.")
 
@@ -1127,13 +1295,20 @@ def fuzz(seed, count, only, release, shrink_limit):
     programs = {f"fuzz_{seed}_{i}.gd": generate(seed, i) for i in indices}
     scripts = {name: program.text() for name, program in programs.items()}
     failures = []
-    results, clean = run_scripts(scripts, release=False, show_diff=True)
-    if seed == 1 and only is None and count >= 200:  # What regress.py runs.
-        check_reached("\n".join(path.read_text() for path in (WORK / "emit").glob("*.cpp")))
+    results, clean = run_scripts(scripts, "debug", show_diff=True)
+    emitted = lambda: "\n".join(path.read_text() for path in (WORK / "emit").glob("*.cpp"))  # noqa: E731
+    fixed = seed == 1 and only is None and count >= 200  # What regress.py runs.
+    if fixed:
+        check_reached(emitted())
     modes = [("debug", results)]
+    if release and not clean:
+        print(f"seed {seed}: no script a release run can repeat", flush=True)
     if release and clean:
-        released, _ = run_scripts({name: scripts[name] for name in sorted(clean)}, release=True, show_diff=True)
-        modes.append(("release", released))
+        for mode in ("release", "batches"):
+            released, _ = run_scripts({name: scripts[name] for name in sorted(clean)}, mode, show_diff=True)
+            modes.append((mode, released))
+        if fixed:
+            check_reached(emitted(), BATCHES)
     for mode, found in modes:
         counts = {status: sum(1 for s, _ in found.values() if s == status) for status in ("PASS", "FAIL", "UNSUPPORTED")}
         print(f"seed {seed} {mode}: pass {counts['PASS']} / fail {counts['FAIL']} / not compiled {counts['UNSUPPORTED']} of {len(found)}", flush=True)
@@ -1150,7 +1325,7 @@ def fuzz(seed, count, only, release, shrink_limit):
         program = programs[name]
         if shrunk < shrink_limit and not reason.startswith("UNSUPPORTED"):
             print(f"shrinking {name} ({mode}: {reason})", flush=True)
-            program = shrink(program, reason, lambda texts: run_texts(texts, mode == "release"))
+            program = shrink(program, reason, lambda texts: run_texts(texts, mode))
         out = FAILURES / f"{name.removesuffix('.gd')}_{mode}.gd"
         out.write_text(f"# {mode}: {reason}\n" + program.text())
         print(f"wrote {out.relative_to(REPO)}", flush=True)
@@ -1159,8 +1334,8 @@ def fuzz(seed, count, only, release, shrink_limit):
 
 def clean_up(keep):
     if not keep:
-        for name in ("project", "emit", "interpreted-debug", "interpreted-release"):
-            shutil.rmtree(WORK / name, ignore_errors=True)
+        for path in (WORK / "project", WORK / "emit", *WORK.glob("interpreted-*")):
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def self_test():
@@ -1176,13 +1351,19 @@ def self_test():
         for mutation in mutations(program)[:50]:
             apply(program, mutation).text()
     texts = "".join(generate(1, i).text() for i in range(300))
-    for feature in ("\nclass K", "\nsignal s", "static func", "static var", ".connect(", ".emit(", "= await c", "\t\tawait s", "Node2D.new()", ".position +=", "\tcontinue\n", "\tbreak\n", ".call(\"", ".get(\"", " is K", "] = Vector2(", "for q in run:", ": Array[float] = []", "= PackedByteArray()"):
+    for feature in ("\nclass K", "\nsignal s", "static func", "static var", ".connect(", ".emit(", "= await c", "\t\tawait s", "Node2D.new()", ".position +=", "\tcontinue\n", "\tbreak\n", ".call(\"", ".get(\"", " is K", "] = Vector2(", "for q in run:", ": Array[float] = []", "super(", "super.", "...rest", " as F", "set(value):", "func _get(", "enum Mode", " when k", "Transform3D(", "Color(", "thread.start(", "= PackedByteArray()"):
         assert feature in texts, feature
     assert re.search(r"\[(i\d+) \+ \1\]", texts), "an index of the loop's variable plus itself"
 
     # match patterns one tab in, their bodies two.
     match = S([["match {}:", [E("int", "x")], None], ["\t1:", [], [simple("print(1)")]]])
     assert list(lines([match], "\t")) == ["\tmatch x:", "\t\t1:", "\t\t\tprint(1)"], list(lines([match], "\t"))
+
+    # A release run repeats an index out of range, but no other error.
+    assert goes_on("") and goes_on("SCRIPT ERROR: Out of bounds get index '9' (on base: 'Array[int]')\n   at: hot1 (res://a.gd:3)\n")
+    assert not goes_on("SCRIPT ERROR: Out of bounds get index '9' (on base: 'Array')\nSCRIPT ERROR: Unable to iterate on object of type 'Nil'.\n")
+    assert not goes_on("ERROR: Condition is true.\n")
+    assert goes_on("SCRIPT ERROR: x\n   at: trust4 (res://a.gd:3)\n") and not goes_on("SCRIPT ERROR: x\n   at: trusty (res://a.gd:3)\n")
 
     # Shrinking with a stand-in runner: "fails" while the marker is printed.
     program = Program("# test")
@@ -1209,7 +1390,7 @@ def main():
     parser.add_argument("--minutes", type=float, help="run batches with new seeds until this much time has passed")
     parser.add_argument("--no-release", action="store_true", help="debug runs only")
     parser.add_argument("--shrink", type=int, default=3, help="failures to shrink per batch (each takes a few minutes)")
-    parser.add_argument("--target", choices=test_targets.TARGETS, default="host", help="where the scripts run (tools/test_targets.py); debug runs only elsewhere")
+    parser.add_argument("--target", choices=test_targets.TARGETS, default="host", help="where the scripts run (tools/test_targets.py); debug runs only on x86 and the web")
     parser.add_argument("--keep", action="store_true", help="keep build/fuzz/project for a look")
     parser.add_argument("--print", nargs=2, type=int, metavar=("SEED", "I"), help="print one generated script")
     parser.add_argument("--self-test", action="store_true")
@@ -1222,7 +1403,7 @@ def main():
         return 0
     global TARGET
     TARGET = args.target
-    release = not args.no_release and TARGET == "host"
+    release = not args.no_release and TARGET in RELEASE_TARGETS
     failures = []
     try:
         if args.minutes:

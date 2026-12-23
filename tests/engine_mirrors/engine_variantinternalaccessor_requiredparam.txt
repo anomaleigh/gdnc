@@ -1,0 +1,4 @@
+struct VariantInternalAccessor<RequiredParam<T>> {
+	static _FORCE_INLINE_ RequiredParam<T> get(const Variant *p_variant) { return RequiredParam<T>(Object::cast_to<T>(const_cast<Object *>(*VariantInternal::get_object(p_variant)))); }
+	static _FORCE_INLINE_ void set(Variant *r_variant, const RequiredParam<T> &p_value) { VariantInternal::object_assign(r_variant, p_value.ptr()); }
+};

@@ -373,6 +373,15 @@ validates the object in debug builds and reads its pointer in release.
 Check both watched method-bind opcodes for changes to that distinction.
 A cache miss uses the same pointer path as a call on self.
 
+**Object arguments of engine methods.** In a release build a typed variable
+can hold an object of another class. The interpreter's validated call casts
+it for a parameter that requires an object
+(`VariantInternalAccessor<RequiredParam<T>>`, watched), so the method gets
+null and reports it; a pointer call casts nothing. `emit_method_ptrcall()`
+therefore tests the class of each object argument
+(`gdnc::object_argument()`) and makes the call with Variants, which casts,
+for one of another class. `typed_object_wrong_class.gd` covers it.
+
 **Object results of engine methods.** Compiled code calls an engine method
 returning an object by pointer and stores the result itself
 (`gdnc::object_result()` in `bridge/src/gdnc_runtime_assign.h`, from

@@ -2,20 +2,20 @@
 """Run GDNC's checks at one of two levels and summarise them.
 
 - quick: what a change to the compiler, the emitter or the runtime can
-  break, in about five minutes warm: the docs naming only the pinned Godot
+  break, in about twelve minutes: the docs naming only the pinned Godot
   release (godot_version --docs), the engine code GDNC mirrors, unchanged in
   the pinned Godot (mirror_check), the machine code of the runtime's inline
   fast paths (hotpath_check), the compiler build and its IR golden files
   (spike2), the C++ golden files (spike3), the conformance suite (Godot's
-  GDScript tests and tests/conformance/gdnc/), the real projects' own
+  GDScript tests and tests/conformance/gdnc/) in debug and in release, the real projects' own
   test suites, interpreted and compiled, and the phase 3 project (exports
   through the plugin, Run Compiled, built-in scripts). Run before each merge.
 - full: every check: the quick ones, every phase's export checks (all
   targets, Linux in Docker, iOS), the debuggers, the feature tour and map,
-  the conformance suite with stripped names, in release, on Linux
-  (x86-32, arm32, x86-64 and arm64, in Docker) and in the iOS simulator, the differential fuzzer's fixed
+  the conformance suite with stripped names, in batches, and in debug and
+  release on Linux (x86-32, arm32, x86-64 and arm64, in Docker) and in the iOS simulator, in release in Chrome, the differential fuzzer's fixed
   set of random scripts (here and on 32-bit Linux), the real projects' release
-  exports played and timed, Godot's demo projects, and every other project
+  exports played and timed, Godot's demo projects (in debug and in release), and every other project
   in ../gdnc-corpus compiled. Run once a batch of work is merged.
 
 Each step's output goes to build/regress/<step>.log; build/regress/summary.txt
@@ -172,6 +172,9 @@ STEPS = [
     ("spike2", "quick", check("spike2_check")),
     ("spike3", "quick", check("spike3_check", "--skip-build")),
     ("conformance", "quick", check("conformance", "--verify")),
+    # What players get. After the debug run, whose results it reads. --verify
+    # here too: the fast paths only release builds have are proved nowhere else.
+    ("conformance_release", "quick", check("conformance", "--release", "--verify")),
     ("testbed_monsters", "quick", testbed_steps("monsters")),
     ("testbed_battle-board", "quick", testbed_steps("battle-board")),
     ("phase3", "quick", check("phase3_check")),
@@ -185,8 +188,8 @@ STEPS = [
     ("linux", "full", check("linux_check")),
     ("feature_map", "full", check("feature_map")),
     ("conformance_strip", "full", check("conformance", "--strip-names")),
-    # After the quick conformance step: it reads that run's results.
-    ("conformance_release", "full", check("conformance", "--release")),
+    # The web's loops, run in batches: here, pausing every few passes.
+    ("conformance_batches", "full", check("conformance", "--release", "--verify", "--split-loops")),
     # The same random scripts every time: a new difference shows as a failure here.
     ("fuzz", "full", check("fuzz", "--seed", "1", "--count", "200")),
     ("fuzz-x86_32", "full", check("fuzz", "--seed", "1", "--count", "200", "--target", "linux-x86_32")),
@@ -196,9 +199,18 @@ STEPS = [
                                            ("conformance_arm32", check("conformance", "--target", "linux-arm32")))),
     ("conformance_64bit", "full", together(("conformance_x86_64", check("conformance", "--target", "linux-x86_64")),
                                            ("conformance_arm64", check("conformance", "--target", "linux-arm64")))),
+    ("conformance_32bit_release", "full", together(("conformance_x86_32_release", check("conformance", "--target", "linux-x86_32", "--release")),
+                                                   ("conformance_arm32_release", check("conformance", "--target", "linux-arm32", "--release")))),
+    ("conformance_64bit_release", "full", together(("conformance_x86_64_release", check("conformance", "--target", "linux-x86_64", "--release")),
+                                                   ("conformance_arm64_release", check("conformance", "--target", "linux-arm64", "--release")))),
     # The iOS simulator: an Apple engine build, and a log that prints each engine error's code with its message.
     ("conformance_ios", "full", check("conformance", "--target", "ios-simulator")),
+    ("conformance_ios_release", "full", check("conformance", "--target", "ios-simulator", "--release")),
+    # In headless Chrome, both web builds. Release only: what players get, and the web's own link into Godot's engine.
+    ("conformance_web_release", "full", check("conformance", "--target", "web", "--release")),
+    ("conformance_web_threads_release", "full", check("conformance", "--target", "web-threads", "--release")),
     ("corpus", "full", check("corpus_check")),
+    ("corpus_release", "full", check("corpus_check", "--release")),
     # Real projects find what GDNC wrongly refuses, so one it stops compiling is a failure.
     ("corpus_builds", "full", check("corpus_check", str(REPO.parent / "gdnc-corpus"), "--build-only", "--leave-out", "godot-demo-projects/*")),
     # Timed too, so alone: every built-in operation, never slower compiled (tests/matrix/known_slower.txt aside).

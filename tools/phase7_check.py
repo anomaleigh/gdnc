@@ -248,7 +248,9 @@ def check_linux_32(toolchain):
         directory = LINUX / f"phase7-{arch}"
         shutil.rmtree(directory, ignore_errors=True)
         export(f"Linux {arch}", directory / "game", toolchain)
-        library = directory / zig_build.library_name(target, "template_debug")
+        library = directory / "game.so"  # Named as the game is (shipped_library_name()).
+        if not library.exists():
+            raise CheckFailed(f"linux {arch}: no {library.name}: {sorted(p.name for p in directory.glob('*'))}")
         if elf_machine(library) != (1, ELF_MACHINES[arch]):
             raise CheckFailed(f"linux {arch}: {library.name} is ELF class/machine {elf_machine(library)}")
         expect_no_sources(directory / "game.pck")
@@ -276,7 +278,7 @@ def check_windows(toolchain):
     for arch in ("arm64", "x86_32"):
         directory = OUT / f"windows-{arch}"
         export(f"Windows {arch}", directory / "game.exe", toolchain, release=True)
-        dll = directory / zig_build.library_name(f"windows-{arch}", "template_release")
+        dll = directory / "game.dll"  # Named as the game is (shipped_library_name()).
         if not dll.exists() or pe_machine(dll) != PE_MACHINES[arch]:
             raise CheckFailed(f"windows {arch}: no {dll.name}, or not {arch}: {sorted(p.name for p in directory.glob('*'))}")
         expect_no_sources(directory / "game.pck")

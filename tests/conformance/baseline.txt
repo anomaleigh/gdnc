@@ -316,6 +316,7 @@ PASS res://gdnc/shared_value_copies.gd
 PASS res://gdnc/signals.gd
 PASS res://gdnc/split_loops.gd
 PASS res://gdnc/static_builtin_methods.gd
+PASS res://gdnc/static_defaults.gd
 PASS res://gdnc/static_function_callables.gd
 PASS res://gdnc/static_init_threads_cycle.gd
 PASS res://gdnc/static_members.gd
@@ -335,6 +336,9 @@ PASS res://gdnc/super_engine_method.gd
 PASS res://gdnc/temporary_values.gd
 PASS res://gdnc/textual_constructors.gd
 PASS res://gdnc/threaded_load.gd
+PASS res://gdnc/threads_first_use.gd
+PASS res://gdnc/threads_shared_signals.gd
+PASS res://gdnc/threads_shared_values.gd
 PASS res://gdnc/trivial_assign.gd
 PASS res://gdnc/typed_array_scalar_reads.gd
 PASS res://gdnc/typed_array_scripts.gd
@@ -355,6 +359,7 @@ PASS res://gdnc/typed_loop_elements.gd
 PASS res://gdnc/typed_member_conversion.gd
 PASS res://gdnc/typed_object_values.gd
 PASS res://gdnc/typed_object_wrong_class.gd
+PASS res://gdnc/typed_object_wrong_class_calls.gd
 PASS res://gdnc/typed_packed_results.gd
 PASS res://gdnc/typed_script_containers.gd
 PASS res://gdnc/typed_sets_by_name.gd

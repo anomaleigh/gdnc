@@ -148,9 +148,9 @@ struct ClassInfo {
 	// by ensure_static_init().
 	void (*static_init)() = nullptr;
 	// Gives each static variable of a builtin type its type's empty value
-	// (a typed container's typed), as GDScript::_static_default_init(), for
-	// a script whose static initialisation never runs (skip_static_init()),
-	// or nullptr if it has none such.
+	// (a typed container's typed), as GDScript::_static_default_init(),
+	// before static_init or where that never runs (skip_static_init()), or
+	// nullptr if it has none such.
 	void (*static_default)() = nullptr;
 	// Computes the script's folded int, float and bool constants whose
 	// value depends on the machine, into globals that its code reads, or
@@ -283,6 +283,7 @@ struct CompiledClass {
 	std::vector<godot::String> property_list_hints;
 	// See ensure_static_init(): 0 not started, 1 running, 2 done; under its mutex.
 	mutable uint8_t static_init_state = 0;
+	mutable bool statics_defaulted = false; // default_statics() ran.
 	// Loaded, by the resource loader or as a dependency (first_load()).
 	mutable bool loaded = false;
 	// `methods` and `properties` again, keyed by each name's identity

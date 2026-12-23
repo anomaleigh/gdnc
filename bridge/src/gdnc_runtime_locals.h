@@ -192,9 +192,20 @@ inline bool object_argument(const godot::Variant &p_value, GDExtensionObjectPtr 
 }
 
 // The same for the value of a property, whose setter by name takes only an
-// object of its class `p_class`; false too for one of another class.
+// object of its class `p_class`, and for a method's argument, which the call
+// with Variants casts to it; false too for one of another class.
 inline bool object_argument(const godot::Variant &p_value, GDExtensionObjectPtr &r_object, ObjectClass &p_cache, const char *p_class) {
 	return object_argument(p_value, r_object) && (r_object == nullptr || is_of_class(p_cache, p_class, r_object));
+}
+
+// is_native_argument() for a class of the engine's own (not an extension's,
+// whose tag in ClassDB is its base's), remembering the class that passed.
+inline bool is_native_argument(const godot::Variant &p_value, ObjectClass &p_cache, const char *p_class) {
+	if (type_of(p_value) != godot::Variant::OBJECT) {
+		return type_of(p_value) == godot::Variant::NIL;
+	}
+	const GDExtensionObjectPtr object = held_object(p_value);
+	return object != nullptr ? is_of_class(p_cache, p_class, object) : object_id_of(p_value) == 0;
 }
 
 inline GDExtensionObjectPtr object_pointer_of(const godot::Variant &p_value) {

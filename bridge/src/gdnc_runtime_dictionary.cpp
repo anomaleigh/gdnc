@@ -122,6 +122,7 @@ static bool add_number(const Variant &p_base, const Variant &p_key, T p_delta, V
 	write_trivial(r_old, type, old);
 	write_trivial(r_sum, type, sum);
 	write_trivial(value, type, sum);
+	GDNC_PROVED(internal_pointer<Dictionary>(p_base)->get(p_key, Variant()).get_type() == type && (sum != sum || to_native<T>(internal_pointer<Dictionary>(p_base)->get(p_key, Variant())) == sum), "a Dictionary's number added to");
 	return true;
 }
 

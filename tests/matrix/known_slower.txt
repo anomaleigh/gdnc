@@ -8,7 +8,8 @@
 # entries dated 12-12 from the rc4.1 full regress and a re-run; reasons
 # verified and fixed cases taken off 12-12 night, with all listed cases
 # re-timed together, 9 runs; entries dated 12-20 from the rc6.3 full
-# regress, re-timed alone).
+# regress, re-timed alone; the 12 from the rc6.7 full regress, 12-23, re-timed
+# alone twice, their code unchanged since rc6.6).
 iterate_PackedStringArray_u 1.14  # untyped loop over Strings: elements read natively and made in the loop's variable since 12-12 (1.78 -> 1.06-1.14x); the rest is the calls per element (iter_get_other_into(), iter_next_other(), the String copied into r) where the interpreter's are inline
 iterate_String_t 1.12  # each character a new String: made by the engine's UTF-32 constructor in the loop's variable since 12-13 (1.17 -> 1.04-1.12x, where nothing keeps it written over the variable's own, 0.2x); the rest is that call and its release of the String r keeps, where ITERATE_STRING's substr() is inline
 method_Basis_inverse_t 1.40  # emitted code identical to Basis.transposed()'s (level): the same pointer call and copies; the gap is inside the engine, its pointer-call wrapper for inverse() against the validated one (re-timed 12-12). Not inlined: invert() reports an engine error on a zero determinant in debug builds
@@ -25,6 +26,8 @@ method_PackedStringArray_reverse_u 1.07  # untyped call by name: the engine's va
 method_PackedStringArray_sort_u 1.07  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
 method_PackedVector2Array_clear_u 1.06  # as method_PackedVector3Array_clear_u
 method_PackedVector3Array_clear_u 1.07  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
+method_PackedVector3Array_fill_u 1.04  # as method_PackedVector3Array_clear_u
+method_PackedVector3Array_reverse_u 1.05  # as method_PackedVector3Array_clear_u
 method_PackedVector4Array_append_array_u 1.05  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
 method_PackedVector4Array_clear_u 1.09  # untyped call by name: the engine's variant_call(), which copies the method's StringName and wraps Variant::callp() (the interpreter calls callp() itself); 1.00-1.07x from run to run (verified 12-12: the emitted call is callp() through the interface, nothing else)
 method_PackedVector4Array_fill_u 1.03  # as method_PackedVector3Array_clear_u
@@ -55,6 +58,7 @@ object_method_has_signal_self_u 1.53  # as object_method_has_signal_self_t
 object_method_has_user_signal_self_u 1.06  # as object_method_cancel_free_node_u (12-16: the same without the look for a held script's function)
 object_method_is_class_counted_t 1.28  # as object_implicit_get_class_u
 object_method_is_class_counted_u 1.09  # as object_method_cancel_free_node_u
+object_method_is_class_node_u 1.05  # as object_method_cancel_free_node_u
 object_method_is_class_self_t 1.38  # as object_implicit_get_class_u
 object_method_is_class_self_u 1.18  # as object_method_cancel_free_node_u
 object_method_notify_property_list_changed_counted_u 1.04  # as object_method_cancel_free_node_u
@@ -65,6 +69,7 @@ object_method_remove_meta_self_u 1.13  # as object_method_cancel_free_node_u
 object_method_set_block_signals_counted_u 1.14  # as object_method_cancel_free_node_u
 object_method_set_block_signals_node_u 1.35  # as object_method_cancel_free_node_u
 object_method_set_block_signals_self_u 1.10  # as object_method_cancel_free_node_u
+object_method_set_indexed_node_u 1.06  # as object_method_cancel_free_node_u
 object_method_set_message_translation_counted_u 1.20  # as object_method_cancel_free_node_u
 object_method_set_message_translation_node_u 1.12  # as object_method_cancel_free_node_u
 object_method_set_message_translation_self_u 1.13  # as object_method_cancel_free_node_u
@@ -84,9 +89,17 @@ object_self_get_class_u 1.17  # as object_implicit_get_class_u
 op_Basis_div_int_u 1.04  # untyped division of a transform: computed natively since 12-13 (1.20-1.43 -> 1.00-1.19x); the rest is the result's temporary, made and freed each pass through the engine's constructor and destructor calls, where the interpreter uses the engine's pools directly
 op_Plane_mul_Transform3D_u 1.48  # untyped Plane * Transform3D: the engine's evaluate(), as above (a pointer-evaluator cache was measured slower elsewhere)
 op_String_mod_Plane_t 1.05  # typed String %: the engine's formatter through variant_evaluate(), as op_String_mod_int_t (verified 12-12: the same emitted format_validated())
+op_String_mod_Rect2i_t 1.04  # as op_String_mod_int_t
+op_String_mod_Vector2_t 1.06  # as op_String_mod_int_t
+op_String_mod_Vector2i_t 1.05  # as op_String_mod_int_t
+op_String_mod_Vector3_t 1.06  # as op_String_mod_int_t
+op_String_mod_Vector3i_t 1.03  # as op_String_mod_int_t
+op_String_mod_bool_t 1.07  # as op_String_mod_int_t
+op_String_mod_float_t 1.05  # as op_String_mod_int_t
 op_String_mod_int_t 1.08  # typed String %: the engine's formatter through variant_evaluate() (the interface call, Variant::evaluate()'s lookup, its Variant result), where the interpreter calls the validated evaluator, which GDExtension does not offer; its pointer evaluator reports no formatting error (re-timed 12-12, 5 runs)
 op_Transform2D_div_float_u 1.17  # untyped division of a transform: computed natively since 12-13 (1.20-1.43 -> 1.00-1.19x); the rest is the result's temporary, made and freed each pass through the engine's constructor and destructor calls, where the interpreter uses the engine's pools directly
 op_Transform2D_div_int_u 1.19  # untyped division of a transform: computed natively since 12-13 (1.20-1.43 -> 1.00-1.19x); the rest is the result's temporary, made and freed each pass through the engine's constructor and destructor calls, where the interpreter uses the engine's pools directly
+op_Transform3D_div_float_u 1.06  # as op_Transform3D_div_int_u
 op_Transform3D_div_int_u 1.08  # untyped division of a transform: computed natively since 12-13 (1.20-1.43 -> 1.00-1.19x); the rest is the result's temporary, made and freed each pass through the engine's constructor and destructor calls, where the interpreter uses the engine's pools directly
 op_float_pow_float_t 1.12  # `**`: the engine's evaluator (Math::pow: platform maths, not copied)
 op_float_pow_int_t 1.12  # `**`: the engine's evaluator (Math::pow: platform maths, not copied)

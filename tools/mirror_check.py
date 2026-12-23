@@ -304,7 +304,7 @@ MIRRORS = [
     ("engine_gdscriptcache_get_full_script", "modules/gdscript/gdscript_cache.cpp", "block", r"^Ref<GDScript> GDScriptCache::get_full_script\(", "bridge/src/class_info.cpp: load_dependencies() (first_load() before fails_to_load_here())"),
     ("engine_gdscript_reload_static_init", "modules/gdscript/gdscript.cpp", "lines:12", r"^\tif \(can_run\) \{$", "bridge/src/class_info.cpp: reload_statics(); skip_static_init() (a compile error returns before it)"),
     ("engine_gdscriptcompiler__compile_class", "modules/gdscript/gdscript_compiler.cpp", "lines:1", r"^\tp_script->_static_default_init\(\);", "bridge/src/class_info.cpp: reset_statics()"),
-    ("engine_gdscript__static_default_init", "modules/gdscript/gdscript.cpp", "block", r"^void GDScript::_static_default_init\(\)", "bridge/src/class_info.cpp: reset_statics() (the generated Statics' defaults); compiler/modules/gdnc/gdnc_emitter.cpp: static_default"),
+    ("engine_gdscript__static_default_init", "modules/gdscript/gdscript.cpp", "block", r"^void GDScript::_static_default_init\(\)", "bridge/src/class_info.cpp: default_statics(), reset_statics(); compiler/modules/gdnc/gdnc_emitter.cpp: static_default"),
     ("engine_gdscript_get_constants", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::get_constants\(", "bridge/src/gdnc_script.cpp: _get_constants()"),
     ("engine_gdscript_get_members", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::get_members\(", "bridge/src/gdnc_script.cpp: _get_members()"),
     ("engine_gdscriptcompiler__prepare_compilation", "modules/gdscript/gdscript_compiler.cpp", "lines:1", r'StringName name = vformat\("@group_%d_%s", p_script->members\.size\(\)', "bridge/src/class_info.h: member_name()"),
@@ -444,6 +444,8 @@ MIRRORS = [
     ("engine_variant_set_named", "core/variant/variant_setget.cpp", "block", r"^\S[^;]*\bVariant::set_named\(", "bridge/src/gdnc_runtime_dictionary.h"),
     # An engine method's object result by pointer call (gdnc::object_result()): who holds the reference, and how the Variant is written.
     ("engine_ptrtoarg_ref", "core/variant/method_ptrcall.h", "block", r"^struct PtrToArg<Ref<T>> \{", "bridge/src/gdnc_runtime_assign.h: object_result(); compiler/modules/gdnc/gdnc_emitter_internal.h: emit_method_ptrcall()"),
+    # An object argument of another class is null to a method that requires one; a pointer call casts nothing.
+    ("engine_variantinternalaccessor_requiredparam", "core/variant/variant_internal.h", "block", r"^struct VariantInternalAccessor<RequiredParam<T>> \{", "compiler/modules/gdnc/gdnc_emitter_internal.h: emit_method_ptrcall(); bridge/src/gdnc_runtime_locals.h: object_argument()"),
     ("engine_variantinternal_object_assign", "core/variant/variant_internal.h", "block", r"static void object_assign\(Variant \*r_variant, Object \*p_object\)", "bridge/src/gdnc_runtime_assign.h: object_result()"),
     ("engine_objdata_ref_pointer", "core/variant/variant.cpp", "block", r"^void Variant::ObjData::ref_pointer\(", "bridge/src/gdnc_runtime_assign.h: object_result()"),
     # A number written over a value with reference counts: the old value is
@@ -546,9 +548,11 @@ MIRRORS = [
     # godot-cpp's renaming of engine identifiers that are C++ keywords (a path from thirdparty/godot).
     ("godot_cpp_escape_identifier", "../godot-cpp/binding_generator.py", "lines:21", r"^def escape_identifier\(",
      "compiler/modules/gdnc/gdnc_emitter.cpp: godot_cpp_identifier()"),
-    # How godot-cpp makes an extension class's object, for a coroutine's state.
-    ("godot_cpp_wrapped_constructor", "../godot-cpp/src/classes/wrapped.cpp", "block", r"^Wrapped::Wrapped\(const StringName &p_godot_class\)", "bridge/src/gdnc_coroutine.cpp: GDNCFunctionState::make()"),
+    # How godot-cpp makes an extension class's object, for a coroutine's state and a script.
+    ("godot_cpp_wrapped_constructor", "../godot-cpp/src/classes/wrapped.cpp", "block", r"^Wrapped::Wrapped\(const StringName &p_godot_class\)", "bridge/src/gdnc_coroutine.cpp: GDNCFunctionState::make(); bridge/src/gdnc_script.cpp: GDNCScript()"),
     ("godot_cpp_wrapped_postinitialize", "../godot-cpp/src/classes/wrapped.cpp", "block", r"^void Wrapped::_postinitialize\(", "bridge/src/gdnc_coroutine.cpp: GDNCFunctionState::make()"),
+    # What gives an object its signals' lock, which godot-cpp's constructor leaves out.
+    ("engine_object__postinitialize", "core/object/object.cpp", "block", r"^void Object::_postinitialize\(\)", "bridge/src/gdnc_runtime_calls.cpp: construct_with_signal_lock()"),
     # Which engine classes Godot's export templates lack, by platform.
     *[(f"can_build_{module}", f"modules/{module}/config.py", f"lines:{lines}", r"^def can_build\(", "compiler/modules/gdnc/gdnc_compiler.cpp: platform_group()")
       for module, lines in (("openxr", 6), ("webxr", 6), ("lightmapper_rd", 2), ("texture_streaming", 2))],
@@ -602,6 +606,7 @@ NOT_COPIES = {
     "GDScriptAnalyzer::class_exists": "hooked by engine patch 0006, not copied",
     "GDScriptAnalyzer::reduce_preload": "hooked by engine patch 0007, not copied",
     "LipO::create_file": "called",
+    "ScriptExtension::get_class_static": "called",
     "ClassDB::instantiate_without_postinitialization_with_refcount": "named as why construct_object() calls the deprecated construct; nothing copied",
     "OS::get_ticks_usec": "named as the engine profiler's clock; GDNC reads its own monotonic clock",
     "ProjectSettings::get_project_data_path": "watched as engine_projectsettings_project_data_dir_name",

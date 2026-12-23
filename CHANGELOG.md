@@ -5,6 +5,33 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc6.7 for Godot 4.8 (2026-12-23)
+
+### Fixed
+
+- **An object of the wrong class given to an engine method no longer
+  corrupts memory in release builds.** After `var child: Node = other` with
+  an object that is no `Node`, which GDNC reports there and Godot's release
+  builds let pass, `add_child(child)` used the object as a `Node`, and could
+  crash the game. The method now gets null, and reports it as in GDScript
+  ("Required object ... is null"). rc6.6 fixed the same for properties.
+  Debug builds always stopped at the assignment.
+- **Such an object no longer reaches a script function's typed parameter
+  or another object's typed variable in release builds.** `take(child)` with
+  `func take(node: Node)` ran the function with it, and `other.node = child`
+  stored it; the call is now refused and the variable left as it was, as
+  Godot's release builds do.
+- **A static variable that reads its own inner class's no longer crashes
+  the game as it starts.** With `static var names := Inner.list.size()`,
+  where `list` is a typed Array, Dictionary, String or other such value of
+  the inner class, which is set up after, GDNC read a value that was not
+  there yet. It is now empty, as in GDScript.
+- **Connecting signals on several threads at once no longer crashes the
+  game.** `some_signal.connect(func(): ...)` with a lambda that does not use
+  `self`, or with a static function, run by two threads at the same moment
+  could corrupt memory even when each thread had its own objects, as could
+  several threads connecting to one waiting coroutine.
+
 ## 1.0.0-rc6.6 for Godot 4.8 (2026-12-22)
 
 ### Fixed

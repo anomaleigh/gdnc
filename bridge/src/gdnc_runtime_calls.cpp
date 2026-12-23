@@ -668,6 +668,10 @@ void construct_object(const StringName &p_class, Variant &r_object) {
 	}
 }
 
+GodotObject *construct_with_signal_lock(const StringName &p_base) {
+	return static_cast<GodotObject *>(gdextension_interface::classdb_construct_object(p_base._native_ptr()));
+}
+
 void native_new(const StringName &p_class, Variant &r_target) {
 	// Made in a LocalVariant, and the target's old value released after, as
 	// the interpreter's assignment does: no godot-cpp Variant, whose

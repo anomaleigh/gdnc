@@ -12,6 +12,10 @@ A project passes when both runs print the same lines and report the same
 script errors, errors and warnings. Projects in C# are skipped; projects
 GDNC rejects or cannot build are listed with the compiler's first error.
 
+With --release each project is exported as a release twice, compiled and
+interpreted, and the two apps are run and compared instead: what players
+get, with the direct calls and vectorised loops only release builds have.
+
 With --build-only each project is compiled and not run, and one GDNC
 rejects is a failure too: for a folder of real projects that all compile,
 as regress.py's corpus_builds step does with everything in ../gdnc-corpus
@@ -23,7 +27,7 @@ build/corpus/results.txt; the copy of a project that passed is deleted,
 of one that did not, kept for a look.
 
 Usage:
-    python3 tools/corpus_check.py [CORPUS] [--only GLOB] [--leave-out GLOB] [--build-only] [--frames N] [--jobs N]
+    python3 tools/corpus_check.py [CORPUS] [--only GLOB] [--leave-out GLOB] [--build-only | --release] [--frames N] [--jobs N]
 """
 
 import argparse
@@ -33,12 +37,14 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from package_toolchain import package  # noqa: E402
-from spike1_check import GODOT, game_lines, import_project  # noqa: E402
+from real_projects_check import expect_sources  # noqa: E402
+from spike1_check import EXPORTS, GODOT, app_binary, game_lines, import_project  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_CORPUS = REPO.parent / "gdnc-corpus" / "godot-demo-projects"
@@ -52,6 +58,34 @@ GDEXTENSION = REPO / "tests" / "bench" / "bin" / "gdnc.gdextension"
 LIBRARY = "bin/libgdnc.macos.template_debug.dylib"
 RUN_TIMEOUT_SECONDS = 120
 BUILD_TIMEOUT_SECONDS = 1800
+PRESET = """\
+[preset.{index}]
+
+name="{name}"
+platform="macOS"
+runnable=true
+export_filter="all_resources"
+include_filter="*.json,*.txt,*.csv"
+exclude_filter=""
+export_path=""
+
+[preset.{index}.options]
+
+binary_format/architecture="arm64"
+application/bundle_identifier="org.gdnc.corpus"
+codesign/codesign=1
+notarization/notarization=0
+gdnc/compile_scripts={compile}
+
+"""
+
+# Demos not exported with --release, as nothing there can be compared (debug
+# runs compare them in full). The two crashes would also open macOS's crash dialog.
+RELEASE_SET_ASIDE = {
+    "audio/text_to_speech": "calls a method on null, which Godot's release interpreter does not report and compiled code does",
+    "compute/texture": "Godot's release interpreter crashes calling an engine method on null (no rendering device headless)",
+    "networking/webrtc_minimal": "Godot's release interpreter crashes calling an engine method on null (no WebRTC extension)",
+}
 
 # A problem the engine or a script reports, with its location when it has one.
 PROBLEM = re.compile(r"^\s*(SCRIPT ERROR|ERROR|WARNING|USER ERROR|USER WARNING|USER SCRIPT ERROR):")
@@ -103,15 +137,54 @@ def problems(stderr):
 COMPILED = dict(os.environ, GDNC_RUN_COMPILED="1")
 
 
-def run(command, timeout, env=None):
+def run(command, timeout, env=None, cwd=None):
     try:
-        return subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=env)
+        return subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)
     except subprocess.TimeoutExpired:
         return None
 
 
-def check(corpus, relative, toolchain, frames):
+EXPORTING = threading.Lock()  # One export at a time, whatever --jobs.
+
+
+def exports_of(relative):
+    """Where a project's release exports go."""
+    return EXPORTS / "corpus" / re.sub(r"\W+", "_", relative)
+
+
+def export_releases(project, relative, toolchain):
+    """Export ``project`` as a release, interpreted and compiled; ({preset: app}, the editor's output if one failed)."""
+    # An arm64 macOS export needs ETC2/ASTC textures; an export leaves out
+    # override.cfg, so what check() sets there goes into the project.
+    settings = project / "project.godot"
+    text = re.sub(r"^settings/stdout/verbose_stdout=.*\n", "", settings.read_text(), flags=re.M)
+    text = re.sub(r"^textures/vram_compression/import_etc2_astc=.*\n", "", text, flags=re.M)
+    # A few demos name their icon by an ID no file has, and Godot exports no app without its icon.
+    text = re.sub(r"^config/icon=\"uid://.*\n", "", text, flags=re.M)
+    setting = "[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n"
+    settings.write_text(text.replace("[rendering]\n", setting, 1) if "\n[rendering]\n" in text else text + "\n" + setting)
+    (project / "export_presets.cfg").write_text("".join(PRESET.format(index=i, name=name, compile=compile)
+                                                        for i, (name, compile) in enumerate((("Interpreted", "false"), ("Compiled", "true")))))
+    out = exports_of(relative)
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    apps = {}
+    for name in ("Compiled", "Interpreted"):  # The compiled export makes the library both ship.
+        app = out / f"{name}.app"
+        with EXPORTING:
+            exported = run([GODOT, "--headless", "--path", str(project), "--export-release", name, str(app)], BUILD_TIMEOUT_SECONDS, dict(os.environ, GDNC_TOOLCHAIN=str(toolchain)))
+        if exported is None or exported.returncode != 0 or not app.exists():
+            return None, f"the {name.lower()} export failed: " + ("timed out" if exported is None else next((line.strip() for line in exported.stderr.splitlines() if "ERROR" in line), f"exit code {exported.returncode}"))
+        apps[name] = app
+    if any(project.rglob("*.gd")):  # A few demos have no script.
+        expect_sources(next(apps["Interpreted"].glob("Contents/Resources/*.pck")))
+    return apps, ""
+
+
+def check(corpus, relative, toolchain, frames, release=False):
     """(status, detail) for one project; ``frames`` 0 builds it only."""
+    if release and corpus == DEFAULT_CORPUS and relative in RELEASE_SET_ASIDE:
+        return "SKIP", RELEASE_SET_ASIDE[relative] + " (set aside with --release)"
     source = corpus / relative
     project = WORK / relative
     shutil.rmtree(project, ignore_errors=True)
@@ -150,9 +223,19 @@ def check(corpus, relative, toolchain, frames):
 
     # A fixed frame time, so a game's state after `frames` frames does not
     # depend on how fast the machine runs it (several run at once).
-    play = [GODOT, "--headless", "--path", str(project), "--fixed-fps", "60", "--quit-after", str(frames)]
-    interpreted = run(play, RUN_TIMEOUT_SECONDS)
-    compiled = run(play, RUN_TIMEOUT_SECONDS, COMPILED)
+    options = ["--headless", "--fixed-fps", "60", "--quit-after", str(frames)]
+    if release:
+        apps, failure = export_releases(project, relative, toolchain)
+        if apps is None:
+            return "BUILD-FAIL", failure
+        # Run in the exports folder: a game started elsewhere may look in a protected one.
+        interpreted, compiled = (run([str(app_binary(apps[name])), *options], RUN_TIMEOUT_SECONDS, cwd=EXPORTS) for name in ("Interpreted", "Compiled"))
+        probe = [str(app_binary(apps["Compiled"]))]
+    else:
+        play = [GODOT, "--path", str(project), *options]
+        interpreted = run(play, RUN_TIMEOUT_SECONDS)
+        compiled = run(play, RUN_TIMEOUT_SECONDS, COMPILED)
+        probe = [GODOT, "--path", str(project)]
     if interpreted is None:
         return "SKIP", "the interpreted run timed out"
     if "no main scene defined" in interpreted.stderr:
@@ -169,7 +252,7 @@ def check(corpus, relative, toolchain, frames):
         return "DIFF", "a script was not compiled"
     if "this is a GDNC bug" in compiled.stderr:
         return "DIFF", "GDNC reported a bug"
-    if "GDNC: bridge active" not in run_verbose_probe(project):
+    if "GDNC: bridge active" not in run_verbose_probe(probe):
         return "DIFF", "the bridge did not activate"
     if played_lines(interpreted.stdout) != played_lines(compiled.stdout):
         return "DIFF", first_difference(played_lines(interpreted.stdout), played_lines(compiled.stdout))
@@ -180,9 +263,12 @@ def check(corpus, relative, toolchain, frames):
     return "PASS", ""
 
 
-def check_and_clean(corpus, relative, toolchain, frames):
+def check_and_clean(corpus, relative, toolchain, frames, release=False):
     """check(), then delete the project's copy (its import cache and library are large) unless it differs or failed to build, for a look."""
-    status, detail = check(corpus, relative, toolchain, frames)
+    try:
+        status, detail = check(corpus, relative, toolchain, frames, release)
+    finally:
+        shutil.rmtree(exports_of(relative), ignore_errors=True)
     if status in ("PASS", "SKIP", "UNSUPPORTED"):
         shutil.rmtree(WORK / relative, ignore_errors=True)
         for parent in (WORK / relative).parents:  # Its category folder (2d/...), once empty.
@@ -195,9 +281,9 @@ def check_and_clean(corpus, relative, toolchain, frames):
     return status, detail
 
 
-def run_verbose_probe(project):
-    """The verbose output of a one-frame compiled run, which says whether the bridge activated."""
-    probe = run([GODOT, "--headless", "--verbose", "--path", str(project), "--quit-after", "1"], RUN_TIMEOUT_SECONDS, COMPILED)
+def run_verbose_probe(command):
+    """The verbose output of a one-frame compiled run of ``command``, which says whether the bridge activated."""
+    probe = run([*command, "--headless", "--verbose", "--quit-after", "1"], RUN_TIMEOUT_SECONDS, COMPILED, cwd=EXPORTS)
     return "" if probe is None else probe.stdout + probe.stderr
 
 
@@ -227,7 +313,9 @@ def main():
     parser.add_argument("--only", help="only projects whose path in the corpus matches this glob, e.g. '2d/*' (several: separated by ';')")
     parser.add_argument("--leave-out", metavar="GLOB", help="not projects whose path matches this glob (several: separated by ';')")
     parser.add_argument("--frames", type=int, default=300)
-    parser.add_argument("--build-only", action="store_true", help="compile each project, without running it")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--build-only", action="store_true", help="compile each project, without running it")
+    mode.add_argument("--release", action="store_true", help="export each project as a release, and compare the apps")
     parser.add_argument("--jobs", type=int, default=3)
     args = parser.parse_args()
     corpus = args.corpus.resolve()
@@ -239,7 +327,7 @@ def main():
     toolchain = package(link_zig=True, targets=["macos-arm64"])
     WORK.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        results = dict(zip(found, pool.map(lambda relative: check_and_clean(corpus, relative, toolchain, 0 if args.build_only else args.frames), found)))
+        results = dict(zip(found, pool.map(lambda relative: check_and_clean(corpus, relative, toolchain, 0 if args.build_only else args.frames, args.release), found)))
 
     lines = [f"SKIP {relative} — C#" for relative in skipped]
     lines += [f"{status} {relative}" + (f" — {detail}" if detail else "") for relative, (status, detail) in results.items()]

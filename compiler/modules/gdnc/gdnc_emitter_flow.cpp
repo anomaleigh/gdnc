@@ -1587,6 +1587,8 @@ bool ScriptEmitter::emit_indexed(const IROp &p_op, bool p_set) {
 		if (prior) {
 			line("#ifndef DEBUG_ENABLED");
 			line(vformat("if (loaded%d) {", *prior));
+			line(vformat("\tGDNC_PROVED(([&] { %s element; return %s(gdnc::as_variant(%s), %s, element) && std::memcmp(&element, &cached%d, sizeof(element)) == 0; })(), \"an element read again\");",
+					cpp_type(value_kind), array_native ? String("gdnc::array_get") : vformat("gdnc::packed_get<%s>", packed), read(base), read(index), *prior));
 			line("\t" + store(value, vformat("cached%d", *prior)));
 			line("} else");
 			line("#endif");

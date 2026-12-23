@@ -241,6 +241,13 @@ static void instance_create_virtual(GDExtensionClassInstancePtr p_instance, cons
 	*static_cast<void **>(r_ret) = self->instance_create(*static_cast<const GDExtensionObjectPtr *>(p_args[0]));
 }
 
+GDNCScript::GDNCScript() :
+		ScriptExtension(gdnc::construct_with_signal_lock(ScriptExtension::get_class_static())) {
+	init_ref();
+	gdextension_interface::object_set_instance(_owner, get_class_static()._native_ptr(), this);
+	gdextension_interface::object_set_instance_binding(_owner, gdextension_interface::token, this, &_gde_binding_callbacks);
+}
+
 void GDNCScript::_bind_methods() {
 	ClassDB::bind_vararg_method(METHOD_FLAGS_DEFAULT, "new", &GDNCScript::_new, MethodInfo(Variant::OBJECT, "new"));
 	// The hash is godot-cpp's for ScriptExtension::_inherits_script

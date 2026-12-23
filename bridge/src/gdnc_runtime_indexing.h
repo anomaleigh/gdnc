@@ -170,6 +170,15 @@ template <typename State, typename Body>
 // body, whose helpers with one caller would no longer be inlined.
 template <bool nested, bool small, typename State, typename Body>
 [[gnu::always_inline]] inline bool run_loop(State &p_state, const Body &p_body) {
+#ifdef GDNC_VERIFY
+	// Test builds pause after 1 pass, then 2, then 3...: a short loop too
+	// carries its variables from batch to batch.
+	LoopEnd paused = LOOP_PAUSED;
+	for (int64_t passes = 1; paused == LOOP_PAUSED; passes++) {
+		paused = run_batch(p_state, p_body, passes);
+	}
+	return paused == LOOP_RETURNED;
+#endif
 	LoopEnd end = small ? p_body(p_state, 256) : LOOP_PAUSED;
 	LoopEnd (*batch)(State &, const Body &, int64_t) = &run_batch<State, Body>;
 	for (int64_t passes = nested ? 8 : small ? 1024 : 256; end == LOOP_PAUSED; passes = passes < (nested ? 512 : 65536) ? passes * 2 : passes) {
