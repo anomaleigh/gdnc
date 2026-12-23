@@ -110,6 +110,9 @@ class ScriptEmitter {
 	// Statements computing the folded scalar constants (folded_value()),
 	// run at registration (ClassInfo::init_folded).
 	Vector<String> folded_inits;
+	// Calls computing the constants that read a preloaded resource's script
+	// (Fold::runs_code), run as the script loads (ClassInfo::load_folded).
+	Vector<String> folded_loads;
 
 	// Definitions of embedded constant data (CONSTANT_<n>), in first-use order.
 	Vector<String> constant_data;
@@ -358,6 +361,7 @@ class ScriptEmitter {
 	String built_constant(const Variant &p_value);
 	String folded_value(const Ref<Fold> &p_fold, const Variant &p_value);
 	String fold_expr(const Ref<Fold> &p_fold);
+	bool loads_this_script(const Ref<Fold> &p_fold) const;
 	String container_script(const Variant &p_script);
 	void emit_operator_at_place(const IRAddress &p_target, Variant::Operator p_op, const String &p_message, const String &p_a, const String &p_b, bool p_string_literal = false);
 	void note_used(const String &p_text, const char *p_how);

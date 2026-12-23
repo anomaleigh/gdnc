@@ -9,7 +9,10 @@
 // platform's math library, an invalid operation (`INF - INF`) its NaN's sign
 // from the CPU, a float too large for an int its conversion from the
 // CPU, and type_exists() the engine's list of classes (an export template
-// has no editor classes; a GDExtension adds its own where it loads). For each such value the compiler records a Fold: the engine's own
+// has no editor classes; a GDExtension adds its own where it loads). And a
+// property of a preloaded resource with a script (`DATA.speed`) is whatever
+// that script's code gives on the machine it runs on. For each such value the
+// compiler records a Fold: the engine's own
 // steps that produced it, over values that are the same everywhere.
 // Generated code runs those steps through the engine on the device, once,
 // so the value is the one the interpreter folds there
@@ -17,7 +20,8 @@
 //
 // Every Fold is replayed here before it is used and must give Godot's value
 // bit for bit: one that does not is a GDNC bug, reported as an error rather
-// than compiled.
+// than compiled. Only one that runs a script's code (Fold::runs_code), which
+// may give another value each time, is not compared.
 
 #pragma once
 
@@ -66,7 +70,14 @@ public:
 	// builds, which have no such check, compute the step.
 	bool debug_check = false;
 	Variant debug_value;
+	// Reads an object with a script (a preloaded resource), whose _init(),
+	// setters or getter may give another value on each machine, and at each
+	// read: the value folded here is not compared with the replay's.
+	bool runs_code = false;
 };
+
+// Whether computing `p_fold` may run a script's code (Fold::runs_code of any step).
+bool fold_runs_code(const Ref<Fold> &p_fold);
 
 // The Fold of `p_expression`'s folded value if that value depends on the
 // machine that folds it, else null. Sets `r_error` if GDNC cannot compute it

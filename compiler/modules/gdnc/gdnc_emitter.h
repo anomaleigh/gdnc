@@ -84,7 +84,15 @@ struct Project {
 	bool split_loops = false;
 	// The constant containers of every class, by container_identity().
 	HashMap<const void *, SharedConstant> shared_constants;
+	// What each script loads as it loads: its dependencies and the
+	// resources it preloads (loads_script()).
+	HashMap<String, Vector<String>> script_loads;
 };
+
+// Whether loading the resource `p_path` may load the script `p_script`:
+// through the resources it uses, and what each script among them loads as it
+// loads (Project::script_loads).
+bool loads_script(const Project &p_project, const String &p_path, const String &p_script);
 
 // Fills `r_project.shared_constants`, once every class is in the project.
 void find_shared_constants(Project &r_project);

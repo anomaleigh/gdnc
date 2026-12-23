@@ -195,6 +195,11 @@ struct ClassInfo {
 	// among them, "R" then the path of each resource the script preloads,
 	// which GDScript's analyser loads as the script loads (print_load_errors()).
 	std::vector<const char *> load_errors;
+	// Computes the constants GDScript's analyser reads from the scripts of
+	// preloaded resources (`const SPEED = DATA.speed`), once, as the script
+	// loads: later code may change the resource, not the constant. nullptr
+	// if there are none.
+	void (*load_folded)() = nullptr;
 	// intern_compiled_script()'s answer once known (never in the generated
 	// initialiser): read without its lock, as code creating typed Arrays or
 	// lambdas asks for it often. release_scripts() clears it.
@@ -399,7 +404,8 @@ bool first_load(const CompiledClass *p_compiled);
 // Prints what Godot printed compiling the script (ClassInfo::load_errors),
 // as it does each time it loads or reloads it; with `p_preload` (its first
 // load), loading its preloaded resources among them, as GDScript's analyser
-// does. Later compiles find them loaded: they are kept.
+// does, then reading the constants it folds from them
+// (ClassInfo::load_folded). Later compiles find them loaded: they are kept.
 void print_load_errors(const CompiledClass *p_compiled, bool p_preload = false);
 
 // GDScriptCache::finish_compiling() for a script loading for the first time:

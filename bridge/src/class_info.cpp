@@ -507,6 +507,16 @@ bool fails_to_load_here(const CompiledClass *p_compiled, const String &p_path, L
 	return true;
 }
 
+// ClassInfo::load_folded of the class and its inner classes.
+static void load_folded(const CompiledClass *p_compiled) {
+	if (p_compiled->info->load_folded != nullptr) {
+		p_compiled->info->load_folded();
+	}
+	for (const CompiledClass *inner : inner_classes_of(p_compiled)) {
+		load_folded(inner);
+	}
+}
+
 void print_load_errors(const CompiledClass *p_compiled, bool p_preload) {
 	for (const char *entry : p_compiled->info->load_errors) {
 		if (entry[0] == 'P') {
@@ -525,6 +535,9 @@ void print_load_errors(const CompiledClass *p_compiled, bool p_preload) {
 #endif
 		const String text = String::utf8(entry + 1);
 		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, text.get_slice("\x1f", 0), text.get_slice("\x1f", 1), false, entry[0] == 'W' || entry[0] == 'w');
+	}
+	if (p_preload) {
+		load_folded(p_compiled);
 	}
 }
 

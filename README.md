@@ -184,22 +184,22 @@ are set aside, as explained below. Checked against Godot 4.8 stable on
 
 | Platform | Architecture | Built | Run here | Debug conformance | Release conformance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 607/607 | 518/607 | done |
+| macOS | arm64 | yes | yes | 608/608 | 518/608 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | — | done |
-| Linux | x86-64 | yes | yes (Docker) | 607/607 | 512/607 | done |
-| Linux | arm64 | yes | yes (Docker) | 607/607 | 518/607 | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 607/607 | 512/607 | done |
-| Linux | arm32 | yes | yes (Docker, emulated) | 607/607 | 518/607 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 582/583 | 487/583 | done |
+| Linux | x86-64 | yes | yes (Docker) | 607/607 | 512/608 | done |
+| Linux | arm64 | yes | yes (Docker) | 607/607 | 518/608 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 607/607 | 512/608 | done |
+| Linux | arm32 | yes | yes (Docker, emulated) | 607/607 | 518/608 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 607/608 | 511/608 | done |
 | Windows | arm64 | yes | not yet | — | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 582/583 | 487/583 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 607/608 | 511/608 | done |
 | Android | arm64 | yes | yes (emulator, Android 15) | 572/573 | 499/573 | done |
 | Android | arm32, x86-64, x86 | yes | no | — | — | built only |
 | iOS | arm64 | device and simulator | yes (simulator) | 607/607 | 518/607 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | — | built only |
-| Web | single-threaded | yes | yes (headless Chrome, macOS) | 574/578 | 505/607 | done |
-| Web | multi-threaded | yes | yes (headless Chrome, macOS) | 576/578 | 510/607 | done |
+| Web | single-threaded | yes | yes (headless Chrome, macOS) | 601/608 | 505/608 | done |
+| Web | multi-threaded | yes | yes (headless Chrome, macOS) | 606/608 | 510/608 | done |
 
 "Built only" means the GDNC library is checked for its format,
 architecture and dependencies (`tools/phase5_check.py`,
@@ -209,7 +209,7 @@ an Android device of that architecture, an Intel Mac, a Vision Pro or its
 simulator. No phone or tablet has run the tests: Android and iOS ran in an
 emulator and a simulator.
 
-Release exports set more tests aside: 77 list or compute names at run time,
+Release exports set more tests aside: 78 list or compute names at run time,
 which release name stripping changes ([docs/exporting.md](docs/exporting.md));
 after the error in 9, Godot's release interpreter leaves a value of another
 type in a typed variable, which compiled code cannot hold; and 3 crash that

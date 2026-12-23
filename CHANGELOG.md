@@ -5,6 +5,43 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc6.8 for Godot 4.8 (2026-12-23)
+
+### Fixed
+
+- **Exporting a game, or Run Compiled, no longer runs the game's code on
+  your computer.** The compiler ran every script's static variable
+  initialisers and `_static_init()`, and the autoloads' `_init()` and
+  variable initialisers: they could write files or open connections during
+  an export, and one that waits for something could make the export hang.
+  Godot's own export runs none of them, and now GDNC's does not either. Only
+  the script of a resource that your scripts `preload()` still runs, with the
+  static variables it uses: GDScript takes constants from such a resource
+  (`const SPEED = preload("res://data.tres").speed`) as its script leaves it.
+- **A constant read from a preloaded resource with a script has the value the
+  game gives it, not your computer's.** With `var demo := OS.has_feature("demo")`
+  or `OS.get_name()` in the resource's script,
+  `const DEMO = preload("res://data.tres").demo` kept the value it had while
+  exporting: wrong wherever the game differs from the editor. It is now read
+  as the game loads the script, as in GDScript.
+- **A script that lists its own properties or methods indirectly sees their
+  real names in release builds.** With `call("get_property_list")`,
+  `names.map(get)` or `call("set", key, value)`, GDNC did not notice that the
+  game finds names as it runs, and stripped them: a save system written so
+  could store or look for the wrong ones. Such a project now keeps its
+  names, as with `get_property_list()` called directly, and the export log
+  says where.
+- **An export after updating GDNC saves scenes again** where they hold a
+  built-in script. Godot kept using the copies an earlier GDNC release had
+  prepared, so a fix to them reached such a project only once the scene
+  changed. The first export after this update takes a little longer.
+- **Run Compiled no longer keeps the keyboard focus after a click**, as Godot's
+  own run buttons do not: pressing Space or Enter in a script could compile
+  and run the game again. Screen readers now read the button's name.
+- **With Compile Scripts off, the export options that then do nothing are
+  hidden** (Keep Public Names, Strip Names Aggressively, Protect Strings and
+  Keep Symbols). They keep their values.
+
 ## 1.0.0-rc6.7 for Godot 4.8 (2026-12-23)
 
 ### Fixed

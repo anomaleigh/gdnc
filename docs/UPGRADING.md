@@ -209,6 +209,23 @@ whose root has it) stays loaded on first use (`keep_acyclic_preloads()`):
 GDScript takes the copy the outer load is filling, which the extension
 API lacks.
 
+## The compiler runs none of the project's code
+
+Engine patch `compiler/patches/0008-gdscript-only-compiling.patch` holds
+static initialisers back and gives autoloads placeholders while `gdnc`
+compiles, as Godot's editor runs none of a game's code exporting it. What it
+still runs: the scripts of preloaded resources (their `_init()`, initialisers
+and setters, and the static initialisers of what they depend on), as
+GDScript folds constants read from them, and a project's own
+`ResourceFormatLoader`s. On every upgrade, check that `GDScript::reload()`
+is still the only caller of `_static_init()`, that a script's instances are
+still all made by `_create_instance()`, and that Godot still makes the
+`--script` main loop before the autoloads (`Main::start()`), as
+`gdnc_cli.gd` switches the patch on in its `_init()`. `phase3_check.py`
+(`check_runs_no_game_code()`) fails if any other code runs, and
+`res://gdnc/constant_resource_code.gd` compares such constants with an
+interpreted export.
+
 ## The web engine games link into
 
 Release web exports rest on five things Godot does, each watched by

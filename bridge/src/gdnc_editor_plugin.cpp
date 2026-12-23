@@ -47,6 +47,10 @@ void GDNCEditorPlugin::_enter_tree() {
 
 	button = memnew(Button);
 	button->set_theme_type_variation("RunBarButton");
+	// As EditorRunBar's buttons: a click leaves the focus where it was, so
+	// Space or Enter in a script does not press the button again.
+	button->set_focus_mode(Control::FOCUS_ACCESSIBILITY);
+	button->set_accessibility_name("Run Compiled (GDNC)");
 	button->set_tooltip_text(RUN_COMPILED_TOOLTIP);
 	button->connect("pressed", callable_mp(this, &GDNCEditorPlugin::run_compiled));
 	button->connect("theme_changed", callable_mp(this, &GDNCEditorPlugin::update_icon));

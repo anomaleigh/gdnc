@@ -21,7 +21,7 @@ const char *const BRIDGE_HOOKS[] = { "_init", "_notification", "_get", "_set", "
 // that argument: a computed name there cannot be followed. `min_args` tells
 // Object's method from Signal's of the same name on an untyped value:
 // Object.connect("signal", callable) takes two, Signal.connect(callable) one.
-const struct {
+const struct NameTaking {
 	const char *method;
 	int name_arg;
 	int min_args = 0;
@@ -62,6 +62,10 @@ const struct {
 	{ "track_insert_key", 2 }, // A method track's key: { "method": name, "args": [] }.
 	{ "add_property", 0 }, // SceneReplicationConfig.
 	{ "set_advance_expression", 0 }, // Names members of the tree's base node.
+	{ "call_recursive", 0 }, // TreeItem.
+	{ "set_custom_draw", 2 }, // TreeItem.
+	{ "get_property_default_value", 0 }, // Script.
+	{ "has_script_method", 0 }, // Script.
 };
 
 // Engine methods and utility functions that list or convert a script's
@@ -97,21 +101,134 @@ bool may_be_computed_name(const IRAddress &p_address) {
 	return type == Variant::STRING || type == Variant::STRING_NAME || type == Variant::NODE_PATH || type == Variant::DICTIONARY;
 }
 
+// Adds every identifier-like word of `p_text` that is in `p_names` to
+// `r_kept`, with `p_reason`.
+void keep_words(const String &p_text, const HashSet<String> &p_names, const String &p_reason, HashMap<String, String> &r_kept) {
+	int start = -1;
+	for (int i = 0; i <= p_text.length(); i++) {
+		const char32_t c = i < p_text.length() ? p_text[i] : 0;
+		const bool word = is_ascii_identifier_char(c) || c > 127;
+		if (word && start < 0) {
+			start = i;
+		} else if (!word && start >= 0) {
+			const String token = p_text.substr(start, i - start);
+			if (p_names.has(token) && !r_kept.has(token)) {
+				r_kept.insert(token, p_reason);
+			}
+			start = -1;
+		}
+	}
+}
+
+const NameTaking *find_name_taking(const String &p_method) {
+	for (const NameTaking &taking : NAME_TAKING) {
+		if (p_method == taking.method) {
+			return &taking;
+		}
+	}
+	return nullptr;
+}
+
+// Whether a call of `p_taking` with `p_args`, from index `p_first` on, may
+// find a member by a name computed at run time: its own name argument, or
+// that of the method it calls by a written name (`call("get", name)`).
+bool may_compute_name(const NameTaking &p_taking, const Vector<IRAddress> &p_args, int p_first = 0) {
+	const int at = p_first + p_taking.name_arg;
+	if (at >= p_args.size() || p_args.size() - p_first < p_taking.min_args) {
+		return false;
+	}
+	if (may_be_computed_name(p_args[at])) {
+		return true;
+	}
+	const String method = p_taking.method;
+	const NameTaking *called = p_args[at].mode == Address::CONSTANT ? find_name_taking(p_args[at].constant) : nullptr;
+	if (called == nullptr || !(method.begins_with("call") || method == "propagate_call")) {
+		return false;
+	}
+	// These take its arguments in an array.
+	return method == "callv" || method == "propagate_call" || may_compute_name(*called, p_args, at + 1);
+}
+
+// Whether the Callable of the engine method `p_method` that `p_function`'s
+// op `p_index` makes may be called with a name computed at run time. Not
+// where the next op calls it with a written name, or binds all a setter
+// takes (`node.set.bind("visible", false)`).
+bool callable_may_compute_name(const IRFunction &p_function, int p_index, const String &p_method) {
+	const NameTaking *taking = find_name_taking(p_method);
+	// Signals keep their names.
+	if (taking == nullptr || p_method.ends_with("signal") || p_method.contains("connect")) {
+		return false;
+	}
+	if (p_index + 1 < p_function.ops.size()) {
+		const IROp &next = p_function.ops[p_index + 1];
+		const IRField *base = find_field(next, "base");
+		const IRField *args = find_field(next, "args");
+		const IRAddress &target = find_field(p_function.ops[p_index], "target")->address;
+		if (base != nullptr && args != nullptr && base->address.mode == target.mode && base->address.slot == target.slot) {
+			const String method = called_method(next);
+			const int given = args->list.size() - taking->name_arg;
+			if (((method == "call" || method == "call_deferred") && given > 0) || (method == "bind" && p_method.begins_with("set") && given > 1)) {
+				return may_compute_name(*taking, args->list);
+			}
+		}
+	}
+	return true;
+}
+
+// Whether `p_value` is or holds one of REFLECTION's functions as a Callable.
+bool holds_reflection(const Variant &p_value) {
+	if (p_value.get_type() == Variant::CALLABLE) {
+		const StringName method = Callable(p_value).get_method();
+		for (const char *reflection : REFLECTION) {
+			if (method == StringName(reflection)) {
+				return true;
+			}
+		}
+	} else if (p_value.get_type() == Variant::ARRAY) {
+		for (const Variant &element : Array(p_value)) {
+			if (holds_reflection(element)) {
+				return true;
+			}
+		}
+	} else if (p_value.get_type() == Variant::DICTIONARY) {
+		return holds_reflection(Dictionary(p_value).values());
+	}
+	return false;
+}
+
 // Adds to `r_dynamic` each place in `p_class` that names members at run time.
 void find_dynamic_names(const IRClass &p_class, Vector<String> &r_dynamic) {
 	for (const IRFunction &function : p_class.functions) {
-		for (const IROp &op : function.ops) {
+		for (int i = 0; i < function.ops.size(); i++) {
+			const IROp &op = function.ops[i];
 			const String where = vformat("%s:%d", p_class.script_path, op.line);
 			const IRField *args = find_field(op, "args");
+			for (const IRField &field : op.fields) {
+				bool reflects = field.kind == IRField::ADDRESS && field.address.mode == Address::CONSTANT && holds_reflection(field.address.constant);
+				for (const IRAddress &address : field.list) {
+					reflects = reflects || (address.mode == Address::CONSTANT && holds_reflection(address.constant));
+				}
+				if (reflects) {
+					r_dynamic.push_back(where + ": a Callable that lists or converts names at run time");
+				}
+			}
 			if (op.op == StringName("construct") && find_field(op, "type")->text == "Callable") {
-				if (args != nullptr && args->list.size() == 2 && args->list[1].mode != Address::CONSTANT) {
+				if (args != nullptr && args->list.size() == 2 && (args->list[1].mode != Address::CONSTANT || callable_may_compute_name(function, i, args->list[1].constant))) {
 					r_dynamic.push_back(where + ": Callable() with a method name computed at run time");
 				}
 				continue;
 			}
 			if (op.op == StringName("call_builtin_type_static") && find_field(op, "type")->text == "Callable" && find_field(op, "method")->text == "create") {
-				if (args != nullptr && args->list.size() == 2 && args->list[1].mode != Address::CONSTANT) {
+				if (args != nullptr && args->list.size() == 2 && (args->list[1].mode != Address::CONSTANT || callable_may_compute_name(function, i, args->list[1].constant))) {
 					r_dynamic.push_back(where + ": Callable.create() with a method name computed at run time");
+				}
+				continue;
+			}
+			// An engine method as a value: `names.map(object.get)`.
+			if (op.op == StringName("get_named")) {
+				const String name = find_field(op, "name")->text;
+				if (may_be_object(find_field(op, "source")->address) && callable_may_compute_name(function, i, name)) {
+					r_dynamic.push_back(vformat("%s: %s as a Callable, which may be given a name computed at run time", where, name));
 				}
 				continue;
 			}
@@ -138,8 +255,20 @@ void find_dynamic_names(const IRClass &p_class, Vector<String> &r_dynamic) {
 			}
 			// An Expression calls the methods its text names on its base instance.
 			const IRField *method_field = find_field(op, "method");
-			if (method_field != nullptr && method_field->text == "Expression.parse" && args != nullptr && !args->list.is_empty() && args->list[0].mode != Address::CONSTANT) {
-				r_dynamic.push_back(where + ": Expression.parse() of text computed at run time");
+			if (method_field != nullptr && method_field->text == "Expression.parse" && args != nullptr && !args->list.is_empty()) {
+				if (args->list[0].mode != Address::CONSTANT) {
+					r_dynamic.push_back(where + ": Expression.parse() of text computed at run time");
+				} else {
+					HashSet<String> takers;
+					for (const NameTaking &taking : NAME_TAKING) {
+						takers.insert(taking.method);
+					}
+					HashMap<String, String> named;
+					keep_words(args->list[0].constant, takers, String(), named);
+					if (!named.is_empty()) {
+						r_dynamic.push_back(where + ": Expression.parse() of text that may find a name computed at run time");
+					}
+				}
 			}
 			for (const char *reflection : REFLECTION) {
 				if (method == reflection) {
@@ -152,30 +281,10 @@ void find_dynamic_names(const IRClass &p_class, Vector<String> &r_dynamic) {
 			if (op.op == StringName("call_builtin_type") || (base != nullptr && base->address.type.kind == GDScriptDataType::BUILTIN && base->address.type.builtin_type != Variant::OBJECT)) {
 				continue;
 			}
-			for (const auto &taking : NAME_TAKING) {
-				if (method == taking.method && args != nullptr && args->list.size() > taking.name_arg && args->list.size() >= taking.min_args && may_be_computed_name(args->list[taking.name_arg])) {
-					r_dynamic.push_back(vformat("%s: %s() with a name computed at run time", where, method));
-				}
+			const NameTaking *taking = find_name_taking(method);
+			if (taking != nullptr && args != nullptr && may_compute_name(*taking, args->list)) {
+				r_dynamic.push_back(vformat("%s: %s() with a name computed at run time", where, method));
 			}
-		}
-	}
-}
-
-// Adds every identifier-like word of `p_text` that is in `p_names` to
-// `r_kept`, with `p_reason`.
-void keep_words(const String &p_text, const HashSet<String> &p_names, const String &p_reason, HashMap<String, String> &r_kept) {
-	int start = -1;
-	for (int i = 0; i <= p_text.length(); i++) {
-		const char32_t c = i < p_text.length() ? p_text[i] : 0;
-		const bool word = is_ascii_identifier_char(c) || c > 127;
-		if (word && start < 0) {
-			start = i;
-		} else if (!word && start >= 0) {
-			const String token = p_text.substr(start, i - start);
-			if (p_names.has(token) && !r_kept.has(token)) {
-				r_kept.insert(token, p_reason);
-			}
-			start = -1;
 		}
 	}
 }
@@ -326,6 +435,27 @@ NameAnalysis analyse_names(const Project &p_project, const HashMap<String, Strin
 	// expression ("heal(10)").
 	for (const KeyValue<String, String> &use : p_used) {
 		keep_words(use.key, names, use.value, kept);
+	}
+	// A method that lists names, however the scripts name it: call()'s,
+	// Callable()'s or an Expression's text, or a Callable. The calls written
+	// as such are found above.
+	HashSet<String> reflection;
+	for (const char *method : REFLECTION) {
+		reflection.insert(method);
+	}
+	for (const KeyValue<String, String> &use : p_used) {
+		HashMap<String, String> named;
+		keep_words(use.key, reflection, String(), named);
+		const String where = use.value.substr(use.value.find(" at ") + 4);
+		for (const KeyValue<String, String> &method : named) {
+			bool found = false;
+			for (const String &reason : analysis.dynamic) {
+				found = found || reason.begins_with(where + ": ");
+			}
+			if (!found) {
+				analysis.dynamic.push_back(vformat("%s: names %s(), which lists or converts names at run time", where, method.key));
+			}
+		}
 	}
 	scan_resources("res://", names, kept);
 	for (const String &name : names) {

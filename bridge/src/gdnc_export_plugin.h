@@ -95,6 +95,8 @@ public:
 	godot::String _get_name() const override { return "GDNC"; }
 	bool _supports_platform(const godot::Ref<godot::EditorExportPlatform> &p_platform) const override;
 	godot::TypedArray<godot::Dictionary> _get_export_options(const godot::Ref<godot::EditorExportPlatform> &p_platform) const override;
+	// With compiling off, its other options do nothing: not shown.
+	bool _get_export_option_visibility(const godot::Ref<godot::EditorExportPlatform> &p_platform, const godot::String &p_option) const override;
 	godot::String _get_export_option_warning(const godot::Ref<godot::EditorExportPlatform> &p_platform, const godot::String &p_option) const override;
 	godot::PackedStringArray _get_export_features(const godot::Ref<godot::EditorExportPlatform> &p_platform, bool p_debug) const override;
 	godot::Dictionary _get_export_options_overrides(const godot::Ref<godot::EditorExportPlatform> &p_platform) const override;
@@ -106,9 +108,10 @@ public:
 	bool _begin_customize_resources(const godot::Ref<godot::EditorExportPlatform> &p_platform, const godot::PackedStringArray &p_features) const override { return compiling(); }
 	godot::Node *_customize_scene(godot::Node *p_scene, const godot::String &p_path) override;
 	godot::Ref<godot::Resource> _customize_resource(const godot::Ref<godot::Resource> &p_resource, const godot::String &p_path) override;
-	// Constant: the stand-ins depend only on the files, which Godot's
-	// export cache already compares.
-	uint64_t _get_customization_configuration_hash() const override { return 0x67646e63u; }
+	// The stand-ins depend on the files, which Godot's export cache already
+	// compares, and on the GDNC release that makes them: without it, an
+	// export after an update would ship scenes an earlier release saved.
+	uint64_t _get_customization_configuration_hash() const override { return godot::String(_MKSTR(GDNC_VERSION)).hash(); }
 	void _end_customize_scenes() override { stand_ins.clear(); }
 	void _end_customize_resources() override { stand_ins.clear(); }
 };

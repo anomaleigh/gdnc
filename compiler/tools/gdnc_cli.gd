@@ -175,12 +175,18 @@ const BUNDLES := {
 }
 
 
+func _init() -> void:
+	# Before Godot instances the project's autoloads: none of the project's
+	# code runs in the compiler, but what a constant needs.
+	var compiler: Object = Engine.get_singleton("GDNCCompiler")
+	compiler.call("only_compile")
+
+
 func _initialize() -> void:
 	# Godot instances the project's autoloads (the root's only children
-	# here) before this runs, and readies them after it returns. Taken off
-	# the root they never enter the tree: only their _init() and member
-	# initialisers run in the compiler, not _ready(), _process() or a
-	# thread _ready() starts, which could keep it from exiting (issue #7).
+	# here) before this runs, their scripts as placeholders (only_compile()),
+	# and readies them after it returns. Taken off the root they never enter
+	# the tree, where the nodes of a scene would start (a timer, a sound).
 	# They live until the commands are done: the analyzer types a scene
 	# autoload by its instance's script.
 	var autoloads := root.get_children()

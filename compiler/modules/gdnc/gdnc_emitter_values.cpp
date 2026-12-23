@@ -421,6 +421,22 @@ static bool holds_object(const Ref<Fold> &p_fold) {
 	return false;
 }
 
+// Whether loading a resource `p_fold` holds may load this class's script.
+bool ScriptEmitter::loads_this_script(const Ref<Fold> &p_fold) const {
+	if (const Resource *resource = Object::cast_to<Resource>(p_fold->value.get_validated_object())) {
+		const String file = resource->get_path().get_slice("::", 0);
+		if (file.is_empty() || loads_script(project, file, ir.script_path)) {
+			return true;
+		}
+	}
+	for (const Ref<Fold> &arg : p_fold->args) {
+		if (loads_this_script(arg)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // An expression for a constant Godot folded to `p_value` on this machine,
 // whose value depends on the machine (gdnc_fold.h): computed on the device
 // through the engine calls the analyser made, once, and held as the
@@ -429,7 +445,12 @@ static bool holds_object(const Ref<Fold> &p_fold) {
 // bool is a global computed when the script registers (ClassInfo::
 // init_folded), before any of its code runs, so reading it costs a load,
 // unless its recipe holds an object (holds_object()); anything else is
-// computed on first use, as an embedded constant is decoded on first use.
+// computed on first use, as an embedded constant is decoded on first use. One
+// that reads a preloaded resource's script (Fold::runs_code) is first used as
+// the script loads (ClassInfo::load_folded), when the interpreter folds it:
+// the game may change the resource later. Where that would load the resource
+// while it loads this script itself, it waits for its first use, as the
+// preload does (keep_acyclic_preloads()).
 String ScriptEmitter::folded_value(const Ref<Fold> &p_fold, const Variant &p_value) {
 	const String expr = fold_expr(p_fold);
 	if (expr.is_empty()) {
@@ -466,6 +487,9 @@ String ScriptEmitter::folded_value(const Ref<Fold> &p_fold, const Variant &p_val
 		const int n = interned.size();
 		interned_index[key] = n;
 		interned.push_back(vformat("const Variant &folded_%d() { // %s\n\tstatic const Variant *value = gdnc::intern_value(%s);\n\treturn *value;\n}\n", n, text, expr));
+		if (fold_runs_code(p_fold) && !loads_this_script(p_fold)) {
+			folded_loads.push_back(vformat("folded_%d();", n));
+		}
 	}
 	// A scalar out of a recipe holding an object: computed on first use,
 	// then converted at each read.

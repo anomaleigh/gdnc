@@ -33,6 +33,13 @@ Ref<Fold> make_fold(Fold::Kind p_kind) {
 	return fold;
 }
 
+// Whether `p_base` is an object with a script, whose code decides what its
+// properties hold.
+bool has_script_code(const Variant &p_base) {
+	const Object *object = p_base.get_validated_object();
+	return object != nullptr && object->get_script_instance() != nullptr;
+}
+
 Ref<Fold> value_fold(const Variant &p_value) {
 	Ref<Fold> fold = make_fold(Fold::VALUE);
 	fold->value = p_value;
@@ -627,12 +634,15 @@ struct Builder {
 			r_device = build_all({ p_subscript->base }, fold->args, values) || color_member_uses_math_library(values[0], fold->name);
 			// A member can make a NaN (Rect2's end: INF + -INF; Color's h: INF / INF).
 			r_device = r_device || (p_subscript->is_constant && cpu_dependent(p_subscript->reduced_value, values));
+			fold->runs_code = has_script_code(values[0]);
+			r_device = r_device || fold->runs_code;
 			return fold;
 		}
 		Ref<Fold> fold = make_fold(Fold::GET_INDEXED);
 		Vector<Variant> values;
 		r_device = build_all({ p_subscript->base, p_subscript->index }, fold->args, values);
-		r_device = r_device || (p_subscript->is_constant && cpu_dependent(p_subscript->reduced_value, values));
+		fold->runs_code = has_script_code(values[0]);
+		r_device = r_device || fold->runs_code || (p_subscript->is_constant && cpu_dependent(p_subscript->reduced_value, values));
 		return fold;
 	}
 
@@ -727,6 +737,9 @@ Ref<Fold> checked(Builder &p_builder, const Ref<Fold> &p_fold, bool p_device, co
 		r_error = p_builder.error;
 		return Ref<Fold>();
 	}
+	if (fold_runs_code(p_fold)) {
+		return p_fold;
+	}
 	bool valid = false;
 	const Variant replayed = replay_fold(p_fold, valid);
 	const String different = valid ? difference(replayed, p_value) : String("the value is an error");
@@ -742,6 +755,18 @@ Ref<Fold> checked(Builder &p_builder, const Ref<Fold> &p_fold, bool p_device, co
 }
 
 } // namespace
+
+bool fold_runs_code(const Ref<Fold> &p_fold) {
+	if (p_fold->runs_code) {
+		return true;
+	}
+	for (const Ref<Fold> &arg : p_fold->args) {
+		if (arg.is_valid() && fold_runs_code(arg)) {
+			return true;
+		}
+	}
+	return false;
+}
 
 Ref<Fold> fold_expression(const GDScriptParser::ExpressionNode *p_expression, String &r_error) {
 	Builder builder;

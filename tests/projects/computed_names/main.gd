@@ -17,6 +17,18 @@ func named(parts: Array) -> String:
 	return "_".join(parts)
 
 
+const LISTED := 10
+
+
+class Record:
+	var listed_member := 1
+
+
+# The names in a property or method list that are this script's.
+func own(list: Array) -> Array:
+	return list.map(func(entry: Dictionary) -> String: return entry.name).filter(func(entry: String) -> bool: return entry.begins_with("by_") or entry.begins_with("on_"))
+
+
 func _ready() -> void:
 	var object: Object = self
 	var untyped = self
@@ -60,6 +72,36 @@ func _ready() -> void:
 	transition.advance_expression = named(["by", "self"]) # computed
 	transition.set_advance_expression(named(["by", "self"])) # computed
 	SceneReplicationConfig.new().add_property(NodePath(".:" + named(["by", "self"]))) # computed
+
+	# Reached through another call, or as a Callable.
+	print("call get ", call("get", named(["by", "self"]))) # computed
+	print("callv get ", callv("get", [named(["by", "object"])])) # computed
+	print("Callable get ", Callable(self, "get").call(named(["by", "untyped"]))) # computed
+	print("Callable.create get ", Callable.create(self, "get").call(named(["by", "in"]))) # computed
+	print("map get ", [named(["by", "path"])].map(get)) # computed
+	print("object.get ", object.get.call(named(["by", "track"]))) # computed
+	print("untyped.get ", untyped.get.call(named(["by", "track"]))) # computed
+	print("default ", (get_script() as Script).get_property_default_value(named(["by", "self"]))) # computed
+	var tree := Tree.new()
+	tree.create_item().call_recursive(named(["get", "index"])) # computed
+	tree.free()
+	var expression := Expression.new()
+	expression.parse("get(key)", ["key"]) # computed
+	print("expression ", expression.execute([named(["by", "self"])], self))
+
+	# Methods that list a script's names.
+	print("call list ", own(call("get_property_list"))) # computed
+	print("Callable list ", own(Callable(self, "get_method_list").call())) # computed
+	var constants := (get_script() as Script).get_script_constant_map # computed
+	print("constants ", (constants.call() as Dictionary).keys())
+	var to_dictionary := inst_to_dict # computed
+	print("dictionary ", (to_dictionary.call(Record.new()) as Dictionary).keys())
+
+	# A name the script writes out is kept.
+	call("set", "by_write", 41)
+	set.bind("by_write", by_write + 1).call()
+	set.call_deferred("by_write", 44)
+	print("written out ", by_write)
 
 	# None of these can name a member.
 	var dictionary := { "by_key": 8 }

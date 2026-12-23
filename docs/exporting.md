@@ -250,10 +250,15 @@ gdnc --headless --path <project> --script <toolchain>/gdnc_cli.gd -- report --na
 
 Names built at run time (`call("on_" + event)`, `self[key]`, `key in self`,
 an animation track's path) and reflection over scripts (`get_method_list()`,
-`get_property_list()`, `inst_to_dict()`) cannot be followed. A project that
-has any keeps every name, and the export log and the report say where.
+`get_property_list()`, `inst_to_dict()`) cannot be followed. Nor can they
+where a script reaches such a method another way: `call("get", key)`,
+`names.map(get)`, or the name of a method that lists names anywhere in its
+text (`call("get_property_list")`). A project that has any keeps every name,
+and the export log and the report say where. A Callable given a written name
+at once, `node.set.bind("visible", false)`, is none of these.
 
-Three export options, under **GDNC**, all off by default:
+Three export options, under **GDNC**, all off by default, and shown only
+while Compile Scripts is on:
 
 | Option | Effect |
 | --- | --- |

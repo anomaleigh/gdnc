@@ -60,7 +60,8 @@ TypedArray<Dictionary> GDNCExportPlugin::_get_export_options(const Ref<EditorExp
 		option["update_visibility"] = p_update_visibility;
 		options.push_back(option);
 	};
-	// Setting it has Godot ask for the overrides again (set_linked_template()).
+	// Setting it has Godot ask for the overrides again (set_linked_template()),
+	// and which options to show (_get_export_option_visibility()).
 	add(OPTION, true, true);
 	for (const auto &build_option : BUILD_OPTIONS) {
 		add(build_option.option, false);
@@ -75,6 +76,11 @@ static const char *const SHIPPED_FOLDER = "res://.godot/gdnc/shipped";
 // The filter that leaves GDNC's addon out of an export: its .gdextension's folder.
 static String addon_filter() {
 	return gdnc::extension_file().get_base_dir().trim_prefix("res://") + "/*";
+}
+
+bool GDNCExportPlugin::_get_export_option_visibility(const Ref<EditorExportPlatform> &p_platform, const String &p_option) const {
+	// Asked about every plugin's options.
+	return p_option == OPTION || !p_option.begins_with("gdnc/") || compiling();
 }
 
 String GDNCExportPlugin::_get_export_option_warning(const Ref<EditorExportPlatform> &p_platform, const String &p_option) const {

@@ -28,7 +28,8 @@ game runs on stock Godot export templates.
 
 Using Godot's own front end means GDNC sees exactly what the interpreter
 sees: the same types, the same errors, and the same constant folding.
-Where a folded value depends on the machine that folds it (a math
+Where a folded value depends on the machine that folds it (a property of a
+preloaded resource with a script, which that script's code decides; a math
 function's last bit, `**`, a NaN's sign, a float converted to an int out of
 range), or on the build (a step only debug builds of the engine check and
 refuse, such as a rotation about an axis that is not normalized),
@@ -41,7 +42,7 @@ Godot's own GDScript tests both ways and comparing the output.
 
 ### The compiler: `gdnc` (`compiler/`)
 
-`gdnc` is a headless Godot editor build with one extra module and seven
+`gdnc` is a headless Godot editor build with one extra module and eight
 small engine patches. `tools/build_gdnc.py` builds it from the pinned Godot
 source.
 
@@ -55,7 +56,11 @@ source.
   0006 lets the module hide the editor's classes from GDScript's analyser,
   to learn how a script naming one fails to load in an export template.
   0007 tells the module which resources a script preloads and which
-  scripts it depends on, in the order the engine loads them.
+  scripts it depends on, in the order the engine loads them. 0008 keeps
+  the project's own code from running in the compiler (static
+  initialisers, autoloads), as none runs when Godot's editor exports a
+  game; only the scripts of preloaded resources run, as constants can be
+  read from them.
   Games never run patched code.
 - `compiler/modules/gdnc/`:
   - `gdnc_recorder.*`: the recording code generator. It forwards every call

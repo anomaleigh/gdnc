@@ -19,6 +19,13 @@ protected:
 public:
 	String version() const;
 
+	// From here on this process runs none of the project's code but what a
+	// constant read from a preloaded resource needs (engine patch 0008), as
+	// Godot's editor runs none exporting a game: not its scripts' static
+	// initialisers, nor its autoloads. gdnc_cli.gd calls it as it is made,
+	// before Godot instances the autoloads.
+	static void only_compile();
+
 	// Makes the project files `p_paths` (res:// paths) missing for the rest
 	// of this run, as they are in an export that leaves them out
 	// (`gdnc build --leave-out`): files no script can open, global classes

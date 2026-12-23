@@ -126,6 +126,7 @@ PASS res://gdnc/component_constructors.gd
 PASS res://gdnc/conditions.gd
 PASS res://gdnc/constant_identity.gd
 PASS res://gdnc/constant_nested_read_only.gd
+PASS res://gdnc/constant_resource_code.gd
 PASS res://gdnc/constructor_conversions.gd
 PASS res://gdnc/container_lifetimes.gd
 PASS res://gdnc/coroutine_buffer.gd

@@ -382,6 +382,7 @@ void GDNCCompiler::leave_out(const PackedStringArray &p_paths) {
 
 void GDNCCompiler::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("version"), &GDNCCompiler::version);
+	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("only_compile"), &GDNCCompiler::only_compile);
 	ClassDB::bind_method(D_METHOD("leave_out", "paths"), &GDNCCompiler::leave_out);
 	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("find_builtin_scripts", "file"), &GDNCCompiler::find_builtin_scripts);
 	ClassDB::bind_static_method("GDNCCompiler", D_METHOD("skips_folder", "path"), &GDNCCompiler::skips_folder);
@@ -550,6 +551,10 @@ PackedStringArray GDNCCompiler::find_builtin_scripts(const String &p_file) {
 
 String GDNCCompiler::version() const {
 	return vformat("gdnc (Godot %s)", GODOT_VERSION_NUMBER "." GODOT_VERSION_STATUS);
+}
+
+void GDNCCompiler::only_compile() {
+	GDScript::only_compiling = true;
 }
 
 String GDNCCompiler::dump_ir(const String &p_path) {
@@ -815,9 +820,6 @@ static void record_load(const String &p_path, gdnc::IRClass &r_class) {
 	messages.append_array(template_load_failures(p_path));
 }
 
-// Whether loading the resource `p_path` may load the script `p_script`:
-// through the resources it uses, and what each script among them loads as
-// it loads (`p_loads`: its dependencies and preloads).
 static bool loads_script(const String &p_path, const String &p_script, const HashMap<String, Vector<String>> &p_loads, HashSet<String> &r_seen) {
 	if (p_path == p_script) {
 		return true;
@@ -845,13 +847,23 @@ static bool loads_script(const String &p_path, const String &p_script, const Has
 	return false;
 }
 
+} // namespace
+
+bool gdnc::loads_script(const Project &p_project, const String &p_path, const String &p_script) {
+	HashSet<String> seen;
+	return ::loads_script(p_path, p_script, p_project.script_loads, seen);
+}
+
+namespace {
+
 // Leaves out of each script's preloads those whose loading may load the
 // script itself, such as the scene whose root has it: loaded as the script
 // loads, the interpreter would find it being loaded already (and take the
 // copy the outer load is filling, which the API extensions have lacks); the
 // compiled script loads it on first use instead, by when it is loaded.
-static void keep_acyclic_preloads(Vector<gdnc::IRClass> &r_classes, const PackedStringArray &p_paths) {
-	HashMap<String, Vector<String>> loads;
+static void keep_acyclic_preloads(gdnc::Project &r_project, const PackedStringArray &p_paths) {
+	Vector<gdnc::IRClass> &r_classes = r_project.classes;
+	HashMap<String, Vector<String>> &loads = r_project.script_loads;
 	for (int i = 0; i < p_paths.size(); i++) {
 		Vector<String> &script_loads = loads[p_paths[i]];
 		script_loads = r_classes[i].dependency_order;
@@ -864,8 +876,7 @@ static void keep_acyclic_preloads(Vector<gdnc::IRClass> &r_classes, const Packed
 	for (int i = 0; i < p_paths.size(); i++) {
 		Vector<String> &entries = r_classes.write[i].load_errors;
 		for (int j = entries.size() - 1; j >= 0; j--) {
-			HashSet<String> seen;
-			if (entries[j].begins_with("R") && loads_script(entries[j].substr(1), p_paths[i], loads, seen)) {
+			if (entries[j].begins_with("R") && gdnc::loads_script(r_project, entries[j].substr(1), p_paths[i])) {
 				entries.remove_at(j);
 			}
 		}
@@ -893,7 +904,7 @@ void compile_project(const PackedStringArray &p_paths, bool p_strict, gdnc::Proj
 			record_load(p_paths[i], r_project.classes.write[i]);
 		}
 	}
-	keep_acyclic_preloads(r_project.classes, p_paths);
+	keep_acyclic_preloads(r_project, p_paths);
 	for (const gdnc::IRClass &inner : inner_classes) {
 		r_project.index_of_path[inner.path] = r_project.classes.size();
 		r_project.classes.push_back(inner);

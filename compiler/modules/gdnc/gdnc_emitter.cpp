@@ -3173,6 +3173,11 @@ Error ScriptEmitter::emit(String &r_cpp, String &r_header, String &r_error) {
 			load_errors.push_back(c_string(message));
 		}
 		cpp += vformat("\t/* load_errors */ { %s },\n", String(", ").join(load_errors));
+	} else if (!folded_loads.is_empty()) {
+		cpp += "\t/* load_errors */ {},\n";
+	}
+	if (!folded_loads.is_empty()) {
+		cpp += vformat("\t/* load_folded */ []() {\n\t\t%s\n\t},\n", String("\n\t\t").join(folded_loads));
 	}
 	cpp += "};\n\n";
 	cpp += vformat("} // namespace gdnc_script_%d\n", project.ids[index]);
