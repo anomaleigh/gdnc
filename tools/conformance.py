@@ -33,13 +33,15 @@ compute names at run time (the cases stripping is documented to change) are
 set aside as UNSUPPORTED; every other test must still match the baseline.
 
 With --release both apps are release exports, as a shipped game is:
-compiled in release with names stripped as above (so the same tests are
-set aside), against the interpreter in a release template. Release builds
+compiled in release with names stripped as above, against the interpreter
+in a release template. The tests stripping sets aside then run in a second
+export that keeps every name, as a real export of a project that looks
+names up does. Release builds
 leave out the debug checks, on both sides, so this covers the code paths
 debug runs never take, and what a release build does after a runtime
 error. RELEASE_CRASHES, the tests that crash Godot's release interpreter
 (on x86 and the web also INT_DIVISION_CRASHES),
-are set aside, and so is RELEASE_DIFFERS. Script errors are not compared:
+are set aside; those in RELEASE_DIFFERS must differ in the lines listed there and no others. Script errors are not compared:
 Godot's release interpreter reports none. The engine's own errors are (a
 constant a debug build refuses with an error when the script loads is
 computed silently in release).
@@ -101,20 +103,21 @@ RELEASE_CRASHES = {
     "res://runtime/errors/for_loop_iterator_array_size.gd": "Godot's release interpreter crashes after a failed _iter_next",
     "res://gdnc/engine_ptrcall.gd": "Godot's release interpreter crashes passing a freed object to an engine method",
 }
-# Tests whose release builds differ after a runtime error, for a reason
+# Tests whose release output differs after a runtime error, for a reason
 # compiled code keeps (docs/debugging.md, "Release builds after a runtime
-# error"): set aside in release; debug runs compare them in full.
-TYPED_SLOT = "after the error Godot's release interpreter leaves a value of another type in a typed variable, which compiled code cannot hold"
+# error"): Godot's release interpreter leaves a value of another type in a
+# typed variable, which compiled code cannot hold. Each (interpreted,
+# compiled) line that differs, in order; every other line must match.
 RELEASE_DIFFERS = {
-    "res://runtime/errors/utility_functions.gd": TYPED_SLOT,
-    "res://runtime/errors/untyped_override_return_incompatible_value_coroutine.gd": TYPED_SLOT,
-    "res://gdnc/devirtualized_calls.gd": TYPED_SLOT,
-    "res://gdnc/native_property_direct.gd": TYPED_SLOT,
-    "res://gdnc/script_member_access.gd": TYPED_SLOT,
-    "res://gdnc/is_instance_of_scripts.gd": TYPED_SLOT,
-    "res://gdnc/lent_array_elements.gd": TYPED_SLOT,
-    "res://gdnc/inferred_call_arguments.gd": TYPED_SLOT,
-    "res://gdnc/native_array_edges.gd": TYPED_SLOT,
+    "res://runtime/errors/utility_functions.gd": [("Value of type 'Color' can't provide a length.", "0")],
+    "res://runtime/errors/untyped_override_return_incompatible_value_coroutine.gd": [("null", "false")],
+    "res://gdnc/devirtualized_calls.gd": [("<null>", "0")],
+    "res://gdnc/native_property_direct.gd": [("Instance base is null.", "(0.0, 0.0)")],
+    "res://gdnc/script_member_access.gd": [("<null>", "0")],
+    "res://gdnc/is_instance_of_scripts.gd": [("Value argument is a previously freed instance.", "true")],
+    "res://gdnc/lent_array_elements.gd": [("<null>", "0")],
+    "res://gdnc/inferred_call_arguments.gd": [("Value of type 'int' can't provide a length.", "0"), ("Expected a string of length 1 (a character).", "1")],
+    "res://gdnc/native_array_edges.gd": [("<null>", "0"), ("<null>", "false")],
 }
 # Tests set aside on Windows and Android, never run there.
 GODOT_CRASHES_TARGETS = ("windows-", "android-")
@@ -169,6 +172,9 @@ INT_DIVISION_CRASHES = {
 # sign of a NaN).
 NAN_BLIND_TARGETS = ("windows-x86_64", "windows-x86_32", "linux-x86_64")
 NAN_BLIND = {"res://gdnc/inline_math.gd", "res://gdnc/inline_methods.gd", "res://gdnc/inline_operators.gd"}
+# The reason of a test set aside for looking names up, which --release runs
+# again with every name kept.
+LOOKS_NAMES_UP = "lists or computes names at run time (set aside with --strip-names)"
 BYTES_HASH = re.compile(r"(?m)^\d+ bytes, sha256 \w+\n")
 RUNNER = "res://runner.gd"
 # Registered by make_project(), so loaded by every run, compiled or not.
@@ -326,7 +332,9 @@ def compare(test, interpreted, compiled, release=False, helpers=()):
         return "the engine rejected the bridge's script language data"
     if "this is a GDNC bug" in compiled.stderr:
         return "GDNC reported a bug"
-    if printed(interpreted.stdout) != printed(compiled.stdout):
+    expected, actual = printed(interpreted.stdout), printed(compiled.stdout)
+    differing = [lines for lines in zip(expected, actual) if lines[0] != lines[1]]
+    if len(expected) != len(actual) or differing != (RELEASE_DIFFERS.get(test, []) if release else []):
         return "output differs"
     if not release and error_locations(interpreted.stderr, test, helpers) != error_locations(compiled.stderr, test, helpers):
         return "error locations differ"
@@ -572,15 +580,23 @@ def helpers():
 
 
 def needed_helpers(script):
-    """The helpers ``script`` uses, by class name or by file name, and the
-    helpers those use in turn, which must be compiled with it.
+    """The helpers ``script`` uses, by class name or by file name, any other
+    script it loads by path (a test may load another), and those these use in
+    turn, which must be compiled with it.
 
     shortcut: found by text search, not a dependency scan.
     """
     found = helpers()
     needed, pending = [], [script]
     while pending:
-        source = (PROJECT / pending.pop().removeprefix("res://")).read_text()
+        user = PROJECT / pending.pop().removeprefix("res://")
+        source = user.read_text()
+        for loaded in re.findall(r'load\("([^"]+\.gd)"\)', source):
+            file = PROJECT / loaded.removeprefix("res://") if loaded.startswith("res://") else Path(os.path.normpath(user.parent / loaded))
+            path = "res://" + file.relative_to(PROJECT).as_posix()
+            if file.exists() and path != script and path not in needed:
+                needed.append(path)
+                pending.append(path)
         for path, name in found.items():
             if path != script and path not in needed and ((name and re.search(rf"\b{name}\b", source)) or path.rsplit("/", 1)[-1] in source):
                 needed.append(path)
@@ -630,7 +646,7 @@ def run_all(tests, target, strip_names=False, show_diff=False, split_loops=False
     # a FAIL; the build is retried without it.
     while True:
         needed = {helper for test in supported for helper in needed_helpers(test)}
-        paths = sorted([RUNNER, AUTOLOAD, *needed, *supported])
+        paths = sorted({RUNNER, AUTOLOAD, *needed, *supported})
         warnings = []
         error = emit(paths, EMIT_DIR, flags, warnings)
         if error:
@@ -649,8 +665,9 @@ def run_all(tests, target, strip_names=False, show_diff=False, split_loops=False
         dynamic = {match.group(1) for line in warnings if (match := re.search(r"(res://\S+\.gd):\d+:", line))}
         for test in list(supported):
             if test in dynamic or any(helper in dynamic for helper in needed_helpers(test)):
-                results[test] = ("UNSUPPORTED", "lists or computes names at run time (set aside with --strip-names)")
+                results[test] = ("UNSUPPORTED", LOOKS_NAMES_UP)
                 supported.remove(test)
+    target.names_aside = [test for test, (_, reason) in results.items() if reason == LOOKS_NAMES_UP]
 
     # Prove the compiled runs really are compiled: without the bridge, they
     # would silently run the interpreter and every test would pass.
@@ -659,7 +676,7 @@ def run_all(tests, target, strip_names=False, show_diff=False, split_loops=False
             results[test] = ("UNSUPPORTED", reason)
             supported.remove(test)
     if getattr(target, "config", None) == "template_release":
-        set_aside = {**RELEASE_CRASHES, **RELEASE_DIFFERS, **(INT_DIVISION_CRASHES if "-x86_" in target.name or target.name.startswith("web") else {})}
+        set_aside = {**RELEASE_CRASHES, **(INT_DIVISION_CRASHES if "-x86_" in target.name or target.name.startswith("web") else {})}
         for test in [test for test in supported if test in set_aside]:
             results[test] = ("UNSUPPORTED", set_aside[test] + " (set aside with --release)")
             supported.remove(test)
@@ -808,6 +825,10 @@ def self_test():
     reported = subprocess.CompletedProcess([], 0, "out\n", "ERROR: res://a.gd:3: Division by zero error in operator '/'.\n")
     assert compare("res://a.gd", ok, reported) == "error locations differ"
     assert compare("res://a.gd", ok, reported, release=True) is None
+    listed = "res://gdnc/devirtualized_calls.gd"
+    nulls, zeros = (subprocess.CompletedProcess([], 0, f"{value}\nafter\n", "") for value in ("<null>", "0"))
+    assert compare(listed, nulls, zeros, release=True) is None and compare(listed, nulls, zeros) == "output differs"
+    assert compare(listed, nulls, nulls, release=True) == "output differs", "a listed line that no longer differs must be taken off"
 
     assert missing_from_results({"res://a.gd": "PASS", "res://gone.gd": "PASS", "res://u.gd": "UNSUPPORTED"}, {"res://a.gd"}) == ["res://gone.gd"]
     assert missing_from_baseline({"res://a.gd": "PASS"}, {"res://a.gd", "res://new.gd"}) == ["res://new.gd"]
@@ -858,12 +879,22 @@ def main():
         tests = find_tests(PROJECT)
         if args.only:
             tests = [test for test in tests if fnmatch.fnmatch(test, args.only)]
-        results = run_all(tests, test_targets.target(args.target, PROJECT, release=args.release, verify=args.verify), strip_names=args.strip_names, show_diff=args.diff, split_loops=args.split_loops)
+        results, bundles = {}, []
+        # Release: first with names stripped, then what that set aside with names kept.
+        for names_kept in (False, True) if args.release else (False,):
+            target = test_targets.target(args.target, PROJECT, release=args.release, verify=args.verify, names_kept=names_kept)
+            try:
+                results.update(run_all(tests, target, strip_names=args.strip_names and not names_kept, show_diff=args.diff, split_loops=args.split_loops))
+            except test_targets.BundleWritten as written:
+                bundles.append(str(written))
+            tests = target.names_aside
+            if not tests:
+                break
     except CheckFailed as failure:
         print(f"FAIL {failure}")
         return 1
-    except test_targets.BundleWritten as written:
-        print(f"{written}: copy build/windows/ to the Windows PC, run `python run_tests.py` in it, "
+    if bundles:
+        print(f"{', '.join(bundles)}: copy build/windows/ to the Windows PC, run `python run_tests.py` in it, "
               "bring the results-*.json files back to build/windows/, then run this again")
         return 0
 

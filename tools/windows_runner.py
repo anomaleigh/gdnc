@@ -8,10 +8,10 @@ the Windows PC, with Python 3 and nothing else:
     python run_tests.py
 
 runs every test of each folder in the bundle (an architecture, with
--release for release exports), interpreted and compiled, and writes
-results-<folder>.json beside this file. Bring those
-files back to build/windows/ on the machine that made the bundle, and run
-the same conformance.py command again to compare them.
+-release for release exports, and -release-names for those that keep every
+name), interpreted and compiled, and writes results-<folder>.json beside
+this file. Bring those files back to build/windows/ on the machine that made
+the bundle, and run the same conformance.py command again to compare them.
 """
 
 import json

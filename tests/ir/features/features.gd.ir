@@ -37,8 +37,10 @@ func run() -> void
   L0 start_block
   L27 construct_typed_array target=temp[0]:Array[int] element=int args=[const[0]=1:int, const[1]=2:int, const[2]=3:int]
   L27 assign target=local[3]:Array[int] source=temp[0]:Array[int]
+  L27 clear_temporaries addresses=[temp[0]:Array[int]]
   L28 construct_typed_dictionary target=temp[0]:Dictionary[String, int] key=String value=int args=[const[4]="a":String, const[0]=1:int]
   L28 assign target=local[4]:Dictionary[String, int] source=temp[0]:Dictionary[String, int]
+  L28 clear_temporaries addresses=[temp[0]:Dictionary[String, int]]
   L29 get target=temp[1]:int index=const[4]="a":String source=local[4]:Dictionary[String, int]
   L29 assign target=local[5]:int source=temp[1]:int
   L32 start_block

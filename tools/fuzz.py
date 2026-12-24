@@ -40,6 +40,11 @@ works on typed and untyped values; and threads run both at once. The library
 checks the compiler's proofs as it runs (test_targets.py, verify). A new
 optimisation adds the code it takes here.
 
+With --scripts each test is a group of scripts that use each other
+(fuzz_scripts.py) instead of one script. With --failing it is a script full
+of operations that fail (fuzz_failing.py), and every one runs in release,
+where the code goes on after them.
+
 The full regression runs a fixed set (--seed 1 --count 200), so it always
 checks the same scripts, here and on 32-bit Linux; --minutes runs new seeds
 until the time is up. --target runs the scripts elsewhere, as
@@ -50,6 +55,7 @@ interpreter on x86.
 Usage:
     python3 tools/fuzz.py [--seed N] [--count N] [--only I] [--no-release] [--target T] [--keep]
     python3 tools/fuzz.py --minutes 60
+    python3 tools/fuzz.py --scripts|--failing [any of the above]
     python3 tools/fuzz.py --print SEED I     (the script, without running it)
     python3 tools/fuzz.py --self-test
 """
@@ -69,6 +75,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conformance  # noqa: E402
+import fuzz_failing  # noqa: E402
+import fuzz_scripts  # noqa: E402
 import test_targets  # noqa: E402
 from spike1_check import CheckFailed  # noqa: E402
 
@@ -81,7 +89,12 @@ WORK = REPO / "build" / "fuzz"
 FAILURES = WORK / "failures"
 SHRINK_ROUNDS = 30
 SHRINK_CANDIDATES = 200  # scripts per shrinking round: one build and one export
+SCRIPTS = None  # fuzz_scripts (--scripts: groups of scripts that use each other) or fuzz_failing (--failing)
 TARGET = "host"  # where the scripts run (--target)
+# Godot, asked by a static initialiser for a script in the circle it has yet
+# to compile: compiled code gives the value, as every script is there already
+# (requirements.md, "a script still loading").
+UNCOMPILED = re.compile(r"(Invalid access to property or key|Nonexistent function) '\w+' (on a base object of type|in base) 'GDScript'")
 # The scripts divide by zero, which crashes Godot's release interpreter on x86.
 RELEASE_TARGETS = ("host", "ios-simulator", "linux-arm64", "linux-arm32")
 # Errors after which Godot's release interpreter goes on, the read or write
@@ -1121,7 +1134,7 @@ class Generator:
 
 
 def generate(seed, index):
-    return Generator(seed, index).program(seed, index)
+    return SCRIPTS.generate(seed, index) if SCRIPTS else Generator(seed, index).program(seed, index)
 
 
 # Shrinking.
@@ -1157,6 +1170,8 @@ def walk(program):
 
 def mutations(program):
     """Each change the shrinker can try, biggest first."""
+    if isinstance(program, fuzz_scripts.Group):
+        return program.mutations()
     blocks, compounds, holders = walk(program)
     found = []
     for b, stmts in enumerate(blocks):
@@ -1178,6 +1193,8 @@ def mutations(program):
 
 
 def apply(program, mutation):
+    if isinstance(program, fuzz_scripts.Group):
+        return program.apply(mutation)
     program = copy.deepcopy(program)
     blocks, compounds, holders = walk(program)
     kind = mutation[0]
@@ -1213,7 +1230,7 @@ def shrink(program, reason, run, log=print):
             if candidate_text not in seen and len(candidate_text) < len(text):
                 seen.add(candidate_text)
                 candidates.append((candidate, candidate_text))
-            if len(candidates) >= SHRINK_CANDIDATES:
+            if len(candidates) >= (SHRINK_CANDIDATES // 4 if SCRIPTS else SHRINK_CANDIDATES):
                 break
         if not candidates:
             break
@@ -1236,17 +1253,15 @@ def goes_on(stderr):
                for line, after in zip(lines, lines[1:] + [""]) if line.startswith(("SCRIPT ERROR:", "ERROR:")))
 
 
-def interpreted_clean(names):
-    """The names whose interpreted (debug) run a release run can repeat
-    (goes_on()), read from the interpreted results conformance.run_all() cached."""
-    clean = set()
+def interpreted_that(names, holds):
+    """The names whose interpreted run's errors ``holds`` is true of, read
+    from the interpreted results conformance.run_all() cached."""
+    found = set()
     for name in names:
         entry = hashlib.sha256(f"res://gdnc/{name}".encode()).hexdigest() + ".json"
-        for path in conformance.INTERPRETED_CACHE.glob(f"*/{entry}"):
-            stderr = json.loads(path.read_text())["stderr"]
-            if goes_on(stderr):
-                clean.add(name)
-    return clean
+        if any(holds(json.loads(path.read_text())["stderr"]) for path in conformance.INTERPRETED_CACHE.glob(f"*/{entry}")):
+            found.add(name)
+    return found
 
 
 def run_scripts(scripts, mode, show_diff=False):
@@ -1257,17 +1272,24 @@ def run_scripts(scripts, mode, show_diff=False):
     conformance.PROJECT, conformance.EMIT_DIR = WORK / "project", WORK / "emit"
     conformance.INTERPRETED_CACHE = WORK / f"interpreted-{TARGET}-{'release' if release else 'debug'}"
     conformance.CHECK_CUT_SHORT = False
-    conformance.make_project(scripts)
+    conformance.make_project({file: source for name, text in scripts.items() for file, source in (fuzz_scripts.files(name, text) if SCRIPTS else {name: text}).items()})
     tests = [f"res://gdnc/{name}" for name in scripts]
-    target = test_targets.target(TARGET, conformance.PROJECT, release=release, verify=True)
-    target.caches_interpreted = True  # interpreted_clean() reads the debug run's, on every target.
-    results = conformance.run_all(tests, target, strip_names=release, show_diff=show_diff, split_loops=mode == "batches")
-    return {test.removeprefix("res://gdnc/"): result for test, result in results.items()}, interpreted_clean(scripts) if not release else set(scripts)
+    target = test_targets.target(TARGET, conformance.PROJECT, release=release, verify=True, names_kept=release and SCRIPTS is fuzz_failing)
+    target.caches_interpreted = True  # interpreted_that() reads the debug run's, on every target.
+    results = conformance.run_all(tests, target, strip_names=release and SCRIPTS is not fuzz_failing, show_diff=show_diff, split_loops=mode == "batches")
+    results = {test.removeprefix("res://gdnc/"): result for test, result in results.items()}
+    if release:
+        return results, set(scripts)
+    if SCRIPTS is fuzz_failing:
+        return results, set(scripts)
+    if SCRIPTS:
+        results.update({name: ("SKIP", None) for name in interpreted_that(scripts, UNCOMPILED.search)})
+    return results, interpreted_that(scripts, goes_on)
 
 
 def run_texts(texts, mode):
     """(status, reason) for each text; in release only those a release run
-    can repeat (interpreted_clean()) run (the others are SKIP)."""
+    can repeat (goes_on()) run (the others are SKIP)."""
     scripts = {f"shrink_{i}.gd": text for i, text in enumerate(texts)}
     results, clean = run_scripts(scripts, "debug")
     if mode != "debug":
@@ -1292,12 +1314,12 @@ def check_reached(emitted, optimisations=OPTIMISATIONS):
 def fuzz(seed, count, only, release, shrink_limit):
     """Generate, run and compare one batch; return the failures as (name, mode, reason)."""
     indices = [only] if only is not None else range(count)
-    programs = {f"fuzz_{seed}_{i}.gd": generate(seed, i) for i in indices}
+    programs = {f"{'failing' if SCRIPTS is fuzz_failing else 'group' if SCRIPTS else 'fuzz'}_{seed}_{i}.gd": generate(seed, i) for i in indices}
     scripts = {name: program.text() for name, program in programs.items()}
     failures = []
     results, clean = run_scripts(scripts, "debug", show_diff=True)
     emitted = lambda: "\n".join(path.read_text() for path in (WORK / "emit").glob("*.cpp"))  # noqa: E731
-    fixed = seed == 1 and only is None and count >= 200  # What regress.py runs.
+    fixed = seed == 1 and only is None and count >= 200 and not SCRIPTS  # What regress.py runs.
     if fixed:
         check_reached(emitted())
     modes = [("debug", results)]
@@ -1310,8 +1332,8 @@ def fuzz(seed, count, only, release, shrink_limit):
         if fixed:
             check_reached(emitted(), BATCHES)
     for mode, found in modes:
-        counts = {status: sum(1 for s, _ in found.values() if s == status) for status in ("PASS", "FAIL", "UNSUPPORTED")}
-        print(f"seed {seed} {mode}: pass {counts['PASS']} / fail {counts['FAIL']} / not compiled {counts['UNSUPPORTED']} of {len(found)}", flush=True)
+        counts = {status: sum(1 for s, _ in found.values() if s == status) for status in ("PASS", "FAIL", "UNSUPPORTED", "SKIP")}
+        print(f"seed {seed} {mode}: pass {counts['PASS']} / fail {counts['FAIL']} / not compiled {counts['UNSUPPORTED']}{' / set aside ' + str(counts['SKIP']) if counts['SKIP'] else ''} of {len(found)}", flush=True)
         rejected = sorted({reason for status, reason in found.values() if status == "UNSUPPORTED" and not refused(reason)})
         for reason in rejected[:5]:
             print(f"  rejected by the analyzer: {reason}", flush=True)
@@ -1355,6 +1377,26 @@ def self_test():
         assert feature in texts, feature
     assert re.search(r"\[(i\d+) \+ \1\]", texts), "an index of the loop's variable plus itself"
 
+    # Groups of scripts: written as one text, taken apart again, and shrunk by whole chunks.
+    group = fuzz_scripts.generate(3, 1)
+    assert group.text() == fuzz_scripts.generate(3, 1).text(), "the same seed must give the same group"
+    sources = fuzz_scripts.files("one.gd", group.text())
+    assert "func test():" in sources["one.gd"] and "class_name" not in sources["one.gd"] and "g_one_a.notest.gd" in sources and "@@" not in "".join(sources.values()), sources
+    assert all(len(apply(group, mutation).text()) < len(group.text()) for mutation in mutations(group))
+    texts = "".join(fuzz_scripts.generate(1, i).text() for i in range(60))
+    for feature in ("class_name G_", "extends G_", 'extends "g_', "preload(", " load(", "static func _static_init", ".In_", "super(x + 1)", "super.label()", ".emit(", ".connect(", "\tset(value):", " as Object) is ", ": Callable = "):
+        assert feature in texts, feature
+
+    # Failing operations: one file, no text from another.
+    failing = fuzz_failing.generate(3, 1)
+    assert failing.text() == fuzz_failing.generate(3, 1).text(), "the same seed must give the same script"
+    assert list(fuzz_scripts.files("one.gd", failing.text())) == ["one.gd"]
+    texts = "".join(fuzz_failing.generate(1, i).text() for i in range(60))
+    assert all(fail in texts for fail in fuzz_failing.FAILS), [fail for fail in fuzz_failing.FAILS if fail not in texts]
+
+    assert UNCOMPILED.search("SCRIPT ERROR: Invalid access to property or key 's_d' on a base object of type 'GDScript'.") and UNCOMPILED.search("SCRIPT ERROR: Invalid call. Nonexistent function 'show_e' in base 'GDScript'.")
+    assert not UNCOMPILED.search("SCRIPT ERROR: Invalid call. Nonexistent function 'x' in base 'Nil'.")
+
     # match patterns one tab in, their bodies two.
     match = S([["match {}:", [E("int", "x")], None], ["\t1:", [], [simple("print(1)")]]])
     assert list(lines([match], "\t")) == ["\tmatch x:", "\t\t1:", "\t\t\tprint(1)"], list(lines([match], "\t"))
@@ -1393,11 +1435,15 @@ def main():
     parser.add_argument("--target", choices=test_targets.TARGETS, default="host", help="where the scripts run (tools/test_targets.py); debug runs only on x86 and the web")
     parser.add_argument("--keep", action="store_true", help="keep build/fuzz/project for a look")
     parser.add_argument("--print", nargs=2, type=int, metavar=("SEED", "I"), help="print one generated script")
+    parser.add_argument("--scripts", action="store_true", help="groups of scripts that use each other (fuzz_scripts.py)")
+    parser.add_argument("--failing", action="store_true", help="scripts full of operations that fail (fuzz_failing.py)")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         self_test()
         return 0
+    global SCRIPTS
+    SCRIPTS = fuzz_scripts if args.scripts else fuzz_failing if args.failing else None
     if args.print:
         print(generate(*args.print).text(), end="")
         return 0

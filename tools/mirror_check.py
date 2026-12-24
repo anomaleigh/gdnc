@@ -491,6 +491,10 @@ MIRRORS = [
     ("gdscript_add_stack_identifier", "modules/gdscript/gdscript_byte_codegen.h", "block", r"^\tvoid add_stack_identifier\(", "compiler/modules/gdnc/gdnc_recorder.cpp: enter_scope()"),
     ("gdscript_push_stack_identifiers", "modules/gdscript/gdscript_byte_codegen.h", "block", r"^\tvoid push_stack_identifiers\(", "compiler/modules/gdnc/gdnc_recorder.cpp: start_block()"),
     ("gdscript_pop_stack_identifiers", "modules/gdscript/gdscript_byte_codegen.h", "block", r"^\tvoid pop_stack_identifiers\(", "compiler/modules/gdnc/gdnc_recorder.cpp: end_block()"),
+    # Which temporaries are cleared at the end of a statement.
+    ("gdscript_add_temporary", "modules/gdscript/gdscript_byte_codegen.cpp", "block", r"^uint32_t GDScriptByteCodeGenerator::add_temporary\(", "compiler/modules/gdnc/gdnc_recorder.cpp: in_cleared_slot()"),
+    ("gdscript_pop_temporary", "modules/gdscript/gdscript_byte_codegen.cpp", "block", r"^void GDScriptByteCodeGenerator::pop_temporary\(", "compiler/modules/gdnc/gdnc_recorder.cpp: pop_temporary()"),
+    ("gdscript_clear_temporaries", "modules/gdscript/gdscript_byte_codegen.cpp", "block", r"^void GDScriptByteCodeGenerator::clear_temporaries\(", "compiler/modules/gdnc/gdnc_recorder.cpp: clear_temporaries()"),
     ("vm_breakpoint", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_BREAKPOINT\)", "bridge/src/gdnc_debugger.cpp: breakpoint_statement(); bridge/src/gdnc_debugger.h: GDNC_BREAKPOINT"),
     ("vm_call", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL\)", "bridge/src/gdnc_runtime_calls.cpp: is_void_method(); bridge/src/gdnc_runtime_calls.h; bridge/src/gdnc_runtime_values.h; compiler/modules/gdnc/gdnc_emitter_calls.cpp; compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
     ("vm_call_builtin_static", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_BUILTIN_STATIC\)", "compiler/modules/gdnc/gdnc_emitter_calls.cpp"),
@@ -512,7 +516,8 @@ MIRRORS = [
     ("vm_construct_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_ARRAY\)", "bridge/src/gdnc_runtime_assign.h"),
     ("vm_construct_typed_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_TYPED_ARRAY\)", "bridge/src/gdnc_runtime_types.h; compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_construct_container()"),
     ("vm_get_indexed_validated", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_INDEXED_VALIDATED\)", "bridge/src/gdnc_runtime_types.h"),
-    ("vm_get_keyed", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_KEYED\)", "bridge/src/gdnc_runtime_errors.cpp; bridge/src/gdnc_runtime_types.h"),
+    ("vm_get_keyed_validated", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_KEYED_VALIDATED\)", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_keyed()"),
+    ("vm_get_keyed", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_KEYED\)", "bridge/src/gdnc_runtime_errors.cpp; bridge/src/gdnc_runtime_types.h; compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_keyed()"),
     ("vm_get_named", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_NAMED\)", "bridge/src/gdnc_runtime_values.h"),
     ("vm_iterate_begin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ITERATE_BEGIN\) \{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op()"),
     ("vm_iterate", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ITERATE\) \{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op()"),
@@ -604,6 +609,7 @@ MIRRORS = [
 NOT_COPIES = {
     "EngineDebugger::iteration": "named as the idle poll before the frame count, watched as main_iteration_debugger",
     "GDScriptAnalyzer::class_exists": "hooked by engine patch 0006, not copied",
+    "GDScript::noted_dependencies": "GDNC's own, added by engine patch 0008",
     "GDScriptAnalyzer::reduce_preload": "hooked by engine patch 0007, not copied",
     "LipO::create_file": "called",
     "ScriptExtension::get_class_static": "called",

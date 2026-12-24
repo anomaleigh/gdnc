@@ -288,6 +288,17 @@ uint32_t GDNCRecordingGenerator::add_or_get_name(const StringName &p_name) {
 // releases, as GDScriptByteCodeGenerator does: at the end of each statement,
 // temporaries that may hold an object are cleared, so that RefCounted
 // objects are not kept alive by the stack.
+
+// Whether the bytecode generator puts a temporary of `p_type` in a slot of
+// its untyped pool, the slots it clears (add_temporary(), pop_temporary()):
+// by the slot, not the type, so a Dictionary[int, int] or a packed array,
+// which hold no object, are cleared too. Left alone they show in a release
+// build, where a failed read keeps what its temporary held.
+static bool in_cleared_slot(const GDScriptDataType &p_type) {
+	return p_type.kind != GDScriptDataType::BUILTIN || p_type.builtin_type == Variant::NIL || p_type.builtin_type == Variant::OBJECT || p_type.builtin_type >= Variant::DICTIONARY;
+}
+static_assert(Variant::DICTIONARY == Variant::SIGNAL + 1 && Variant::ARRAY == Variant::DICTIONARY + 1 && Variant::PACKED_BYTE_ARRAY == Variant::ARRAY + 1 && Variant::VARIANT_MAX == Variant::PACKED_VECTOR4_ARRAY + 1);
+
 uint32_t GDNCRecordingGenerator::add_temporary(const GDScriptDataType &p_type) {
 	const uint32_t slot = inner.add_temporary(p_type);
 	used_temporaries.push_back({ slot, p_type });
@@ -299,10 +310,17 @@ void GDNCRecordingGenerator::pop_temporary() {
 		const Pair<uint32_t, GDScriptDataType> temporary = used_temporaries[used_temporaries.size() - 1];
 		used_temporaries.resize(used_temporaries.size() - 1);
 		bool pending = false;
-		for (const Pair<uint32_t, GDScriptDataType> &E : temporaries_pending_clear) {
-			pending = pending || E.first == temporary.first;
+		for (Pair<uint32_t, GDScriptDataType> &E : temporaries_pending_clear) {
+			if (E.first == temporary.first) {
+				pending = true;
+				// Used twice in the statement: the emitter asks the type
+				// whether clearing may free an object, whichever use put it there.
+				if (!E.second.can_contain_object()) {
+					E.second = temporary.second;
+				}
+			}
 		}
-		if (temporary.second.can_contain_object() && !pending) {
+		if (in_cleared_slot(temporary.second) && !pending) {
 			temporaries_pending_clear.push_back(temporary);
 		}
 	}

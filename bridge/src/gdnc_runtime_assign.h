@@ -36,6 +36,15 @@ inline void construct_empty(godot::Variant &r_target, godot::Variant::Type p_typ
 	godot::gdextension_interface::variant_construct(static_cast<GDExtensionVariantType>(p_type), r_target._native_ptr(), nullptr, 0, &error);
 }
 
+// After a failed read into the temporary `r_target`, which leaves it as it
+// was: the empty value of its type if nothing was put there yet, as the
+// interpreter starts its typed temporaries with, where ours start nil.
+[[gnu::cold]] inline void empty_if_unset(godot::Variant &r_target, godot::Variant::Type p_type) {
+	if (type_of(r_target) == godot::Variant::NIL) {
+		construct_empty(r_target, p_type);
+	}
+}
+
 // Whether an engine method writes an Array or Dictionary result over a null
 // one, and a NodePath over zero bytes, as over an empty value it made
 // (find_empty_results()).

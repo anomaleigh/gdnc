@@ -1,0 +1,13 @@
+void GDScriptByteCodeGenerator::pop_temporary() {
+	ERR_FAIL_COND(used_temporaries.is_empty());
+	int slot_idx = used_temporaries.back()->get();
+	if (temporaries[slot_idx].can_contain_object) {
+		// Avoid keeping in the stack long-lived references to objects,
+		// which may prevent `RefCounted` objects from being freed.
+		// However, the cleanup will be performed an the end of the
+		// statement, to allow object references to survive chaining.
+		temporaries_pending_clear.insert(slot_idx);
+	}
+	temporaries_pool[temporaries[slot_idx].type].push_back(slot_idx);
+	used_temporaries.pop_back();
+}

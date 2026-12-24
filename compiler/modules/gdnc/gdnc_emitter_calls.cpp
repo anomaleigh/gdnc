@@ -1068,12 +1068,7 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 	line(vformat("%s.callp(%s, %s, %d, ret.get(), call_error);", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
 	// A static function of a compiled script held as a value.
 	line(vformat("if (call_error.error == GDEXTENSION_CALL_ERROR_INVALID_METHOD) { gdnc::call_script_static(%s, %s, %s, %d, ret.get(), call_error); }", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
-	line("if (call_error.error != GDEXTENSION_CALL_OK) {");
-	depth++;
-	// Release: OPCODE_CALL goes on with the call's value.
-	line(fail_runtime_or(vformat("gdnc::call_failure(call_error, %s, %s, %s, %d, ret.get())", cached_name(p_name), receiver, arguments, list(p_op, "args").size()), ""));
-	depth--;
-	line("}");
+	// Before the call's own error, as OPCODE_CALL_RETURN checks them.
 	if (!void_check.is_empty()) {
 		line("#ifdef DEBUG_ENABLED");
 		line(vformat("if (%s) {", void_check));
@@ -1083,6 +1078,12 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 		line("}");
 		line("#endif");
 	}
+	line("if (call_error.error != GDEXTENSION_CALL_OK) {");
+	depth++;
+	// Release: OPCODE_CALL goes on with the call's value.
+	line(fail_runtime_or(vformat("gdnc::call_failure(call_error, %s, %s, %s, %d, ret.get())", cached_name(p_name), receiver, arguments, list(p_op, "args").size()), ""));
+	depth--;
+	line("}");
 	if (target.mode != Address::NIL && p_op.op != StringName("call_async")) {
 		emit_function_state_check("ret.get()");
 	}

@@ -62,7 +62,7 @@ While it is not set, nothing changes. Applied only to GDNC's compiler build
  	GDScript *top = this;
  	while (top->base.ptr()) {
  		top = top->base.ptr();
-@@ -661,9 +682,78 @@
+@@ -661,9 +682,88 @@
  		return vformat("%s(%s)", get_name(), get_script_path());
  	} else {
  		return get_script_path();
@@ -75,6 +75,16 @@ While it is not set, nothing changes. Applied only to GDNC's compiler build
 +	for (const String &path : p_dependencies) {
 +		all.insert(path);
 +	}
++}
++
++Vector<String> GDScript::noted_dependencies(const String &p_owner) {
++	Vector<String> noted;
++	if (const HashSet<String> *dependencies = compiled_dependencies.getptr(p_owner)) {
++		for (const String &path : *dependencies) {
++			noted.push_back(path);
++		}
++	}
++	return noted;
 +}
 +
 +// _static_init(), or, while only compiling, a note that it is due.
@@ -141,7 +151,7 @@ While it is not set, nothing changes. Applied only to GDNC's compiler build
  Error GDScript::_static_init() {
  	if (likely(valid) && static_initializer) {
  		Callable::CallError call_err;
-@@ -887,7 +977,7 @@
+@@ -887,7 +987,7 @@
  #endif
  
  	if (can_run) {
@@ -162,7 +172,7 @@ While it is not set, nothing changes. Applied only to GDNC's compiler build
  	void _static_default_init(); // Initialize static variables with default values based on their types.
  
  	SelfList<GDScriptInstance>::List instances;
-@@ -239,6 +242,11 @@
+@@ -239,6 +242,12 @@
  	GDScript *find_class(const String &p_qualified_name);
  	bool has_class(const GDScript *p_script);
  	GDScript *get_root_script();
@@ -171,6 +181,7 @@ While it is not set, nothing changes. Applied only to GDNC's compiler build
 +	// project's code but what a constant needs.
 +	static bool only_compiling;
 +	static void note_dependencies(const String &p_owner, const HashSet<String> &p_dependencies);
++	static Vector<String> noted_dependencies(const String &p_owner); // In the order GDScriptCache::finish_compiling() first loaded them.
  	bool is_root_script() const { return _owner == nullptr; }
  	String get_fully_qualified_name() const { return fully_qualified_name; }
  	const HashMap<StringName, Ref<GDScript>> &get_subclasses() const { return subclasses; }

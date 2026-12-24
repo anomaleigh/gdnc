@@ -222,17 +222,17 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		if (!gdnc::call_script_function(self->m2.get(), name_6(), args, 1, ret.get(), call_error))
 		self->m2.get().callp(name_6(), args, 1, ret.get(), call_error);
 		if (call_error.error == GDEXTENSION_CALL_ERROR_INVALID_METHOD) { gdnc::call_script_static(self->m2.get(), name_6(), args, 1, ret.get(), call_error); }
+		#ifdef DEBUG_ENABLED
+		if (gdnc::type_of(ret.get()) == Variant::NIL && ((base_type == Variant::OBJECT && gdnc::is_void_method(self->m2.get(), "add")))) {
+			GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, String("Trying to get a return value of a method that returns \"void\"")); gdnc::clear(*r_ret); return;
+		}
+		#endif
 		if (call_error.error != GDEXTENSION_CALL_OK) {
 			GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, gdnc::call_failure(call_error, name_6(), self->m2.get(), args, 1, ret.get()));
 			#ifdef DEBUG_ENABLED
 			gdnc::clear(*r_ret); return;
 			#endif
 		}
-		#ifdef DEBUG_ENABLED
-		if (gdnc::type_of(ret.get()) == Variant::NIL && ((base_type == Variant::OBJECT && gdnc::is_void_method(self->m2.get(), "add")))) {
-			GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, String("Trying to get a return value of a method that returns \"void\"")); gdnc::clear(*r_ret); return;
-		}
-		#endif
 		#ifdef DEBUG_ENABLED
 		if (gdnc::is_function_state(ret.get())) {
 			GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, String("Trying to call an async function without \"await\".")); gdnc::clear(*r_ret); return;

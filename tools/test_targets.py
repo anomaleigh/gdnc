@@ -361,15 +361,15 @@ class Windows(Linux):
     (see the module's docstring). The results are those of the commit the
     bundle was made from: another commit's are refused."""
 
-    def __init__(self, project, target, config="template_debug"):
+    def __init__(self, project, target, config="template_debug", names_kept=False):
         Host.__init__(self, project, config)
         self.name = self.target = target
         self.arch = target.split("-", 1)[1]
         release = config == "template_release"
         self.template = TEMPLATES / f"windows_{'release' if release else 'debug'}_{self.arch}.exe"
-        # The bundle's folder: a release run beside the debug one, so one
-        # run_tests.py on Windows runs both.
-        self.folder_name = f"{self.arch}-release" if release else self.arch
+        # The bundle's folder: a release run's two (names stripped, and
+        # kept) beside the debug one, so one run_tests.py on Windows runs all.
+        self.folder_name = self.arch + ("-release" if release else "") + ("-names" if names_kept else "")
         self.results_file = WINDOWS_BUNDLE / f"results-{self.folder_name}.json"
         self.tests = []  # Set by conformance.run_all(): what the bundle runs.
         self.recorded = None
@@ -1086,14 +1086,15 @@ WINDOWS_BUNDLE = REPO / "build" / "windows"
 WEB_TEMPLATES = REPO / "build" / "web-spike" / "templates"
 
 
-def target(name, project, release=False, verify=False):
+def target(name, project, release=False, verify=False, names_kept=False):
     """The target called ``name`` (one of TARGETS) for ``project``; with
-    ``verify`` the host's library checks the compiler's proofs."""
+    ``verify`` the host's library checks the compiler's proofs. ``names_kept``:
+    conformance.py's second release run, which has a Windows bundle of its own."""
     config = "template_release" if release else "template_debug"
     if name == "host":
         return Host(project, config, verify)
     if name.startswith("windows-"):
-        return Windows(project, name, config)
+        return Windows(project, name, config, names_kept)
     if name == "ios-simulator":
         return IOSSimulator(project, config)
     if name == "android-arm64":
@@ -1133,6 +1134,7 @@ def self_test():
     released = target("windows-x86_64", Path("/p"), release=True)
     assert released.config == "template_release" and released.template.name == "windows_release_x86_64.exe", released.template
     assert released.folder_name == "x86_64-release" and released.results_file.name == "results-x86_64-release.json"
+    assert target("windows-x86_64", Path("/p"), release=True, names_kept=True).folder_name == "x86_64-release-names"
     released = target("ios-simulator", Path("/p"), release=True)
     assert released.config == "template_release" and released.export_flag == "--export-release"
     web = target("web", Path("/p"), release=True)

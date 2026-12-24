@@ -60,7 +60,8 @@ source.
   the project's own code from running in the compiler (static
   initialisers, autoloads), as none runs when Godot's editor exports a
   game; only the scripts of preloaded resources run, as constants can be
-  read from them.
+  read from them. It also notes which scripts each one's first compile
+  named, which is what the compiled game loads with it.
   Games never run patched code.
 - `compiler/modules/gdnc/`:
   - `gdnc_recorder.*`: the recording code generator. It forwards every call

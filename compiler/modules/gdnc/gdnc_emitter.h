@@ -84,6 +84,11 @@ struct Project {
 	bool split_loops = false;
 	// The constant containers of every class, by container_identity().
 	HashMap<const void *, SharedConstant> shared_constants;
+	// The scripts each script's first compile named, in order: what
+	// GDScriptCache::finish_compiling() loads with it (load_as_started() in
+	// gdnc_compiler.cpp). A script not here (a built-in one) loads all its
+	// code refers to.
+	HashMap<String, Vector<String>> first_loads;
 	// What each script loads as it loads: its dependencies and the
 	// resources it preloads (loads_script()).
 	HashMap<String, Vector<String>> script_loads;

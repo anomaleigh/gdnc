@@ -391,8 +391,9 @@ inline const CompiledClass *base_of(const CompiledClass *p_compiled) {
 // dependencies, as the interpreter does when it loads a script. Called by
 // the loader whenever a compiled script is loaded. In a cycle of scripts
 // referring to each other, the one loaded first initialises last, and the
-// others may see its statics still zero (the interpreter's order differs
-// there too: it depends on which reference compiles first).
+// others see its statics at their types' empty values. The order is the one
+// recorded for the way the game starts (load_as_started() in
+// gdnc_compiler.cpp).
 void ensure_static_init(const CompiledClass *p_compiled);
 
 // Marks the script loaded; false if it was already. As

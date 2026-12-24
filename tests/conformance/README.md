@@ -14,7 +14,8 @@ the same messages at the same source lines and the same engine errors
 (`ERROR:` lines, without their C++ locations), exits with the same code
 and leaks the same objects at exit, without crashing (`compare()` in the
 tool). `--strip-names` and `--release` run the same tests with release
-name stripping and as release exports; `--target` runs both sides
+name stripping and as release exports (which also run the tests that look
+names up, set aside by the stripping, with every name kept); `--target` runs both sides
 elsewhere (`tools/test_targets.py`).
 
 - `runner.gd` and `main.tscn` run one test the way Godot's test runner does.
@@ -24,6 +25,11 @@ elsewhere (`tools/test_targets.py`).
   gets them: a desktop log prints only one of the two (an iOS log prints
   both, so it does not there).
 - `gdnc/` holds GDNC's own regression tests, in the same format; they run with Godot's.
+- `threads_first_use.gd` can, rarely, crash Godot's interpreter ("exit code
+  0, interpreted -6"): the first run of an untyped operator stores its
+  operand types before its function, without a lock against other threads
+  running the same line (`OPCODE_OPERATOR`, gdscript_vm.cpp). Run it again; a
+  crash of the compiled side is GDNC's.
 - `baseline.txt` is the committed result: `PASS`, `FAIL` or `UNSUPPORTED`
   (with the compile error) per test. A run fails if a test that passed there
   no longer passes, or if a test is missing from it. After adding a test or

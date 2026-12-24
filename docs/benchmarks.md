@@ -219,6 +219,17 @@ gains a lot; untyped code gains a little; code that mostly calls the engine
 runs at about the same speed. `gdnc report` lists the untyped places that
 gain least, with how to type them.
 
+One fix since rc6.8 costs time on purpose. A temporary holding a packed
+array or another container is now cleared at the end of each statement, as
+Godot clears it, so that a failed read in a release build gives null and
+not an earlier line's container. A loop can then no longer reuse that
+temporary's storage from one pass to the next, which costs about 9 % in
+engine_heap_results (`var points := node.points`) and game_strings (packed
+arrays read from an Array), at every code placement measured; both stay
+about 1.8 and 1.9 times as fast as interpreted, and the median of all the
+benchmarks did not move. Leaving out the clears that seem not to matter was
+turned down: that reasoning is how the bug came about.
+
 Compiled code must never be slower than the interpreter: `bench.py`
 fails if any benchmark's compiled median is above its interpreted one.
 Web exports are measured on their own ([below](#web-exports)).

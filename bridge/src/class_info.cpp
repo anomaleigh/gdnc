@@ -393,7 +393,33 @@ bool first_load(const CompiledClass *p_compiled) {
 	return first;
 }
 
+// default_statics() by a thread that may not be the one initialising.
+static void default_statics_in_turn(const CompiledClass *p_compiled) {
+	const std::thread::id self = std::this_thread::get_id();
+	bool outermost;
+	{
+		std::unique_lock<std::mutex> lock(static_init_mutex);
+		static_init_done.wait(lock, [&] { return p_compiled->static_init_state == 2 || static_init_owner == std::thread::id() || static_init_owner == self; });
+		if (p_compiled->static_init_state != 0) {
+			return; // Set already.
+		}
+		outermost = static_init_owner != self;
+		static_init_owner = self;
+	}
+	default_statics(p_compiled);
+	if (outermost) {
+		{
+			std::lock_guard<std::mutex> lock(static_init_mutex);
+			static_init_owner = std::thread::id();
+		}
+		static_init_done.notify_all();
+	}
+}
+
 bool load_dependencies(const CompiledClass *p_compiled) {
+	// The script is compiled by now, its statics at their types' empty
+	// values: a dependency that refers back to it finds those.
+	default_statics_in_turn(p_compiled);
 	bool failed = false;
 	loading_dependencies.push_back(p_compiled);
 	for (const char *dependency : p_compiled->info->dependencies) {

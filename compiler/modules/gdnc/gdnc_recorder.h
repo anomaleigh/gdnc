@@ -51,7 +51,7 @@ class GDNCRecordingGenerator : public GDScriptCodeGenerator {
 	List<RBMap<StringName, IRScopeChange>> outer_blocks;
 	void enter_scope(const StringName &p_name, bool p_is_param, int p_variable);
 	// Temporaries in use (slot, type), most recent last, and those popped
-	// since the last clear_temporaries() that may hold objects: a mirror of
+	// since the last clear_temporaries() from a slot it clears: a mirror of
 	// the bytecode generator's bookkeeping, which decides what it clears.
 	Vector<Pair<uint32_t, GDScriptDataType>> used_temporaries;
 	Vector<Pair<uint32_t, GDScriptDataType>> temporaries_pending_clear;

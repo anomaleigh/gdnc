@@ -10,6 +10,7 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/core_globals.h"
 #include "core/extension/gdextension.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
@@ -30,6 +31,7 @@
 #include "modules/gdscript/gdscript_cache.h"
 #include "modules/gdscript/gdscript_compiler.h"
 #include "modules/gdscript/gdscript_parser.h"
+#include "modules/gdscript/gdscript_tokenizer.h"
 
 #ifdef WINDOWS_ENABLED
 #include "drivers/windows/file_access_windows.h"
@@ -883,6 +885,106 @@ static void keep_acyclic_preloads(gdnc::Project &r_project, const PackedStringAr
 	}
 }
 
+// The scripts of `p_paths` that the code of the script `p_path` names: by
+// class_name, by preload("...") and by extends "...".
+static HashSet<String> scripts_named(const String &p_path, const PackedStringArray &p_paths) {
+	HashSet<String> named;
+	GDScriptTokenizerText tokenizer;
+	const String source = script_source(p_path); // The tokenizer reads it in place.
+	tokenizer.set_source_code(source);
+	GDScriptTokenizer::Token::Type before = GDScriptTokenizer::Token::EMPTY;
+	GDScriptTokenizer::Token::Type last = GDScriptTokenizer::Token::EMPTY;
+	for (GDScriptTokenizer::Token token = tokenizer.scan(); token.type != GDScriptTokenizer::Token::TK_EOF; token = tokenizer.scan()) {
+		String path;
+		if (token.type == GDScriptTokenizer::Token::IDENTIFIER) {
+			if (ScriptServer::is_global_class(token.get_identifier())) {
+				path = ScriptServer::get_global_class_path(token.get_identifier());
+			}
+		} else if (token.type == GDScriptTokenizer::Token::LITERAL && token.literal.get_type() == Variant::STRING &&
+				(last == GDScriptTokenizer::Token::EXTENDS || (last == GDScriptTokenizer::Token::PARENTHESIS_OPEN && before == GDScriptTokenizer::Token::PRELOAD))) {
+			path = ResourceUID::ensure_path(token.literal);
+			if (path.is_relative_path()) {
+				path = p_path.get_base_dir().path_join(path).simplify_path();
+			}
+		}
+		if (path != p_path && p_paths.has(path)) {
+			named.insert(path);
+		}
+		before = last;
+		last = token.type;
+	}
+	return named;
+}
+
+// Loads each script of `p_paths` once, in the order the game does as far as
+// its files tell. GDScript fully loads a script's dependencies, and so
+// initialises their static variables, in the order it met them; and it meets
+// some while it compiles whichever script it loads first, looking up a
+// member of another whose type or value names a third. So the order is
+// recorded (GDScript::noted_dependencies()) from the script a load starts
+// at: the autoloads, which Godot loaded before this; the main scene's; then
+// the scripts no other names, which only a scene, a resource or load() can
+// load; then any left. What a script loaded first by some other path would
+// record is not known here. Kept in Project::first_loads now, as each later
+// compile of a script here adds to what is noted, and a game compiles it once.
+static void load_as_started(const PackedStringArray &p_paths, gdnc::Project &r_project) {
+	if (!GDScript::only_compiling) {
+		return; // Nothing would be noted.
+	}
+	// A script's errors come from its own compile, after this.
+	const bool print_errors = CoreGlobals::print_error_enabled;
+	CoreGlobals::print_error_enabled = false;
+	const auto load = [&](const String &p_path) {
+		if (!p_path.contains("::")) {
+			Error err;
+			GDScriptCache::get_full_script(p_path, err);
+		}
+	};
+	HashSet<String> seen;
+	const auto load_scene = [&](const auto &p_self, const String &p_file) -> void {
+		if (seen.has(p_file)) {
+			return;
+		}
+		seen.insert(p_file);
+		if (p_paths.has(p_file)) {
+			load(p_file);
+			return;
+		}
+		List<String> used;
+		ResourceLoader::get_dependencies(p_file, &used);
+		for (const String &entry : used) {
+			p_self(p_self, ResourceUID::ensure_path(entry.get_slice("::", entry.get_slice_count("::") - 1)));
+		}
+	};
+	const String main_scene = ResourceUID::ensure_path(GLOBAL_GET("application/run/main_scene"));
+	if (!main_scene.is_empty() && FileAccess::exists(main_scene)) {
+		load_scene(load_scene, main_scene);
+	}
+	HashSet<String> named;
+	for (const String &path : p_paths) {
+		for (const String &other : scripts_named(path, p_paths)) {
+			named.insert(other);
+		}
+	}
+	for (const String &path : p_paths) {
+		if (!named.has(path)) {
+			load(path);
+		}
+	}
+	for (const String &path : p_paths) {
+		load(path);
+	}
+	CoreGlobals::print_error_enabled = print_errors;
+	for (const String &path : p_paths) {
+		if (!path.contains("::")) {
+			Vector<String> &loads = r_project.first_loads[path];
+			for (const String &dependency : GDScript::noted_dependencies(path)) {
+				loads.push_back(ResourceUID::ensure_path(dependency));
+			}
+		}
+	}
+}
+
 // Pass 1 of emit_cpp() and names_report(): compiles every script of the
 // sorted `p_paths` into `r_project`, so that pass 2 knows all of them when a
 // script refers to another (gdnc::Project). Scripts are numbered in path
@@ -890,6 +992,7 @@ static void keep_acyclic_preloads(gdnc::Project &r_project, const PackedStringAr
 // entry per script, so every failing one is reported, in path order.
 void compile_project(const PackedStringArray &p_paths, bool p_strict, gdnc::Project &r_project, Vector<String> &r_errors) {
 	r_errors.resize(p_paths.size());
+	load_as_started(p_paths, r_project);
 	Vector<gdnc::IRClass> inner_classes;
 	for (int i = 0; i < p_paths.size(); i++) {
 		Vector<gdnc::IRClass> classes;

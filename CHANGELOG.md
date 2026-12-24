@@ -5,6 +5,27 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc6.9 for Godot 4.8 (2026-12-24)
+
+### Fixed
+
+- **Reading a missing key of an untyped Dictionary gives null in release
+  builds**, as in GDScript. After a line that made a typed Array, a typed
+  Dictionary or a packed array, `d["missing"]` could give that container
+  instead, and so could a missing key or an index out of range read in the
+  same line as a new container (`print([1], d["missing"])`). GDNC reports the
+  error either way, and debug builds always stopped there.
+- **A failed read of a typed Array or Dictionary leaves the value GDScript
+  leaves in release builds**: `names[99]` of an `Array[String]` is `""`, not
+  null.
+- **Debug builds report the same error as Godot where two apply**: using the
+  result of a method that returns nothing, called with wrong arguments
+  (`x = list.clear(1)`), is about the missing result.
+- **Static variables of scripts that preload each other in a circle are set
+  up as GDScript sets them up**: in the same order, and a typed one read
+  before its turn (an Array, a Dictionary, a packed array) is empty instead
+  of null.
+
 ## 1.0.0-rc6.8 for Godot 4.8 (2026-12-23)
 
 ### Fixed

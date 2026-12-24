@@ -282,6 +282,7 @@ class ScriptEmitter {
 	String set_empty_result();
 	String fail_runtime(const String &p_message_expr, bool p_empty_in_release = false);
 	String fail_runtime_or(const String &p_message_expr, const String &p_release);
+	String failed_read_release(const IRAddress &p_target);
 	String checked_conversion(const String &p_value, Variant::Type p_type, const String &p_on_fail, bool p_discarded = false);
 	String conversion_error(const char *p_format, const String &p_value, const GDScriptDataType &p_type, const String &p_release = String());
 	static bool needs_conversion_check(Kind p_from, Kind p_to);

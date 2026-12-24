@@ -2469,6 +2469,14 @@ bool ScriptEmitter::emit_ops_body() {
 			}
 			op_keeps_self_cache = plain;
 		}
+		// Nor does releasing a container that holds no object.
+		if (op.op == StringName("clear_temporaries")) {
+			bool plain = true;
+			for (const IRAddress &temporary : list(op, "addresses")) {
+				plain = plain && !may_hold_object(temporary);
+			}
+			op_keeps_self_cache = plain;
+		}
 		if (op.op == StringName("start_block") || op.op == StringName("end_block")) {
 			op_keeps_self_cache = true; // Nothing emitted: C++ scopes are the if's.
 		}
@@ -3141,9 +3149,19 @@ Error ScriptEmitter::emit(String &r_cpp, String &r_header, String &r_error) {
 	cpp += static_defaults.is_empty() ? String("\t/* static_default */ nullptr,\n") : vformat("\t/* static_default */ []() {\n\t\t%s\n\t},\n", String("\n\t\t").join(static_defaults));
 	cpp += folded_inits.is_empty() ? String("\t/* init_folded */ nullptr,\n") : vformat("\t/* init_folded */ []() {\n\t\t%s\n\t},\n", String("\n\t\t").join(folded_inits));
 	Vector<String> static_dependencies;
-	for (int dependency : dependencies) {
-		if (!is_own_inner_class(dependency)) {
-			static_dependencies.push_back(c_string(class_key(dependency)));
+	if (const Vector<String> *loads = project.first_loads.getptr(ir.script_path)) {
+		// An inner class's are its file's, which initialises first.
+		const int *file = project.index_of_path.getptr(ir.script_path);
+		for (const String &path : file != nullptr && *file == index ? *loads : Vector<String>()) {
+			if (const int *found = project.index_of_path.getptr(path)) {
+				static_dependencies.push_back(c_string(class_key(*found)));
+			}
+		}
+	} else {
+		for (int dependency : dependencies) {
+			if (!is_own_inner_class(dependency)) {
+				static_dependencies.push_back(c_string(class_key(dependency)));
+			}
 		}
 	}
 	cpp += static_dependencies.is_empty() ? String("\t/* dependencies */ {},\n") : vformat("\t/* dependencies */ { %s },\n", String(", ").join(static_dependencies));

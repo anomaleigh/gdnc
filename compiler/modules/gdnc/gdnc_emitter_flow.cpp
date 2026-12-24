@@ -428,21 +428,21 @@ void ScriptEmitter::close_loop(const Loop &p_loop) {
 int ScriptEmitter::decimal_join_end() const {
 	const Vector<IROp> &ops = function->ops;
 	const int start = current_op;
-	if (coroutine || project.split_loops || !loops.is_empty() || start < 3 || start + 9 >= ops.size() ||
-			ops[start - 3].op != StringName("construct") || !list(ops[start - 3], "args").is_empty() ||
-			ops[start - 2].op != StringName("assign") || ops[start - 1].op != StringName("start_block") ||
+	if (coroutine || project.split_loops || !loops.is_empty() || start < 4 || start + 9 >= ops.size() ||
+			ops[start - 4].op != StringName("construct") || !list(ops[start - 4], "args").is_empty() ||
+			ops[start - 3].op != StringName("assign") || ops[start - 2].op != StringName("clear_temporaries") || ops[start - 1].op != StringName("start_block") ||
 			ops[start + 1].op != StringName("for_range_assignment") || ops[start + 2].op != StringName("for") ||
 			ops[start + 3].op != StringName("start_block")) {
 		return -1;
 	}
-	const IRAddress &parts = address(ops[start - 2], "target");
-	const IRAddress &made = address(ops[start - 3], "target");
+	const IRAddress &parts = address(ops[start - 3], "target");
+	const IRAddress &made = address(ops[start - 4], "target");
 	const auto same = [](const IRAddress &a, const IRAddress &b) {
 		return a.mode == b.mode && a.slot == b.slot && a.type == b.type && a.fold.is_null() && b.fold.is_null();
 	};
 	if (parts.mode != Address::LOCAL_VARIABLE || parts.type.builtin_type != Variant::PACKED_STRING_ARRAY ||
 			made.mode != Address::TEMPORARY || made.type.builtin_type != Variant::PACKED_STRING_ARRAY ||
-			!same(made, address(ops[start - 2], "source"))) {
+			!same(made, address(ops[start - 3], "source"))) {
 		return -1;
 	}
 	int i = start + 4;
@@ -1451,6 +1451,19 @@ bool ScriptEmitter::emit_value_index(const IRAddress &p_base, const IRAddress &p
 	return true;
 }
 
+// What a release build does with the target of a failed read that leaves it
+// as it was (GET_INDEXED_VALIDATED, GET_KEYED_VALIDATED): a typed temporary
+// the interpreter starts with its type's empty value, and ours nil
+// (gdnc::empty_if_unset()). Untyped ones, and those sharing their slots
+// (in_cleared_slot()), start null there too.
+String ScriptEmitter::failed_read_release(const IRAddress &p_target) {
+	const Variant::Type type = p_target.type.builtin_type;
+	if (p_target.type.kind != GDScriptDataType::BUILTIN || type == Variant::NIL || type == Variant::OBJECT || type >= Variant::DICTIONARY || !is_variant_variable(p_target)) {
+		return String();
+	}
+	return vformat("gdnc::empty_if_unset(%s, %s);", write(p_target), type_enum(type));
+}
+
 // The failure of `[index]` read into or written from `p_value`, with an
 // int index: GET/SET_INDEXED_VALIDATED's (the read's target as it was, in
 // release); or, where the index is an untyped local the compiler typed
@@ -1458,7 +1471,7 @@ bool ScriptEmitter::emit_value_index(const IRAddress &p_base, const IRAddress &p
 // by the Variant then (the read's target nil, in release).
 String ScriptEmitter::index_failure(const String &p_base, const String &p_index, const IRAddress &p_value, bool p_set) {
 	if (!keyed_index_ops.has(current_op)) {
-		return fail_runtime_or(vformat("gdnc::indexed_error(%s, %s, %s)", p_base, p_index, p_set ? "true" : "false"), "");
+		return fail_runtime_or(vformat("gdnc::indexed_error(%s, %s, %s)", p_base, p_index, p_set ? "true" : "false"), p_set ? String() : failed_read_release(p_value));
 	}
 	if (p_set) {
 		return fail_runtime_or(vformat("gdnc::keyed_set_error(%s, gdnc::as_variant(%s), gdnc::as_variant(%s))", p_base, p_index, read(p_value)), "");
@@ -1816,16 +1829,22 @@ bool ScriptEmitter::emit_keyed(const IROp &p_op, bool p_set) {
 	}
 	depth++;
 	// Release: SET_KEYED goes on; GET_KEYED too, with the engine's
-	// failure value (nil).
-	line(fail_runtime_or(vformat("gdnc::keyed_error(%s, %s, %s)", base_variant, index_variant, p_set ? "&gdnc::as_variant(value)" : "nullptr"), ""));
+	// failure value (nil), which get_keyed() does not write. On a typed
+	// Dictionary, GET_KEYED_VALIDATED leaves its target as it was.
+	const GDScriptDataType &read_type = address(p_op, p_set ? "target" : "source").type;
+	const bool validated = !p_set && read_type.kind == GDScriptDataType::BUILTIN && Variant::get_member_validated_keyed_getter(read_type.builtin_type) != nullptr;
+	const String release = validated ? failed_read_release(address(p_op, "target")) : direct ? vformat("gdnc::clear(%s);", write(address(p_op, "target"))) : String();
+	line(fail_runtime_or(vformat("gdnc::keyed_error(%s, %s, %s)", base_variant, index_variant, p_set ? "&gdnc::as_variant(value)" : "nullptr"), release));
 	depth--;
-	line("}");
+	line(validated && !direct ? "} else" : "}");
 	if (p_set) {
 		write_back(address(p_op, "target"));
-	} else if (native) {
-		line(store(address(p_op, "target"), "value"));
 	} else if (!direct) {
-		line(store(address(p_op, "target"), read_local_variant("value", kind_of(address(p_op, "target").type))));
+		line("{");
+		depth++;
+		line(store(address(p_op, "target"), native ? String("value") : read_local_variant("value", kind_of(address(p_op, "target").type))));
+		depth--;
+		line("}");
 	}
 	depth--;
 	line("}");

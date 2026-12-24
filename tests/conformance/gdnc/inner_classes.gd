@@ -61,14 +61,14 @@ func take(counter: Counter) -> int:
 	return counter.bump(10)
 
 
-func as_point(value) -> int:
+func as_point(value) -> Variant:
 	var point: InnerHelper.Point = value # Runtime error: names the expected script.
-	return point.x
+	return point == value
 
 
-func as_counter(value) -> int:
+func as_counter(value) -> Variant:
 	var counter: Counter = value # Runtime error: names the value's script.
-	return counter.count
+	return counter == value
 
 
 func call_missing(value) -> void:

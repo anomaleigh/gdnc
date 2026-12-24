@@ -14,7 +14,7 @@
   targets, Linux in Docker, iOS), the debuggers, the feature tour and map,
   the conformance suite with stripped names, in batches, and in debug and
   release on Linux (x86-32, arm32, x86-64 and arm64, in Docker) and in the iOS simulator, in release in Chrome, the differential fuzzer's fixed
-  set of random scripts (here and on 32-bit Linux), the real projects' release
+  set of random scripts (here and on 32-bit Linux) and of groups of scripts that use each other and scripts that fail, the real projects' release
   exports played and timed, Godot's demo projects (in debug and in release), and every other project
   in ../gdnc-corpus compiled. Run once a batch of work is merged.
 
@@ -192,6 +192,8 @@ STEPS = [
     ("conformance_batches", "full", check("conformance", "--release", "--verify", "--split-loops")),
     # The same random scripts every time: a new difference shows as a failure here.
     ("fuzz", "full", check("fuzz", "--seed", "1", "--count", "200")),
+    ("fuzz_scripts", "full", check("fuzz", "--scripts", "--seed", "1", "--count", "60")),
+    ("fuzz_failing", "full", check("fuzz", "--failing", "--seed", "1", "--count", "60")),
     ("fuzz-x86_32", "full", check("fuzz", "--seed", "1", "--count", "200", "--target", "linux-x86_32")),
     # 32-bit engines: their own layouts (the native paths' probes) and arm32's float maths (the inline set).
     # At the same time: each spends most of its time waiting on emulation.
