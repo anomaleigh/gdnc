@@ -72,6 +72,14 @@ func _ready() -> void:
 	add_child(Marker.new())
 	print(find_children("*", "Marker", false, false).size())
 
+	# Resources their own scripts preload.
+	var named := OwnResource.new()
+	named.power = 2
+	print(named.power, " ", named.seen.size(), " ", OwnResource.constants(), " ", OwnResource.BASE.power)
+	print(load("res://own_resource/stats_user.gd").use())
+	var first: Resource = load("res://own_resource/first.tres")
+	print(first.constants(), " ", first.get_script().BASE == first)
+
 	# _ready is a coroutine from here: it resumes on the next frame.
 	await get_tree().process_frame
 	print("after a frame, score ", GameState.score)

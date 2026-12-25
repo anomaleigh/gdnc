@@ -87,6 +87,7 @@ String string_expr(const String &p_text);
 String comment_text(const String &p_line);
 void protect_bytes(Vector<uint8_t> &p_data, const Vector<uint8_t> &p_key, uint64_t p_nonce);
 
+// Emits one script. Holds the state of the function being emitted.
 class ScriptEmitter {
 	const Project &project;
 	const IRClass &ir;
@@ -374,6 +375,7 @@ class ScriptEmitter {
 	String cached_method_callable(const String &p_object, const StringName &p_method);
 	String cached_node_path(const String &p_text);
 	String intern(const char *p_prefix, const char *p_type, const char *p_function, const String &p_text);
+	String first_use(const char *p_prefix, const String &p_key, const String &p_text, const String &p_make, int p_length = 60);
 	String container_constant(const Variant &p_value);
 	bool holds_shared_element(const Variant &p_value) const;
 	bool supported_elements(const Variant &p_value);

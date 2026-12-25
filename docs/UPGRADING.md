@@ -207,7 +207,14 @@ that no new `dependencies[...].insert()` bypasses the hook;
 export. A preload whose loading may load the script itself (the scene
 whose root has it) stays loaded on first use (`keep_acyclic_preloads()`):
 GDScript takes the copy the outer load is filling, which the extension
-API lacks.
+API lacks. Code that load runs may read the constant already
+(`gdnc::FirstUse`). `intern_resource()` then finds the resource by its path
+in the engine's cache, where the binary loader puts it before setting its
+properties and the text loader only at the end: until then the read gives
+null, and the constant is made again at the next one. On every upgrade,
+check that `ResourceLoaderBinary::load()` still sets the path first
+(`mirror_check.py` watches it); `tests/projects/phase3/own_resource/` runs
+both, from text files and exported.
 
 In a circle of scripts, what a script names as it compiles depends on which
 one a game loads first, and compiling it again adds to it. So

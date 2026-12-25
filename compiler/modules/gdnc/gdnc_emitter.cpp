@@ -308,7 +308,6 @@ void protect_bytes(Vector<uint8_t> &p_data, const Vector<uint8_t> &p_key, uint64
 	}
 }
 
-// Emits one script. Holds the state of the function being emitted.
 // Ends a function's #line-mapped code: replaced by resolve_line_markers().
 const char *const GENERATED_LINE_MARKER = "#line __GDNC_GENERATED_LINE__";
 
@@ -916,9 +915,6 @@ bool ScriptEmitter::emit_return(const IROp &p_op) {
 	return true;
 }
 
-// A coroutine frame's field `p_name` of C++ type `p_type`, declared, and
-// the expression for it: a Variant or String over gdnc::LocalVariant or
-// LocalString (the field `<name>_storage`).
 // `p_format` for each of `p_names` (each %s is the name), in a debug build only.
 static String debug_only(const Vector<String> &p_names, const char *p_format) {
 	if (p_names.is_empty()) {
@@ -931,6 +927,9 @@ static String debug_only(const Vector<String> &p_names, const char *p_format) {
 	return out + "#endif\n";
 }
 
+// A coroutine frame's field `p_name` of C++ type `p_type`, declared, and
+// the expression for it: a Variant or String over gdnc::LocalVariant or
+// LocalString (the field `<name>_storage`).
 String ScriptEmitter::frame_field(const String &p_type, const String &p_name) {
 	if (p_type == "Variant" || p_type == "String") {
 		return vformat("\tgdnc::Local%s %s_storage;\n", p_type, p_name);

@@ -5,6 +5,30 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc6.10 for Godot 4.8 (2026-12-25)
+
+### Fixed
+
+- **A resource whose own script preloads it no longer crashes the game**, or
+  stays null in that script for the rest of the run. It happened when code
+  that runs while the resource loads, such as a setter, read the constant.
+  The same goes for a script preloaded by one it uses while its static
+  variables are set up.
+- **A script that uses one that cannot load keeps the values given to its
+  static variables**, as in GDScript: they were emptied again when the
+  script itself failed.
+- **A build no longer waits for a program that is no build.** After a build
+  was cut off (a crash, a power cut), the next one could wait without end
+  when the system had given the old build's process number to another
+  program.
+- **A full disk stops the build with an error** instead of leaving generated
+  code or a library cut short.
+- **No more "Resource file not found: res://2" while compiling** a project
+  with a scene that has a built-in script and instances another scene.
+- **A method name built at run time and given to
+  `Animation.track_set_key_value()` is reported** as one a release build may
+  strip, as for `track_insert_key()`.
+
 ## 1.0.0-rc6.9 for Godot 4.8 (2026-12-24)
 
 ### Fixed

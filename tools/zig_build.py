@@ -495,6 +495,9 @@ def compile_objects(target, config, files, obj_dir, debug_roots=()):
     flags_file = obj_dir / "flags.txt"
     if not flags_file.exists() or flags_file.read_text() != " ".join(flags + bridge_flags):
         binding_headers = headers = float("inf")
+        # Gone until every object has the new flags: a build stopped before
+        # that leaves some of each.
+        flags_file.unlink(missing_ok=True)
 
     jobs = []
     objects = []
@@ -747,6 +750,19 @@ def self_test():
     except RuntimeError:
         pass
     assert not object_path(broken, objects).exists(), "a failed compile left its object"
+    # Objects a stopped build made with other flags are not up to date for
+    # the flags of the build before it.
+    good = objects / "good.cpp"
+    good.write_text("#ifdef DEBUG_ENABLED\nint debug_build() { return 1; }\n#else\nint release_build() { return 2; }\n#endif\n")
+    (release,) = compile_objects("macos-arm64", "template_release", [good], objects)
+    made = release.read_bytes()
+    try:
+        compile_objects("macos-arm64", "template_debug", [good, broken], objects)
+    except RuntimeError:
+        pass
+    assert release.read_bytes() != made, "the stopped build did not reach the object"
+    compile_objects("macos-arm64", "template_release", [good], objects)
+    assert release.read_bytes() == made, "an object made with other flags was taken as up to date"
     shutil.rmtree(objects)
     # Pruning drops a build's manifests, not those of Android's runtimes.
     with tempfile.TemporaryDirectory() as cache:

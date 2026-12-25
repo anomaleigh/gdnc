@@ -58,6 +58,7 @@ func _ready() -> void:
 	var calls := animation.add_track(Animation.TYPE_METHOD)
 	animation.track_set_path(calls, ^".")
 	animation.track_insert_key(calls, 0.0, { "method": named(["on", "track"]), "args": [] }) # computed
+	animation.track_set_key_value(calls, 0, { "method": named(["on", "track"]), "args": [] }) # computed
 	var library := AnimationLibrary.new()
 	library.add_animation(&"move", animation)
 	var player := AnimationPlayer.new()

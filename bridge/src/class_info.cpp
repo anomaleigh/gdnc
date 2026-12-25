@@ -454,9 +454,7 @@ static void skip_static_init(const CompiledClass *p_compiled) {
 		}
 		p_compiled->static_init_state = 2;
 	}
-	if (p_compiled->info->static_default != nullptr) {
-		p_compiled->info->static_default();
-	}
+	default_statics(p_compiled); // Not again: a dependency that loaded may have set some.
 	static_init_done.notify_all();
 	for (const CompiledClass *inner : inner_classes_of(p_compiled)) {
 		skip_static_init(inner);

@@ -2,15 +2,15 @@
 """The published release read back, as a user's editor gets it.
 
 Run by the release workflow (.github/workflows/release.yml) after it
-publishes, on the packs it published. Each release it uploaded to (the
-rolling release godot-<Godot version>, and a final version's own tag
-release) must hold exactly those packs, each one's bytes downloaded from the
-address the editor uses (RELEASES_URL in bridge/src/gdnc_toolchain.cpp)
-hashing to the digest of the pack that was built, with its .sha256 the same
-as the built one. As the packs were checked before publishing (one VERSION,
-one bridge digest), this makes the published ones right too. The rolling
-release's notes must be the tag's, and every link README.md gives into the
-rolling release must name a published file.
+publishes, on the packs it published. Each release it uploaded to
+(releases_for() in tools/release_publish.py) must hold exactly those packs,
+each one's bytes downloaded from the address the editor uses (RELEASES_URL in
+bridge/src/gdnc_toolchain.cpp) hashing to the digest of the pack that was
+built, with its .sha256 the same as the built one. As the packs were checked before publishing (one VERSION,
+one bridge digest), this makes the published ones right too. Each release's
+notes must be the tag's, it must be marked a pre-release or not as its
+version is, and every link README.md gives into the rolling release must name
+a published file.
 
 Usage:
     python3 tools/release_check.py --packs packs --tag v1.0.0 --version 4.8.stable
@@ -28,6 +28,9 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_publish import releases_for  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 TOOLCHAIN_SOURCE = REPO / "bridge" / "src" / "gdnc_toolchain.cpp"
@@ -75,9 +78,25 @@ def fetch(url, sink=None, token=None):
             time.sleep(30)
 
 
-def check_release(repository, tag, base, files, token):
-    """Problems with the release ``tag`` of ``repository``: its files against ``files``, downloaded from ``base``."""
-    release = json.loads(fetch(f"https://api.github.com/repos/{repository}/releases/tags/{tag}", token=token))
+def release_info(repository, tag, token):
+    """GitHub's description of the release ``tag`` of ``repository``."""
+    return json.loads(fetch(f"https://api.github.com/repos/{repository}/releases/tags/{tag}", token=token))
+
+
+def check_description(release, heading, prerelease):
+    """Problems with a release's notes (which start with ``heading``) and its pre-release mark."""
+    tag = release["tag_name"]
+    problems = []
+    if not (release["body"] or "").replace("\r\n", "\n").startswith(heading + "\n"):
+        problems.append(f"{tag}: the notes do not start with {heading!r}")
+    if release["prerelease"] != prerelease:
+        problems.append(f"{tag}: {'not ' if prerelease else ''}marked as a pre-release")
+    return problems
+
+
+def check_files(release, base, files):
+    """Problems with a release's files against ``files``, downloaded from ``base``."""
+    tag = release["tag_name"]
     published = {asset["name"] for asset in release["assets"]}
     problems = [f"{tag}: {name} is missing" for name in sorted(files.keys() - published)]
     problems += [f"{tag}: {name} was not built by this release" for name in sorted(published - files.keys())]
@@ -87,7 +106,7 @@ def check_release(repository, tag, base, files, token):
         if digest.hexdigest() != files[name]:
             problems.append(f"{tag}: {name} differs from the file built ({digest.hexdigest()}, built {files[name]})")
         print(f"checked {tag}/{name}")
-    return problems, release
+    return problems
 
 
 def self_test():
@@ -95,6 +114,9 @@ def self_test():
     base = "https://github.com/o/r/releases/download/godot-4.8.rc2/"
     text = f"[a.zip]({base}gdnc-addon-4.8.rc2.zip) and [b]({base}x.zip) but not [c](https://github.com/o/r/releases/download/godot-4.7.stable/y.zip)"
     assert readme_links(text, base) == {"gdnc-addon-4.8.rc2.zip", "x.zip"}
+    release = {"tag_name": "v1", "body": "## GDNC 1.0.0\r\n\r\nNotes", "prerelease": False}
+    assert check_description(release, "## GDNC 1.0.0", False) == []
+    assert len(check_description(release, "## GDNC 1.0.0-rc1", True)) == 2
     print("release_check: self-test passed")
 
 
@@ -115,15 +137,13 @@ def main():
     url = releases_url(TOOLCHAIN_SOURCE.read_text())
     repository = re.match(r"https://github\.com/([^/]+/[^/]+)/releases/download/", url)[1]
     rolling = f"godot-{args.version}"
-    problems, release = check_release(repository, rolling, f"{url}{args.version}/", files, token)
-    heading = f"## GDNC {args.tag.removeprefix('v')}\n"
-    if not (release["body"] or "").replace("\r\n", "\n").startswith(heading):
-        problems.append(f"{rolling}: the notes do not start with {heading.strip()!r}")
+    problems = []
+    for tag, prerelease in releases_for(args.tag, args.version, not release_info(repository, rolling, token)["prerelease"]).items():
+        release = release_info(repository, tag, token)
+        problems += check_description(release, f"## GDNC {args.tag.removeprefix('v')}", prerelease)
+        problems += check_files(release, url.removesuffix("godot-") + tag + "/", files)
     for name in sorted(readme_links(README.read_text(), f"{url}{args.version}/") - files.keys()):
         problems.append(f"README.md links to {rolling}/{name}, which this release did not publish")
-    # A final version is in its tag's own release too; a release candidate only in the rolling one.
-    if "-rc" not in args.tag:
-        problems += check_release(repository, args.tag, url.removesuffix("godot-") + args.tag + "/", files, token)[0]
     if problems:
         sys.exit("The published release is wrong:\n" + "\n".join(problems))
     print(f"PASS the published release: {len(files)} files, as built")

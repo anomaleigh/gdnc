@@ -490,6 +490,11 @@ Vector<BuiltinScript> builtin_scripts_in(const String &p_text) {
 			}
 		}
 		at = MIN(at, length);
+		if (header && !p_text.substr(from + 1, at - from).strip_edges().begins_with("sub_resource")) {
+			// Not parsed: the parser would load a node's instance=ExtResource("2") from the path "2".
+			in_script = false;
+			continue;
+		}
 		if (!header) {
 			const int equals = p_text.find_char('=', from);
 			if (in_script && equals >= 0 && equals < at && p_text.substr(from, equals - from).strip_edges() == "script/source") {
@@ -1259,7 +1264,14 @@ String GDNCCompiler::emit_cpp(const PackedStringArray &p_paths, const String &p_
 		if (out.is_null()) {
 			return vformat("gdnc: cannot write %s", file);
 		}
-		out->store_string(contents[i]);
+		const CharString text = contents[i].utf8();
+		out->store_buffer((const uint8_t *)text.get_data(), text.length());
+		out.unref();
+		// Written out at the close, which reports nothing: a full disk leaves
+		// the file short, and code cut short may still compile.
+		if (FileAccess::get_file_as_bytes(file).size() != text.length()) {
+			return vformat("gdnc: cannot write %s", file);
+		}
 	}
 	return write_builtin_overlay(paths);
 }

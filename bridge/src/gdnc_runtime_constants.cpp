@@ -29,6 +29,12 @@ namespace gdnc {
 // Guards the interned constants below (generated code may first use one on
 // any thread).
 static std::mutex intern_mutex;
+// Held while making a small GDScript: GDScript's parser fills its annotation
+// table on first use without a lock (GDScriptParser::GDScriptParser()), which
+// the interpreter only reaches holding GDScriptCache's.
+static std::mutex making_mutex;
+// load_quietly()'s script.
+static const Variant *quiet_loader = nullptr;
 // The class names of the GDScriptNativeClass objects intern_native_class()
 // made, by object ID: debug_type_name() names such a value by its class,
 // as _get_var_type() does, which the object itself cannot tell an extension.
@@ -97,8 +103,57 @@ const NameConstant *intern_name(const char *p_utf8) {
 	return name;
 }
 
-const Variant *intern_resource(const char *p_path) {
-	return intern_value(load_resource(p_path));
+// How many reads on this thread found a constant's resource being loaded and
+// out of reach. A constant made meanwhile holds that null: it is not kept.
+static thread_local uint64_t unfinished_reads = 0;
+
+const Variant &FirstUse::make(const Variant *(*p_make)()) {
+	const uint64_t before = unfinished_reads;
+	const Variant *made = p_make();
+	const Variant *first = nullptr;
+	if (unfinished_reads != before || held.compare_exchange_strong(first, made, std::memory_order_acq_rel)) {
+		return *made;
+	}
+	return *first;
+}
+
+// GDScript's load(), which returns null without an error for a resource this
+// thread is loading; the ResourceLoader class extensions have prints one.
+static Variant load_quietly(const String &p_path) {
+	{
+		std::lock_guard<std::mutex> making(making_mutex);
+		if (quiet_loader == nullptr) {
+			Ref<Script> script = ClassDBSingleton::get_singleton()->instantiate("GDScript");
+			ERR_FAIL_COND_V_MSG(script.is_null(), Variant(), "The GDScript module is needed to load " + p_path + ".");
+			script->set_source_code("extends RefCounted\nstatic func value(path: String) -> Resource:\n\treturn load(path)\n");
+			ERR_FAIL_COND_V(script->reload() != OK, Variant());
+			quiet_loader = intern_value(script);
+		}
+	}
+	return Variant(*quiet_loader).call("value", p_path);
+}
+
+const Variant *intern_resource(const char *p_path, bool p_cyclic) {
+	const String path = String::utf8(p_path);
+	const uint64_t before = unfinished_reads;
+	const CompiledClass *compiled = path.contains("::") ? nullptr : find_class(path);
+	if (compiled != nullptr) {
+		// Known from the start of its load, before its static initialisers run.
+		const Variant *script = intern_compiled_script(compiled->info);
+		unfinished_reads = before; // Reads of the code the load ran, not of this constant.
+		return script;
+	}
+	Variant loaded = p_cyclic ? load_quietly(path) : Variant(ResourceLoader::get_singleton()->load(path));
+	unfinished_reads = before;
+	if (loaded.get_validated_object() == nullptr) {
+		// Being loaded by this thread: the object itself, once it has its path.
+		loaded = ResourceLoader::get_singleton()->get_cached_ref(path);
+	}
+	if (loaded.get_validated_object() == nullptr && ResourceLoader::get_singleton()->exists(path)) {
+		unfinished_reads++;
+		return &nil_variant.get();
+	}
+	return intern_value(loaded);
 }
 
 const Variant *intern_singleton(const char *p_name) {
@@ -106,12 +161,8 @@ const Variant *intern_singleton(const char *p_name) {
 }
 
 const Variant *intern_native_class(const char *p_class) {
-	// One per class, also for runtime lookups (call_script_static()). Made
-	// one at a time: two threads would each make a value for the same class,
-	// and GDScript's parser fills its annotation table on first use without
-	// a lock (GDScriptParser::GDScriptParser()), which the interpreter only
-	// reaches holding GDScriptCache's.
-	static std::mutex making_mutex;
+	// One per class, also for runtime lookups (call_script_static()): two
+	// threads would each make a value for the same class.
 	std::lock_guard<std::mutex> making(making_mutex);
 	{
 		std::lock_guard<std::mutex> lock(intern_mutex);
@@ -258,6 +309,7 @@ const StringConstant *intern_protected_string(const unsigned char *p_data, int p
 }
 
 void clear_constants() {
+	quiet_loader = nullptr; // One of the values below.
 	if (native_class_names != nullptr) {
 		memdelete(native_class_names);
 		native_class_names = nullptr;
@@ -300,10 +352,6 @@ Variant singleton(const char *p_name) {
 	// wrapper's free callback in unloaded code (a crash at exit on Windows).
 	const StringName name = StringName(String::utf8(p_name));
 	return object_variant(gdextension_interface::global_get_singleton(name._native_ptr()));
-}
-
-Ref<Resource> load_resource(const char *p_path) {
-	return ResourceLoader::get_singleton()->load(String::utf8(p_path));
 }
 
 const Variant *global_slot(const StringName &p_name) {

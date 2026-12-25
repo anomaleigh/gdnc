@@ -24,8 +24,9 @@ pass on values passed in as arguments (so no compiler can fold it). The
 project is exported for macOS interpreted and compiled, in debug and in
 release, and run:
 
-- **Parity.** Every case's result (its value after the loop, as
-  var_to_str() writes it) must be identical interpreted and compiled, in
+- **Parity.** Every case's result (its value after the loop, and the
+  value it changes if it changes one, as var_to_str() writes them; an
+  object as its class) must be identical interpreted and compiled, in
   debug and in release, and so must whether it raised an engine error on
   its trial run (a Logger counts them). A case raising one in both builds
   is not timed: its time would be the error's printing.
@@ -175,6 +176,14 @@ func _freed():
 
 func _same(x):
 	return x
+
+
+# What Object's methods returning nothing can change.
+func _state(object):
+	if object == null:
+		return null
+	return [object.get_meta_list(), object.get_signal_list().size(), object.is_blocking_signals(), object.can_translate_messages(),
+		object.get_translation_domain(), object.get("name")]
 """
 
 
@@ -192,9 +201,10 @@ def typed(type_name):
     return type_name
 
 
-def function(name, params, body, result_type=None, mutating_receiver=None):
+def function(name, params, body, result_type=None, mutating_receiver=None, changed=None):
     """A case's GDScript function: `body` (a statement, with `r =` where it
-    has a value) four times a pass, `n` passes, returning r."""
+    has a value) four times a pass, `n` passes, returning r, and with it
+    ``changed``, the expression `body` changes, if any."""
     signature = ", ".join(["n: int"] + [f"{p}: {t}" if t else p for p, t in params])
     lines = [f"func {name}({signature}):", f"\tvar r{': ' + result_type if result_type else ''}" + ("" if result_type else " = null")]
     lines.append("\tfor i in n:")
@@ -202,7 +212,7 @@ def function(name, params, body, result_type=None, mutating_receiver=None):
         if mutating_receiver:
             lines.append(f"\t\t{mutating_receiver}")
         lines.append(f"\t\t{body}")
-    lines.append("\treturn r")
+    lines.append(f"\treturn [r, {changed}]" if changed else "\treturn r")
     return "\n".join(lines)
 
 
@@ -213,7 +223,7 @@ def cases(api):
 
     seen = set()
 
-    def add(name, params, args, body, result_type=None, mutating=None, flavours=("u", "t")):
+    def add(name, params, args, body, result_type=None, mutating=None, flavours=("u", "t"), changed=None):
         if name in seen:
             return  # `==` with a Variant, made the same type as an entry of its own.
         seen.add(name)
@@ -221,7 +231,7 @@ def cases(api):
             ps = [(p, t if flavour == "t" else None) for p, t in params]
             rt = result_type if flavour == "t" else None
             receiver = mutating(flavour) if mutating else None
-            out.append((f"{name}_{flavour}", function(f"{name}_{flavour}", ps, body, rt, receiver), args))
+            out.append((f"{name}_{flavour}", function(f"{name}_{flavour}", ps, body, rt, receiver, changed), args))
 
     for c in classes.values():
         left = c["name"]
@@ -245,14 +255,14 @@ def cases(api):
                 continue
             add(f"get_{left}_{member['name']}", [("a", typed(left))], [sample(left)], f"r = a.{member['name']}", typed(member["type"]))
             add(f"set_{left}_{member['name']}", [("a", typed(left)), ("v", typed(member["type"]))], [sample(left), sample(member["type"])],
-                f"a.{member['name']} = v", None)
+                f"a.{member['name']} = v", None, changed="a")
         element = c.get("indexing_return_type")
         if element and not c.get("is_keyed") and sample(element) is not None:
             add(f"index_get_{left}", [("a", typed(left)), ("k", "int")], [sample(left), "1"], "r = a[k]", typed(element))
-            add(f"index_set_{left}", [("a", typed(left)), ("k", "int"), ("v", typed(element))], [sample(left), "1", sample(element)], "a[k] = v", None)
+            add(f"index_set_{left}", [("a", typed(left)), ("k", "int"), ("v", typed(element))], [sample(left), "1", sample(element)], "a[k] = v", None, changed="a")
         if c.get("is_keyed"):
             add(f"key_get_{left}", [("a", typed(left)), ("k", None)], [sample(left), '"k"'], "r = a[k]", None)
-            add(f"key_set_{left}", [("a", typed(left)), ("k", None), ("v", None)], [sample(left), '"k"', "2"], "a[k] = v", None)
+            add(f"key_set_{left}", [("a", typed(left)), ("k", None), ("v", None)], [sample(left), '"k"', "2"], "a[k] = v", None, changed="a")
         for index, method in enumerate(c.get("methods", [])):
             qualified = f"{left}.{method['name']}"
             if method.get("is_vararg") or qualified in EXCLUDED["method"]:
@@ -276,7 +286,7 @@ def cases(api):
                 # time, or the loop would grow it.
                 mutating = lambda flavour, left=left: f"a = {sample(left)}"
             body = f"r = a.{call}" if "return_type" in method else f"a.{call}"
-            add(label, [("a", typed(left))] + params, [sample(left)] + args, body, result, mutating)
+            add(label, [("a", typed(left))] + params, [sample(left)] + args, body, result, mutating, changed=None if method.get("is_const") else "a")
         for constructor in c.get("constructors", []):
             arguments = constructor.get("arguments", [])
             if any(sample(a["type"]) is None for a in arguments):
@@ -357,10 +367,11 @@ def cases(api):
             result = "Array" if returned and returned.startswith("typedarray::") else typed(returned) if returned else None
             call = f"a.{method['name']}({', '.join(names)})"
             add(f"object_method_{method['name']}_{kind}", [("a", object_type)] + [(p, typed(a["type"])) for p, a in zip(names, arguments)],
-                [object_sample] + [sample(a["type"]) for a in arguments], f"r = {call}" if returned else call, result, flavours=flavours)
+                [object_sample] + [sample(a["type"]) for a in arguments], f"r = {call}" if returned else call, result, flavours=flavours,
+                changed=None if returned else "_state(a)")
         add(f"object_method_call_{kind}", [("a", object_type)], [object_sample], 'r = a.call(&"get_class")', None, flavours=flavours)
         add(f"object_get_name_{kind}", [("a", object_type)], [object_sample], "r = a.name", None)
-        add(f"object_set_name_{kind}", [("a", object_type)], [object_sample], 'a.name = &"n"', None)
+        add(f"object_set_name_{kind}", [("a", object_type)], [object_sample], 'a.name = &"n"', None, changed="a.name")
     for kind, (object_sample, object_type) in OBJECTS.items():
         # What GDScript does with one.
         for label, body, result in [
@@ -372,7 +383,7 @@ def cases(api):
         ]:
             if label == "as_Node" and kind == "freed":
                 continue  # Release interpreters cast the freed memory, and crash.
-            add(f"object_{label}_{kind}", [("a", object_type)], [object_sample], body, result)
+            add(f"object_{label}_{kind}", [("a", object_type)], [object_sample], body, result, changed="held" if label == "store" else None)
         add(f"object_is_same_{kind}", [("a", object_type), ("b", object_type)], [object_sample, object_sample], "r = is_same(a, b)", "bool")
     for label, body in [("self", "r = self"), ("self_get_class", "r = self.get_class()"), ("implicit_get_class", "r = get_class()")]:
         add(f"object_{label}", [], [], body, None)
@@ -567,6 +578,12 @@ def self_test():
     assert any(name.startswith("method_Array_append") for name in names) and any(name.startswith("utility_lerp") for name in names)
     assert by_name["gdscript_len_Array_u"].count("r = len(x0)") == 4
     assert "a = [" in by_name["method_Array_append_u"], by_name["method_Array_append_u"]
+    # What a case changes is part of its result: r alone would be null, or only what the method returned.
+    for name in ("set_Vector2_x_t", "index_set_Array_u", "key_set_Dictionary_u", "method_Array_append_u", "method_Array_pop_back_t"):
+        assert by_name[name].endswith("\n\treturn [r, a]"), by_name[name]
+    assert by_name["object_set_name_node_u"].endswith("\n\treturn [r, a.name]") and by_name["object_store_node_t"].endswith("\n\treturn [r, held]")
+    assert not [name for name, code in by_name.items() if not re.search(r"\br = (?!null)|return \[r, ", code)], "cases comparing nothing"
+    assert by_name["method_Array_size_u"].endswith("\n\treturn r") and by_name["get_Vector2_x_t"].endswith("\n\treturn r")
     assert "func get_Vector2_x_t(n: int, a: Vector2):" in by_name["get_Vector2_x_t"]
     assert "func object_op_eq_node_self_t(n: int, a: Node, b: RefCounted):" in by_name["object_op_eq_node_self_t"]
     assert "r = a.get_class()" in by_name["object_method_get_class_node_u"] and "r = a in b" in by_name["object_op_in_counted_Array_t"]

@@ -62,6 +62,9 @@ REPO = Path(__file__).resolve().parent.parent
 PROJECT = REPO / "tests" / "projects" / "phase3"
 EMIT_DIR = REPO / "build" / "emit" / "phase3"
 NOISE = ("ERROR", "WARNING", "leaked", "Leaked")
+# Godot's own exports of the project end with it, without GDNC too: the three scripts of own_resource/
+# that preload a resource using them, which each keep the other.
+EXPORT_LEAK = "ERROR: 3 resources still in use at exit"
 
 
 def emit_all(project, out_dir):
@@ -121,6 +124,9 @@ def check_report():
     expected = ("res://main.gd:30: _ready(): untyped variable 'maybe'", "res://actor.gd: 0 places with untyped code", "total: ")
     if report.returncode != 0 or any(text not in report.stdout for text in expected):
         raise CheckFailed(f"report: unexpected output (exit code {report.returncode})\n{report.stdout}\n{report.stderr}")
+    # Looking for main.tscn's built-in scripts must not load the scenes it instances by their IDs in the file.
+    if "Resource file not found" in report.stdout + report.stderr:
+        raise CheckFailed(f"report: a scene's reference to another was loaded as a path\n{report.stdout}\n{report.stderr}")
     # Godot instances autoloads for a --script SceneTree too; the compiler
     # must not ready them: an autoload's thread hung exports (issue #7).
     if "GameState ready" in report.stdout + report.stderr:
@@ -303,7 +309,7 @@ def check_plugin_export(release):
     shutil.rmtree(PROJECT / ".godot" / "exported", ignore_errors=True)
     exported = export("macOS-gdnc", app, project=PROJECT, release=release)
     # Saving main.tscn with its stand-in built-in script asks the script for its exports.
-    errors = [line for line in (exported.stdout + exported.stderr).splitlines() if line.startswith("ERROR:")]
+    errors = [line for line in (exported.stdout + exported.stderr).splitlines() if line.startswith("ERROR:") and not line.startswith(EXPORT_LEAK)]
     if errors:
         raise CheckFailed(f"{label}: the export printed errors\n" + "\n".join(errors))
     # addons/export_witness, the project's own export plugin, was handed main.tscn with its built-in
@@ -611,14 +617,34 @@ def check_build_environment():
     print("PASS build-environment")
 
 
+def check_cut_write():
+    """`gdnc emit-all` fails, naming the file, when one is cut short as it is written (a disk that fills up, a
+    quota; here a limit on a file's size): the code left could still compile, without part of the game."""
+    with tempfile.TemporaryDirectory() as folder:
+        # 4 KB, in 512-byte blocks. Ignored, the signal of a write over the limit leaves it an ordinary error.
+        emitted = run(["sh", "-c", 'trap "" XFSZ; ulimit -f 8; exec "$@"', "sh", str(GDNC), "--headless", "--path", str(PROJECT), "--script", str(CLI), "--", "emit-all", folder])
+        if emitted.returncode == 0 or f"gdnc: cannot write {folder}" not in emitted.stderr:
+            raise CheckFailed(f"cut-write: a file cut short was not reported (exit code {emitted.returncode})\n{emitted.stdout}\n{emitted.stderr}")
+    print("PASS cut-write")
+
+
 def check_build_lock():
     """`gdnc build` waits while another process holds the project's build lock, and takes over a lock whose process
-    is gone (a killed build), also one a build killed while taking it over left with its id moved aside; it leaves
-    no lock behind."""
+    is gone (a killed build), also when another program has its id by now, and one a build killed while taking it
+    over left with its id moved aside; it leaves no lock behind."""
     lock = PROJECT / ".godot" / "gdnc" / "build.lock"
     library = EXPORTS / "locked" / "libgame.dylib"
     library.parent.mkdir(parents=True, exist_ok=True)
     build = ["build", "--toolchain", os.environ["GDNC_TOOLCHAIN"], "--target", "macos-arm64", "--config", "template_debug", str(library)]
+    # A running build, to the lock: a process named as the compiler.
+    compiler = library.parent / GDNC.name
+    compiler.unlink(missing_ok=True)
+    compiler.symlink_to("/bin/sleep")
+
+    def running(program, seconds):
+        """The id of ``program`` sleeping ``seconds``. Not this process's child, which would stay a zombie (and run,
+        to `kill -0`) until waited for."""
+        return run(["sh", "-c", f"'{program}' {seconds} > /dev/null 2>&1 & echo $!"]).stdout.strip()
 
     def built(label, lock_files, waits):
         """Build with a lock holding ``lock_files`` (name: text) there; fail unless the build waited as ``waits`` says."""
@@ -636,13 +662,12 @@ def check_build_lock():
         gone = str(finished.pid)
         built("a lock left by a finished process was not taken over", {"pid": gone}, waits=False)
         # Moved aside by a build killed while taking the lock over: of a gone process, then of one still building,
-        # which is put back and waited for. Not this process's child, which would stay a zombie (and run, to
-        # `kill -0`) until waited for.
+        # which is put back and waited for.
         built("a lock a killed build was taking over was not taken over", {f"pid.{gone}": gone}, waits=False)
-        holder = run(["sh", "-c", "sleep 3 > /dev/null 2>&1 & echo $!"]).stdout.strip()
-        built("a lock a killed build was taking over from a running build was not given back", {f"pid.{gone}": holder}, waits=True)
-        holder = run(["sh", "-c", "sleep 3 > /dev/null 2>&1 & echo $!"]).stdout.strip()
-        built("the build did not wait for the lock's process", {"pid": holder}, waits=True)
+        built("a lock a killed build was taking over from a running build was not given back", {f"pid.{gone}": running(compiler, 3)}, waits=True)
+        built("the build did not wait for the lock's process", {"pid": running(compiler, 3)}, waits=True)
+        # The id of a build long gone (the machine was switched off during it), given to another program since.
+        built("the build waited for a program that is no build", {"pid": running("/bin/sleep", 10)}, waits=False)
     finally:
         shutil.rmtree(lock, ignore_errors=True)
         shutil.rmtree(library.parent, ignore_errors=True)
@@ -851,6 +876,7 @@ def main():
         check_clean_export()
         check_export_libraries()
         check_build_environment()
+        check_cut_write()
         check_build_lock()
     except CheckFailed as failure:
         print(f"FAIL {failure}")

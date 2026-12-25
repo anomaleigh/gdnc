@@ -313,6 +313,15 @@ engine's own code imposes, which no extension can change:
   ResourceLoader class, the only loader an extension can call, adds it;
   the interpreter calls the engine's internal loader, which does not.
 
+- A resource whose script preloads that same resource (`const BASE :=
+  preload("stats.tres")` in the script of `stats.tres`): code that runs
+  while the file loads, such as a setter, gets the resource being loaded
+  from the constant, as in GDScript, when the file is binary. An export
+  makes it so (`editor/export/convert_text_resources_to_binary`, on by
+  default). Loaded from a text file (Run Compiled), or read by the script of
+  a sub-resource or of a scene's node, the constant is null until the file
+  has loaded: the engine does not let an extension reach it before.
+
 The C++ location after `at:` differs too, where GDNC reports the error
 from its own code.
 

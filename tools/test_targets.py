@@ -129,7 +129,7 @@ def simulator_run(device, bundle, launch, done, timeout, start=None):
     simulator's OpenGL driver fails some of the renderer's shaders at
     startup, sometimes. TimeoutExpired after ``timeout`` seconds."""
     stream = subprocess.Popen(["xcrun", "simctl", "spawn", device, "log", "stream", "--style", "ndjson", "--level", "debug",
-                               "--predicate", f'subsystem == "{bundle}"'], stdout=subprocess.PIPE, text=True)
+                               "--predicate", f'subsystem == "{bundle}"'], stdout=subprocess.PIPE, bufsize=0)  # Unbuffered: select() sees only what is not read yet.
     lines, errors, code = [], [], None
     try:
         stream.stdout.readline()  # "Filtering the log data using ...": the stream is attached.
@@ -145,7 +145,7 @@ def simulator_run(device, bundle, launch, done, timeout, start=None):
                 raise subprocess.TimeoutExpired(launch, timeout, output="\n".join(lines), stderr="\n".join(errors))
             if selector.select(timeout=0.5):
                 entry = stream.stdout.readline()
-                if entry.startswith("{"):
+                if entry.startswith(b"{"):
                     event = json.loads(entry)
                     message = event.get("eventMessage", "").rstrip("\n")
                     if event.get("category", "engine") == "engine":
@@ -1165,6 +1165,24 @@ def self_test():
     host.apps = {False: Path("/a/I.app/Contents/MacOS/I"), True: Path("/a/C.app/Contents/MacOS/C")}
     assert host.command("res://t.gd", False, verbose=True) == ["/a/I.app/Contents/MacOS/I", "--headless", "--verbose", "--", "res://t.gd"]
     assert host.command("res://t.gd", True)[0] == "/a/C.app/Contents/MacOS/C"
+    # Log lines that arrive together are all read, none left waiting for the next.
+    with tempfile.TemporaryDirectory() as folder:
+        xcrun = Path(folder) / "xcrun"
+        entries = "".join(json.dumps({"eventMessage": text, "messageType": "Default"}) + "\\n" for text in ("one", "two"))
+        xcrun.write_text(f"""#!/bin/sh
+case "$*" in
+*"log stream"*) echo Filtering; sleep 0.5; printf '{entries}'; exec sleep 10 ;;
+*launch*) echo "app: {os.getpid()}" ;;
+esac
+""")
+        xcrun.chmod(0o755)
+        path = os.environ["PATH"]
+        os.environ["PATH"] = f"{folder}:{path}"
+        try:
+            lines, errors, code = simulator_run("device", "app", ["xcrun", "simctl", "launch"], lambda lines: "two" in lines, 4)
+        finally:
+            os.environ["PATH"] = path
+        assert (lines, errors, code) == (["one", "two"], [], 0), (lines, errors, code)
     print("PASS self-test")
 
 

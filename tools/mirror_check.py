@@ -18,7 +18,8 @@ whole file of thirdparty/godot) and GDNC's copy of it. The reviewed text of
 each snippet is kept in tests/engine_mirrors/. After moving the pin, this
 check extracts every snippet again: one that differs (or is no longer
 found) fails, with the engine's diff and the GDNC code to bring in line.
-Port the change, then record the new text with --update.
+Port the change, then record the new text with --update. An entry whose note
+on GDNC's copy names a function no longer in that file fails too.
 
 Usage:
     python3 tools/mirror_check.py                 # check; exit 1 on any change
@@ -45,11 +46,11 @@ EMITTER = "compiler/modules/gdnc/gdnc_emitter*.cpp"
 # whole file; no pattern).
 MIRRORS = [
     # Utility functions computed inline (namespace utility).
-    *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^\S.* VariantUtilityFunctions::{name}\(", f"bridge/src/gdnc_runtime_arrays.h: utility::{name}()")
+    *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^\S.* VariantUtilityFunctions::{name}\(", f"bridge/src/gdnc_runtime_builtins.h: utility::{name}()")
       for name in ("absi", "absf", "signi", "signf", "maxi", "maxf", "mini", "minf", "clampi", "clampf", "floori", "ceili", "roundi",
                    "posmod", "fposmod", "wrapi", "lerpf", "inverse_lerp", "remap", "move_toward", "str", "join_string",
                    "sqrt", "deg_to_rad", "rad_to_deg", "is_zero_approx", "is_equal_approx", "smoothstep", "wrapf", "snappedf")],
-    *[(f"math_{name}_{argument}", "core/math/math_funcs.h", "block", rf"\b{name}\({argument} p_", "bridge/src/?: namespace utility")
+    *[(f"math_{name}_{argument}", "core/math/math_funcs.h", "block", rf"\b{name}\({argument} p_", "bridge/src/gdnc_runtime_builtins.h: namespace utility")
       for name, argument in (("abs", "double"), ("abs", "int64_t"), ("floor", "double"), ("ceil", "double"), ("round", "double"), ("fmod", "double"),
                              ("fposmod", "double"), ("posmod", "int64_t"), ("division_no_overflow", "int64_t"), ("modulo_no_overflow", "int64_t"),
                              ("lerp", "double"), ("lerp", "float"), ("inverse_lerp", "double"), ("remap", "double"),
@@ -61,12 +62,12 @@ MIRRORS = [
     # (max(), min() and clamp() of typed ints or floats also emitted natively, their result
     # types inferred).
     *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(",
-       f"bridge/src/gdnc_runtime_arrays.h: utility::{copy}()" + ("; compiler/modules/gdnc/gdnc_emitter_calls.cpp: emit_number_utility(); compiler/modules/gdnc/gdnc_emitter_flow.cpp: infer_local_types()" if name in ("max", "min", "clamp") else ""))
+       f"bridge/src/gdnc_runtime_builtins.h: utility::{copy}()" + ("; compiler/modules/gdnc/gdnc_emitter_calls.cpp: emit_number_utility(); compiler/modules/gdnc/gdnc_emitter_flow.cpp: infer_local_types()" if name in ("max", "min", "clamp") else ""))
       for name, copy in (("max", "max_numbers"), ("min", "max_numbers"), ("clamp", "clamp_numbers"), ("abs", "abs_number"), ("sign", "sign_number"))],
     # Math::is_equal_approx() without a tolerance, as the inline vector, Rect2 and AABB methods call it (and utility::is_equal_approx()).
     *[(f"math_is_equal_approx_{argument}", "core/math/math_funcs.h", "block", rf"\bis_equal_approx\({argument} p_left, {argument} p_right\)",
        f"thirdparty/godot-cpp's copy; {EMITTER}: emit_value_method(); bridge/src/gdnc_runtime_builtins.h: utility::is_equal_approx()") for argument in ("double", "float")],
-    *[(f"typedefs_{name}", "core/typedefs.h", "block", rf"constexpr .*\b{name}\(", "bridge/src/?: namespace utility")
+    *[(f"typedefs_{name}", "core/typedefs.h", "block", rf"constexpr .*\b{name}\(", "bridge/src/gdnc_runtime_builtins.h: namespace utility")
       for name in ("SIGN", "MIN", "MAX", "CLAMP")],
     # Operators of ints, floats and bools computed inline (evaluate_numbers(),
     # evaluate() and the emitter's native operators).
@@ -302,7 +303,7 @@ MIRRORS = [
     ("engine_gdscriptcompiler_compile_depended", "modules/gdscript/gdscript_compiler.cpp", "lines:5", r"^\tError err = GDScriptCache::finish_compiling\(main_script->path\);", "bridge/src/class_info.cpp: fail_dependent()"),
     # A script that fails to load is cached as loaded all the same (the `finish:` label), so later dependents find it.
     ("engine_gdscriptcache_get_full_script", "modules/gdscript/gdscript_cache.cpp", "block", r"^Ref<GDScript> GDScriptCache::get_full_script\(", "bridge/src/class_info.cpp: load_dependencies() (first_load() before fails_to_load_here())"),
-    ("engine_gdscript_reload_static_init", "modules/gdscript/gdscript.cpp", "lines:12", r"^\tif \(can_run\) \{$", "bridge/src/class_info.cpp: reload_statics(); skip_static_init() (a compile error returns before it)"),
+    ("engine_gdscript_reload_static_init", "modules/gdscript/gdscript.cpp", "lines:12", r"^\tif \(can_run\) \{$", "bridge/src/class_info.cpp: run_static_init(), rerun_static_init(); skip_static_init() (a compile error returns before it)"),
     ("engine_gdscriptcompiler__compile_class", "modules/gdscript/gdscript_compiler.cpp", "lines:1", r"^\tp_script->_static_default_init\(\);", "bridge/src/class_info.cpp: reset_statics()"),
     ("engine_gdscript__static_default_init", "modules/gdscript/gdscript.cpp", "block", r"^void GDScript::_static_default_init\(\)", "bridge/src/class_info.cpp: default_statics(), reset_statics(); compiler/modules/gdnc/gdnc_emitter.cpp: static_default"),
     ("engine_gdscript_get_constants", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScript::get_constants\(", "bridge/src/gdnc_script.cpp: _get_constants()"),
@@ -357,10 +358,10 @@ MIRRORS = [
     # Which utility calls the interpreter validates at compile time.
     ("codegen_write_call_utility", "modules/gdscript/gdscript_byte_codegen.cpp", "lines:16", r"^void GDScriptByteCodeGenerator::write_call_utility\(", "compiler/modules/gdnc/gdnc_emitter_calls.cpp: emit_utility_argument_check()"),
     # The members a builtin type's getter and setter read and write as plain fields.
-    ("setget_struct_members", "core/variant/variant_setget.h", "lines:67", r"^SETGET_NUMBER_STRUCT\(Vector2, double, x\)$", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: is_plain_field()"),
+    ("setget_struct_members", "core/variant/variant_setget.h", "lines:67", r"^SETGET_NUMBER_STRUCT\(Vector2, double, x\)$", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: plain_field()"),
     # The argument checks and messages of the utility functions taking Variants.
     *[(f"utility_check_{name}", "core/variant/variant_utility.cpp", "block", rf"^Variant VariantUtilityFunctions::{name}\(", "bridge/src/gdnc_runtime_calls.cpp: variant_utility_checks(); compiler/modules/gdnc/gdnc_emitter_calls.cpp: numbers_pass_check()"
-       + ("; lerp() of two ints or two floats, a float: gdnc_emitter_calls.cpp: emit_number_utility(), gdnc_emitter_flow.cpp: infer_local_types()" if name == "lerp" else ""))
+       + ("; lerp() of two ints or two floats, a float: compiler/modules/gdnc/gdnc_emitter_calls.cpp: emit_number_utility(); compiler/modules/gdnc/gdnc_emitter_flow.cpp: infer_local_types()" if name == "lerp" else ""))
       for name in ("floor", "ceil", "round", "snapped", "lerp", "wrap", "weakref")],
     # Which library of a .gdextension a game loads, and which an export ships.
     ("gdextension_find_extension_library", "core/extension/gdextension_library_loader.cpp", "block", r"^String GDExtensionLibraryLoader::find_extension_library\(", "bridge/src/gdnc_toolchain.cpp: library_path()"),
@@ -431,6 +432,7 @@ MIRRORS = [
     ("engine_objectdb_get_instance", "core/object/object.h", "block", r"^\s+[^;()\n]*\bget_instance\([^;]*\{\s*$", "bridge/src/gdnc_callable.cpp; bridge/src/gdnc_coroutine.cpp"),
     ("engine_refcounted_reference", "core/object/ref_counted.cpp", "block", r"^\S[^;]*\bRefCounted::reference\(", "bridge/src/gdnc_runtime_locals.h"),
     ("engine_remotedebugger_debug", "core/debugger/remote_debugger.cpp", "lines:3", r'members\.push_back\("self"\);', "bridge/src/gdnc_language.cpp"),
+    ("resourceloaderbinary_load", "core/io/resource_format_binary.cpp", "block", r"^Error ResourceLoaderBinary::load\(", "bridge/src/gdnc_runtime_constants.cpp: intern_resource() (the path set before the properties)"),
     ("engine_resourceloader__load", "core/io/resource_loader.cpp", "block", r"^\S[^;]*\bResourceLoader::_load\(", "bridge/src/gdnc_loader.cpp; bridge/src/gdnc_loader.h"),
     ("engine_scenetree_quit", "scene/main/scene_tree.cpp", "block", r"^\S[^;]*\bSceneTree::quit\(", "bridge/src/gdnc_editor_plugin.cpp"),
     ("engine_variant_call_utility_function", "core/variant/variant_utility.cpp", "block", r"^\S[^;]*\bVariant::call_utility_function\(", "bridge/src/gdnc_runtime_calls.h; bridge/src/gdnc_runtime_conversions.h; compiler/modules/gdnc/gdnc_emitter_values.cpp"),
@@ -450,8 +452,8 @@ MIRRORS = [
     ("engine_objdata_ref_pointer", "core/variant/variant.cpp", "block", r"^void Variant::ObjData::ref_pointer\(", "bridge/src/gdnc_runtime_assign.h: object_result()"),
     # A number written over a value with reference counts: the old value is
     # released first, as reference() clears its target first.
-    ("engine_variant_reference", "core/variant/variant.cpp", "block", r"^void Variant::reference\(", "bridge/src/?: assign() of an int, bool or a value held in place (trivial_type()); bridge/src/gdnc_runtime_conversions.h: float"),
-    ("engine_variant_assign", "core/variant/variant.cpp", "block", r"^void Variant::operator=\(const Variant &p_variant\)", "bridge/src/?: assign() of a Transform2D, AABB, Basis, Transform3D or Projection; bridge/src/gdnc_runtime_assign.cpp: assign_counted()"),
+    ("engine_variant_reference", "core/variant/variant.cpp", "block", r"^void Variant::reference\(", "bridge/src/gdnc_runtime_assign.h: assign() of an int, bool or a value held in place (trivial_type()); bridge/src/gdnc_runtime_conversions.h: float"),
+    ("engine_variant_assign", "core/variant/variant.cpp", "block", r"^void Variant::operator=\(const Variant &p_variant\)", "bridge/src/gdnc_runtime_assign.h: assign() of a Transform2D, AABB, Basis, Transform3D or Projection; bridge/src/gdnc_runtime_assign.cpp: assign_counted()"),
     # A Callable or Signal of an object and a name built where the Variant holds it, its type written after.
     ("engine_variant_from_callable", "core/variant/variant.cpp", "block", r"^Variant::Variant\(const Callable &p_callable\)", "bridge/src/gdnc_runtime_calls.cpp: object_and_name()"),
     ("engine_variant_from_signal", "core/variant/variant.cpp", "block", r"^Variant::Variant\(const Signal &p_callable\)", "bridge/src/gdnc_runtime_calls.cpp: object_and_name()"),
@@ -483,7 +485,7 @@ MIRRORS = [
     ("engine_gdscriptlambdacallable_is_valid", "modules/gdscript/gdscript_lambda_callable.cpp", "block", r"^bool GDScriptLambdaCallable::is_valid\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::is_valid()"),
     ("engine_callable_callp", "core/variant/callable.cpp", "block", r"^void Callable::callp\(", "bridge/src/gdnc_callable.cpp: CompiledCallable::owner, CompiledCallable::call()"),
     ("vm_assert", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSERT\)", "compiler/modules/gdnc/gdnc_emitter_flow.cpp"),
-    ("vm_assign_typed_builtin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSIGN_TYPED_BUILTIN\)", "bridge/src/gdnc_runtime_locals.h: converted_or(); bridge/src/?: assign(Conversion); compiler/modules/gdnc/gdnc_emitter.cpp: store_converted(), conversion_error()"),
+    ("vm_assign_typed_builtin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSIGN_TYPED_BUILTIN\)", "bridge/src/gdnc_runtime_locals.h: converted_or(); bridge/src/gdnc_runtime_assign.h: assign(Conversion); compiler/modules/gdnc/gdnc_emitter.cpp: store_converted(), conversion_error()"),
     ("vm_assign_typed_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ASSIGN_TYPED_SCRIPT\)", "bridge/src/gdnc_runtime_types.cpp"),
     ("vm_await", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_AWAIT\)", "bridge/src/gdnc_coroutine.cpp; bridge/src/gdnc_runtime_locals.h"),
     # Which locals the debugger lists at a line.
@@ -597,10 +599,10 @@ MIRRORS = [
     *[(f"fold_operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b",
        "compiler/modules/gdnc/gdnc_fold.cpp: shifts_out_of_range()") for name in ("ShiftLeft", "ShiftRight")],
     *[(f"fold_color_get_ok_hsl_{part}", "core/math/color.cpp", "block", rf"^float Color::get_ok_hsl_{part}\(",
-       "compiler/modules/gdnc/gdnc_fold.cpp: color_member_uses_cpu()") for part in ("h", "s", "l")],
-    ("fold_color_8bit", "core/math/color.h", "lines:8", r"_FORCE_INLINE_ void set_r8\(", "compiler/modules/gdnc/gdnc_fold.cpp: color_member_uses_cpu()"),
+       "compiler/modules/gdnc/gdnc_fold.cpp: color_member_uses_math_library()") for part in ("h", "s", "l")],
+    ("fold_color_8bit", "core/math/color.h", "lines:8", r"_FORCE_INLINE_ void set_r8\(", "compiler/modules/gdnc/gdnc_fold.cpp: cpu_dependent()"),
     ("fold_color_members", "core/variant/variant_setget.h", "lines:12", r"^SETGET_NUMBER_STRUCT_FUNC\(Color, int64_t, r8,",
-     "compiler/modules/gdnc/gdnc_fold.cpp: color_member_uses_cpu()"),
+     "compiler/modules/gdnc/gdnc_fold.cpp: color_member_uses_math_library(), cpu_dependent()"),
 ]
 
 # Engine functions GDNC's sources name without reproducing them: called, or
@@ -788,6 +790,25 @@ def unwatched():
     return missing
 
 
+PLACE = re.compile(r"\b((?:bridge|compiler|tools|tests)/[\w./*?]+)")
+
+
+def lost_places(entries):
+    """The functions the ``entries``' notes on GDNC's copy (`<file>: name()`, a
+    file may be a pattern) name that are not in that file: moved or renamed."""
+    lost = []
+    for name, _, _, _, copy in entries:
+        parts = PLACE.split(copy)
+        if len(parts) == 1:
+            lost.append(f"{name}: no file in \"{copy}\"")
+        for place, note in zip(parts[1::2], parts[2::2]):
+            text = "\n".join(path.read_text() for path in REPO.glob(place.rstrip(".")) if path.is_file())
+            if not text:
+                lost.append(f"{name}: no file {place}")
+            lost += [f"{name}: no {function}() in {place}" for function in re.findall(r"(\w+)\(\)", note) if text and not re.search(rf"\b{function}\b", text)]
+    return lost
+
+
 def extract(text, selector, pattern):
     """The snippet of ``text`` that ``selector`` and ``pattern`` select (see MIRRORS), or None if the pattern matches no line."""
     if selector == "file":
@@ -894,6 +915,9 @@ def check():
     for wrong in engine_error_mismatches():
         failures += 1
         print(f"ENGINE ERROR {wrong}")
+    for lost in lost_places(MIRRORS):
+        failures += 1
+        print(f"LOST {lost} (moved or renamed? correct the entry)")
     for name, files in unwatched():
         failures += 1
         print(f"UNWATCHED {name}: named in {', '.join(files)}; add a MIRRORS entry for the engine code copied (or NOT_COPIES, saying why it is not a copy)")
@@ -928,6 +952,9 @@ def self_test():
     assert len({entry[0] for entry in MIRRORS}) == len(MIRRORS), "duplicate names"
     for entry in MIRRORS:
         assert current(entry) is not None, f"{entry[0]}: not found in {entry[1]}"
+    here = "tools/mirror_check.py"
+    assert lost_places([("a", "", "", "", f"{here}: self_test(), main(); tools/mirror_*.py: check()")]) == []
+    assert len(lost_places([("a", "", "", "", f"{here}: self_test(), no" + "_such()"), ("b", "", "", "", "tools/none.py: main()"), ("c", "", "", "", "main()")])) == 3
     assert macro_call('ERR_FAIL_V_MSG(f(a, b), R"*(x, "y")*" + g());', 0) == ("ERR_FAIL_V_MSG", ["f(a, b)", 'R"*(x, "y")*" + g()'])
     assert macro_call('ERR_CONTINUE(!d.has("n,"));', 0) == ("ERR_CONTINUE", ['!d.has("n,")'])
     assert first_text('R"*(x "y")*"') == 'x \\"y\\"' and first_text('vformat("a\\"b %s", c)') == 'a\\"b %s'

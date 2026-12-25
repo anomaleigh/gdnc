@@ -21,9 +21,12 @@ gem (50 gold) gem
 actor says hello false
 orc says grr (hello) true
 ["Item:Resource", "Inventory:RefCounted", ":Node"]
-["Actor=res://actor.gd", "Enemy=res://enemy.gd", "Inventory=res://inventory.gd", "Item=res://item.gd", "Marker=res://marker.gd"]
-["call_stack:92", "_ready:65"]
+["Actor=res://actor.gd", "Enemy=res://enemy.gd", "Inventory=res://inventory.gd", "Item=res://item.gd", "Marker=res://marker.gd", "OwnResource=res://own_resource/named.gd"]
+["call_stack:100", "_ready:65"]
 0 sword (10 gold), shield (7 gold), bow (12 gold) true 7
 1
+2 3 [3, [true, true, true], true, 2, true, true] 3
+[2, 3, [3, [true, true, true], true, 2, true, true], 3]
+[3, [true, true, true], true, 2, true, true] true
 after a frame, score 100
-["call_stack:92", "_ready:78"]
+["call_stack:100", "_ready:86"]

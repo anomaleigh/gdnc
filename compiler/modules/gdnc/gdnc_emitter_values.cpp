@@ -178,7 +178,9 @@ String ScriptEmitter::constant_expr(const Variant &p_value) {
 			}
 			const Resource *resource = Object::cast_to<Resource>(p_value.get_validated_object());
 			if (resource != nullptr && resource->get_path().begins_with("res://")) {
-				return intern("resource", "Variant", "gdnc::intern_resource", resource->get_path());
+				const String path = resource->get_path();
+				const bool cyclic = loads_script(project, path.get_slice("::", 0), ir.script_path);
+				return first_use("resource", "resource:" + path, path, vformat("return gdnc::intern_resource(%s%s);", c_string(path), cyclic ? ", true" : "")) + "()";
 			}
 			// An engine class as a value (`var c = JSON`).
 			if (const GDScriptNativeClass *native = Object::cast_to<GDScriptNativeClass>(p_value.get_validated_object())) {
@@ -244,9 +246,8 @@ String ScriptEmitter::container_constant(const Variant &p_value) {
 		}
 		const String accessor = vformat("gdnc_script_%d", project.ids[shared->owner]);
 		shared_declarations.push_back(vformat("namespace %s {\nconst godot::Variant &shared_constant_%d(); // %s\n}\n", accessor, shared->accessor, class_key(shared->owner)));
-		const int n = interned.size();
-		interned.push_back(vformat("const Variant &owned_%d() {\n\tstatic const Variant *value = &%s::shared_constant_%d();\n\treturn *value;\n}\n", n, accessor, shared->accessor));
-		expr = vformat("owned_%d()", n);
+		const String owner = vformat("%s::shared_constant_%d()", accessor, shared->accessor);
+		expr = first_use("owned", "owned:" + owner, String(), vformat("return &%s;", owner)) + "()";
 	} else {
 		expr = holds_shared_element(p_value) ? String() : embedded_constant(p_value);
 		if (expr.is_empty()) {
@@ -394,16 +395,7 @@ String ScriptEmitter::built_constant(const Variant &p_value) {
 	// Elements are interned before this, so their functions come first.
 	const String code = String("\n\t\t").join(body);
 	const String key = vformat("built:%d:%s", interned.size(), code); // Never another's: container_constant().
-	if (!interned_index.has(key)) {
-		const int n = interned.size();
-		interned_index[key] = n;
-		String text = comment_text(constant_to_text(p_value));
-		if (text.length() > 60) {
-			text = text.substr(0, 60) + "...";
-		}
-		interned.push_back(vformat("const Variant &built_%d() { // %s\n\tstatic const Variant *value = gdnc::intern_value([] {\n\t\t%s\n\t\treturn Variant(value);\n\t}());\n\treturn *value;\n}\n", n, text, code));
-	}
-	return vformat("built_%d()", interned_index[key]);
+	return first_use("built", key, constant_to_text(p_value), code + "\n\t\treturn gdnc::intern_value(value);") + "()";
 }
 
 // Whether a Fold holds an object (a resource, a class, a singleton) or a
@@ -456,10 +448,6 @@ String ScriptEmitter::folded_value(const Ref<Fold> &p_fold, const Variant &p_val
 	if (expr.is_empty()) {
 		return String();
 	}
-	String text = comment_text(fold_to_text(p_fold));
-	if (text.length() > 100) {
-		text = text.substr(0, 100) + "...";
-	}
 	const Variant::Type type = p_value.get_type();
 	const bool scalar = type == Variant::BOOL || type == Variant::INT || type == Variant::FLOAT;
 	const char *convert = type == Variant::BOOL ? "to_bool" : type == Variant::INT ? "to_int" : "to_float";
@@ -469,6 +457,10 @@ String ScriptEmitter::folded_value(const Ref<Fold> &p_fold, const Variant &p_val
 		if (!interned_index.has(key)) {
 			const int n = interned.size();
 			interned_index[key] = n;
+			String text = comment_text(fold_to_text(p_fold));
+			if (text.length() > 100) {
+				text = text.substr(0, 100) + "...";
+			}
 			interned.push_back(vformat("%s folded_%d = {}; // %s\n", cpp, n, text));
 			folded_inits.push_back(vformat("folded_%d = gdnc::%s(%s);", n, convert, expr));
 		}
@@ -483,17 +475,14 @@ String ScriptEmitter::folded_value(const Ref<Fold> &p_fold, const Variant &p_val
 	if (identity != nullptr) {
 		container_exprs.insert(identity, { p_value, vformat("folded_%d()", interned.size()) });
 	}
-	if (!interned_index.has(key)) {
-		const int n = interned.size();
-		interned_index[key] = n;
-		interned.push_back(vformat("const Variant &folded_%d() { // %s\n\tstatic const Variant *value = gdnc::intern_value(%s);\n\treturn *value;\n}\n", n, text, expr));
-		if (fold_runs_code(p_fold) && !loads_this_script(p_fold)) {
-			folded_loads.push_back(vformat("folded_%d();", n));
-		}
+	const bool made = interned_index.has(key);
+	const String read = first_use("folded", key, fold_to_text(p_fold), vformat("return gdnc::intern_value(%s);", expr), 100) + "()";
+	if (!made && fold_runs_code(p_fold) && !loads_this_script(p_fold)) {
+		folded_loads.push_back(read + ";");
 	}
 	// A scalar out of a recipe holding an object: computed on first use,
 	// then converted at each read.
-	return scalar ? vformat("gdnc::%s(folded_%d())", convert, interned_index[key]) : vformat("folded_%d()", interned_index[key]);
+	return scalar ? vformat("gdnc::%s(%s)", convert, read) : read;
 }
 
 // A Variant expression computing `p_fold` as replay_fold() does, or an
@@ -653,12 +642,7 @@ String ScriptEmitter::cached_string(const String &p_text) {
 String ScriptEmitter::cached_method_callable(const String &p_object, const StringName &p_method) {
 	const String method = cached_name(p_method);
 	const String key = "method_callable:" + p_object + ":" + method;
-	if (!interned_index.has(key)) {
-		const int n = interned.size();
-		interned_index[key] = n;
-		interned.push_back(vformat("const Variant &method_callable_%d() {\n\tstatic const Variant *value = gdnc::intern_value(gdnc::method_callable(%s, %s));\n\treturn *value;\n}\n", n, p_object, method));
-	}
-	return vformat("method_callable_%d()", interned_index[key]);
+	return first_use("method_callable", key, String(), vformat("return gdnc::intern_value(gdnc::method_callable(%s, %s));", p_object, method)) + "()";
 }
 
 // An expression for the NodePath constant `p_text` (`$Label`, `^"a/b"`),
@@ -673,6 +657,22 @@ String ScriptEmitter::cached_node_path(const String &p_text) {
 		interned.push_back(vformat("const Variant &node_path_%d() {\n\tstatic const Variant *value = gdnc::intern_value(NodePath(%s));\n\treturn *value;\n}\n", n, string));
 	}
 	return vformat("node_path_%d()", interned_index[key]);
+}
+
+// The name of the accessor of a constant whose making may run the project's
+// code (gdnc::FirstUse), one per `p_key`: `p_make` is the C++ body returning
+// it, `p_text` what it is, for a comment of at most `p_length` characters.
+String ScriptEmitter::first_use(const char *p_prefix, const String &p_key, const String &p_text, const String &p_make, int p_length) {
+	if (!interned_index.has(p_key)) {
+		const int n = interned.size();
+		interned_index[p_key] = n;
+		String text = comment_text(p_text);
+		if (text.length() > p_length) {
+			text = text.substr(0, p_length) + "...";
+		}
+		interned.push_back(vformat("const Variant &%s_%d() {%s\n\tstatic gdnc::FirstUse held;\n\treturn held.get([]() -> const Variant * {\n\t\t%s\n\t});\n}\n", p_prefix, n, text.is_empty() ? String() : " // " + text, p_make));
+	}
+	return vformat("%s_%d", p_prefix, interned_index[p_key]);
 }
 
 String ScriptEmitter::intern(const char *p_prefix, const char *p_type, const char *p_function, const String &p_text) {
@@ -839,13 +839,7 @@ bool ScriptEmitter::is_own_inner_class(int p_script) const {
 // loaded resource for a script file, and for an inner class, which has
 // no file, one the bridge creates once (gdnc::intern_compiled_script()).
 String ScriptEmitter::inner_script_expr(int p_script) {
-	const String key = vformat("inner:%d", p_script);
-	if (!interned_index.has(key)) {
-		const int n = interned.size();
-		interned_index[key] = n;
-		interned.push_back(vformat("const Variant &inner_script_%d() { // %s\n\tstatic const Variant *value = gdnc::intern_compiled_script(&gdnc_script_%d::class_info);\n\treturn *value;\n}\n", n, comment_text(project.classes[p_script].path), project.ids[p_script]));
-	}
-	return vformat("inner_script_%d()", interned_index[key]);
+	return first_use("inner_script", vformat("inner:%d", p_script), project.classes[p_script].path, vformat("return gdnc::intern_compiled_script(&gdnc_script_%d::class_info);", project.ids[p_script])) + "()";
 }
 
 // An ArgDesc initialiser (class_info.h) for a parameter, return value or
@@ -933,7 +927,6 @@ bool ScriptEmitter::is_script_type(const GDScriptDataType &p_type) {
 	return p_type.kind == GDScriptDataType::SCRIPT || p_type.kind == GDScriptDataType::GDSCRIPT;
 }
 
-// The static variable `p_name` of project script `p_script`, or nullptr.
 // The static variable `p_name` as `p_script` sees it (its own or a
 // base's), with the class that declares it in `r_script`.
 const IRMember *ScriptEmitter::find_static(int p_script, const String &p_name, int &r_script) const {

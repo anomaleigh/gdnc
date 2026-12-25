@@ -5,16 +5,37 @@
 
 #include "gdnc_runtime_calls.h"
 
+#include <atomic>
+
 namespace gdnc {
 
-// Loads a resource.
-godot::Ref<godot::Resource> load_resource(const char *p_path);
+// A constant generated code makes when it is first read (a function-local
+// static of its accessor). Not a static the C++ compiler initialises: making
+// one may run the project's code (a setter as a resource loads, a script's
+// static initialisers), and that code may read the same constant, on this
+// thread or on one this thread waits for. C++ aborts on the first and hangs
+// on the second. Here each of those reads makes the constant too, and all
+// keep the first one made.
+class FirstUse {
+	std::atomic<const godot::Variant *> held{ nullptr };
+
+	[[gnu::cold]] const godot::Variant &make(const godot::Variant *(*p_make)());
+
+public:
+	const godot::Variant &get(const godot::Variant *(*p_make)()) {
+		const godot::Variant *value = held.load(std::memory_order_acquire);
+		return value != nullptr ? *value : make(p_make);
+	}
+};
 
 // A resource constant (a preload, another script of the project), loaded
 // on first use and held until clear_constants(), as the interpreter holds
-// its constants. Generated code keeps the pointer in a function-local
-// static, so the resource is looked up once, not on every use.
-const godot::Variant *intern_resource(const char *p_path);
+// its constants. Code the load itself runs gets the very object being
+// loaded, as GDScriptAnalyzer::reduce_preload() gives it, or null where the
+// engine does not let an extension reach it yet (docs/debugging.md): that
+// null is never kept (FirstUse). `p_cyclic`: loading it may load the script
+// that holds it, so finding it being loaded is no error to report.
+const godot::Variant *intern_resource(const char *p_path, bool p_cyclic = false);
 // The engine singleton `p_name` (`Time`, `Input`...), looked up once and kept until clear_constants().
 const godot::Variant *intern_singleton(const char *p_name);
 

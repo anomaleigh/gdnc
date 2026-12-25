@@ -543,8 +543,8 @@ func _emscripten_in(folder: String) -> PackedStringArray:
 ## process id in `pid`), waiting while another gdnc process builds the
 ## project: builds share the generated code, the object files and zig's
 ## cache. The folder is made with its id under another name and renamed into
-## place, so a lock always has its id. One whose process is gone (a killed
-## build) is taken over (_take_over()).
+## place, so a lock always has its id. One whose build is gone (killed, or
+## the machine switched off) is taken over (_take_over()).
 func _lock_build(cache: String) -> bool:
 	DirAccess.make_dir_recursive_absolute(cache)
 	var lock := cache.path_join("build.lock")
@@ -592,13 +592,13 @@ func _take_over(lock: String) -> bool:
 	var id := "pid" if ids.has("pid") else ids[0]
 	# The process holding the lock, or the one taking it over.
 	var process := _read_quietly(lock.path_join(id)) if id == "pid" else id.get_extension()
-	if process.is_valid_int() and _process_exists(process.to_int()):
+	if process.is_valid_int() and _build_runs(process.to_int()):
 		return false
 	var aside := lock.path_join("pid.%d" % OS.get_process_id())
 	if DirAccess.rename_absolute(lock.path_join(id), aside) != OK:
 		return false  # Another build moved it first.
 	var holder := _read_quietly(aside)
-	if holder.is_valid_int() and _process_exists(holder.to_int()):
+	if holder.is_valid_int() and _build_runs(holder.to_int()):
 		DirAccess.rename_absolute(aside, lock.path_join("pid"))
 		return false
 	DirAccess.remove_absolute(aside)
@@ -623,14 +623,23 @@ func _stopped() -> bool:
 	return true
 
 
-## Whether process `pid` runs (OS.is_process_running() knows only this
-## process's children).
-func _process_exists(pid: int) -> bool:
+## Whether process `pid` runs and is a compiler, by its program's name: the
+## system may have given the id of a build long gone to another program since,
+## which a build would wait for as long as that runs.
+## (OS.is_process_running() knows only this process's children.)
+func _build_runs(pid: int) -> bool:
+	var program := OS.get_executable_path().get_file()
+	var output := []
 	if OS.get_name() == "Windows":
-		var output := []
 		OS.execute("tasklist", ["/FI", "PID eq %d" % pid, "/NH", "/FO", "CSV"], output)
-		return "".join(output).contains("\"%d\"" % pid)
-	return OS.execute("kill", ["-0", str(pid)]) == 0
+		return "".join(output).to_lower().contains("\"%s\",\"%d\"" % [program.to_lower(), pid])
+	if OS.execute("kill", ["-0", str(pid)]) != 0:
+		return false
+	# Without an answer (a `ps` that lacks these options), taken for a build.
+	if OS.execute("ps", ["-p", str(pid), "-o", "comm="], output) != 0:
+		return true
+	# macOS gives the whole path, Linux the name's first 15 characters.
+	return "".join(output).strip_edges().get_file().left(15) == program.left(15)
 
 
 ## Gives back the lock _lock_build() took.
@@ -1496,13 +1505,9 @@ func _drop_coff_symbols(path: String) -> String:
 	var table := data.decode_u32(pe + 12)
 	if table == 0:
 		return ""
-	var file := FileAccess.open(path, FileAccess.WRITE)
-	if file == null:
-		return "cannot write " + path
 	data.encode_u32(pe + 12, 0)  # PointerToSymbolTable
 	data.encode_u32(pe + 16, 0)  # NumberOfSymbols
-	file.store_buffer(data.slice(0, table))
-	return ""
+	return _write_library(path, data.slice(0, table))
 
 
 ## Mach-O: removes the names of the local symbols `strip -x` keeps (private
@@ -1547,11 +1552,18 @@ func _blank_local_names(path: String) -> String:
 				end = other_start
 		for i in range(start, end):
 			data[i] = 0
+	return _write_library(path, data)
+
+
+## Writes the library `path` anew; returns an error, or "". A full disk cuts
+## a file short without an error: a library cut short would ship.
+func _write_library(path: String, data: PackedByteArray) -> String:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return "cannot write " + path
 	file.store_buffer(data)
-	return ""
+	file.close()
+	return "" if FileAccess.get_file_as_bytes(path).size() == data.size() else "cannot write " + path
 
 
 ## The compiled functions of the generated C++ in `emit_dir`, by script and

@@ -362,12 +362,6 @@ bool ScriptEmitter::emit_call_builtin_type_static(const IROp &p_op) {
 	return true;
 }
 
-// An engine utility function (print, floor, lerp...) through godot-cpp.
-// The interpreter's argument checks, in debug builds, for an engine
-// utility call it does not validate at compile time (write_call_utility()
-// in gdscript_byte_codegen.cpp: a variadic function, or arguments not all
-// of the declared builtin types); gdnc::utility_argument_error() has the
-// checks. Calls through GDExtension report no errors of their own.
 // Typed ints and floats pass every check of the functions taking Variants
 // (variant_utility_checks(), watched: utility_check_*) but lerp()'s, which
 // wants its first two of one type; and any typed parameter's.
@@ -391,6 +385,11 @@ static bool numbers_pass_check(const Vector<IRAddress> &p_args, const String &p_
 	return p_name != "lerp" || p_args[0].type.builtin_type == p_args[1].type.builtin_type;
 }
 
+// The interpreter's argument checks, in debug builds, for an engine
+// utility call it does not validate at compile time (write_call_utility()
+// in gdscript_byte_codegen.cpp: a variadic function, or arguments not all
+// of the declared builtin types); gdnc::utility_argument_error() has the
+// checks. Calls through GDExtension report no errors of their own.
 void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &p_name) {
 	const Vector<IRAddress> &args = list(p_op, "args");
 	// As write_call_utility() decides (watched: codegen_write_call_utility):
@@ -674,6 +673,7 @@ bool ScriptEmitter::emit_decimal_length(int p_start) {
 	return true;
 }
 
+// An engine utility function (print, floor, lerp...) through godot-cpp.
 bool ScriptEmitter::emit_call_utility(const IROp &p_op) {
 	const String name = text(p_op, "function");
 	for (int i = 0; i < name.length(); i++) {

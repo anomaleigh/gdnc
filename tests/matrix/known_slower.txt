@@ -52,6 +52,7 @@ object_method_get_class_self_t 2.36  # as object_method_get_class_counted_t
 object_method_get_class_self_u 1.28  # as object_method_get_class_counted_t
 object_method_get_method_list_self_t 1.26  # as object_method_has_signal_self_t
 object_method_get_method_list_self_u 1.22  # as object_method_has_signal_self_t
+object_method_get_signal_list_self_t 1.05  # as object_method_has_signal_self_t (12-24, four runs)
 object_method_get_signal_list_self_u 1.06  # as object_method_has_signal_self_t
 object_method_has_signal_self_t 1.79  # the engine asks the compiled script through ScriptExtension's virtual call (Object::has_signal() -> has_script_signal(), get_method_list()/get_signal_list() -> GDNCScript's lists), where GDScript answers in the engine (verified 12-13)
 object_method_has_signal_self_u 1.53  # as object_method_has_signal_self_t
@@ -105,7 +106,9 @@ op_float_pow_float_t 1.12  # `**`: the engine's evaluator (Math::pow: platform m
 op_float_pow_int_t 1.12  # `**`: the engine's evaluator (Math::pow: platform maths, not copied)
 op_int_pow_float_t 1.09  # `**`: the engine's evaluator (Math::pow: platform maths, not copied)
 op_int_pow_int_t 1.15  # `**`: the engine's evaluator (Math::pow: platform maths, not copied)
+set_Color_g8_u 1.07  # emitted code identical to set_Color_b8_u's and a8's (level): 1.00 or 1.07x from run to run, where the code is placed (12-24)
 set_Color_h_t 1.18  # Color's computed members: the engine's setter through its pointer, where the interpreter calls the validated one; not copied inline: the HSV/8-bit conversions chain multiplies and adds that the engine's own builds may fuse differently (as noted for clamp() in emit_value_method())
+set_Color_r8_u 1.07  # as set_Color_g8_u
 set_Color_s_t 1.10  # Color's computed members: the engine's setter through its pointer, where the interpreter calls the validated one; not copied inline: the HSV/8-bit conversions chain multiplies and adds that the engine's own builds may fuse differently (as noted for clamp() in emit_value_method())
 set_Color_v_t 1.07  # Color's computed members: the engine's setter through its pointer, where the interpreter calls the validated one; not copied inline: the HSV/8-bit conversions chain multiplies and adds that the engine's own builds may fuse differently (as noted for clamp() in emit_value_method())
 set_Vector4i_w_u 1.08  # level alone (1.00x, 9 runs, 12-20) and 1.08x only beside set_Vector4i_w_t and set_Vector4_w_u: its emitted code is set_Vector4i_z_u's (level) with the other name, the engine's Variant::set_named() through the interface; the placement of the build, not the code

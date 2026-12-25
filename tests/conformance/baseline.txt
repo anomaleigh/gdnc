@@ -264,6 +264,7 @@ PASS res://gdnc/operators_and_keywords.gd
 PASS res://gdnc/ordered_sum.gd
 PASS res://gdnc/output_and_random.gd
 PASS res://gdnc/overridden_calls.gd
+PASS res://gdnc/own_script_static.gd
 PASS res://gdnc/own_signal_emit.gd
 PASS res://gdnc/packed_arguments.gd
 PASS res://gdnc/packed_array_results.gd

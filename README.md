@@ -180,26 +180,26 @@ there were then. Each is compared between a compiled and an interpreted
 export made with Godot's official template (in the iOS simulator, with
 Godot's engine built for it from the same source). No test failed; the rest
 are set aside, as explained below. Checked against Godot 4.8 stable on
-2026-12-14 to 2026-12-24.
+2026-12-14 to 2026-12-25.
 
 | Platform | Architecture | Built | Run here | Debug conformance | Release conformance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 613/613 | 610/613 | done |
+| macOS | arm64 | yes | yes | 614/614 | 611/614 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | — | done |
-| Linux | x86-64 | yes | yes (Docker) | 607/607 | 603/613 | done |
+| Linux | x86-64 | yes | yes (Docker) | 607/607 | 604/614 | done |
 | Linux | arm64 | yes | yes (Docker) | 607/607 | 610/613 | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 607/607 | 603/613 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 607/607 | 604/614 | done |
 | Linux | arm32 | yes | yes (Docker, emulated) | 607/607 | 518/608 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 612/613 | 602/613 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 613/614 | 603/614 | done |
 | Windows | arm64 | yes | not yet | — | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 612/613 | 602/613 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 613/614 | 603/614 | done |
 | Android | arm64 | yes | yes (emulator, Android 15) | 572/573 | 499/573 | done |
 | Android | arm32, x86-64, x86 | yes | no | — | — | built only |
 | iOS | arm64 | device and simulator | yes (simulator) | 613/613 | 610/613 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | — | built only |
-| Web | single-threaded | yes | yes (headless Chrome, macOS) | 601/608 | 596/613 | done |
-| Web | multi-threaded | yes | yes (headless Chrome, macOS) | 606/608 | 601/613 | done |
+| Web | single-threaded | yes | yes (headless Chrome, macOS) | 601/608 | 597/614 | done |
+| Web | multi-threaded | yes | yes (headless Chrome, macOS) | 606/608 | 602/614 | done |
 
 "Built only" means the GDNC library is checked for its format,
 architecture and dependencies (`tools/phase5_check.py`,

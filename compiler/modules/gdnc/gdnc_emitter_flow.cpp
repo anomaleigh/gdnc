@@ -1096,13 +1096,7 @@ String ScriptEmitter::typed_example(const GDScriptDataType &p_type, bool &r_scri
 		}
 		make = vformat("gdnc::typed_example(%s, %s)", element_type(key), element_type(value));
 	}
-	const String key = "typed_example:" + make;
-	if (!interned_index.has(key)) {
-		const int n = interned.size();
-		interned_index[key] = n;
-		interned.push_back(vformat("const Variant &typed_example_%d() {\n\tstatic const Variant *value = gdnc::intern_value(%s);\n\treturn *value;\n}\n", n, make));
-	}
-	return vformat("typed_example_%d", interned_index[key]);
+	return first_use("typed_example", "typed_example:" + make, String(), vformat("return gdnc::intern_value(%s);", make));
 }
 
 // The check that `p_value` is exactly the typed container `p_type`

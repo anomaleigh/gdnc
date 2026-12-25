@@ -60,6 +60,7 @@ const struct NameTaking {
 	{ "has_node_and_resource", 0 },
 	{ "track_set_path", 1 },
 	{ "track_insert_key", 2 }, // A method track's key: { "method": name, "args": [] }.
+	{ "track_set_key_value", 2 }, // The same.
 	{ "add_property", 0 }, // SceneReplicationConfig.
 	{ "set_advance_expression", 0 }, // Names members of the tree's base node.
 	{ "call_recursive", 0 }, // TreeItem.

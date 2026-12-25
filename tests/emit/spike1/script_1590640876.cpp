@@ -16,8 +16,10 @@ namespace {
 const char *const SCRIPT_PATH = "res://main.gd";
 
 const Variant &resource_0() { // res://counter.gd
-	static const Variant *value = gdnc::intern_resource("res://counter.gd");
-	return *value;
+	static gdnc::FirstUse held;
+	return held.get([]() -> const Variant * {
+		return gdnc::intern_resource("res://counter.gd");
+	});
 }
 
 const gdnc::StringConstant &string_1() { // Label

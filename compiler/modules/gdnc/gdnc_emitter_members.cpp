@@ -573,9 +573,6 @@ bool ScriptEmitter::emit_own_signal(const IROp &p_op) {
 	return true;
 }
 
-// The op that calls `emit()`, its result unused, on the Signal that op
-// `p_index` reads into a temporary, where nothing between them touches
-// that temporary or branches; -1 otherwise, and in coroutines.
 // The set_named after get_named `p_index` of `p_object` on the same
 // object, if every op between is arithmetic or an assignment of native
 // values that leaves the object's variable alone; or -1.
@@ -601,6 +598,9 @@ int ScriptEmitter::property_set_after(int p_index, const IRAddress &p_object) {
 	return -1;
 }
 
+// The op that calls `emit()`, its result unused, on the Signal that op
+// `p_index` reads into a temporary, where nothing between them touches
+// that temporary or branches; -1 otherwise, and in coroutines.
 int ScriptEmitter::own_signal_emit_call(int p_index) {
 	const IRAddress &signal = address(function->ops[p_index], "target");
 	if (coroutine || signal.mode != Address::TEMPORARY) {
