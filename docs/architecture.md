@@ -76,6 +76,12 @@ source.
     first use for anything else. A step the engine checks in debug builds
     only gives the value Godot gave here in debug builds and is computed in
     release builds (`gdnc_debug_checks.gen.h`, from `mirror_check.py`).
+  - `gdnc_self_members.*`: `self.x = v`, recorded as a lookup by name, made
+    a plain write of the variable where that gives the same. Where code run
+    since the function began may have freed or changed `self`, the emitter
+    tests that first (`ScriptEmitter::running_self()`).
+  - `gdnc_recursion.*`: which functions may call themselves: release builds
+    count the depth of those, to stop where Godot does.
   - `gdnc_emitter.*`: IR to C++. One translation unit per script, plus a
     header for what other scripts may call directly. Typed values become
     plain C++ values; untyped ones stay `Variant`. A typed local array of
@@ -219,8 +225,8 @@ adds their lines to the `.gdextension` (`add_export_libraries()` in
    into one fat Mach-O file, and iOS and visionOS write the device and
    simulator builds as one `.xcframework`.
 5. **Package.** Godot's own export ships the library. GDNC's export plugin
-   drops the `.gd` files (leaving a `.gd.remap` for each, so a listing of
-   the folder is unchanged), replaces built-in scripts with stand-ins, and
+   drops the `.gd` files (leaving a file with no code for each, so a listing
+   of the folder is unchanged), replaces built-in scripts with stand-ins, and
    adds the `gdnc` feature tag.
 6. **Run.** The game loads the library. The bridge registers each
    `ClassInfo`, and its loader serves a compiled `GDNCScript` wherever a

@@ -28,6 +28,20 @@ public:
 	}
 };
 
+// A load of a file by compiled code, as long as this lives; `again` if this
+// thread is in one of the same file already (load_quietly()).
+class ResourceLoad {
+public:
+	const bool again;
+	explicit ResourceLoad(const godot::String &p_path);
+	~ResourceLoad();
+};
+
+// GDScript's load(): null, with no error, for a resource this thread is loading.
+godot::Variant load_quietly(const godot::String &p_path);
+// An interpreted script whose wait(completed: Signal) awaits it
+// (hand_out_state()); null without the GDScript module.
+const godot::Variant *interpreted_waiter();
 // A resource constant (a preload, another script of the project), loaded
 // on first use and held until clear_constants(), as the interpreter holds
 // its constants. Code the load itself runs gets the very object being

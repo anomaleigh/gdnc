@@ -139,10 +139,12 @@ struct ClassInfo {
 	MethodFn implicit_ready = nullptr;
 	// Static variables live in a heap struct per script (`Statics` in the
 	// generated header). static_create allocates it with zero values when the
-	// script is registered, so code can always reach it; static_free frees
-	// it in clear_registry(), while Variants can still be destroyed.
-	void (*static_create)() = nullptr;
-	void (*static_free)() = nullptr;
+	// script is registered, so code can always reach it, and returns the one
+	// it replaces (null then); static_free frees that one, releasing its
+	// values in order, which may run code that reads the new one (null: the
+	// current one, for clear_registry(), while Variants can be destroyed).
+	void *(*static_create)() = nullptr;
+	void (*static_free)(void *p_statics) = nullptr;
 	// Runs the script's @static_initializer (the static variables' initial
 	// values, then _static_init()), or nullptr if it has none. Called once,
 	// by ensure_static_init().
@@ -190,10 +192,15 @@ struct ClassInfo {
 	// script naming classes or singletons a game's engine may lack, one for each set
 	// of them missing where its analysis fails: the names, comma-separated,
 	// \x1f, then the analyser's errors where they are missing, each its
-	// line, \x1e and its message, separated by \x1d (fails_to_load_here()).
+	// line, \x1e and its message, separated by \x1d, then \x1f and the
+	// resources that analysis loads first, separated by \x1d
+	// (fails_to_load_here()).
 	// And, in order
 	// among them, "R" then the path of each resource the script preloads,
-	// which GDScript's analyser loads as the script loads (print_load_errors()).
+	// which GDScript's analyser loads as the script loads (print_load_errors()),
+	// or, for one whose load may load this script, "C" and the files that load
+	// asks for that may be loading already, separated by \x1f, itself last
+	// (load_circle()).
 	std::vector<const char *> load_errors;
 	// Computes the constants GDScript's analyser reads from the scripts of
 	// preloaded resources (`const SPEED = DATA.speed`), once, as the script
@@ -204,6 +211,8 @@ struct ClassInfo {
 	// initialiser): read without its lock, as code creating typed Arrays or
 	// lambdas asks for it often. release_scripts() clears it.
 	mutable std::atomic<const godot::Variant *> interned_script{ nullptr };
+	// How many more new instances look for the scenes keep_circles() keeps.
+	mutable std::atomic<uint8_t> circle_checks{ 0 };
 };
 
 struct CompiledClass;
@@ -290,7 +299,8 @@ struct CompiledClass {
 	mutable uint8_t static_init_state = 0;
 	mutable bool statics_defaulted = false; // default_statics() ran.
 	// Loaded, by the resource loader or as a dependency (first_load()).
-	mutable bool loaded = false;
+	// Its place in the order the scripts loaded in, from 1; 0 if it has not.
+	mutable uint32_t loaded = 0;
 	// `methods` and `properties` again, keyed by each name's identity
 	// (name_id()), for the calls the engine makes into scripts: hashing or
 	// comparing a godot-cpp StringName is an engine call each, looking up an
@@ -402,6 +412,31 @@ void ensure_static_init(const CompiledClass *p_compiled);
 // dependency, and on a load that ignores the cache; other loads find it.
 bool first_load(const CompiledClass *p_compiled);
 
+// The resource loader's load of a script, as long as this lives: a file
+// asking for the script meanwhile fails to load (load_circle()).
+class ScriptLoad {
+	const CompiledClass *compiled;
+	const size_t own_waiting; // This thread's, without another's (initialised_later()).
+
+public:
+	explicit ScriptLoad(const CompiledClass *p_compiled);
+	~ScriptLoad();
+};
+
+// The resource loader asks for the loader of a file, on the thread that loads
+// it (load_circle()).
+void loads_file(const godot::String &p_file);
+
+// Holds the scenes that were loading the script when it preloaded them, once
+// they have loaded, as GDScript's constants do from the start. The script's new
+// instances ask: a scene's nodes are made after its load, and it may be let go
+// right after.
+void keep_circles(const ClassInfo *p_info);
+
+// Whether this thread is loading what the script depends on or preloads, and
+// initialises it after.
+bool initialised_later(const CompiledClass *p_compiled);
+
 // Prints what Godot printed compiling the script (ClassInfo::load_errors),
 // as it does each time it loads or reloads it; with `p_preload` (its first
 // load), loading its preloaded resources among them, as GDScript's analyser
@@ -442,6 +477,10 @@ enum LoadFailurePrint {
 };
 bool fails_to_load_here(const CompiledClass *p_compiled, const godot::String &p_path, LoadFailurePrint p_print);
 
+// Whether the file `p_class` (a script's class or an inner one) is in fails
+// to load so: its script object then has no members.
+bool script_failed(const ClassInfo *p_class);
+
 // What recompiling a script cancels (GDScriptCompiler::_prepare_compilation()
 // for the class, then each inner class): the coroutines of their functions
 // waiting at an await (cancel_suspended()).
@@ -459,21 +498,33 @@ bool initialising_here(const CompiledClass *p_compiled);
 void reload_class(const CompiledClass *p_compiled);
 
 // The GDNCScript of a compiled class, as a Variant: for a script, the one
-// the resource loader returns for its path; for an inner class, which has no
-// file, one created on first use and kept until release_scripts(). The
-// pointer stays valid until then.
+// the resource loader returns for its path, loaded here if it was not yet;
+// for an inner class, which has no file, one created on first use. Kept until
+// release_scripts(); the pointer stays valid until then. While static
+// variables get their types' empty values, a script is only made: it loads as
+// a dependency of theirs.
 const godot::Variant *intern_compiled_script(const ClassInfo *p_info);
 
-// Records `p_script`, which the resource loader is returning for the
-// class's path, as intern_compiled_script()'s answer, unless it has one:
-// the class's static initialisation, which runs before the load returns,
-// may need its script (a lambda, a static function as a Callable), and a
-// load of the same path then would fail ("Error loading resource").
-void intern_loaded_script(const ClassInfo *p_info, const godot::Variant &p_script);
+// The same script, made if there is none yet but not loaded, nor in the
+// engine's resource cache, as GDScriptCache::get_shallow_script() makes one.
+const godot::Variant *make_script(const ClassInfo *p_info);
+
+// Puts the class's script, if made, in the engine's resource cache unless its
+// path is there, as GDScriptCache::get_full_script() does once it is loaded.
+void cache_script(const ClassInfo *p_info);
 
 // Releases the scripts intern_compiled_script() created. Call at the start
 // of deinitialisation, while the script language still exists.
 void release_scripts();
+
+// The classes that have loaded, in the order GDScript makes their scripts:
+// by file, as they loaded, each class before its inner classes.
+std::vector<const CompiledClass *> loaded_classes();
+
+// Releases what the static variables hold as the game quits, so that an
+// object held there gets its NOTIFICATION_PREDELETE while its script can
+// still run, as GDScriptLanguage::finish() does.
+void release_statics();
 
 // Frees the registry. Call during deinitialisation, while StringNames can
 // still be destroyed safely.

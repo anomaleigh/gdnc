@@ -17,6 +17,7 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -33,8 +34,8 @@ static std::mutex intern_mutex;
 // table on first use without a lock (GDScriptParser::GDScriptParser()), which
 // the interpreter only reaches holding GDScriptCache's.
 static std::mutex making_mutex;
-// load_quietly()'s script.
-static const Variant *quiet_loader = nullptr;
+static const Variant *quiet_loader = nullptr; // load_quietly()'s script.
+static const Variant *waiter = nullptr; // interpreted_waiter()'s.
 // The class names of the GDScriptNativeClass objects intern_native_class()
 // made, by object ID: debug_type_name() names such a value by its class,
 // as _get_var_type() does, which the object itself cannot tell an extension.
@@ -117,20 +118,48 @@ const Variant &FirstUse::make(const Variant *(*p_make)()) {
 	return *first;
 }
 
+// The files this thread is loading for a constant or a script's load().
+static thread_local std::vector<String> loading;
+
+ResourceLoad::ResourceLoad(const String &p_path) :
+		again(std::find(loading.begin(), loading.end(), p_path) != loading.end()) {
+	loading.push_back(p_path);
+}
+
+ResourceLoad::~ResourceLoad() {
+	loading.pop_back();
+}
+
+// The interpreted script of the functions `p_functions`, made at its first use
+// and kept in `r_script`; null, with an error, without the GDScript module.
+static const Variant *interpreted_helper(const Variant *&r_script, const char *p_functions) {
+	std::lock_guard<std::mutex> making(making_mutex);
+	if (r_script == nullptr) {
+		Ref<Script> script = ClassDBSingleton::get_singleton()->instantiate("GDScript");
+		ERR_FAIL_COND_V_MSG(script.is_null(), nullptr, "The GDScript module is needed.");
+		script->set_source_code(String("extends RefCounted\n") + p_functions);
+		ERR_FAIL_COND_V(script->reload() != OK, nullptr);
+		r_script = intern_value(script);
+	}
+	return r_script;
+}
+
 // GDScript's load(), which returns null without an error for a resource this
 // thread is loading; the ResourceLoader class extensions have prints one.
-static Variant load_quietly(const String &p_path) {
-	{
-		std::lock_guard<std::mutex> making(making_mutex);
-		if (quiet_loader == nullptr) {
-			Ref<Script> script = ClassDBSingleton::get_singleton()->instantiate("GDScript");
-			ERR_FAIL_COND_V_MSG(script.is_null(), Variant(), "The GDScript module is needed to load " + p_path + ".");
-			script->set_source_code("extends RefCounted\nstatic func value(path: String) -> Resource:\n\treturn load(path)\n");
-			ERR_FAIL_COND_V(script->reload() != OK, Variant());
-			quiet_loader = intern_value(script);
-		}
+// On a thread of the engine's pool it finds only those its innermost load
+// asks for, and starts others again, inside themselves, without end
+// (ResourceLoader::_load_complete_inner()): never asked for here.
+Variant load_quietly(const String &p_path) {
+	const ResourceLoad load(p_path);
+	if (load.again) {
+		return Variant();
 	}
-	return Variant(*quiet_loader).call("value", p_path);
+	const Variant *loader = interpreted_helper(quiet_loader, "static func value(path: String) -> Resource:\n\treturn load(path)\n");
+	return loader != nullptr ? Variant(*loader).call("value", p_path) : Variant();
+}
+
+const Variant *interpreted_waiter() {
+	return interpreted_helper(waiter, "static func wait(completed: Signal):\n\treturn await completed\n");
 }
 
 const Variant *intern_resource(const char *p_path, bool p_cyclic) {
@@ -143,7 +172,13 @@ const Variant *intern_resource(const char *p_path, bool p_cyclic) {
 		unfinished_reads = before; // Reads of the code the load ran, not of this constant.
 		return script;
 	}
-	Variant loaded = p_cyclic ? load_quietly(path) : Variant(ResourceLoader::get_singleton()->load(path));
+	Variant loaded;
+	if (p_cyclic) {
+		loaded = load_quietly(path);
+	} else {
+		const ResourceLoad load(path);
+		loaded = ResourceLoader::get_singleton()->load(path);
+	}
 	unfinished_reads = before;
 	if (loaded.get_validated_object() == nullptr) {
 		// Being loaded by this thread: the object itself, once it has its path.
@@ -310,6 +345,7 @@ const StringConstant *intern_protected_string(const unsigned char *p_data, int p
 
 void clear_constants() {
 	quiet_loader = nullptr; // One of the values below.
+	waiter = nullptr;
 	if (native_class_names != nullptr) {
 		memdelete(native_class_names);
 		native_class_names = nullptr;

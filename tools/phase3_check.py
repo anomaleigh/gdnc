@@ -488,6 +488,7 @@ func _ready() -> void:
 	print("gdnc/compiled=", ProjectSettings.get_setting("gdnc/compiled"), " version=", ProjectSettings.get_setting("gdnc/version"))
 	print(ResourceLoader.exists("res://tools/helper.gd"), " ", ResourceLoader.exists("res://shipped.gd"))
 	print(load("res://tools/helper.gd"))
+	print(load("res://script_templates/shared.gd").new().value())
 	var names := PackedStringArray()
 	for entry: Dictionary in ProjectSettings.get_global_class_list():
 		names.append(entry["class"])
@@ -502,6 +503,9 @@ func _ready() -> void:
     # Another project inside this one: the editor skips its folder, so no export ships it.
     "demo/project.godot": "config_version=5\n",
     "demo/broken.gd": "extends Node\n\nfunc broken(:\n",
+    # A template for new scripts, which the editor fills in: never a script itself. The other is one, and ships.
+    "script_templates/Node/basic.gd": "extends _BASE_\nclass_name _CLASS_\n\n\nfunc _ready() -> void:\n_TS_pass\n",
+    "script_templates/shared.gd": "extends RefCounted\n\n\nfunc value() -> int:\n\treturn 5\n",
 }
 
 
@@ -524,7 +528,7 @@ func _initialize() -> void:
 
 def check_excluded_scripts():
     """Scripts an export preset leaves out, or in a folder the editor skips (another project's), are neither
-    compiled nor in the game: a broken one does not fail the export, loading one fails as in the interpreted export of the same preset, with the same output and errors,
+    compiled nor in the game: a broken one does not fail the export, nor does a template for new scripts, loading one fails as in the interpreted export of the same preset, with the same output and errors,
     and a shipped script that needs one fails the export with the interpreter's error for it."""
     project = EXPORTS / "Excluding"
     shutil.rmtree(project, ignore_errors=True)
@@ -567,8 +571,8 @@ def check_excluded_scripts():
             runs[preset] = (output, [message for message in messages if not message.startswith("ERROR: Error loading resource:")])
         if runs["Compiled"] != runs["Interpreted"]:
             raise CheckFailed(f"excluded-scripts: the compiled export differs from the interpreted one\ninterpreted: {runs['Interpreted']}\ncompiled: {runs['Compiled']}")
-        # Neither the left-out script nor its class name exists; the shipped one does.
-        if not {"false true", "<Object#null>", '["Shipped"]'} <= set(runs["Compiled"][0]):
+        # Neither the left-out script nor its class name exists; the shipped one does (as Godot lists it, so does the template's).
+        if not {"false true", "<Object#null>", '["_CLASS_", "Shipped"]', "5"} <= set(runs["Compiled"][0]):
             raise CheckFailed(f"excluded-scripts: a left-out script was found\n{runs['Compiled']}")
         # A shipped script that preloads one, and one that names one's class.
         (project / "uses_helper.gd").write_text('extends RefCounted\n\nconst HELPER = preload("res://tools/helper.gd")\n')
@@ -577,7 +581,8 @@ def check_excluded_scripts():
         app = EXPORTS / "ExcludingBroken.app"
         failed = run([GODOT, "--headless", "--path", str(project), "--export-debug", "Compiled", str(app)], timeout=600)
         output = failed.stdout + failed.stderr
-        expected = ('res://uses_helper.gd:3: Preload file "res://tools/helper.gd" does not exist.', 'res://uses_class.gd:4: Could not find type "Helper" in the current scope.', "leaves out")
+        expected = ('res://uses_helper.gd:3: Preload file "res://tools/helper.gd" does not exist.', 'res://uses_class.gd:4: Could not find type "Helper" in the current scope.', "leaves out",
+                    'SCRIPT ERROR: Parse Error: Preload file "res://tools/helper.gd" does not exist.')
         if failed.returncode == 0 or not all(text in output for text in expected):
             raise CheckFailed(f"excluded-scripts: the export of scripts needing left-out ones did not fail with the interpreter's errors (exit code {failed.returncode})\n{output[-3000:]}")
     finally:
@@ -679,6 +684,235 @@ CLEAN_FILES = {
     "main.tscn": EXCLUDING_FILES["main.tscn"],
     "main.gd": 'extends Node\n\n\nfunc _ready() -> void:\n\tprint("clean")\n\tget_tree().quit()\n',
 }
+
+
+# A game that finds its scripts by listing a folder, as Dialogic finds its animations.
+LISTING_FILES = {
+    "project.godot": CLEAN_FILES["project.godot"],
+    "main.tscn": EXCLUDING_FILES["main.tscn"],
+    "main.gd": """extends Node
+
+
+func _ready() -> void:
+	print(DirAccess.get_files_at("res://effects"))
+	print(ResourceLoader.list_directory("res://effects"))
+	print(DirAccess.get_files_at("res://nothing"), " ", FileAccess.file_exists("res://nothing/empty.gd"), " ", ResourceLoader.exists("res://nothing/empty.gd"))
+	var empty: Script = load("res://nothing/empty.gd")
+	print(empty.can_instantiate(), " ", empty.new() != null)
+	for file in DirAccess.get_files_at("res://effects"):
+		if file.get_extension() in ["gd", "gdc"]:
+			var path := "res://effects/" + file
+			var script: Script = load(path)
+			var made = script.new()
+			print(script.resource_path, " ", script.get_global_name(), " ", made.title(), " ", made is Effect)
+			print(made.get_script() == script, " ", load(path) == script, " ", load(path.get_basename() + ".gd") == script)
+			mistake(made)
+	for file in ["fade.gd", "fade.gdc", "fade.gd.remap", "none.gd", "none.gdc"]:
+		print(file, " ", FileAccess.file_exists("res://effects/" + file), " ", ResourceLoader.exists("res://effects/" + file))
+	print(Fade.new().title(), " ", Fade == load("res://effects/fade.gd"), " ", load("res://effects/fade.gd").resource_path)
+	get_tree().quit()
+
+
+# Its error names the file the value's script was loaded as.
+func mistake(value) -> void:
+	var other: Other = value
+	print(other)
+""",
+    "effect.gd": "class_name Effect\nextends RefCounted\n\n\nfunc title() -> String:\n\treturn \"\"\n",
+    "other.gd": "class_name Other\nextends RefCounted\n",
+    "effects/fade.gd": "class_name Fade\nextends Effect\n\n\nfunc title() -> String:\n\treturn \"fade\"\n",
+    "nothing/empty.gd": "",
+    "effects/slide.gd": "extends Effect\n\n\nfunc title() -> String:\n\treturn \"slide\"\n",
+}
+
+
+def check_script_listing():
+    """A game that lists its scripts' folder and loads what it finds does so compiled as interpreted, for each way a preset exports scripts (docs/exporting.md)."""
+    project = EXPORTS / "Listing"
+    shutil.rmtree(project, ignore_errors=True)
+    try:
+        for name, text in LISTING_FILES.items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(text)
+        shutil.copytree(PROJECT / "bin", project / "bin", ignore=shutil.ignore_patterns("*.dSYM"))
+        # EditorExportPreset's MODE_SCRIPT_TEXT and MODE_SCRIPT_BINARY_TOKENS_COMPRESSED (the default).
+        presets = [(f"{name}{mode}", mode, compiled) for mode in (0, 2) for name, compiled in (("Interpreted", "false"), ("Compiled", "true"))]
+        (project / "export_presets.cfg").write_text("\n".join(
+            EXCLUDING_PRESET.format(index=i, name=name, compile=compiled).replace('export_path=""', f'export_path=""\nscript_export_mode={mode}') for i, (name, mode, compiled) in enumerate(presets)))
+        import_project(project)
+        output = {}
+        for name, _, compiled in presets:
+            app = EXPORTS / f"Listing{name}.app"
+            export(name, app, project=project)
+            if compiled == "true":
+                expect_no_sources(next(app.glob("Contents/Resources/*.pck")))
+            result = run([str(app_binary(app)), "--headless"])
+            output[name] = result.stdout.splitlines()[1:] + result.stderr.replace("GDNC backtrace", "GDScript backtrace").splitlines()
+        for mode in (0, 2):
+            if output[f"Compiled{mode}"] != output[f"Interpreted{mode}"] or "fade" not in "".join(output[f"Compiled{mode}"]):
+                raise CheckFailed("script-listing: the compiled export differs from the interpreted one\n" + "\n".join([f"script_export_mode={mode}", "interpreted:", *output[f"Interpreted{mode}"], "compiled:", *output[f"Compiled{mode}"]]))
+    finally:
+        shutil.rmtree(project, ignore_errors=True)
+    print("PASS script-listing")
+
+
+# A resource that leads back to itself, which Godot's export follows without end (a crash) when a plugin
+# customizes resources: this one stops it at the hundredth time, and says so.
+RING_FILES = {
+    "project.godot": 'config_version=5\n\n[application]\n\nconfig/name="Ring"\nrun/main_scene="res://main.tscn"\n\n[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n',
+    "ring.gd": """@tool
+extends Resource
+
+static var asked := 0
+
+var next: Resource:
+	get:
+		asked += 1
+		if asked == 100:
+			print("ring: followed without end")
+		return self if asked < 100 else null
+""",
+    "main.gd": """extends Node
+
+@export var ring: Resource
+
+
+func _ready() -> void:
+	print("ring: ", ring.next == ring)
+	get_tree().quit()
+""",
+    "main.tscn": """[gd_scene format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="Script" path="res://ring.gd" id="2"]
+
+[sub_resource type="Resource" id="Resource_ring"]
+script = ExtResource("2")
+
+[node name="Main" type="Node"]
+script = ExtResource("1")
+ring = SubResource("Resource_ring")
+""",
+}
+
+
+def check_resource_ring():
+    """A project without built-in scripts, whose resource leads back to itself, exports compiled as it does without GDNC."""
+    project = EXPORTS / "Ring"
+    shutil.rmtree(project, ignore_errors=True)
+    try:
+        project.mkdir(parents=True)
+        for name, text in RING_FILES.items():
+            (project / name).write_text(text)
+        shutil.copytree(PROJECT / "bin", project / "bin", ignore=shutil.ignore_patterns("*.dSYM"))
+        (project / "export_presets.cfg").write_text(EXCLUDING_PRESET.format(index=0, name="Ring", compile="true"))
+        import_project(project)
+        app = EXPORTS / "RingCompiled.app"
+        exported = export("Ring", app, project=project)
+        if "followed without end" in exported.stdout:
+            raise CheckFailed("resource-ring: the export followed a resource that leads back to itself, which crashes the editor")
+        result = run([str(app_binary(app)), "--headless"])
+        if "ring: true\n" not in result.stdout:
+            raise CheckFailed(f"resource-ring: the exported game does not run\n{result.stdout}\n{result.stderr}")
+        expect_clean("resource-ring", result)
+    finally:
+        shutil.rmtree(project, ignore_errors=True)
+    print("PASS resource-ring")
+
+
+DROPPED_FILES = {
+    "project.godot": RING_FILES["project.godot"].replace("Ring", "Dropped"),
+    "holder.tres": """[gd_resource type="Gradient" format=3]
+
+[sub_resource type="GDScript" id="GDScript_empty"]
+
+[resource]
+offsets = PackedFloat32Array(0, 1)
+script = SubResource("GDScript_empty")
+""",
+    "other_base.tres": """[gd_resource type="Gradient" format=3]
+
+[sub_resource type="GDScript" id="GDScript_node"]
+script/source = "extends Node
+"
+
+[resource]
+offsets = PackedFloat32Array(0, 1)
+script = SubResource("GDScript_node")
+""",
+    "main.gd": """extends Node
+
+@export var empty: Gradient
+@export var other_base: Gradient
+
+
+func _ready() -> void:
+	print("dropped: ", empty.get_script(), " ", empty.offsets, " ", other_base.get_script())
+	for child in get_children():
+		print(child.name, " ", child.get_script(), " ", child.has_method("hello") and child.hello())
+	get_tree().quit()
+""",
+    "main.tscn": """[gd_scene format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="Gradient" path="res://holder.tres" id="2"]
+[ext_resource type="Gradient" path="res://other_base.tres" id="3"]
+
+[sub_resource type="GDScript" id="GDScript_empty"]
+
+[sub_resource type="GDScript" id="GDScript_hello"]
+script/source = "extends Node
+func hello(): return true
+"
+
+[node name="Main" type="Node"]
+script = ExtResource("1")
+empty = ExtResource("2")
+other_base = ExtResource("3")
+
+[node name="Empty" type="Node2D" parent="."]
+script = SubResource("GDScript_empty")
+
+[node name="Hello" type="Node" parent="."]
+script = SubResource("GDScript_hello")
+""",
+}
+
+
+def check_empty_builtin_scripts():
+    """A project with built-in scripts without a source, as the editor can leave behind, runs compiled, from source
+    and exported, and prints what it does interpreted; so does one with a built-in script of another base class."""
+    project = EXPORTS / "Dropped"
+    shutil.rmtree(project, ignore_errors=True)
+
+    def said(result):
+        # Not the object IDs, nor the kind of script (docs/debugging.md).
+        lines = [line for line in (result.stdout + result.stderr).splitlines() if line.startswith(("dropped:", "Empty", "Hello", "ERROR", "SCRIPT ERROR"))]
+        return sorted(re.sub(r"<GD(NC)?Script#-?\d+>", "<script>", line) for line in lines)
+
+    try:
+        project.mkdir(parents=True)
+        for name, text in DROPPED_FILES.items():
+            (project / name).write_text(text)
+        shutil.copytree(PROJECT / "bin", project / "bin", ignore=shutil.ignore_patterns("*.dSYM"))
+        (project / "export_presets.cfg").write_text("".join(EXCLUDING_PRESET.format(index=i, name=name, compile=value) for i, (name, value) in enumerate((("Plain", "false"), ("Compiled", "true")))))
+        import_project(project)
+        games = {}
+        for name in ("Plain", "Compiled"):
+            app = EXPORTS / f"Dropped{name}.app"
+            export(name, app, project=project)
+            games[name] = said(run([str(app_binary(app)), "--headless"]))
+        emit_all(project, EXPORTS / "DroppedEmit")
+        build_bridge(EXPORTS / "DroppedEmit", project=project)
+        games["from source, interpreted"] = said(run([GODOT, "--headless", "--path", str(project)]))
+        games["from source, compiled"] = said(run([GODOT, "--headless", "--path", str(project), "--", "--gdnc"]))
+        for one, other in (("Plain", "Compiled"), ("from source, interpreted", "from source, compiled")):
+            if "Hello (res://main.tscn::GDScript_hello):<script> true" not in games[one] or games[one] != games[other]:
+                raise CheckFailed(f"empty-builtin-scripts: {other} differs from {one}\n" + "\n".join(games[one]) + "\n---\n" + "\n".join(games[other]))
+    finally:
+        shutil.rmtree(project, ignore_errors=True)
+        shutil.rmtree(EXPORTS / "DroppedEmit", ignore_errors=True)
+    print("PASS empty-builtin-scripts")
 
 
 def check_clean_export():
@@ -873,6 +1107,9 @@ def main():
         check_apostrophe_path()
         check_warnings_as_errors()
         check_excluded_scripts()
+        check_script_listing()
+        check_resource_ring()
+        check_empty_builtin_scripts()
         check_clean_export()
         check_export_libraries()
         check_build_environment()

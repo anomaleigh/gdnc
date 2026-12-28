@@ -9,7 +9,8 @@
 //     "hit" anywhere keeps `hit`, "stats:hp" keeps `stats` and `hp`); the
 //     emitter reports these;
 //   - the engine calls it: a virtual method of the script's engine class
-//     (`_process`), or one the bridge looks up (`_get`, `_to_string`...);
+//     (`_process`), one the bridge looks up (`_get`, `_to_string`...), or one
+//     it calls on an object of any class (`get_rid`);
 //   - it is a stored variable (@export, @export_storage), a signal, a
 //     class_name or an inner class;
 //   - it appears in a scene or resource (text or binary) or project.godot (connections,

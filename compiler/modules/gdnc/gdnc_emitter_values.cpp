@@ -198,7 +198,7 @@ String ScriptEmitter::constant_expr(const Variant &p_value) {
 			return String();
 		}
 		case Variant::RID:
-			// Only the empty RID() can be a constant; others come from the engine at runtime.
+			// Others come from the engine at runtime: a resource's is a Fold.
 			return RID(p_value).is_valid() ? String() : String("Variant(RID())");
 		case Variant::CALLABLE: {
 			const Callable callable = p_value;
@@ -222,8 +222,15 @@ String ScriptEmitter::constant_expr(const Variant &p_value) {
 			}
 			return String();
 		}
-		case Variant::SIGNAL:
-			return Signal(p_value).is_null() ? String("Variant(Signal())") : String();
+		case Variant::SIGNAL: {
+			const Signal signal = p_value;
+			if (signal.is_null()) {
+				return "Variant(Signal())";
+			}
+			// Of a constant object, folded as Callable() above.
+			const String object = signal.get_object() != nullptr ? constant_expr(Variant(signal.get_object())) : String();
+			return object.is_empty() ? String() : cached_signal(object, signal.get_name());
+		}
 		default: {
 			return container_identity(p_value) != nullptr ? container_constant(p_value) : embedded_constant(p_value);
 		}
@@ -312,26 +319,27 @@ bool ScriptEmitter::holds_shared_element(const Variant &p_value) const {
 	return false;
 }
 
-// Whether `p_value` is, or holds, a container typed with a script class,
-// which var_to_bytes() data cannot keep (it keeps only the builtin type).
-static bool has_script_typed_container(const Variant &p_value) {
+// Whether `p_value` is, or holds, a container typed with a class, an engine's
+// or a script's, which var_to_bytes() data cannot keep (it names every class
+// EncodedObjectAsID).
+static bool has_class_typed_container(const Variant &p_value) {
 	if (p_value.get_type() == Variant::ARRAY) {
 		const Array array = p_value;
-		if (!array.get_typed_script().is_null()) {
+		if (array.get_typed_builtin() == Variant::OBJECT) {
 			return true;
 		}
 		for (const Variant &element : array) {
-			if (has_script_typed_container(element)) {
+			if (has_class_typed_container(element)) {
 				return true;
 			}
 		}
 	} else if (p_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary dictionary = p_value;
-		if (!dictionary.get_typed_key_script().is_null() || !dictionary.get_typed_value_script().is_null()) {
+		if (dictionary.get_typed_key_builtin() == Variant::OBJECT || dictionary.get_typed_value_builtin() == Variant::OBJECT) {
 			return true;
 		}
 		for (const KeyValue<Variant, Variant> &entry : dictionary) {
-			if (has_script_typed_container(entry.key) || has_script_typed_container(entry.value)) {
+			if (has_class_typed_container(entry.key) || has_class_typed_container(entry.value)) {
 				return true;
 			}
 		}
@@ -402,7 +410,7 @@ String ScriptEmitter::built_constant(const Variant &p_value) {
 // container typed with a script, which may not be loaded or registered yet
 // when the library registers its scripts.
 static bool holds_object(const Ref<Fold> &p_fold) {
-	if (p_fold->value.get_type() == Variant::OBJECT || has_script_typed_container(p_fold->value)) {
+	if (p_fold->value.get_type() == Variant::OBJECT || has_class_typed_container(p_fold->value)) {
 		return true;
 	}
 	for (const Ref<Fold> &arg : p_fold->args) {
@@ -442,7 +450,7 @@ bool ScriptEmitter::loads_this_script(const Ref<Fold> &p_fold) const {
 // the script loads (ClassInfo::load_folded), when the interpreter folds it:
 // the game may change the resource later. Where that would load the resource
 // while it loads this script itself, it waits for its first use, as the
-// preload does (keep_acyclic_preloads()).
+// preload does (mark_cyclic_preloads()).
 String ScriptEmitter::folded_value(const Ref<Fold> &p_fold, const Variant &p_value) {
 	const String expr = fold_expr(p_fold);
 	if (expr.is_empty()) {
@@ -645,6 +653,13 @@ String ScriptEmitter::cached_method_callable(const String &p_object, const Strin
 	return first_use("method_callable", key, String(), vformat("return gdnc::intern_value(gdnc::method_callable(%s, %s));", p_object, method)) + "()";
 }
 
+// The same for a signal of it.
+String ScriptEmitter::cached_signal(const String &p_object, const StringName &p_signal) {
+	const String signal = cached_name(p_signal);
+	const String key = "signal:" + p_object + ":" + signal;
+	return first_use("signal", key, String(), vformat("return gdnc::intern_value(Signal((Object *)(%s), %s));", p_object, signal)) + "()";
+}
+
 // An expression for the NodePath constant `p_text` (`$Label`, `^"a/b"`),
 // built once from its interned String, so the text is protected with
 // the other strings when that is on.
@@ -718,8 +733,8 @@ String ScriptEmitter::intern(const char *p_prefix, const char *p_type, const cha
 // Values that do not survive the round trip (containers holding objects)
 // are unsupported.
 String ScriptEmitter::embedded_constant(const Variant &p_value) {
-	if (has_script_typed_container(p_value)) {
-		return String(); // Built instead (built_constant()), with its scripts.
+	if (has_class_typed_container(p_value)) {
+		return String(); // Built instead (built_constant()), with its classes.
 	}
 	int size = 0;
 	if (encode_variant(p_value, nullptr, size) != OK) {
@@ -897,6 +912,42 @@ int ScriptEmitter::script_index(const IRAddress &p_address) const {
 	return found != nullptr ? *found : -1;
 }
 
+// Emits `p_direct`, an access straight to a member of the project script
+// `p_script`. If that script's file fails to load where its engine lacks a
+// class it names (template_load_failures()), it has no members there: then
+// `p_by_name`, which finds none on the script object, runs instead.
+bool ScriptEmitter::emit_unless_failed(int p_script, const std::function<bool()> &p_by_name, const std::function<bool()> &p_direct) {
+	const String &file = project.classes[p_script].script_path;
+	const int *file_class = project.index_of_path.getptr(file);
+	bool may_fail = false;
+	if (file != ir.script_path && file_class != nullptr) {
+		for (const String &entry : project.classes[*file_class].load_errors) {
+			may_fail = may_fail || entry.begins_with("P");
+		}
+	}
+	if (!may_fail) {
+		return p_direct();
+	}
+	if (!extra_includes.has(p_script)) {
+		extra_includes.push_back(p_script);
+	}
+	line("{");
+	depth++;
+	line(vformat("static const bool failed = gdnc::script_failed(&gdnc_script_%d::class_info);", project.ids[p_script]));
+	line("if (failed) {");
+	depth++;
+	const bool by_name = p_by_name();
+	depth--;
+	line("} else {");
+	depth++;
+	const bool direct = p_direct();
+	depth--;
+	line("}");
+	depth--;
+	line("}");
+	return by_name && direct;
+}
+
 // The project script a type names (`var x: Helper`), or -1.
 int ScriptEmitter::script_type_index(const GDScriptDataType &p_type) const {
 	if ((p_type.kind != GDScriptDataType::SCRIPT && p_type.kind != GDScriptDataType::GDSCRIPT) || p_type.script_type == nullptr) {
@@ -1010,7 +1061,8 @@ bool ScriptEmitter::emit_static_variable(const IROp &p_op, bool p_set) {
 bool ScriptEmitter::emit_script_named(const IROp &p_op, int p_script, bool p_set) {
 	const String name = text(p_op, "name");
 	if (!p_set) {
-		// An inner class of that script (`Outer.Inner`).
+		// An inner class of that script (`Outer.Inner`), which a script that
+		// failed to load has too, though without members.
 		for (const String &inner_name : project.classes[p_script].inner_classes) {
 			const int *inner = project.index_of_path.getptr(inner_name);
 			if (inner != nullptr && inner_name.ends_with("::" + name)) {
@@ -1018,6 +1070,17 @@ bool ScriptEmitter::emit_script_named(const IROp &p_op, int p_script, bool p_set
 				return true;
 			}
 		}
+	}
+	return emit_unless_failed(p_script, [&]() { return emit_object_named(p_op, p_set); }, [&]() { return emit_script_member(p_op, p_script, p_set); });
+}
+
+// emit_script_named() of a script that loaded, but for its inner classes.
+bool ScriptEmitter::emit_script_member(const IROp &p_op, int p_script, bool p_set) {
+	const String name = text(p_op, "name");
+	// A member of the engine's own class comes before the script's names
+	// (Object::get() and set(), then GDScript::_get() and _set()).
+	if (name != "new" && GDScript::get_gdtype_static().members().has(name)) {
+		return emit_object_named(p_op, p_set);
 	}
 	if (!p_set) {
 		// A static function, as a Callable (GDScript::_get()).
@@ -1100,8 +1163,10 @@ String ScriptEmitter::utility_callable(const StringName &p_name) {
 			argc = GDScriptUtilityFunctions::get_function_argument_count(p_name);
 			body = vformat("gdnc::call_gdscript_utility(gdnc::GDScriptUtility::%s, p_args, p_argc, r_ret, r_error);", String(p_name).to_upper());
 		} else if (Variant::is_utility_function_vararg(p_name)) {
-			body = vformat("if (!gdnc::check_utility_call(%s, p_args, p_argc, nullptr, 0, r_ret, r_error)) { return; } static gdnc::UtilityCache cache = { %s, INT64_C(%d), nullptr }; gdnc::call_utility(cache, reinterpret_cast<const void *const *>(p_args), p_argc, &r_ret);",
-					c_string(p_name), c_string(p_name), (int64_t)Variant::get_utility_function_hash(p_name));
+			// str() writes a String, not a Variant; the others a Variant or nothing.
+			const bool gives_string = Variant::get_utility_function_return_type(p_name) == Variant::STRING;
+			body = vformat("if (!gdnc::check_utility_call(%s, p_args, p_argc, nullptr, 0, r_ret, r_error)) { return; } static gdnc::UtilityCache cache = { %s, INT64_C(%d), nullptr }; %sgdnc::call_utility(cache, reinterpret_cast<const void *const *>(p_args), p_argc, &%s);%s",
+					c_string(p_name), c_string(p_name), (int64_t)Variant::get_utility_function_hash(p_name), gives_string ? "String text; " : "", gives_string ? "text" : "r_ret", gives_string ? " r_ret = text;" : "");
 		} else {
 			argc = Variant::get_utility_function_argument_count(p_name);
 			Vector<String> types;
@@ -1165,6 +1230,9 @@ String ScriptEmitter::read(const IRAddress &p_address) {
 			return vformat("p%d", position);
 		}
 		case Address::TEMPORARY:
+			if (const InPlace *variable = in_place.getptr(p_address.slot)) {
+				return vformat("(*%s)", variable->pointer);
+			}
 			if (const String *lent = lent_temporaries.getptr(p_address.slot)) {
 				return vformat("(*%s)", *lent);
 			}
@@ -1293,11 +1361,10 @@ String ScriptEmitter::variant_argument(const IRAddress &p_arg, int p_index) {
 	return vformat("&a%d", p_index);
 }
 
-// Declares `p_name` as a gdnc::LocalVariant holding `self`'s object, made
-// by the engine's constructor in place (gdnc::object_result()), without the
-// godot-cpp temporary read() gives, whose destruction is another call.
+// Declares `p_name` as a gdnc::LocalVariant holding `self`'s object, which
+// the function may have freed: a copy of the Variant it began with.
 String ScriptEmitter::self_variant(const String &p_name) {
-	return vformat("gdnc::LocalVariant %s; gdnc::object_result(self->owner.object(), false, %s.get());", p_name, p_name);
+	return vformat("gdnc::LocalVariant %s; %s = self_variant.get();", p_name, p_name);
 }
 
 // Declares `p_name` as a Variant holding `p_address`'s value, for reading:

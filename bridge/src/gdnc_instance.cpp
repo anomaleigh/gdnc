@@ -19,9 +19,12 @@
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 using namespace godot;
@@ -76,6 +79,12 @@ void link_instance(Instance *p_instance) {
 	}
 	live_instances = p_instance;
 }
+
+} // namespace
+
+std::atomic<uint64_t> instances_gone{ 1 };
+
+namespace {
 
 void unlink_instance(Instance *p_instance) {
 	std::lock_guard<std::mutex> lock(live_mutex);
@@ -560,6 +569,7 @@ void instance_call(GDExtensionScriptInstanceDataPtr p_instance, GDExtensionConst
 	r_error->error = GDEXTENSION_CALL_OK;
 	// The engine passes a constructed (nil) Variant to write the result into.
 	method->fn(instance->self, reinterpret_cast<const Variant *const *>(p_args), p_argument_count, static_cast<Variant *>(r_return), *r_error);
+	hand_out_state(*static_cast<Variant *>(r_return));
 }
 
 // Forwards every notification to each level's _notification(), base first,
@@ -648,6 +658,8 @@ void instance_free(GDExtensionScriptInstanceDataPtr p_instance) {
 	unlink_instance(instance);
 	clear_suspended(instance->self);
 	instance->compiled->info->destroy(instance->self);
+	// After it: until then a function of this object finds it as it was.
+	instances_gone.fetch_add(1, std::memory_order_relaxed);
 	release_script(instance->script);
 	instance->~Instance();
 	memfree(instance);
@@ -890,6 +902,9 @@ void *create_script_instance(GDNCScript *p_script, GDExtensionObjectPtr p_owner)
 	pending_init = nullptr;
 
 	const CompiledClass *compiled = p_script->get_compiled_class();
+	if (compiled->info->circle_checks.load(std::memory_order_relaxed) != 0) [[unlikely]] {
+		keep_circles(compiled->info);
+	}
 	Instance *instance = new (memalloc(STORAGE_OFFSET + compiled->info->size)) Instance;
 	instance->owner = p_owner;
 	hold_script(p_script);
@@ -979,9 +994,31 @@ void detach_instances() {
 	static MethodBindCache set_script = { "Object", "set_script", INT64_C(1114965689), nullptr };
 	const Variant no_script;
 	const Variant *args[] = { &no_script };
-	for (;;) {
+	// Each script's in turn, from the last script made to the first, and
+	// each one's newest first (GDScriptLanguage::script_list and
+	// GDScript::instances, which add at the front): detaching one may free
+	// others, whose scripts are told only while they have one.
+	std::unordered_map<const CompiledClass *, size_t> places;
+	for (const CompiledClass *compiled : loaded_classes()) {
+		places.emplace(compiled, places.size());
+	}
+	std::vector<std::pair<size_t, uint64_t>> order; // The script's place, the owner's ID.
+	{
+		std::lock_guard<std::mutex> lock(live_mutex);
+		for (const Instance *instance = live_instances; instance != nullptr; instance = instance->next) {
+			const auto place = places.find(instance->compiled);
+			order.emplace_back(place != places.end() ? place->second : 0, gdextension_interface::object_get_instance_id(instance->owner));
+		}
+	}
+	std::stable_sort(order.begin(), order.end(), [](const auto &p_a, const auto &p_b) { return p_a.first > p_b.first; });
+	for (size_t next = 0;; next++) {
 		GDExtensionObjectPtr owner = nullptr;
-		{
+		if (next < order.size()) {
+			owner = gdextension_interface::object_get_instance_from_id(order[next].second);
+			if (owner == nullptr || instance_class(owner) == nullptr) {
+				continue; // Went with another.
+			}
+		} else { // Any made meanwhile.
 			std::lock_guard<std::mutex> lock(live_mutex);
 			if (live_instances == nullptr) {
 				return;

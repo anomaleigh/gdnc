@@ -183,9 +183,13 @@ inline uint64_t object_id_of(const godot::Variant &p_value) {
 	return id;
 }
 
+inline bool is_freed(const godot::Variant &p_value) {
+	return type_of(p_value) == godot::Variant::OBJECT && held_object(p_value) == nullptr && object_id_of(p_value) != 0;
+}
+
 // An Object argument of a pointer call, as the engine's call with Variants
 // takes it: the object, or null for null. False for a freed object, whose
-// error only that call reports (the caller makes it instead).
+// error that call reports (the caller makes it instead: call_bind()).
 inline bool object_argument(const godot::Variant &p_value, GDExtensionObjectPtr &r_object) {
 	r_object = validated_object(p_value);
 	return r_object != nullptr || type_of(p_value) != godot::Variant::OBJECT || object_id_of(p_value) == 0;
@@ -271,6 +275,26 @@ inline bool release_quietly(godot::Variant &r_target) {
 // a number: inline, its 90 instructions made LocalVariant's destructor a
 // function every temporary called, even one holding an int.
 void release_counted(godot::Variant &r_target);
+
+// release(), out of line for all but nil and the numbers.
+inline void release_held(godot::Variant &r_target) {
+	if (uint32_t(type_of(r_target)) > godot::Variant::FLOAT) {
+		release_counted(r_target);
+	}
+}
+
+// Releases a parameter the function writes over before its variables,
+// declared before this (ScriptEmitter::declare_variables()).
+class ReleasedFirst {
+	godot::Variant &parameter;
+
+public:
+	explicit ReleasedFirst(godot::Variant &r_parameter) :
+			parameter(r_parameter) {}
+	ReleasedFirst(const ReleasedFirst &) = delete;
+	ReleasedFirst &operator=(const ReleasedFirst &) = delete;
+	~ReleasedFirst() { release_held(parameter); }
+};
 
 // A Variant held by compiled code (a local, a result, an instance member),
 // constructed nil and destroyed without an engine call unless it ends up

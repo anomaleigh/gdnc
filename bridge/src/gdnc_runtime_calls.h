@@ -78,8 +78,14 @@ void forget_suspended(CoroutineFrame *p_frame);
 // first, with a warning each in debug builds, and never resume.
 void cancel_suspended(const ClassInfo *p_class);
 
-// Whether `p_value` is a compiled coroutine's state (GDNCFunctionState).
+// Whether `p_value` is a coroutine's state, compiled (GDNCFunctionState) or
+// interpreted (GDScriptFunctionState).
 bool is_function_state(const godot::Variant &p_value);
+// The result of a call from outside compiled code: a compiled coroutine's
+// state becomes an interpreted one that waits for it, the only kind an
+// interpreted script (a mod) can await (OPCODE_AWAIT).
+void hand_out_state(godot::Variant &r_value);
+void hand_out_object(godot::Variant &r_value); // Of an object.
 // A compiled method (class_info.h).
 using MethodFn = void (*)(void *p_self, const godot::Variant *const *p_args, GDExtensionInt p_argc, godot::Variant *r_ret, GDExtensionCallError &r_error);
 
@@ -105,26 +111,6 @@ godot::Variant method_callable(const godot::Variant &p_object, const godot::Stri
 // continuation after them, out of hot loops' registers and layout.
 [[gnu::cold]] void runtime_error(const char *p_path, int p_line, const godot::String &p_message);
 
-// One engine method, looked up once by class, name and hash (the hash pins
-// the exact signature the code was compiled against). Generated code keeps
-// one zero-initialised static cache per call site. Scripts may run on
-// several threads, so the lazily filled fields are atomic: relaxed, plain
-// loads and stores on every target, as threads racing on the first call
-// all store the same value, and the engine data it points to exists before
-// any script runs.
-struct MethodBindCache {
-	const char *class_name;
-	const char *method;
-	int64_t hash;
-	std::atomic<GDExtensionMethodBindPtr> bind;
-	// Whether `method` is call() or callv() (a script's static function may
-	// answer it, call_method_bind()); decided on first use (-1: not yet), as
-	// `bind` is, rather than compared on every call.
-	std::atomic<int8_t> script_call{ -1 };
-
-	GDExtensionMethodBindPtr method_bind() const { return bind.load(std::memory_order_relaxed); }
-};
-
 // Whether an object is of an engine class, which its variable's type does not
 // show: a release build goes on after a failed check with the wrong object in
 // the variable, as the interpreter's (which has no check there), and a getter
@@ -145,13 +131,33 @@ inline bool is_of_class(ObjectClass &p_cache, const char *p_class, GDExtensionOb
 	return vtable == p_cache.passed.load(std::memory_order_relaxed) || test_class(p_cache, p_class, p_object);
 }
 
+// One engine method, looked up once by class, name and hash (the hash pins
+// the exact signature the code was compiled against). Generated code keeps
+// one zero-initialised static cache per call site. Scripts may run on
+// several threads, so the lazily filled fields are atomic: relaxed, plain
+// loads and stores on every target, as threads racing on the first call
+// all store the same value, and the engine data it points to exists before
+// any script runs.
+struct MethodBindCache {
+	const char *class_name;
+	const char *method;
+	int64_t hash;
+	std::atomic<GDExtensionMethodBindPtr> bind;
+	// Whether `method` is call() or callv() (a script's static function may
+	// answer it, call_method_bind()); decided on first use (-1: not yet), as
+	// `bind` is, rather than compared on every call.
+	std::atomic<int8_t> script_call{ -1 };
+	ObjectClass receiver; // `class_name`, tested once `wrong_class_kept`, and by a PropertyCache on every access.
+
+	GDExtensionMethodBindPtr method_bind() const { return bind.load(std::memory_order_relaxed); }
+};
+
 // An engine property read or written through its getter or setter method
 // bind, skipping the lookup by name (Object::get()/set()). `accessor` is the
 // getter or setter; `direct` is decided on first use (-1: not yet).
 struct PropertyCache {
 	MethodBindCache accessor;
 	std::atomic<int8_t> direct;
-	ObjectClass receiver; // `accessor.class_name`, tested on every access.
 };
 
 // One engine utility function (print, max, ...), looked up once by name and
@@ -206,10 +212,11 @@ godot::StringName callable_method(const godot::Callable &p_callable);
 // Compiled code's answer to a reflection call the engine answers
 // differently for GDNC's objects than for the interpreter's: get_class() and
 // is_class() on a compiled script (a GDNCScript, which compiled code treats
-// as a GDScript, as is_engine_class() does), and get_method() on a callable
-// GDNC made (the engine cannot ask an extension's callable for its method).
-// Returns false where the engine's own answer is right; the caller then
-// makes the call as usual. `p_arg` is is_class()'s argument, else null.
+// as a GDScript, as is_engine_class() does), get_script() and set_script()
+// on one (it has no script), and get_method() on a callable GDNC made (the
+// engine cannot ask an extension's callable for its method). Returns false
+// where the engine's own answer is right; the caller then makes the call as
+// usual. `p_arg` is is_class()'s or set_script()'s argument, else null.
 bool reflect_call(const char *p_method, const godot::Variant &p_base, const godot::Variant *p_arg, godot::Variant &r_ret);
 
 // The error the interpreter reports, in debug builds, for an engine utility
@@ -260,6 +267,16 @@ bool call_held_script_function(const godot::Variant &p_base, const godot::String
 // checks beyond the null or freed instance. `r_ret` may be null for no
 // result. On failure, method_bind_error() describes it.
 inline bool ptrcall_method_bind(MethodBindCache &p_cache, const godot::Variant &p_base, const void **p_args, void *r_ret);
+// Whether a typed variable has kept an object of another class: a release
+// build goes on after the failed check (check_native(), check_script()), as
+// the interpreter's, which then calls an engine method on it as if it were of
+// the variable's class, and crashes. From then on the receiver of each such
+// call is tested; until then a call costs one load more.
+[[gnu::visibility("hidden")]] extern std::atomic<bool> wrong_class_kept;
+// The object `p_base` holds if it is alive and of the method's class, else null.
+GDExtensionObjectPtr checked_receiver(MethodBindCache &p_cache, const godot::Variant &p_base);
+// ptrcall_method_bind() on checked_receiver().
+[[gnu::cold]] bool ptrcall_checked(MethodBindCache &p_cache, const godot::Variant &p_base, const void **p_args, void *r_ret);
 bool ptrcall_method_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_base, const void **p_args, void *r_ret);
 bool resolve_property_access(PropertyCache &p_cache, GDExtensionObjectPtr p_base, bool p_set);
 // Reads (`r_value`) or writes (`p_value`) the property of `p_cache` on
@@ -274,6 +291,16 @@ inline bool set_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_b
 inline bool get_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, void *r_value);
 inline bool set_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base, int64_t p_index, const void *p_value);
 [[gnu::cold]] godot::String method_bind_error(const MethodBindCache &p_cache, const godot::Variant &p_base);
+
+// Variant::callp() on a value that may hold an object, with null for each
+// freed object given to an engine method's Object parameter, and then the
+// error: the engine casts the argument to the parameter's class
+// (VariantCaster), which reads the freed object's. An empty RID for one given
+// as a RID (no_rid_of_freed()).
+void call_with_freed(godot::Variant &p_base, const godot::StringName &p_method, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error);
+inline void call_engine(godot::Variant &p_base, const godot::StringName &p_method, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error);
+// Variant::set_named() of a freed object, the same way.
+void set_named_freed(godot::Variant &p_base, const godot::StringName &p_name, const godot::Variant &p_value, bool &r_valid);
 
 // Calls a static engine method (e.g. FileAccess.file_exists) through its
 // method bind, with no instance.

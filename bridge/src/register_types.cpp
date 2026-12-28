@@ -155,12 +155,14 @@ void initialize_gdnc_module(ModuleInitializationLevel p_level) {
 	// tracks call stacks (feature overrides applied, as for any setting).
 	gdnc::reports_call_stack = ProjectSettings::get_singleton()->get_setting_with_override("debug/settings/gdscript/always_track_call_stacks");
 #endif
+	gdnc::max_call_stack = ProjectSettings::get_singleton()->get_setting_with_override("debug/settings/gdscript/max_call_stack");
 
 	GDREGISTER_CLASS(GDNCLanguage);
 	GDREGISTER_CLASS(GDNCScript);
 	GDREGISTER_CLASS(GDNCLoader);
 	GDREGISTER_CLASS(GDNCFunctionState);
 
+	GDNCScript::make_no_script();
 	gdnc_register_compiled();
 	gdnc::link_classes();
 	if (run_compiled) {
@@ -230,6 +232,7 @@ void uninitialize_gdnc_module(ModuleInitializationLevel p_level) {
 	language = nullptr;
 
 	gdnc::clear_registry();
+	GDNCScript::free_no_script();
 }
 
 extern "C" {

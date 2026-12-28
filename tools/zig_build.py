@@ -656,18 +656,19 @@ def build_runtime(target, config, out):
     entry point is in the archive; `gdnc build` keeps it with -u (it is
     referenced by nothing else).
     """
-    generate_bindings(bits(target))
-    obj_dir = ZIG_DIR / target / config / "obj"
-    objects = compile_objects(target, config, runtime_sources(target), obj_dir)
-    out = Path(out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.unlink(missing_ok=True)  # `ar r` would add to an old archive.
-    response = obj_dir / "runtime.rsp"
-    response.write_text("\n".join(str(obj) for obj in objects))
-    ok, output = run(["zig", "ar", "rcs", str(out), f"@{response}"], environment(target))
-    prune_zig_cache()
-    if not ok:
-        raise RuntimeError(f"zig ar failed:\n{output[-4000:]}")
+    with build_lock():
+        generate_bindings(bits(target))
+        obj_dir = ZIG_DIR / target / config / "obj"
+        objects = compile_objects(target, config, runtime_sources(target), obj_dir)
+        out = Path(out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.unlink(missing_ok=True)  # `ar r` would add to an old archive.
+        response = obj_dir / "runtime.rsp"
+        response.write_text("\n".join(str(obj) for obj in objects))
+        ok, output = run(["zig", "ar", "rcs", str(out), f"@{response}"], environment(target))
+        prune_zig_cache()
+        if not ok:
+            raise RuntimeError(f"zig ar failed:\n{output[-4000:]}")
 
 
 def split_debug_info(library):

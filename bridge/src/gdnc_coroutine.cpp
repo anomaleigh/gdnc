@@ -51,8 +51,7 @@ Variant GDNCFunctionState::_signal_callback(const Variant **p_args, GDExtensionI
 	}
 	// Ref<GDScriptFunctionState>(last): a function state, compiled or interpreted.
 	const Variant &last = *p_args[p_argc - 1];
-	static const StringName interpreted_state("GDScriptFunctionState");
-	if (!gdnc::is_function_state(last) && !(gdnc::held_object(last) != nullptr && gdnc::object_is_class(gdnc::held_object(last), interpreted_state))) {
+	if (!gdnc::is_function_state(last)) {
 		r_error.error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
 		r_error.argument = int32_t(p_argc - 1);
 		r_error.expected = Variant::OBJECT;
@@ -437,7 +436,21 @@ void run_coroutine(CoroutineFrame *p_frame, Variant *r_ret) {
 }
 
 bool is_function_state(const Variant &p_value) {
-	return Object::cast_to<GDNCFunctionState>(existing_wrapper(held_object(p_value))) != nullptr;
+	const GDExtensionObjectPtr object = held_object(p_value);
+	static const StringName interpreted_state("GDScriptFunctionState");
+	return object != nullptr && (Object::cast_to<GDNCFunctionState>(existing_wrapper(object)) != nullptr || object_is_class(object, interpreted_state));
+}
+
+void hand_out_object(Variant &r_value) {
+	const GDExtensionObjectPtr object = held_object(r_value);
+	if (object == nullptr || Object::cast_to<GDNCFunctionState>(existing_wrapper(object)) == nullptr) {
+		return;
+	}
+	if (const Variant *waiter = interpreted_waiter()) {
+		static const StringName wait("wait");
+		static const StringName completed("completed");
+		assign(r_value, Variant(*waiter).call(wait, Signal(internal::get_object_instance_binding(object), completed)));
+	}
 }
 
 static Await suspend_signal(CoroutineFrame *p_frame, Signal *awaited, GDExtensionObjectPtr p_owner, const StringName *p_name, String &r_error);
@@ -462,8 +475,7 @@ Await await_object(CoroutineFrame *p_frame, const Variant &p_operand, String &r_
 			r_error = "Trying to await on a freed object.";
 			return Await::FAILED;
 		}
-		static const StringName interpreted_state("GDScriptFunctionState");
-		if (object != nullptr && (Object::cast_to<GDNCFunctionState>(existing_wrapper(object)) != nullptr || object_is_class(object, interpreted_state))) {
+		if (is_function_state(p_operand)) {
 			static const StringName completed("completed");
 			awaited = &made.emplace(internal::get_object_instance_binding(object), completed);
 		}

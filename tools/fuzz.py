@@ -25,7 +25,8 @@ variables, members, helper functions, lambdas, if/elif/else, for, while
 variables and functions) used typed, untyped and by name (get(), call(),
 `is`), Node2D objects, signals (emitted, connected to lambdas and to
 methods, one-shot, disconnected), coroutines started and awaited, and
-static variables and functions of the script.
+static variables and functions of the script; and parameters whose default
+value has another type than theirs.
 
 It also covers what the emitter optimises: loops of up to 40 passes over
 typed Arrays that never leave their function and packed arrays (some
@@ -41,9 +42,12 @@ checks the compiler's proofs as it runs (test_targets.py, verify). A new
 optimisation adds the code it takes here.
 
 With --scripts each test is a group of scripts that use each other
-(fuzz_scripts.py) instead of one script. With --failing it is a script full
-of operations that fail (fuzz_failing.py), and every one runs in release,
-where the code goes on after them.
+(fuzz_scripts.py) instead of one script; with --resources, a small project
+of scripts, resources and scenes (fuzz_resources.py). With --failing it is a
+script full of operations that fail (fuzz_failing.py), and every one runs in
+release, where the code goes on after them. With --lifetimes every object
+prints as it is freed (fuzz_lifetimes.py). With --unloadable some scripts of
+a group cannot load in an exported game (fuzz_unloadable.py).
 
 The full regression runs a fixed set (--seed 1 --count 200), so it always
 checks the same scripts, here and on 32-bit Linux; --minutes runs new seeds
@@ -55,7 +59,7 @@ interpreter on x86.
 Usage:
     python3 tools/fuzz.py [--seed N] [--count N] [--only I] [--no-release] [--target T] [--keep]
     python3 tools/fuzz.py --minutes 60
-    python3 tools/fuzz.py --scripts|--failing [any of the above]
+    python3 tools/fuzz.py --scripts|--resources|--failing|--lifetimes [any of the above]
     python3 tools/fuzz.py --print SEED I     (the script, without running it)
     python3 tools/fuzz.py --self-test
 """
@@ -76,7 +80,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conformance  # noqa: E402
 import fuzz_failing  # noqa: E402
+import fuzz_lifetimes  # noqa: E402
+import fuzz_resources  # noqa: E402
 import fuzz_scripts  # noqa: E402
+import fuzz_unloadable  # noqa: E402
 import test_targets  # noqa: E402
 from spike1_check import CheckFailed  # noqa: E402
 
@@ -89,7 +96,7 @@ WORK = REPO / "build" / "fuzz"
 FAILURES = WORK / "failures"
 SHRINK_ROUNDS = 30
 SHRINK_CANDIDATES = 200  # scripts per shrinking round: one build and one export
-SCRIPTS = None  # fuzz_scripts (--scripts: groups of scripts that use each other) or fuzz_failing (--failing)
+SCRIPTS = None  # fuzz_scripts (--scripts: groups of scripts that use each other), fuzz_resources (--resources), fuzz_failing (--failing) or fuzz_lifetimes (--lifetimes)
 TARGET = "host"  # where the scripts run (--target)
 # Godot, asked by a static initialiser for a script in the circle it has yet
 # to compile: compiled code gives the value, as every script is there already
@@ -122,6 +129,8 @@ OPTIMISATIONS = {
     "independent recurrences": r"bool all_active",
     "a script argument's class tested": r"is_native_argument\(",
     "results written in place": r"ResultSlot",
+    "a variable's element written through self": r"// L\d+: self\.\w+\[[^\n]*\] = [^\n]*\n(?:(?!\s*// L)[^\n]*\n)*?[^\n]*packed_set<\w+>\(self->m",
+    "a variable written through self after a call": r"is_running_self\(",
 }
 
 
@@ -215,6 +224,12 @@ DICTS = ("Dictionary", "Dictionary[String, int]")
 SIMPLE_LITERAL = {"int": "1", "float": "1.0", "bool": "true", "String": '"a"', "StringName": '&"a"',
                   "Vector2i": "Vector2i(1, 2)", "Vector2": "Vector2(1.5, 2.0)", "Array": "[1]", "Array[int]": "[1]",
                   "Dictionary": '{{"a": 1}}', "Dictionary[String, int]": '{{"a": 1}}'}  # format strings: {{ is {
+
+
+# Default values of another type than their parameter's, which GDScript converts.
+CONVERTED = [("PackedInt32Array", "[1, {}]"), ("PackedFloat64Array", "[0.5, {}]"), ("PackedStringArray", '["a", "b{}"]'), ("PackedVector2Array", "[Vector2({}, 1)]"),
+             ("Array", "PackedInt32Array([{}, 2])"), ("StringName", '"a{}"'), ("String", '&"a{}"'), ("NodePath", '"a/b{}"'), ("float", "{}"), ("int", "{}.0"),
+             ("bool", "{}"), ("Vector2", "Vector2i({}, 2)"), ("Vector2i", "Vector2({}.5, 2)")]
 
 
 class Var:
@@ -720,13 +735,15 @@ class Generator:
         name = self.name("c" if wait else "h")
         params = [Var(self.name("p"), rng.choice(SCALARS), rng.random() < 0.7) for _ in range(rng.randint(0, 3))]
         typed = rng.random() < 0.7
-        scope = [members, {param.name: param for param in params}]  # not `wait`: assigning it would hang test()
-        body = self.block(scope, 1, frozenset())
+        # Never passed by a caller, so each call works them out.
+        left_out = [(Var(self.name("p"), type_, True), value.format(rng.randint(0, 9))) for type_, value in rng.sample(CONVERTED, rng.randint(1, 2) if rng.random() < 0.3 else 0)]
+        scope = [members, {param.name: param for param in params + [param for param, _ in left_out]}]  # not `wait`: assigning it would hang test()
+        body = [simple(f"print(type_string(typeof({param.name})), {param.name})") for param, _ in left_out] + self.block(scope, 1, frozenset())
         if wait:
             body += [S([["if wait:", [], self.awaits()]]), *self.block(scope, 1, frozenset())]
         body.append(S([["return {}", [self.expr(scope, returns)], None]], fixed=True))
         params = [Var("wait", "bool", True)] * wait + params
-        signature = ", ".join(param.name + (": " + param.type if param.typed else "") for param in params)
+        signature = ", ".join([param.name + (": " + param.type if param.typed else "") for param in params] + [f"{param.name}: {param.type} = {value}" for param, value in left_out])
         head = f"{'static ' * static}func {name}({signature})" + (f" -> {returns}:" if typed else ":")
         return head, body, Func(name, params, returns, typed, static)
 
@@ -1078,6 +1095,76 @@ class Generator:
         body = ["var threads: Array[Thread] = []", f"for work: Callable in [{', '.join(work)}]:", "\tvar thread := Thread.new()", "\tthread.start(work)", "\tthreads.append(thread)", "for thread in threads:", "\tprint(thread.wait_to_finish())"]
         return [f"func {name}() -> void:", self.code(body)], [simple(f"{name}()")]
 
+    # Variables written through `self.`, which the emitter makes plain
+    # writes where no other code can have run (gdnc_self_members.cpp): in
+    # loops and branches, before and after calls that write them too.
+
+    def self_functions(self, prog, seed, index):
+        """Adds the variables, a function changing them all and functions
+        writing them, with random numbers of their own: the rest of the
+        script stays what it was."""
+        rng = random.Random(f"self {seed} {index}")
+        kinds = {"int": "3", "float": "1.5", "String": '"s"', "Vector2": "Vector2(1, 2)", "PackedInt32Array": "PackedInt32Array([1, 2, 3, 4])",
+                 "PackedFloat32Array": "PackedFloat32Array([1, 2, 3, 4])", "Array[int]": "[1, 2, 3, 4]", "Array": "[1, 2.5, 3, 4]", "": "2"}
+        own = {name: self.name("o") for name in kinds}
+        prog.members += [simple(f"var {own[kind]}{': ' * bool(kind)}{kind} = {value}") for kind, value in kinds.items()]
+        numbers, arrays = [own["int"], own["float"], own[""]], [own[kind] for kind in kinds if "Array" in kind]
+        bump = self.name("h")
+        at = lambda: rng.choice(["i", "i", "(i + 1) & 3", "3 - i", "0"])  # noqa: E731
+
+        def read(depth=2):
+            kind = rng.randrange(12 if depth else 7)
+            if kind < 3:
+                return rng.choice(["self.", "self.", ""]) + rng.choice(numbers)
+            if kind < 5:
+                return rng.choice(["self.", ""]) + f"{rng.choice(arrays)}[{at()}]"
+            if kind < 7:
+                return rng.choice(["i", "n", "2", "0.5", f"self.{own['Vector2']}.x"])
+            if kind == 7:
+                return f"{bump}(i)"
+            if kind == 8:
+                return f"({read(depth - 1)} if {read(depth - 1)} > 2 {rng.choice(['and', 'or'])} {read(depth - 1)} < 9 else {read(depth - 1)})"
+            return f"({read(depth - 1)} {rng.choice('+-*')} {read(depth - 1)})"
+
+        def write():
+            kind, op = rng.randrange(9), rng.choice(["=", "+=", "-="])
+            if kind < 3:
+                target = rng.choice(numbers)
+                # An int variable takes a small number: C++ leaves the
+                # conversion of one past int's range to the CPU.
+                return f"self.{target} = clampf({read()}, -99, 99)" if target != own[""] else f"self.{target} {op} clampf({read()}, -99, 99)"
+            if kind < 6:
+                return f"self.{rng.choice(arrays)}[{at()}] {op} clampf({read()}, -99, 99)"
+            if kind == 6:
+                return rng.choice([f"self.{own['Vector2']}.{rng.choice('xy')} {op} {read(1)}", f"self.{own['Vector2']} {op} Vector2(i, {read(1)})"])
+            if kind == 7:
+                return f'self.{own["String"]} += str(i)'
+            return rng.choice([f"self.{own['Array']} = [{read(1)}, 2, i, 4]", f"self.{own['Array[int]']} = [i, 2, 3, n]", f"var kept{self.name('v')} = self.{rng.choice(arrays)}", f"{bump}(n)"])
+
+        def body(depth):
+            out = []
+            for _ in range(rng.randint(1, 4)):
+                if depth and rng.random() < 0.3:
+                    out += [f"if {read(1)} > 2:", *("\t" + line for line in body(depth - 1)), "else:", *("\t" + line for line in body(depth - 1))]
+                else:
+                    out.append(write())
+            return out
+
+        def first():
+            """A variable read through `self.` before a call that changes it:
+            only the function's first call, as nothing is moved after it."""
+            changed = rng.choice([own["int"], own["float"]])
+            return rng.choice([f"self.{changed} = self.{changed} {rng.choice('+-')} {bump}(i)", f"self.{changed} += {bump}(i)", f"self.{own['float']} = clampf(self.{changed} * 2 - {bump}(i), -99, 99)",
+                               f"self.{own['PackedFloat32Array']}[{at()}] {rng.choice(['=', '+='])} {bump}(i)", f"self.{own['PackedInt32Array']}[1] += {bump}(i)"])
+
+        tree = lambda code: nested([simple(line.replace("{", "{{").replace("}", "}}")) for line in code])  # noqa: E731
+        shown = "print(" + ', " ", '.join(own.values()) + ")"
+        prog.funcs.append([f"func {bump}(i: int) -> int:", tree([f"{own['int']} = i", f"{own['float']} += 1", f"{own['PackedInt32Array']}[1] = i", f"{own['PackedFloat32Array']} = PackedFloat32Array([4, 3, 2, i])", f"{own['']} = i", "return i + 1"])])
+        for _ in range(rng.randint(1, 3)):
+            name = self.name("h")
+            prog.funcs.append([f"func {name}(n: int) -> void:", tree(["var i := 1", *[first()] * (rng.random() < 0.5), *body(1) * rng.randint(0, 1), rng.choice(["for q in n:", "while i < n:"]), "\ti = (i + 1) % 4 if n < 9 else n", *("\t" + line for line in body(1)), "\tif i == 0:", "\t\tbreak", *body(1) * rng.randint(0, 1)])])
+            prog.test += [line for n in (0, 3, 4) for line in (simple(f"{name}({n})"), simple(shown))]
+
     def program(self, seed, index):
         rng = self.rng
         prog = Program(f"# tools/fuzz.py --print {seed} {index}")
@@ -1125,6 +1212,8 @@ class Generator:
             prog.test += calls
         prog.funcs += self.more
         prog.members += self.more_classes
+        if random.Random(f"through self {seed} {index}").random() < 0.4:
+            self.self_functions(prog, seed, index)
         # A lambda using `self` connected to the script's own signal makes a
         # cycle the test would leak, and with it the script its other lambdas
         # hold interpreted, which compiled lambdas do not (docs/debugging.md).
@@ -1134,6 +1223,12 @@ class Generator:
 
 
 def generate(seed, index):
+    if SCRIPTS is fuzz_lifetimes:
+        header, functions, test = fuzz_lifetimes.generate(seed, index)
+        tree = lambda code: nested([simple(line.replace("{", "{{").replace("}", "}}")) for line in code])  # noqa: E731
+        program = Program(header)
+        program.funcs, program.test = [[head, tree(body)] for head, body in functions], tree(test)
+        return program
     return SCRIPTS.generate(seed, index) if SCRIPTS else Generator(seed, index).program(seed, index)
 
 
@@ -1264,6 +1359,22 @@ def interpreted_that(names, holds):
     return found
 
 
+def not_loaded(name, result, scripts, failed):
+    """Whether a project of fuzz_resources loads in a circle that Godot fails
+    to load: its interpreted run is one of ``failed``, those with an error,
+    which its code never makes; or without its script (fuzz_resources.OWN).
+    Only a crash or a hang counts there."""
+    own = result[0] == "FAIL" and fuzz_resources.OWN in scripts[name]
+    return fuzz_resources.CIRCLE in scripts[name] and (own or name in failed) and not re.match(r"crashed|timed out|exit code|GDNC reported", result[1] or "")
+
+
+def token_leak(name, result, scripts):
+    """Whether only the leaks of a project of fuzz_resources differ, and it
+    loads on the engine's pool: Godot then leaks a load's token or not, run
+    by run (conformance.POOL_LEAKS)."""
+    return "load_threaded_request(" in scripts[name] and result[1] == "leaks at exit differ"
+
+
 def run_scripts(scripts, mode, show_diff=False):
     """Run ``scripts`` ({file name: source}) as conformance tests in ``mode``
     ("debug", "release", or "batches": release with loops in batches); return
@@ -1276,13 +1387,19 @@ def run_scripts(scripts, mode, show_diff=False):
     tests = [f"res://gdnc/{name}" for name in scripts]
     target = test_targets.target(TARGET, conformance.PROJECT, release=release, verify=True, names_kept=release and SCRIPTS is fuzz_failing)
     target.caches_interpreted = True  # interpreted_that() reads the debug run's, on every target.
-    results = conformance.run_all(tests, target, strip_names=release and SCRIPTS is not fuzz_failing, show_diff=show_diff, split_loops=mode == "batches")
-    results = {test.removeprefix("res://gdnc/"): result for test, result in results.items()}
+    compiled_only = f"compiled only: {fuzz_failing.TYPED}"
     if release:
+        conformance.RELEASE_CRASHES.update({f"res://gdnc/{name}": compiled_only for name, text in scripts.items() if fuzz_failing.TYPED in text})
+    results = conformance.run_all(tests, target, strip_names=release and SCRIPTS is not fuzz_failing, show_diff=show_diff, split_loops=mode == "batches")
+    results = {test.removeprefix("res://gdnc/"): ("PASS", None) if compiled_only in (result[1] or "") else result for test, result in results.items()}
+    if SCRIPTS is fuzz_resources:
+        results.update({name: ("PASS", None) for name, result in results.items() if token_leak(name, result, scripts)})
+    if SCRIPTS is fuzz_resources:
+        failed = interpreted_that(scripts, lambda stderr: re.search(r"(?m)^(SCRIPT )?ERROR: ", stderr))
+        results.update({name: ("SKIP", None) for name, result in results.items() if not_loaded(name, result, scripts, failed)})
+    if release or SCRIPTS is fuzz_failing:
         return results, set(scripts)
-    if SCRIPTS is fuzz_failing:
-        return results, set(scripts)
-    if SCRIPTS:
+    if SCRIPTS and SCRIPTS not in (fuzz_unloadable, fuzz_resources):
         results.update({name: ("SKIP", None) for name in interpreted_that(scripts, UNCOMPILED.search)})
     return results, interpreted_that(scripts, goes_on)
 
@@ -1314,7 +1431,7 @@ def check_reached(emitted, optimisations=OPTIMISATIONS):
 def fuzz(seed, count, only, release, shrink_limit):
     """Generate, run and compare one batch; return the failures as (name, mode, reason)."""
     indices = [only] if only is not None else range(count)
-    programs = {f"{'failing' if SCRIPTS is fuzz_failing else 'group' if SCRIPTS else 'fuzz'}_{seed}_{i}.gd": generate(seed, i) for i in indices}
+    programs = {f"{'failing' if SCRIPTS is fuzz_failing else 'unloadable' if SCRIPTS is fuzz_unloadable else 'files' if SCRIPTS is fuzz_resources else 'lifetimes' if SCRIPTS is fuzz_lifetimes else 'group' if SCRIPTS else 'fuzz'}_{seed}_{i}.gd": generate(seed, i) for i in indices}
     scripts = {name: program.text() for name, program in programs.items()}
     failures = []
     results, clean = run_scripts(scripts, "debug", show_diff=True)
@@ -1373,7 +1490,7 @@ def self_test():
         for mutation in mutations(program)[:50]:
             apply(program, mutation).text()
     texts = "".join(generate(1, i).text() for i in range(300))
-    for feature in ("\nclass K", "\nsignal s", "static func", "static var", ".connect(", ".emit(", "= await c", "\t\tawait s", "Node2D.new()", ".position +=", "\tcontinue\n", "\tbreak\n", ".call(\"", ".get(\"", " is K", "] = Vector2(", "for q in run:", ": Array[float] = []", "super(", "super.", "...rest", " as F", "set(value):", "func _get(", "enum Mode", " when k", "Transform3D(", "Color(", "thread.start(", "= PackedByteArray()"):
+    for feature in ("\nclass K", "\nsignal s", "static func", "static var", ".connect(", ".emit(", "= await c", "\t\tawait s", "Node2D.new()", ".position +=", "\tcontinue\n", "\tbreak\n", ".call(\"", ".get(\"", " is K", "] = Vector2(", "for q in run:", ": Array[float] = []", "super(", "super.", "...rest", " as F", "set(value):", "func _get(", "enum Mode", " when k", "Transform3D(", "Color(", "thread.start(", "= PackedByteArray()", ": PackedInt32Array = [1, ", ": StringName = \"a"):
         assert feature in texts, feature
     assert re.search(r"\[(i\d+) \+ \1\]", texts), "an index of the loop's variable plus itself"
 
@@ -1387,12 +1504,47 @@ def self_test():
     for feature in ("class_name G_", "extends G_", 'extends "g_', "preload(", " load(", "static func _static_init", ".In_", "super(x + 1)", "super.label()", ".emit(", ".connect(", "\tset(value):", " as Object) is ", ": Callable = "):
         assert feature in texts, feature
 
+    # Projects of scripts, resources and scenes.
+    group = fuzz_resources.generate(3, 1)
+    assert group.text() == fuzz_resources.generate(3, 1).text(), "the same seed must give the same project"
+    sources = fuzz_scripts.files("one.gd", group.text())
+    assert "func test():" in sources["one.gd"] and all(name == "one.gd" or name in sources["one.gd"] for name in sources if name.endswith(".gd")), "the test names every script it needs (conformance.needed_helpers())"
+    texts = [fuzz_resources.generate(1, i).text() for i in range(60)]
+    for feature in ("[gd_resource", "[gd_scene", "[sub_resource", "instance=ExtResource(", "node_paths=", "[connection ", 'preload("res://gdnc/g_@@_r', 'preload("res://gdnc/g_@@_s', "load_threaded_request(",
+                    "ResourceSaver.save(", ".duplicate(true)", ".pack(", "CACHE_MODE_IGNORE", "@onready", "func _ready(", "func _init(", "\tset(value):", "static func _static_init", "Array[ExtResource("):
+        assert any(feature in text for text in texts), feature
+    assert 5 <= sum(fuzz_resources.CIRCLE in text for text in texts) <= 40, "some projects, not all, load in circles"
+
+    # A circle Godot cannot load compares nothing, but a crash in it is GDNC's.
+    circle, plain = {"a.gd": fuzz_resources.CIRCLE}, {"a.gd": "# none"}
+    assert not_loaded("a.gd", ("FAIL", "output differs"), circle, {"a.gd"}) and not not_loaded("a.gd", ("FAIL", "output differs"), circle, set())
+    assert not not_loaded("a.gd", ("FAIL", "crashed (signal 11)"), circle, {"a.gd"}) and not not_loaded("a.gd", ("FAIL", "timed out"), circle, {"a.gd"})
+    assert not not_loaded("a.gd", ("FAIL", "output differs"), plain, {"a.gd"})
+    own = {"a.gd": f"{fuzz_resources.CIRCLE}\n{fuzz_resources.OWN}"}
+    assert not_loaded("a.gd", ("FAIL", "output differs"), own, set()) and not not_loaded("a.gd", ("FAIL", "crashed (signal 11)"), own, set())
+    assert not not_loaded("a.gd", ("PASS", None), own, set())
+    pooled = {"a.gd": 'ResourceLoader.load_threaded_request("res://b.tres")'}
+    assert token_leak("a.gd", ("FAIL", "leaks at exit differ"), pooled) and not token_leak("a.gd", ("FAIL", "output differs"), pooled)
+    assert not token_leak("a.gd", ("FAIL", "leaks at exit differ"), plain)
+
     # Failing operations: one file, no text from another.
     failing = fuzz_failing.generate(3, 1)
     assert failing.text() == fuzz_failing.generate(3, 1).text(), "the same seed must give the same script"
     assert list(fuzz_scripts.files("one.gd", failing.text())) == ["one.gd"]
+    global SCRIPTS
+    SCRIPTS = fuzz_lifetimes
+    lifetimes = generate(3, 1)
+    assert lifetimes.text() == generate(3, 1).text(), "the same seed must give the same script"
+    assert "NOTIFICATION_PREDELETE" in lifetimes.text() and list(fuzz_scripts.files("one.gd", lifetimes.text())) == ["one.gd"]
+    SCRIPTS = None
+    unloadable = "".join(fuzz_unloadable.generate(1, i).text() for i in range(80))
+    assert unloadable == "".join(fuzz_unloadable.generate(1, i).text() for i in range(80)), "the same seed must give the same scripts"
+    for what, fails in fuzz_unloadable.FAILS.items():
+        assert (re.search(r"(?m)^" + re.escape(fails[0]).replace(re.escape("{x}"), "[a-e]"), unloadable) if fails else "extends EditorScript" in unloadable), what
     texts = "".join(fuzz_failing.generate(1, i).text() for i in range(60))
     assert all(fail in texts for fail in fuzz_failing.FAILS), [fail for fail in fuzz_failing.FAILS if fail not in texts]
+    typed = [fuzz_failing.generate(1, i).text() for i in range(2, 60, 3)]
+    assert all(fuzz_failing.TYPED in text for text in typed) and all(re.search(rf"var v\d+: {re.escape(type_)} = same\(", "".join(typed)) for type_ in fuzz_failing.USES)
 
     assert UNCOMPILED.search("SCRIPT ERROR: Invalid access to property or key 's_d' on a base object of type 'GDScript'.") and UNCOMPILED.search("SCRIPT ERROR: Invalid call. Nonexistent function 'show_e' in base 'GDScript'.")
     assert not UNCOMPILED.search("SCRIPT ERROR: Invalid call. Nonexistent function 'x' in base 'Nil'.")
@@ -1436,14 +1588,17 @@ def main():
     parser.add_argument("--keep", action="store_true", help="keep build/fuzz/project for a look")
     parser.add_argument("--print", nargs=2, type=int, metavar=("SEED", "I"), help="print one generated script")
     parser.add_argument("--scripts", action="store_true", help="groups of scripts that use each other (fuzz_scripts.py)")
+    parser.add_argument("--resources", action="store_true", help="projects of scripts, resources and scenes (fuzz_resources.py)")
     parser.add_argument("--failing", action="store_true", help="scripts full of operations that fail (fuzz_failing.py)")
+    parser.add_argument("--lifetimes", action="store_true", help="scripts whose objects print as they are freed (fuzz_lifetimes.py)")
+    parser.add_argument("--unloadable", action="store_true", help="groups of scripts of which some cannot load in an exported game (fuzz_unloadable.py)")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         self_test()
         return 0
     global SCRIPTS
-    SCRIPTS = fuzz_scripts if args.scripts else fuzz_failing if args.failing else None
+    SCRIPTS = fuzz_scripts if args.scripts else fuzz_resources if args.resources else fuzz_failing if args.failing else fuzz_lifetimes if args.lifetimes else fuzz_unloadable if args.unloadable else None
     if args.print:
         print(generate(*args.print).text(), end="")
         return 0

@@ -449,6 +449,12 @@ struct Builder {
 			const Variant value = replay_fold(fold, valid);
 			r_device = valid && value.get_type() != p_node->reduced_value.get_type() && cpu_dependent(p_node->reduced_value, { value });
 		}
+		if (!r_device && p_node->is_constant && fold.is_valid() && p_node->reduced_value.get_type() == Variant::RID) {
+			// The same conversion of a preloaded resource: its RID is
+			// another at each run.
+			bool valid = false;
+			r_device = replay_fold(fold, valid).get_type() == Variant::OBJECT && valid;
+		}
 		if (!r_device) {
 			// The analyser's own value, where it kept one.
 			return p_node->is_constant ? value_fold(p_node->reduced_value) : fold;
@@ -564,11 +570,16 @@ struct Builder {
 				}
 				return fold;
 			}
+			case Parser::Node::PRELOAD: {
+				// The resource: its reduced value may be converted (build()).
+				const Ref<Resource> resource = static_cast<const Parser::PreloadNode *>(p_node)->resource;
+				return resource.is_valid() ? value_fold(resource) : Ref<Fold>();
+			}
 			case Parser::Node::LITERAL:
 				// Its own value: its reduced value may be converted (build()).
 				return value_fold(static_cast<const Parser::LiteralNode *>(p_node)->value);
 			default:
-				// Preloads, types: the same on every machine.
+				// Types: the same on every machine.
 				return p_node->is_constant ? value_fold(p_node->reduced_value) : Ref<Fold>();
 		}
 	}
@@ -586,7 +597,7 @@ struct Builder {
 			Vector<Variant> values;
 			r_device = build_all(p_call->arguments, fold->args, values);
 			note_debug_check(fold, values, r_device);
-			r_device = r_device || fold->debug_check || constructor_uses_math_library(builtin, values) || (p_call->is_constant && cpu_dependent(p_call->reduced_value, values));
+			r_device = r_device || fold->debug_check || (builtin == Variant::RID && !values.is_empty()) || constructor_uses_math_library(builtin, values) || (p_call->is_constant && cpu_dependent(p_call->reduced_value, values));
 			return fold;
 		}
 		if (GDScriptUtilityFunctions::function_exists(name)) {

@@ -96,6 +96,15 @@ static String script_path(const String &p_path, const String &p_original_path) {
 	return p_original_path.is_empty() ? p_path : p_original_path;
 }
 
+// The class of a script file: `x.gdc`, as an export names `x.gd`'s file, has
+// x.gd's.
+static const gdnc::CompiledClass *class_of_file(const String &p_path) {
+	if (p_path.get_extension().to_lower() == "gdc") {
+		return FileAccess::file_exists(p_path) ? gdnc::find_class(p_path.get_basename() + String(".gd")) : nullptr;
+	}
+	return gdnc::find_class(p_path);
+}
+
 PackedStringArray GDNCLoader::_get_recognized_extensions() const {
 	return PackedStringArray({ "gd", "gdc" });
 }
@@ -109,6 +118,7 @@ PackedStringArray GDNCLoader::_get_recognized_extensions() const {
 // export preset leaves out: GDScript's loader fails on it as it fails in an
 // interpreted game, with the same errors.
 bool GDNCLoader::_recognize_path(const String &p_path, const StringName &p_type) const {
+	gdnc::loads_file(p_path);
 	// In any case, as GDScript's loader (ResourceFormatLoaderGDScript) reads it.
 	const String extension = p_path.get_extension().to_lower();
 	return (extension == "gd" || extension == "gdc") && p_path.begins_with("res://") && (gdnc::find_class(p_path) != nullptr || FileAccess::file_exists(p_path));
@@ -123,12 +133,24 @@ String GDNCLoader::_get_resource_type(const String &p_path) const {
 }
 
 bool GDNCLoader::_exists(const String &p_path) const {
-	return gdnc::find_class(p_path) != nullptr;
+	return class_of_file(p_path) != nullptr;
 }
 
 Variant GDNCLoader::_load(const String &p_path, const String &p_original_path, bool p_use_sub_threads, int32_t p_cache_mode) const {
 	const String path = script_path(p_path, p_original_path);
-	const gdnc::CompiledClass *compiled = gdnc::find_class(path);
+	const gdnc::CompiledClass *compiled = class_of_file(path);
+	if (compiled != nullptr && path.get_extension().to_lower() == "gdc") {
+		// Loaded as `x.gdc`, a name found by listing the folder: a script
+		// object of its own, as GDScript makes, with the code and static
+		// variables of x.gd's, which loads first.
+		Ref<GDNCScript> script;
+		script.instantiate();
+		const Ref<GDNCScript> loaded = *gdnc::intern_compiled_script(compiled->info);
+		if (loaded.is_valid()) {
+			script->set_compiled_class(loaded->get_compiled_class()); // None if x.gd fails to load.
+		}
+		return script;
+	}
 
 	// ResourceFormatLoaderGDScript::load(): the script compiles on its first
 	// load (gdnc::first_load()) and on one that ignores the cache, which
@@ -138,14 +160,15 @@ Variant GDNCLoader::_load(const String &p_path, const String &p_original_path, b
 	const bool ignoring = p_cache_mode == ResourceLoader::CACHE_MODE_IGNORE || p_cache_mode == ResourceLoader::CACHE_MODE_IGNORE_DEEP;
 	const bool compiles = first || ignoring;
 	Ref<GDNCScript> script;
-	if (const Variant *loaded = compiled != nullptr ? compiled->info->interned_script.load(std::memory_order_acquire) : nullptr) {
-		script = *loaded;
+	if (compiled != nullptr) {
+		script = *gdnc::make_script(compiled->info); // Now: what it preloads may name it.
 	} else {
 		script.instantiate();
 	}
 	// A script naming a class this engine lacks fails to load, as GDScript
 	// fails it: an invalid script, which the loader still returns.
 	if (compiled != nullptr && gdnc::fails_to_load_here(compiled, path, compiles ? gdnc::PRINT_RELOAD_AND_LOADER : gdnc::PRINT_NOTHING)) {
+		gdnc::cache_script(compiled->info);
 		return script;
 	}
 	if (script->get_compiled_class() != compiled) { // Else loaded before, and maybe in use on another thread.
@@ -153,20 +176,24 @@ Variant GDNCLoader::_load(const String &p_path, const String &p_original_path, b
 	}
 
 	if (compiled != nullptr) {
+		const gdnc::ScriptLoad load(compiled);
 		if (first) {
 			gdnc::print_load_errors(compiled, true);
 		}
-		gdnc::intern_loaded_script(compiled->info, script);
 		if (first && gdnc::load_dependencies(compiled)) {
 			gdnc::fail_dependent(compiled, path, true);
 		}
-		gdnc::ensure_static_init(compiled);
+		if (!gdnc::initialised_later(compiled)) {
+			gdnc::ensure_static_init(compiled);
+		}
 		if (ignoring) {
 			if (!first) {
 				script->reload(true);
 			}
-			// GDScriptCache::get_full_script() caches it all the same.
-			script->take_over_path(path);
+		}
+		gdnc::cache_script(compiled->info);
+		if (ignoring) {
+			script->take_over_path(path); // As GDScriptCache::get_full_script(), from any resource there.
 		}
 	} else {
 		// Normally the compiler rejects an incomplete export; this is the

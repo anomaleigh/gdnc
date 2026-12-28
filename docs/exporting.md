@@ -44,10 +44,12 @@ default; the others are below. With it on, the export:
    exported game;
 4. leaves every `.gd` file out. The scripts' `class_name` entries and UIDs
    stay, so `ProjectSettings.get_global_class_list()` and `uid://`
-   references work as in an interpreted export. In their place it leaves a
-   `.gd.remap` file for each script, as GDScript's own export does, so a
-   game that lists its scripts with `DirAccess` (test runners, mod
-   loaders) finds the same names;
+   references work as in an interpreted export. In its place each script
+   has a file with one line of text and no code, of the name GDScript's own
+   export gives it: `x.gdc` with an `x.gd.remap`, or `x.gd` if the preset
+   exports scripts as text. So a game that lists its scripts with
+   `DirAccess` and loads what it finds (Dialogic's animations, test
+   runners, mod loaders) works the same;
 5. compiles built-in scripts (scripts saved inside a scene or resource
    rather than as a `.gd` file) with the rest, and replaces each with its
    compiled class, without its source, while Godot's export customizes the
@@ -59,6 +61,11 @@ default; the others are below. With it on, the export:
    compiled one; the file shipped has only the compiled one either way.
    Values a scene sets on a built-in script's variables are kept, in text
    (`.tscn`, `.tres`) and binary (`.scn`, `.res`) files alike.
+   In a project with built-in scripts, a scene or resource whose `@tool`
+   script gives a resource that leads back to itself (`first.parent = self`)
+   can crash the editor here: Godot follows it without end, for any export
+   plugin that looks through resources. Saving the built-in scripts as `.gd`
+   files avoids it, as GDNC then has none to look for.
 
 Internally the export builds the library when it starts
 (`bridge/src/gdnc_export_build.h`) and leaves the `.gd` files out as it
@@ -71,7 +78,10 @@ shows only its fingerprint (`build key 1a2b3c4d`), which a game run with
 If a script cannot be compiled, the export fails and its log lists the
 compiler's errors (`res://file.gd:line: ...`). The library from an earlier
 export is deleted first, so a failed export never ships stale code. On the
-command line, the editor then exits with code 1.
+command line, the editor then exits with code 1. Templates for new scripts
+(`script_templates`, or the folder the project setting
+`editor/script/templates_search_path` names) are not compiled: a file there
+holding `_BASE_`, `_CLASS_` or `_TS_` is no script, and loads in no game.
 
 Windows, Linux, macOS and Android games can all be exported from any one of
 the desktop systems; Android needs no NDK, as its runtime pack carries the
@@ -451,6 +461,12 @@ a dot) are not part of the project, so they are not compiled and do not load in 
 compiled run; a test script started with `--script` from such a folder
 reports `GDNC: no compiled script`. Remove the `.gdignore` to compile
 it with the project.
+
+A script that another add-on's export plugin leaves out of the game
+(`skip()` in its `_export_file()`, as add-ons do with their editor code) is
+compiled all the same, as GDNC compiles before the files are exported. Its
+file is not in the game, but `load()` finds it, where an interpreted game
+gets null. To leave it out, add it to the preset's exclude filter.
 
 ## From the command line
 

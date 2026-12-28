@@ -1,7 +1,7 @@
 # Engine methods given objects of the parameter's class, which compiled code
 # passes by pointer: nodes of engine and script classes, an int beside an
 # object, a resource (reference-counted), results; and a null object (the
-# engine's error). A freed object: objects_by_pointer_freed.gd.
+# engine's error). A freed object: freed_engine_arguments.gd.
 class Piece extends Node:
 	var worth := 3
 

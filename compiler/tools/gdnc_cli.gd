@@ -315,7 +315,7 @@ func _dump_all(compiler: Object, out_dir: String) -> int:
 ## export can ship: not hidden, not starting with ".", and not skipped by
 ## GDNCCompiler.skips_folder() (another project, a .gdignore, the project's
 ## data folder). Files in `leaving` (an export leaves them out) are skipped,
-## their scenes not even opened. Sorted for a stable order.
+## their scenes not even opened; so are templates. Sorted for a stable order.
 func _find_scripts(dir: String, leaving: Dictionary = {}) -> PackedStringArray:
 	var scripts := PackedStringArray()
 	var compiler: Object = Engine.get_singleton("GDNCCompiler")
@@ -324,7 +324,8 @@ func _find_scripts(dir: String, leaving: Dictionary = {}) -> PackedStringArray:
 			continue
 		# In any case, as Godot loads scripts (ResourceFormatLoaderGDScript).
 		if file.get_extension().to_lower() == "gd":
-			scripts.append(dir.path_join(file))
+			if not _is_template(dir.path_join(file)):
+				scripts.append(dir.path_join(file))
 		elif file.get_extension().to_lower() in ["tscn", "tres", "scn", "res"]:
 			var builtin: PackedStringArray = compiler.call("find_builtin_scripts", dir.path_join(file))
 			scripts.append_array(builtin)
@@ -335,6 +336,17 @@ func _find_scripts(dir: String, leaving: Dictionary = {}) -> PackedStringArray:
 		scripts.append_array(_find_scripts(dir.path_join(sub), leaving))
 	scripts.sort()
 	return scripts
+
+
+## Whether `path` is a template for new scripts, in the project's folder of
+## them, with a word the editor replaces (GDScriptLanguage::make_template()):
+## it cannot be compiled, nor loaded in an interpreted game.
+func _is_template(path: String) -> bool:
+	var folder := str(ProjectSettings.get_setting("editor/script/templates_search_path"))
+	if folder.is_empty() or not path.begins_with(folder.trim_suffix("/") + "/"):
+		return false
+	var source := FileAccess.get_file_as_string(path)
+	return source.contains("_BASE_") or source.contains("_CLASS_") or source.contains("_TS_")
 
 
 ## `build`: emit-all, then compile and link with the toolchain bundle.

@@ -16,7 +16,8 @@ func test():
 	set_process_priority(3)
 	print(get_process_priority())
 	node.free()
-	call_freed()
+	if OS.is_debug_build(): # A release build, Godot's or GDNC's, does not check, and may crash later.
+		call_freed()
 	call_null()
 	print("end")
 

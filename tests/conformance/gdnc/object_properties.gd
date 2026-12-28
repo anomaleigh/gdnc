@@ -4,7 +4,7 @@
 # reference counts left (a Ref getter's reference passes to the value), an
 # owner's own properties (self), an object whose script has _get/_set, and
 # a freed object for a typed parameter. One written to a property:
-# object_property_freed.gd.
+# freed_engine_arguments.gd.
 extends Node
 
 

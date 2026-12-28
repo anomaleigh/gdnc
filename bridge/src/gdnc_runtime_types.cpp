@@ -22,7 +22,19 @@ using namespace godot;
 
 namespace gdnc {
 
+bool no_rid_of_freed(Variant::Type p_type, const Variant &p_value) {
+	if (p_type != Variant::RID || !is_freed(p_value)) [[likely]] {
+		return false;
+	}
+	ERR_PRINT("Invalid pointer (object was freed).");
+	return true;
+}
+
 bool construct(Variant::Type p_type, const Variant &p_value, Variant &r_ret) {
+	if (no_rid_of_freed(p_type, p_value)) {
+		assign(r_ret, Variant(RID()));
+		return true;
+	}
 	if (type_of(p_value) == p_type) {
 		assign(r_ret, p_value); // Some constructors copy (packed arrays); the interpreter skips them too.
 		return true;
@@ -83,6 +95,10 @@ bool construct_call(Variant::Type p_type, const Variant **p_args, int p_argc, Va
 		assign(r_ret, *p_args[0]);
 		return true;
 	}
+	if (p_argc == 1 && no_rid_of_freed(p_type, *p_args[0])) {
+		assign(r_ret, Variant(RID()));
+		return true;
+	}
 	LocalVariant result;
 	GDExtensionCallError error;
 	gdextension_interface::variant_construct(GDExtensionVariantType(p_type), &result.get(), reinterpret_cast<const GDExtensionConstVariantPtr *>(p_args), p_argc, &error);
@@ -129,6 +145,7 @@ bool cast_native(const Variant &p_value, const StringName &p_class, Variant &r_r
 	}
 	if (type_of(p_value) != Variant::OBJECT && type_of(p_value) != Variant::NIL) {
 		r_error = "Invalid cast: can't convert a non-object value to an object type.";
+		assign(r_ret, p_value); // As a release game goes on with.
 		return false;
 	}
 	if (object != nullptr && !is_engine_class(object, p_class)) {
@@ -351,10 +368,6 @@ void report_mistyped_variable(Variant::Type p_expected, Variant::Type p_actual) 
 #endif
 }
 
-bool is_freed(const Variant &p_value) {
-	return type_of(p_value) == Variant::OBJECT && held_object(p_value) == nullptr && object_id_of(p_value) != 0;
-}
-
 bool check_native(const Variant &p_value, const StringName &p_class, String &r_error, bool p_return) {
 	const auto fail = [&](const String &p_assign_type) {
 		// OPCODE_RETURN_TYPED_NATIVE names the value as _get_var_type() does.
@@ -378,6 +391,7 @@ bool check_native(const Variant &p_value, const StringName &p_class, String &r_e
 		return false;
 	}
 	if (!is_engine_class(object, p_class)) {
+		wrong_class_kept.store(true, std::memory_order_relaxed); // By an assignment, in a release build.
 		return fail(internal::get_object_instance_binding(object)->get_class());
 	}
 	return true;
@@ -406,10 +420,8 @@ static bool has_script(GDExtensionObjectPtr p_object, const ClassInfo *p_class) 
 }
 
 // The file name of a compiled class's script, as the interpreter's typed
-// assignments name scripts (Script::get_path().get_file(); an inner class
-// has its outer script's path).
-// Script::get_path().get_file(): empty for an inner class, which has no
-// resource path of its own.
+// assignments name scripts (Script::get_path().get_file()): empty for an
+// inner class, which has no resource path of its own.
 static String script_file(const ClassInfo *p_class) {
 	const String path = String::utf8(p_class->path);
 	return script_path_of(path) == path ? path.get_file() : String();
@@ -441,13 +453,15 @@ bool check_script(const Variant &p_value, const ClassInfo *p_class, String &r_er
 		return false;
 	}
 	if (held != nullptr && !has_script(held, p_class)) {
+		wrong_class_kept.store(true, std::memory_order_relaxed); // As in check_native().
 		Object *object = internal::get_object_instance_binding(held);
 		const Variant script = object->get_script();
 		const Script *value_script = Object::cast_to<Script>(script.get_validated_object());
 		const GDNCScript *compiled = Object::cast_to<GDNCScript>(value_script);
 		String value_type = object->get_class();
 		if (compiled != nullptr && compiled->get_compiled_class() != nullptr) {
-			value_type = script_file(compiled->get_compiled_class()->info);
+			const String loaded = compiled->get_path(); // Not set yet while x.gd loads.
+			value_type = loaded.get_extension() == "gdc" ? loaded.get_file() : script_file(compiled->get_compiled_class()->info);
 		} else if (value_script != nullptr) {
 			value_type = value_script->get_path().get_file();
 		}
@@ -487,10 +501,12 @@ bool cast_script(const Variant &p_value, const ClassInfo *p_class, Variant &r_re
 		return false;
 	}
 	if (type_of(p_value) != Variant::OBJECT && type_of(p_value) != Variant::NIL) {
-		r_error = "Invalid cast: can't convert a non-object value to an object type.";
+		r_error = vformat("Trying to assign a non-object value to a variable of type '%s'.", script_file(p_class));
 		return false;
 	}
-	if (object != nullptr && !has_script(object, p_class)) {
+	// A null object too gives nil (OPCODE_CAST_TO_SCRIPT), where a cast to
+	// an engine class keeps it.
+	if (object == nullptr || !has_script(object, p_class)) {
 		clear(r_ret);
 	} else {
 		assign(r_ret, p_value);

@@ -45,6 +45,10 @@ EMITTER = "compiler/modules/gdnc/gdnc_emitter*.cpp"
 # macro, with its continuation lines), "lines:N" (N lines), or "file" (the
 # whole file; no pattern).
 MIRRORS = [
+    # What the engine calls by name on an object of any class.
+    ("engine_call_get_rid", "core/variant/variant.cpp", "block", r"^Variant::operator ::RID\(\)", "compiler/modules/gdnc/gdnc_names.cpp: ENGINE_CALLS"),
+    ("engine_call_set_text", "scene/main/viewport.cpp", "block", r"^void Viewport::_push_text_input\(", "compiler/modules/gdnc/gdnc_names.cpp: ENGINE_CALLS"),
+    ("engine_call_get_meshes", "scene/3d/voxel_gi.cpp", "block", r"^void VoxelGI::_find_meshes\(", "compiler/modules/gdnc/gdnc_names.cpp: ENGINE_CALLS"),
     # Utility functions computed inline (namespace utility).
     *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^\S.* VariantUtilityFunctions::{name}\(", f"bridge/src/gdnc_runtime_builtins.h: utility::{name}()")
       for name in ("absi", "absf", "signi", "signf", "maxi", "maxf", "mini", "minf", "clampi", "clampf", "floori", "ceili", "roundi",
@@ -302,6 +306,7 @@ MIRRORS = [
     # A script whose dependency failed: its compile error, after it is taken as loaded.
     ("engine_gdscriptcompiler_compile_depended", "modules/gdscript/gdscript_compiler.cpp", "lines:5", r"^\tError err = GDScriptCache::finish_compiling\(main_script->path\);", "bridge/src/class_info.cpp: fail_dependent()"),
     # A script that fails to load is cached as loaded all the same (the `finish:` label), so later dependents find it.
+    ("engine_gdscriptcache_get_shallow_script", "modules/gdscript/gdscript_cache.cpp", "block", r"^Ref<GDScript> GDScriptCache::get_shallow_script\(", "bridge/src/class_info.cpp: make_script()"),
     ("engine_gdscriptcache_get_full_script", "modules/gdscript/gdscript_cache.cpp", "block", r"^Ref<GDScript> GDScriptCache::get_full_script\(", "bridge/src/class_info.cpp: load_dependencies() (first_load() before fails_to_load_here())"),
     ("engine_gdscript_reload_static_init", "modules/gdscript/gdscript.cpp", "lines:12", r"^\tif \(can_run\) \{$", "bridge/src/class_info.cpp: run_static_init(), rerun_static_init(); skip_static_init() (a compile error returns before it)"),
     ("engine_gdscriptcompiler__compile_class", "modules/gdscript/gdscript_compiler.cpp", "lines:1", r"^\tp_script->_static_default_init\(\);", "bridge/src/class_info.cpp: reset_statics()"),
@@ -327,6 +332,10 @@ MIRRORS = [
     ("engine_editorfilesystem__should_skip_directory", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystem::_should_skip_directory\(", "bridge/src/gdnc_export_files.cpp: should_skip_directory(), filter_names()"),
     ("engine_editorfilesystem__find_file", "editor/file_system/editor_file_system.cpp", "block", r"^\S[^;]*\bEditorFileSystem::_find_file\(", "bridge/src/gdnc_export_files.cpp: find_dependencies()"),
     ("engine_projectsettings_project_data_dir_name", "core/config/project_settings.cpp", "lines:2", r'bool use_hidden_directory = GLOBAL_GET\("application/config/use_hidden_project_data_directory"\);', "bridge/src/gdnc_export_files.cpp: should_skip_directory()"),
+    # Follows a resource that leads back to itself without end: GDNC customizes only what holds built-in scripts.
+    ("engine_editorexportplatform__export_customize_object", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_export_customize_object\(", "bridge/src/gdnc_export_plugin.cpp: replaces_builtin_scripts()"),
+    # The names an exported game's scripts have.
+    ("engine_gdscriptexportplugin__export_file", "modules/gdscript/register_types.cpp", "block", r"^\tvirtual void _export_file\(", "bridge/src/gdnc_export_plugin.cpp: _export_file()"),
     ("engine_editorexportplatform__get_filtered_cache", "editor/export/editor_export_platform.cpp", "block", r"^\S[^;]*\bEditorExportPlatform::_get_filtered_cache\(", "bridge/src/gdnc_export_plugin.h"),
     # Which file an export takes the engine from.
     *[(f"export_template_{name}", file, selector, pattern, "bridge/src/gdnc_export_template.cpp: export_template()") for name, file, selector, pattern in (
@@ -406,6 +415,12 @@ MIRRORS = [
     ("engine_gdscriptinstance__call_implicit_ready_recursively", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::_call_implicit_ready_recursively\(", "compiler/modules/gdnc/gdnc_emitter.cpp"),
     # Calling `_ready` by name runs the @onready initialisers first.
     ("engine_gdscriptinstance_callp", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::callp\(", "bridge/src/gdnc_instance.cpp: run_implicit_ready(); compiler/modules/gdnc/gdnc_emitter_calls.cpp: emit_call_self(), emit_devirtualized_call()"),
+    ("engine_resource_to_string", "core/io/resource.cpp", "block", r"^String Resource::_to_string\(", "bridge/src/gdnc_script.cpp: GDNCScript::_to_string()"),
+    # What the engine makes of a callback GDNC's script objects leave out, and of their script without references (no_script).
+    ("engine_script_instance_extension", "core/object/script_language_extension.h", "block", r"^class ScriptInstanceExtension : ", "bridge/src/gdnc_script.cpp: held_script_info"),
+    ("engine_object_has_signal", "core/object/object.cpp", "block", r"^bool Object::has_signal\(", "bridge/src/gdnc_script.cpp: no_script"),
+    ("engine_refcounted_init_ref", "core/object/ref_counted.cpp", "block", r"^bool RefCounted::init_ref\(", "bridge/src/gdnc_script.cpp: no_script"),
+    ("engine_gdscriptinstance_set", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::set\(", "compiler/modules/gdnc/gdnc_self_members.cpp"),
     ("engine_gdscriptinstance_get_method_list", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::get_method_list\(", "compiler/modules/gdnc/gdnc_emitter.cpp"),
     ("engine_gdscriptinstance_notification", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::notification\(", "bridge/src/class_info.h"),
     ("engine_gdscriptinstance_to_string", "modules/gdscript/gdscript.cpp", "block", r"^\S[^;]*\bGDScriptInstance::to_string\(", "bridge/src/gdnc_instance.cpp"),
@@ -427,13 +442,17 @@ MIRRORS = [
     ("engine_object_get_signal_list", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::get_signal_list\(", "bridge/src/gdnc_script.cpp"),
     ("engine_object_is_class", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::is_class\(", "bridge/src/gdnc_runtime_constants.h"),
     ("engine_object_set", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::set\(", "bridge/src/gdnc_instance.cpp; bridge/src/gdnc_runtime_calls.cpp; bridge/src/gdnc_runtime_values.h; bridge/src/class_info.cpp"),
-    ("engine_object_set_script", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::set_script\(", "bridge/src/gdnc_instance.cpp"),
+    ("engine_object_set_script", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::set_script\(", "bridge/src/gdnc_instance.cpp; bridge/src/gdnc_script.cpp: no_script, static_set()"),
     ("engine_object_to_string", "core/object/object.cpp", "block", r"^\S[^;]*\bObject::to_string\(", "bridge/src/gdnc_coroutine.h"),
     ("engine_objectdb_get_instance", "core/object/object.h", "block", r"^\s+[^;()\n]*\bget_instance\([^;]*\{\s*$", "bridge/src/gdnc_callable.cpp; bridge/src/gdnc_coroutine.cpp"),
     ("engine_refcounted_reference", "core/object/ref_counted.cpp", "block", r"^\S[^;]*\bRefCounted::reference\(", "bridge/src/gdnc_runtime_locals.h"),
     ("engine_remotedebugger_debug", "core/debugger/remote_debugger.cpp", "lines:3", r'members\.push_back\("self"\);', "bridge/src/gdnc_language.cpp"),
     ("resourceloaderbinary_load", "core/io/resource_format_binary.cpp", "block", r"^Error ResourceLoaderBinary::load\(", "bridge/src/gdnc_runtime_constants.cpp: intern_resource() (the path set before the properties)"),
     ("engine_resourceloader__load", "core/io/resource_loader.cpp", "block", r"^\S[^;]*\bResourceLoader::_load\(", "bridge/src/gdnc_loader.cpp; bridge/src/gdnc_loader.h"),
+    ("engine_resourceloader_exists", "core/io/resource_loader.cpp", "block", r"^\S[^;]*\bResourceLoader::exists\(", "bridge/src/class_info.cpp: file_as_loaded() (the file it asks its loaders for is the one _load() does)"),
+    ("engine_resourceloader_load", "core/io/resource_loader.cpp", "block", r"^\S[^;]*\bResourceLoader::load\(", "bridge/src/class_info.cpp: loads_file() (a load on a pool thread is a task of its own)"),
+    ("engine_resourceloader_ref_override_for_outer_load", "core/io/resource_loader.cpp", "block", r"^\S[^;]*\bResourceLoader::ensure_resource_ref_override_for_outer_load\(", "bridge/src/class_info.cpp: load_circle() (a script holds only the resource whose load is directly around its own)"),
+    ("engine_resourceloader__load_complete_inner", "core/io/resource_loader.cpp", "block", r"^\S[^;]*\bResourceLoader::_load_complete_inner\(", "bridge/src/gdnc_runtime_constants.cpp: load_quietly() (which loads under way it finds)"),
     ("engine_scenetree_quit", "scene/main/scene_tree.cpp", "block", r"^\S[^;]*\bSceneTree::quit\(", "bridge/src/gdnc_editor_plugin.cpp"),
     ("engine_variant_call_utility_function", "core/variant/variant_utility.cpp", "block", r"^\S[^;]*\bVariant::call_utility_function\(", "bridge/src/gdnc_runtime_calls.h; bridge/src/gdnc_runtime_conversions.h; compiler/modules/gdnc/gdnc_emitter_values.cpp"),
     ("engine_variant_evaluate", "core/variant/variant_op.cpp", "block", r"^\S[^;]*\bVariant::evaluate\(", "bridge/src/gdnc_runtime_assign.h; bridge/src/gdnc_runtime_builtins.h; bridge/src/gdnc_runtime_constants.h; bridge/src/gdnc_runtime_operators.h"),
@@ -469,11 +488,11 @@ MIRRORS = [
     ("engine_variant_construct", "core/variant/variant_construct.cpp", "block", r"^void Variant::construct\(", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_construct(), untyped components"),
     # Untyped values (ScriptEmitter::emit_untyped_field(), property_argument()): a field read in place as Variant::get_named() reads a value type's member first; an int passed to a float setter as VariantCaster converts it.
     ("engine_variant_get_named", "core/variant/variant_setget.cpp", "block", r"^Variant Variant::get_named\(", "compiler/modules/gdnc/gdnc_emitter_members.cpp: emit_untyped_field()"),
-    ("engine_variant_caster", "core/variant/variant_caster.h", "block", r"^struct VariantCaster \{", "compiler/modules/gdnc/gdnc_emitter_calls.cpp: property_argument()"),
+    ("engine_variant_caster", "core/variant/variant_caster.h", "block", r"^struct VariantCaster \{", "compiler/modules/gdnc/gdnc_emitter_calls.cpp: property_argument(); bridge/src/gdnc_runtime_calls.cpp: without_freed()"),
     ("engine_variant_construct_registered", "core/variant/variant_construct.cpp", "block", r"^void Variant::_register_variant_constructors\(", "bridge/src/gdnc_runtime_types.cpp: cast_builtin(); bridge/src/gdnc_runtime_assign.cpp: construct_call()"),
     # An indexed engine property's accessor, called with its index first (gdnc::get/set_indexed_property()).
-    ("engine_object_get_native", "core/object/object.cpp", "block", r"^bool Object::get_native\(", "bridge/src/gdnc_runtime_values.h: get_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
-    ("engine_object_set_native", "core/object/object.cpp", "block", r"^bool Object::set_native\(", "bridge/src/gdnc_runtime_values.h: set_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct()"),
+    ("engine_object_get_native", "core/object/object.cpp", "block", r"^bool Object::get_native\(", "bridge/src/gdnc_runtime_values.h: get_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct(); bridge/src/gdnc_script.cpp: is_engine_member()"),
+    ("engine_object_set_native", "core/object/object.cpp", "block", r"^bool Object::set_native\(", "bridge/src/gdnc_runtime_values.h: set_indexed_property(); compiler/modules/gdnc/gdnc_emitter_members.cpp: open_native_property(), emit_member_direct(); bridge/src/gdnc_script.cpp: is_engine_member()"),
     # The interpreter's own message builders (static in gdscript_vm.cpp), which runtime messages copy.
     ("vm_get_var_type", "modules/gdscript/gdscript_vm.cpp", "block", r"^static String _get_var_type\(", "bridge/src/gdnc_runtime_errors.cpp: debug_type_name()"),
     ("vm_get_element_type", "modules/gdscript/gdscript_vm.cpp", "block", r"^static String _get_element_type\(", "bridge/src/gdnc_runtime_errors.cpp: element_type_name(); compiler/modules/gdnc/gdnc_emitter_operators.cpp: container_type_text()"),
@@ -514,17 +533,28 @@ MIRRORS = [
     ("vm_call_utility", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CALL_UTILITY\)", "bridge/src/gdnc_runtime_calls.cpp; bridge/src/gdnc_runtime_calls.h"),
     ("vm_cast_to_builtin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CAST_TO_BUILTIN\)", "bridge/src/gdnc_runtime_types.h; compiler/modules/gdnc/gdnc_emitter_flow.cpp"),
     ("vm_cast_to_native", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CAST_TO_NATIVE\)", "bridge/src/gdnc_runtime_types.h"),
+    ("vm_cast_to_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CAST_TO_SCRIPT\)", "bridge/src/gdnc_runtime_types.cpp: cast_script()"),
+    # The order objects are freed in, which their scripts see: a function's stack from the first slot up, with a `for`'s list and counter in
+    # slots after its variable; an instance's members (a Vector, engine_cowdata__unref); at exit the scripts and instances, last made first.
+    ("vm_release_stack", "modules/gdscript/gdscript_vm.cpp", "lines:6", r"^\tstack\[ADDR_STACK_SELF\]\.~Variant\(\);", "compiler/modules/gdnc/gdnc_emitter.cpp: declare_variables(); bridge/src/gdnc_runtime_locals.h: ReleasedFirst"),
+    ("codegen_start_for", "modules/gdscript/gdscript_byte_codegen.cpp", "block", r"^void GDScriptByteCodeGenerator::start_for\(", "compiler/modules/gdnc/gdnc_emitter.cpp: loop_slots()"),
+    ("engine_script_list_add", "modules/gdscript/gdscript.cpp", "lines:1", r"script_list\.add\(&script_list\);", "bridge/src/gdnc_instance.cpp: detach_instances(); bridge/src/class_info.cpp: release_statics()"),
+    ("engine_script_instances_add", "modules/gdscript/gdscript.cpp", "lines:1", r"instances\.add\(&instance->script_instance_list\);", "bridge/src/gdnc_instance.cpp: detach_instances()"),
     ("vm_construct", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT\)", "bridge/src/gdnc_runtime_assign.h; bridge/src/gdnc_runtime_types.h; compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
     ("vm_construct_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_ARRAY\)", "bridge/src/gdnc_runtime_assign.h"),
     ("vm_construct_typed_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_CONSTRUCT_TYPED_ARRAY\)", "bridge/src/gdnc_runtime_types.h; compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_construct_container()"),
     ("vm_get_indexed_validated", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_INDEXED_VALIDATED\)", "bridge/src/gdnc_runtime_types.h"),
     ("vm_get_keyed_validated", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_KEYED_VALIDATED\)", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_keyed()"),
     ("vm_get_keyed", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_KEYED\)", "bridge/src/gdnc_runtime_errors.cpp; bridge/src/gdnc_runtime_types.h; compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_keyed()"),
+    ("vm_call_depth", "modules/gdscript/gdscript_vm.cpp", "lines:20", r"^\tstatic thread_local int call_depth = 0;$", "compiler/modules/gdnc/gdnc_emitter.cpp: depth_check()"),
+    ("vm_max_call_depth", "modules/gdscript/gdscript_function.h", "lines:1", r"^\tstatic constexpr int MAX_CALL_DEPTH = ", "bridge/src/gdnc_debugger.h: MAX_CALL_DEPTH"),
     ("vm_get_named", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_GET_NAMED\)", "bridge/src/gdnc_runtime_values.h"),
     ("vm_iterate_begin", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ITERATE_BEGIN\) \{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op()"),
     ("vm_iterate", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ITERATE\) \{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op()"),
     *[(f"vm_iterate_{stage}{kind.lower()}", "modules/gdscript/gdscript_vm.cpp", "block", rf"OPCODE\(OPCODE_ITERATE_{stage.upper()}{kind}\) \{{", "compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op() (Loop::bounded)")
       for stage in ("begin_", "") for kind in ("FLOAT", "VECTOR2", "VECTOR2I", "VECTOR3", "VECTOR3I", "STRING")],
+    # The one ITERATE_BEGIN that leaves the counter's slot when there is nothing to iterate.
+    ("vm_iterate_begin_dictionary", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_ITERATE_BEGIN_DICTIONARY\) \{", "compiler/modules/gdnc/gdnc_emitter.cpp: over_dictionary(); compiler/modules/gdnc/gdnc_emitter_flow.cpp: emit_loop_op()"),
     # Untyped constructor arguments (emit_construct()): the constructor
     # Variant::construct() picks, the copy constructor reading through
     # Variant::operator T(), and that operator's T(source) for the
@@ -615,6 +645,7 @@ NOT_COPIES = {
     "GDScriptAnalyzer::reduce_preload": "hooked by engine patch 0007, not copied",
     "LipO::create_file": "called",
     "ScriptExtension::get_class_static": "called",
+    "GDScript::get_gdtype_static": "called",
     "ClassDB::instantiate_without_postinitialization_with_refcount": "named as why construct_object() calls the deprecated construct; nothing copied",
     "OS::get_ticks_usec": "named as the engine profiler's clock; GDNC reads its own monotonic clock",
     "ProjectSettings::get_project_data_path": "watched as engine_projectsettings_project_data_dir_name",
@@ -880,6 +911,24 @@ def debug_check_sites(godot=GODOT):
     return sites
 
 
+# The engine's methods whose Array result is written by resizing the Array they
+# are given (PtrToArgVectorFromArray): a null one, as gdnc::ResultSlot gives,
+# crashes. ScriptEmitter::declare_heap_result() names each of them.
+RESIZING_METHODS = {"Animation::method_track_get_params"}
+# Bound methods named as one of the engine's own functions that return such a
+# Vector, but returning a TypedArray, which is assigned (core/core_bind.h).
+NOT_RESIZING = {"Geometry3D::build_box_planes", "Geometry3D::build_cylinder_planes", "Geometry3D::build_capsule_planes"}
+
+
+def resizing_methods(godot=GODOT):
+    """The methods bound for scripts (`&Class::method`) that return a Vector<Variant>, Vector<RID> or Vector<Plane>."""
+    files = [path for root in ("core", "scene", "servers", "modules", "editor", "drivers", "platform", "main") for path in (godot / root).rglob("*") if path.suffix in (".h", ".cpp", ".mm")]
+    texts = [path.read_text(errors="ignore") for path in files]
+    returning = {name for text in texts for name in re.findall(r"\bVector<(?:Variant|RID|Plane)>\s+(?:\w+::)?(\w+)\(", text)}
+    bound = {match for text in texts for match in re.findall(r"bind\w*\((?:D_METHOD\(|\").*?&(\w+::\w+)", text)}
+    return {method for method in bound if method.split("::")[1] in returning} - NOT_RESIZING
+
+
 def debug_checks_header():
     rows = "".join(f'\t{{ "{path}", {line} }},\n' for path, line in debug_check_sites())
     return ("// Generated by tools/mirror_check.py --update from the pinned Godot: the\n"
@@ -911,6 +960,9 @@ def check():
         else:
             print(f"CHANGED {name}: {path}. Bring GDNC's copy in line: {copy}")
             print("".join(difflib.unified_diff(reviewed.splitlines(True), now.splitlines(True), f"reviewed/{name}", f"pinned/{path}")))
+    if resizing_methods() != RESIZING_METHODS:
+        failures += 1
+        print(f"CHANGED methods that resize the Array they are given: {sorted(resizing_methods())}, not {sorted(RESIZING_METHODS)}: correct ScriptEmitter::declare_heap_result(), then RESIZING_METHODS")
     print(f"{len(MIRRORS) - failures} of {len(MIRRORS)} mirrored engine snippets unchanged")
     for wrong in engine_error_mismatches():
         failures += 1

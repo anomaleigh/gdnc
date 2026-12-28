@@ -57,7 +57,8 @@ public:
 
 	// Lifecycle.
 	void _init() override {}
-	// As GDScriptLanguage::finish(): instances still alive (leaked by the
+	// As GDScriptLanguage::finish(): static variables release their values
+	// (gdnc::release_statics()), then instances still alive (leaked by the
 	// game) are detached, releasing their scripts (gdnc::detach_instances()).
 	void _finish() override;
 	void _frame() override;
@@ -74,12 +75,12 @@ public:
 	void debug_break_parse(const godot::String &p_file, int p_line, const godot::String &p_error);
 	// While stopped by debug_break_parse(): the one stack level it shows
 	// (a line of -1 otherwise), per thread, as GDScriptLanguage keeps it.
-	static thread_local int debug_parse_line;
-	static thread_local godot::String *debug_parse_file;
+	[[clang::require_constant_initialization]] static thread_local int debug_parse_line;
+	[[clang::require_constant_initialization]] static thread_local godot::String *debug_parse_file;
 	// What the debugger shows while this thread is stopped (debug_break()),
 	// per thread as GDScriptLanguage keeps it: threads may stop at once.
 	// The caller's text, which lives while the stop lasts; null otherwise.
-	static thread_local const godot::String *debug_error;
+	[[clang::require_constant_initialization]] static thread_local const godot::String *debug_error;
 	godot::String _debug_get_error() const override { return debug_error != nullptr ? *debug_error : godot::String(); }
 	int32_t _debug_get_stack_level_count() const override;
 	int32_t _debug_get_stack_level_line(int32_t p_level) const override;

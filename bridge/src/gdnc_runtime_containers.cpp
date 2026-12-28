@@ -490,7 +490,9 @@ bool iter_init_other(const Variant &p_container, Variant &r_iter, bool &r_valid)
 	}
 	const int64_t size = native_iter_size(p_container);
 	if (size < 0) {
-		return p_container.iter_init(r_iter, r_valid);
+		GDExtensionCallError freed;
+		r_valid = !refuse_freed(p_container, freed);
+		return r_valid && p_container.iter_init(r_iter, r_valid);
 	}
 	r_valid = true;
 	if (size == 0) {
@@ -515,7 +517,9 @@ bool iter_next_other(const Variant &p_container, Variant &r_iter, bool &r_valid)
 		r_valid = true;
 		return native_iter_count(p_container, r_iter, false);
 	}
-	return p_container.iter_next(r_iter, r_valid);
+	GDExtensionCallError freed; // By the loop's own body.
+	r_valid = !refuse_freed(p_container, freed);
+	return r_valid && p_container.iter_next(r_iter, r_valid);
 }
 
 // ITERATE_STRING's character, `str->substr(idx, 1)`, into `r_target`.
@@ -624,7 +628,9 @@ const Variant &iter_get_other(const Variant &p_container, const Variant &p_iter,
 	if (const Variant *value = iter_get_native(p_container, p_iter, r_storage.get(), r_valid)) {
 		return *value;
 	}
-	r_storage = p_container.iter_get(p_iter, r_valid);
+	GDExtensionCallError freed; // By its own _iter_init() or _iter_next().
+	r_valid = !refuse_freed(p_container, freed);
+	r_storage = r_valid ? p_container.iter_get(p_iter, r_valid) : Variant();
 	return r_storage.get();
 }
 
@@ -636,8 +642,7 @@ void iter_get_other_into(const Variant &p_container, const Variant &p_iter, Vari
 		return;
 	}
 	LocalVariant value;
-	value = p_container.iter_get(p_iter, r_valid);
-	assign(r_variable, std::move(value.get()));
+	assign(r_variable, iter_get_other(p_container, p_iter, value, r_valid));
 }
 
 // VariantIndexedSetGet_String::set() and validated_set() (variant_setget.cpp)

@@ -1,0 +1,1 @@
+		GDScriptLanguage::get_singleton()->script_list.add(&script_list);

@@ -1306,7 +1306,7 @@ bool build_library(const String &p_toolchain, const String &p_target, const Stri
 		// The compiler's own lines: errors name res:// files.
 		PackedStringArray lines;
 		for (const String &line : text.split("\n", false)) {
-			if (line.begins_with("gdnc") || line.contains("res://") || line.contains("error")) {
+			if (line.begins_with("gdnc") || line.begins_with("SCRIPT ERROR") || line.contains("res://") || line.contains("error")) {
 				lines.push_back(line);
 			}
 		}

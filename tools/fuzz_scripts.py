@@ -72,8 +72,10 @@ class Script:
 
 
 class Generator:
+    seeded = "scripts"
+
     def __init__(self, seed, index):
-        self.rng = random.Random(f"scripts {seed} {index}")
+        self.rng = random.Random(f"{self.seeded} {seed} {index}")
         self.header = f"# fuzz.py --scripts, seed {seed}, group {index}"
         self.scripts = []
         self.locals = 0
@@ -121,9 +123,13 @@ class Generator:
         script = self.rng.choice(any_)
         return f"str({self.ref(user, script)}.{self.rng.choice(['u', 'list', 'map'])}_{script.letter})" if body else f"{self.ref(user, script)}.show_{script.letter}()"
 
+    def named_by(self, i):
+        """The scripts that script ``i`` may name where a circle is allowed."""
+        return [s for s in self.scripts if s is not self.scripts[i]]
+
     def script(self, i):
         rng, me = self.rng, self.scripts[i]
-        x, before, others = me.letter, self.scripts[:i], [s for s in self.scripts if s is not me]
+        x, before, others = me.letter, self.scripts[:i], self.named_by(i)
         lineage, up = [], me.parent
         while up is not None:
             lineage.append(up)
@@ -167,7 +173,7 @@ class Generator:
             body = [f"\ts_{x} += 1", *body]
         chunks.append([f"static func calc_{x}(x{': int' if maybe(0.8) else ''} = {default}) -> int:", *body])
         # Members, set up as each object is made.
-        friend = rng.choice(self.scripts)
+        friend = rng.choice([s for s in self.scripts if s is me or s in others])
         chunks.append([f"var m_{x}{typed('int')} = {self.sum(me, before, others)}"])
         chunks.append([f"var peer_{x}{rng.choice(['', ': ' + self.ref(me, friend) if friend is not me else ''])} = null"])
         me.friend = friend

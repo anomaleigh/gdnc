@@ -76,6 +76,7 @@ PackedStringArray GDNCLanguage::_get_recognized_extensions() const {
 }
 
 void GDNCLanguage::_finish() {
+	gdnc::release_statics();
 	gdnc::detach_instances();
 }
 

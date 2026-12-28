@@ -129,6 +129,20 @@ bool ScriptEmitter::is_object_argument(const IRAddress &p_arg, const PropertyInf
 	return p_info.type == Variant::OBJECT && class_name != StringName() && (class_name == p_info.class_name || ClassDB::is_parent_class(class_name, p_info.class_name));
 }
 
+// Clears the temporary the failed call `p_op` returns to, for a debug build,
+// which stops after it: the interpreter's calls store their result before they
+// look at the error. `p_called` (C++): whether the call was made, if known.
+void ScriptEmitter::clear_failed_result(const IROp &p_op, const String &p_called) {
+	const IRAddress &target = address(p_op, "target");
+	if (target.mode != Address::TEMPORARY || kind_of(target.type) != Kind::VARIANT || !may_free_object(target.type)) {
+		return;
+	}
+	const String clear = store(target, zero_value(Kind::VARIANT));
+	line("#ifdef DEBUG_ENABLED");
+	line(p_called.is_empty() ? clear : vformat("if (%s) { %s }", p_called, clear));
+	line("#endif");
+}
+
 // The engine method call of `p_op` with Variant arguments
 // (gdnc::call_method_bind()), its error, and its result.
 void ScriptEmitter::emit_variant_method_call(const IROp &p_op, const String &p_class, const String &p_method) {
@@ -141,10 +155,11 @@ void ScriptEmitter::emit_variant_method_call(const IROp &p_op, const String &p_c
 	const String receiver = base.mode == Address::SELF ? String("self->owner.object()") : read(base);
 	line(vformat("if (!gdnc::call_method_bind(cache, %s, %s, %d, ret, error)) {", receiver, arguments, args.size()));
 	depth++;
+	clear_failed_result(p_op, base.mode == Address::SELF ? String() : vformat("gdnc::validated_object(gdnc::as_variant(%s)) != nullptr", read(base)));
 	// Release: OPCODE_CALL_METHOD_BIND goes on with the call's value; on
 	// null it crashes, so that still stops here.
 	const String no_object = vformat("if (gdnc::validated_object(gdnc::as_variant(%s)) == nullptr) { %s %s }", read(base), set_empty_result(), leave());
-	line(fail_runtime_or("error", base.mode == Address::SELF ? String() : no_object));
+	line(fail_runtime_or("error", (base.mode == Address::SELF ? String() : no_object + " ") + failed_result(address(p_op, "target"), "ret")));
 	depth--;
 	line("}");
 	const IRAddress &target = address(p_op, "target");
@@ -195,8 +210,9 @@ bool ScriptEmitter::emit_method_bind(const IROp &p_op) {
 		return true;
 	}
 	depth++;
+	clear_failed_result(p_op);
 	// Release: OPCODE_CALL goes on with the call's value.
-	line(fail_runtime_or("error", ""));
+	line(fail_runtime_or("error", failed_result(target, "ret")));
 	depth--;
 	line("}");
 	if (target.mode != Address::NIL) {
@@ -231,6 +247,7 @@ bool ScriptEmitter::emit_call_native_static(const IROp &p_op) {
 	declare_storage("String", "error");
 	line(vformat("if (!gdnc::call_static_method_bind(cache, %s, %d, ret, error)) {", arguments, args.size()));
 	depth++;
+	clear_failed_result(p_op);
 	line(fail_runtime("error"));
 	depth--;
 	line("}");
@@ -347,7 +364,7 @@ bool ScriptEmitter::emit_call_builtin_type_static(const IROp &p_op) {
 	line(vformat("if (!gdnc::call_builtin_static(%s, %s, %s, %d, ret, error)) {", type_enum(Variant::get_type_by_name(text(p_op, "type"))), cached_name(text(p_op, "method")), arguments, args.size()));
 	depth++;
 	// Release: OPCODE_CALL_BUILTIN_STATIC goes on with the call's value.
-	line(fail_runtime_or("error", ""));
+	line(fail_runtime_or("error", failed_result(address(p_op, "target"), "ret")));
 	depth--;
 	line("}");
 	if (address(p_op, "target").mode != Address::NIL) {
@@ -407,6 +424,13 @@ void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &
 	// min() have checks of their own (variant_utility_checks() in
 	// bridge/src/gdnc_runtime_calls.cpp).
 	const bool checked = !vararg || p_name == "max" || p_name == "min";
+	if (p_name == "str" && args.is_empty()) {
+		// The one count the analyser lets through that the function refuses.
+		line("#ifdef DEBUG_ENABLED");
+		line(fail_runtime("gdnc::utility_argument_error(\"str\", nullptr, 0, nullptr)"));
+		line("#endif");
+		return;
+	}
 	if (validated || args.is_empty() || !checked || numbers_pass_check(args, p_name)) {
 		return;
 	}
@@ -850,19 +874,19 @@ String ScriptEmitter::void_return_check(const String &p_receiver, const StringNa
 // A dynamic call by name: GDScript's `base.function(args)` on a value
 // whose type is not known statically.
 bool ScriptEmitter::emit_call(const IROp &p_op, const char *p_name_key) {
-	if (const StringName *signal = own_signal_emits.getptr(current_op)) {
-		return emit_own_signal_emit(p_op, *signal);
+	if (const int *read = own_signal_emits.getptr(current_op)) {
+		return emit_own_signal_emit(p_op, *read);
 	}
 	const IRAddress &base = address(p_op, "base");
 	const IRAddress &target = address(p_op, "target");
 	const String name = text(p_op, p_name_key);
 	if (const int script = script_index(base); script >= 0) {
-		return emit_script_call(p_op, script);
+		return emit_unless_failed(script, [&]() { return emit_dynamic_call(p_op, name); }, [&]() { return emit_script_call(p_op, script); });
 	}
 	// A dynamic call on `self` of a function of this class or a base
 	// (Godot's compiler calls setters this way): as call_self.
 	int unused_function;
-	if (base.mode == Address::SELF && String(p_name_key) == "function" && name != "_ready" && find_function(index, StringName(name), unused_function) >= 0) {
+	if (base.mode == Address::SELF && String(p_name_key) == "function" && name != "_ready" && !swaps_own_script() && find_function(index, StringName(name), unused_function) >= 0) {
 		return emit_resolved_call(p_op, index, "p_self", true);
 	}
 	if (native_class_name(base) != StringName() && name == "new" && list(p_op, "args").is_empty()) {
@@ -879,10 +903,50 @@ bool ScriptEmitter::emit_call(const IROp &p_op, const char *p_name_key) {
 	if (emit_value_method(p_op, name) || emit_variant_builtin_method(p_op, name)) {
 		return true;
 	}
-	if (String(p_name_key) == "function" && p_op.op == StringName("call") && (emit_devirtualized_call(p_op, name) || emit_untyped_container_read(p_op, name))) {
+	if (String(p_name_key) == "function" && p_op.op == StringName("call") && (emit_devirtualized_call(p_op, name) || emit_own_engine_call(p_op, name) || emit_untyped_container_read(p_op, name))) {
 		return true;
 	}
 	return emit_dynamic_call(p_op, name);
+}
+
+// `self.method(args)` for a method of the engine class, which the interpreter
+// calls by name: as `method(args)`, a pointer call, where no script the object
+// can have answers to that name and the arguments need no conversion. Release
+// builds only, as emit_devirtualized_call(). Returns false, emitting nothing,
+// where it does not apply.
+bool ScriptEmitter::emit_own_engine_call(const IROp &p_op, const String &p_name) {
+	if (address(p_op, "base").mode != Address::SELF || p_op.op != StringName("call") || family_has_function(p_name)) {
+		return false;
+	}
+	const MethodBind *bind = ClassDB::get_method(StringName(ir.native_base), StringName(p_name));
+	if (bind == nullptr || bind->is_static() || bind->is_vararg() || (!bind->has_return() && address(p_op, "target").mode != Address::NIL)) {
+		return false;
+	}
+	// The object may be of a class below; none of the engine's has a method of
+	// its own by a name its base has, but an extension's could.
+	LocalVector<StringName> below;
+	ClassDB::get_inheriters_from_class(StringName(ir.native_base), below);
+	for (const StringName &inheriter : below) {
+		if (ClassDB::get_method(inheriter, StringName(p_name)) != bind) {
+			return false;
+		}
+	}
+	IROp call = p_op;
+	call.method_hash = bind->get_hash();
+	const int before = out.length();
+	line("#ifndef DEBUG_ENABLED");
+	line(vformat("if (%s) {", running_self()));
+	depth++;
+	const bool direct = emit_method_ptrcall(call, bind->get_instance_class(), p_name, [&]() { emit_dynamic_call(p_op, p_name); });
+	depth--;
+	if (!direct) {
+		out = out.left(before);
+		return false;
+	}
+	line("} else");
+	line("#endif");
+	emit_dynamic_call(p_op, p_name);
+	return true;
 }
 
 // Guard dynamic container queries with the receiver's actual type.
@@ -1034,8 +1098,11 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 	// builds call the script's method directly where it has one
 	// (gdnc::call_named()), as the engine's call would after its free()
 	// check; debug builds lock the object first (OBJ_DEBUG_LOCK).
-	const bool object_base = base.mode != Address::SELF && p_name != "free" && (!base.type.has_type() || base.type.kind == GDScriptDataType::NATIVE || base.type.kind == GDScriptDataType::SCRIPT || base.type.kind == GDScriptDataType::GDSCRIPT);
-	if (object_base) {
+	const bool may_be_object = !base.type.has_type() || base.type.kind == GDScriptDataType::NATIVE || base.type.kind == GDScriptDataType::SCRIPT || base.type.kind == GDScriptDataType::GDSCRIPT;
+	const String refuse = vformat("if (!gdnc::%s(%s, call_error))", p_name == "free" ? "refuse_free" : "refuse_freed", receiver);
+	if (may_be_object && (base.mode == Address::SELF || p_name == "free")) {
+		line(refuse);
+	} else if (may_be_object) {
 		line("#ifndef DEBUG_ENABLED");
 		// Seed a monomorphic call site with the enclosing class where it
 		// defines this name. Check the live class each time. An override,
@@ -1049,10 +1116,12 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 			line("call_error.error = GDEXTENSION_CALL_OK;");
 			line(vformat("%s(head->self, %s, %d, &ret.get(), call_error);", function_symbol(index, local), arguments, list(p_op, "args").size()));
 			depth--;
-			line(vformat("} else if (!head || !gdnc::call_member_named(head, %s, %s, %d, ret.get(), call_error))", cached_name(p_name), arguments, list(p_op, "args").size()));
+			line(vformat("} else if (!gdnc::call_named(head, %s, %s, %s, %d, ret.get(), call_error))", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
 		} else {
 			line(vformat("if (!gdnc::call_named(%s, %s, %s, %d, ret.get(), call_error))", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
 		}
+		line("#else");
+		line(refuse);
 		line("#endif");
 	}
 	// On a value that may hold a compiled script (`s.twice(1)`, or
@@ -1065,7 +1134,9 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 	if (script_base && p_name != "new") {
 		line(vformat("if (!gdnc::call_script_function(%s, %s, %s, %d, ret.get(), call_error))", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
 	}
-	line(vformat("%s.callp(%s, %s, %d, ret.get(), call_error);", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
+	line(may_be_object && !list(p_op, "args").is_empty()
+					? vformat("gdnc::call_engine(%s, %s, %s, %d, ret.get(), call_error);", receiver, cached_name(p_name), arguments, list(p_op, "args").size())
+					: vformat("%s.callp(%s, %s, %d, ret.get(), call_error);", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
 	// A static function of a compiled script held as a value.
 	line(vformat("if (call_error.error == GDEXTENSION_CALL_ERROR_INVALID_METHOD) { gdnc::call_script_static(%s, %s, %s, %d, ret.get(), call_error); }", receiver, cached_name(p_name), arguments, list(p_op, "args").size()));
 	// Before the call's own error, as OPCODE_CALL_RETURN checks them.
@@ -1073,6 +1144,7 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 		line("#ifdef DEBUG_ENABLED");
 		line(vformat("if (%s) {", void_check));
 		depth++;
+		clear_failed_result(p_op);
 		line(fail_runtime("String(\"Trying to get a return value of a method that returns \\\"void\\\"\")"));
 		depth--;
 		line("}");
@@ -1080,8 +1152,9 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 	}
 	line("if (call_error.error != GDEXTENSION_CALL_OK) {");
 	depth++;
+	clear_failed_result(p_op);
 	// Release: OPCODE_CALL goes on with the call's value.
-	line(fail_runtime_or(vformat("gdnc::call_failure(call_error, %s, %s, %s, %d, ret.get())", cached_name(p_name), receiver, arguments, list(p_op, "args").size()), ""));
+	line(fail_runtime_or(vformat("gdnc::call_failure(call_error, %s, %s, %s, %d, ret.get())", cached_name(p_name), receiver, arguments, list(p_op, "args").size()), failed_result(target, "ret.get()")));
 	depth--;
 	line("}");
 	if (target.mode != Address::NIL && p_op.op != StringName("call_async")) {
@@ -1098,12 +1171,44 @@ bool ScriptEmitter::emit_dynamic_call(const IROp &p_op, const String &p_name) {
 	return true;
 }
 
+// Whether the function gives its own object another script: set_script(),
+// `self.script = s` or set("script", s).
+bool ScriptEmitter::swaps_own_script() const {
+	for (const IROp &op : function->ops) {
+		const bool set = op.op == StringName("set_named");
+		const IRField *base = find_field(op, set ? "target" : "base");
+		if (base == nullptr || base->address.mode != Address::SELF) {
+			continue;
+		}
+		if (set) {
+			if (find_field(op, "name")->text == "script") {
+				return true;
+			}
+			continue;
+		}
+		const IRField *called = find_field(op, "method");
+		called = called != nullptr ? called : find_field(op, "function");
+		const String method = called != nullptr ? called->text.get_slice(".", called->text.get_slice_count(".") - 1) : String();
+		const IRField *args = find_field(op, "args");
+		if (method == "set_script" || (method == "set" && args != nullptr && !args->list.is_empty() && args->list[0].mode == Address::CONSTANT && String(args->list[0].constant) == "script")) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // A call to a method of this class or a base (call_self, call_self_async).
 // `_ready()` is called by name, as the interpreter calls every method of
 // self (OPCODE_CALL, OPCODE_CALL_ASYNC): GDScriptInstance::callp() runs the
-// @onready initialisers first.
+// @onready initialisers first. free(), no method of any class, is
+// Object::callp()'s own. And in a function that gives its object another
+// script, that one's functions are called.
+// shortcut: a script swapped by a function this one calls is not looked
+// for, as each call would have to; docs/debugging.md says so.
 bool ScriptEmitter::emit_call_self(const IROp &p_op) {
-	if (text(p_op, "function") == "_ready") {
+	const String name = text(p_op, "function");
+	int unused_function;
+	if (name == "_ready" || swaps_own_script() || (name == "free" && find_function(index, StringName(name), unused_function) < 0)) {
 		IROp call = p_op;
 		call.op = p_op.op == StringName("call_self_async") ? StringName("call_async") : StringName("call");
 		IRField base;
@@ -1111,7 +1216,7 @@ bool ScriptEmitter::emit_call_self(const IROp &p_op) {
 		base.kind = IRField::ADDRESS;
 		base.address.mode = Address::SELF;
 		call.fields.push_back(base);
-		return emit_dynamic_call(call, "_ready");
+		return emit_dynamic_call(call, name);
 	}
 	return emit_resolved_call(p_op, index, "p_self", true);
 }
@@ -1154,6 +1259,7 @@ bool ScriptEmitter::emit_native_super_call(const IROp &p_op) {
 		declare_storage("String", "error");
 		line(vformat("if (!gdnc::call_super_native(cache, self->owner.object(), %s, %d, ret, error)) {", arguments, args.size()));
 		depth++;
+		clear_failed_result(p_op);
 		line(fail_runtime("error"));
 		depth--;
 		line("}");
@@ -1358,8 +1464,9 @@ void ScriptEmitter::emit_method_call(const IROp &p_op, int p_owner, int p_functi
 	}
 	line("if (call_error.error != GDEXTENSION_CALL_OK) {");
 	depth++;
+	clear_failed_result(p_op);
 	// Release: OPCODE_CALL goes on with the call's value.
-	line(fail_runtime_or(vformat("gdnc::call_failure(call_error, %s, gdnc::call_base(%s, &gdnc_script_%d::class_info), %s, %d, ret.get())", cached_name(name), p_self, project.ids[p_owner], arguments, p_args.size()), ""));
+	line(fail_runtime_or(vformat("gdnc::call_failure(call_error, %s, gdnc::call_base(%s, &gdnc_script_%d::class_info), %s, %d, ret.get())", cached_name(name), p_self, project.ids[p_owner], arguments, p_args.size()), failed_result(address(p_op, "target"), "ret.get()")));
 	depth--;
 	line("}");
 	const IRAddress &target = address(p_op, "target");
@@ -1394,6 +1501,18 @@ bool ScriptEmitter::same_builtin_type(const GDScriptDataType &p_value, const GDS
 	return true;
 }
 
+// The class indices of script `p_script` and every script extending it, each
+// after a comma: gdnc::is_class_in()'s.
+String ScriptEmitter::and_subclasses(int p_script) const {
+	String classes;
+	for (int candidate = 0; candidate < project.classes.size(); candidate++) {
+		if (candidate == p_script || inherits(candidate, p_script)) {
+			classes += vformat(", %d", project.ids[candidate]);
+		}
+	}
+	return classes;
+}
+
 // The run-time test that `p_value`, a Variant, holds what a variable of
 // object type `p_type` (an engine class, or a project script's class)
 // takes, as the interpreter checks it (GDScriptDataType::is_type()): a
@@ -1420,15 +1539,9 @@ bool ScriptEmitter::object_value_check(const IRAddress &p_value, const GDScriptD
 	}
 	// An instance of the class or a subclass passes without the call, its
 	// class read from the kept lookup if there is one.
-	String classes;
-	for (int candidate = 0; candidate < project.classes.size(); candidate++) {
-		if (candidate == declared || inherits(candidate, declared)) {
-			classes += vformat(", %d", project.ids[candidate]);
-		}
-	}
 	const int *cached = self_cache.getptr(variable);
 	const String value_class = cached != nullptr ? vformat("class%d", *cached) : vformat("gdnc::compiled_class(gdnc::as_variant(%s))", variable);
-	r_check = vformat("(gdnc::is_class_in(%s%s) || gdnc::is_script_argument(gdnc::as_variant(%s), %s))", value_class, classes, variable, script_class(p_type));
+	r_check = vformat("(gdnc::is_class_in(%s%s) || gdnc::is_script_argument(gdnc::as_variant(%s), %s))", value_class, and_subclasses(declared), variable, script_class(p_type));
 	return true;
 }
 
@@ -1493,7 +1606,7 @@ bool ScriptEmitter::native_call_possible(int p_owner, int p_function, const Vect
 // A call of emit_resolved_call() through the callee's native entry
 // point, where native_call_possible(). A Variant argument goes in
 // storage of its own, which the callee owns for the call (a temporary
-// that is not read again moves there); a missing optional argument is
+// that is not read again moves there, unless it may hold an object); a missing optional argument is
 // the empty value, which the callee's default replaces.
 void ScriptEmitter::emit_native_call(const IROp &p_op, int p_owner, int p_function, const String &p_self, const Vector<IRAddress> &p_args) {
 	const IRFunction &callee = project.classes[p_owner].functions[p_function];
@@ -1539,7 +1652,14 @@ void ScriptEmitter::emit_native_call(const IROp &p_op, int p_owner, int p_functi
 			// (Another math-type constant is already a Variant.)
 			line(vformat("gdnc::LocalVariant %s;", name));
 			const bool move = cleared_next(arg) && !passed_twice(p_args, i);
-			line(vformat("gdnc::assign(%s.get(), %s);", name, move ? vformat("std::move(%s)", read(arg)) : vformat("gdnc::as_variant(%s)", read(arg))));
+			if (move && may_free_object(arg.type)) {
+				// The interpreter's caller keeps its temporary until the call
+				// returns: the function counts that reference, and writing
+				// over the parameter does not free the object.
+				line(vformat(arg.type.has_type() ? "gdnc::assign(%s.get(), gdnc::as_variant(%s));" : "gdnc::pass_temporary(%s.get(), %s);", name, read(arg)));
+			} else {
+				line(vformat("gdnc::assign(%s.get(), %s);", name, move ? vformat("std::move(%s)", read(arg)) : vformat("gdnc::as_variant(%s)", read(arg))));
+			}
 		}
 		arguments += name + ".get(), ";
 	}

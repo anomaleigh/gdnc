@@ -61,6 +61,14 @@ public:
 	CompiledCallable(MethodFn p_fn, const ClassInfo *p_class, const char *p_name, ObjectID p_object, bool p_uses_self, int p_argc, bool p_is_lambda) :
 			fn(p_fn), klass(p_class), name(p_name), object(p_object), uses_self(p_uses_self), argc(p_argc), is_lambda(p_is_lambda) {}
 
+	// As GDScriptLambdaCallable's `captures` (a Vector): the first released
+	// first, where C++ destroys an array from its end.
+	~CompiledCallable() override {
+		for (int i = 0; i < capture_count; i++) {
+			release_held(captures[i].get());
+		}
+	}
+
 	void set_captures(const Variant *const *p_captures, int p_count) {
 		if (p_count == 0) {
 			return;
@@ -148,6 +156,7 @@ public:
 			}
 			fn(self, arguments, count, &r_return_value, r_call_error);
 		}
+		hand_out_state(r_return_value);
 		// Count errors in the caller's arguments, as GDScriptLambdaCallable does.
 		if (r_call_error.error == GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS || r_call_error.error == GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS) {
 			r_call_error.expected -= capture_count;

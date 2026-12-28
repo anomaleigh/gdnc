@@ -39,6 +39,8 @@ protected:
 	// The script's own properties: its static variables, bases' first, as
 	// GDScript::_get_property_list().
 	void _get_property_list(godot::List<godot::PropertyInfo> *p_list) const;
+	// As a GDScript prints (Resource::_to_string()).
+	godot::String _to_string() const;
 
 public:
 	// As godot-cpp's Wrapped constructor, but for its signals' lock
@@ -51,6 +53,10 @@ public:
 	// static functions, as GDScript::callp() does: `s.twice(1)` on a script
 	// value, and interpreted code (mods) calling `Helper.twice(1)`.
 	void set_compiled_class(const gdnc::CompiledClass *p_compiled);
+	// The script those instances give the engine; made before the first
+	// compiled script, freed after the last.
+	static void make_no_script();
+	static void free_no_script();
 
 	// Makes this script, in the editor while an export customizes a scene or
 	// resource (gdnc_export_plugin.h), the stand-in for the built-in GDScript
@@ -99,7 +105,7 @@ public:
 	godot::TypedArray<godot::StringName> _get_members() const override;
 
 	// Properties of the script itself.
-	bool _is_valid() const override { return compiled != nullptr; }
+	bool _is_valid() const override;
 	bool _is_tool() const override { return false; }
 	bool _is_abstract() const override { return compiled != nullptr && compiled->info->is_abstract; }
 	// The script's text, as GDScript keeps it (Script.source_code): read

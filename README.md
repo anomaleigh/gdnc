@@ -3,7 +3,7 @@
 GDNC compiles a Godot project's GDScript to C++ when you export it, and
 links that into a native library that ships in place of the scripts. The
 game runs on stock Godot export templates, behaves the same as the
-interpreted game, and contains no `.gd` files.
+interpreted game, and contains none of your GDScript code.
 
 GDNC 1.0 targets Godot 4.8 stable.
 
@@ -92,7 +92,7 @@ compiled exports behave like interpreted exports, not like the editor
 (requirements.md, editor-only GDScript semantics). On Windows and x86-64
 Linux, the sign of a NaN can differ where two NaNs meet in a sum, which only binary
 serialisation can see (requirements.md, the sign of a NaN). In release
-builds, code that carries on after an error can find `0` where the
+builds, code that carries on after an error can find `0` or `[]` where the
 interpreter leaves null (requirements.md, a failed step's value in release
 builds).
 
@@ -180,26 +180,26 @@ there were then. Each is compared between a compiled and an interpreted
 export made with Godot's official template (in the iOS simulator, with
 Godot's engine built for it from the same source). No test failed; the rest
 are set aside, as explained below. Checked against Godot 4.8 stable on
-2026-12-14 to 2026-12-25.
+2026-12-14 to 2026-12-28.
 
 | Platform | Architecture | Built | Run here | Debug conformance | Release conformance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 614/614 | 611/614 | done |
+| macOS | arm64 | yes | yes | 667/669 | 658/670 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | — | done |
-| Linux | x86-64 | yes | yes (Docker) | 607/607 | 604/614 | done |
-| Linux | arm64 | yes | yes (Docker) | 607/607 | 610/613 | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 607/607 | 604/614 | done |
-| Linux | arm32 | yes | yes (Docker, emulated) | 607/607 | 518/608 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 613/614 | 603/614 | done |
+| Linux | x86-64 | yes | yes (Docker) | 667/669 | 650/669 | done |
+| Linux | arm64 | yes | yes (Docker) | 667/669 | 657/669 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 667/669 | 650/669 | done |
+| Linux | arm32 | yes | yes (Docker, emulated) | 667/669 | 657/669 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 668/670 | 651/670 | done |
 | Windows | arm64 | yes | not yet | — | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 613/614 | 603/614 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 668/670 | 651/670 | done |
 | Android | arm64 | yes | yes (emulator, Android 15) | 572/573 | 499/573 | done |
 | Android | arm32, x86-64, x86 | yes | no | — | — | built only |
-| iOS | arm64 | device and simulator | yes (simulator) | 613/613 | 610/613 | done |
+| iOS | arm64 | device and simulator | yes (simulator) | 667/669 | 610/613 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | — | built only |
-| Web | single-threaded | yes | yes (headless Chrome, macOS) | 601/608 | 597/614 | done |
-| Web | multi-threaded | yes | yes (headless Chrome, macOS) | 606/608 | 602/614 | done |
+| Web | single-threaded | yes | yes (headless Chrome, macOS) | 601/608 | 643/670 | done |
+| Web | multi-threaded | yes | yes (headless Chrome, macOS) | 606/608 | 650/670 | done |
 
 "Built only" means the GDNC library is checked for its format,
 architecture and dependencies (`tools/phase5_check.py`,
@@ -210,20 +210,18 @@ simulator. No phone or tablet has run the tests: Android and iOS ran in an
 emulator and a simulator.
 
 Release exports set more tests aside: those that crash Godot's release
-interpreter, 3 of them (10 on x86 and the web, where dividing an int by zero
-crashes it too). The tests that list or compute names at run time, which
-release name stripping changes ([docs/exporting.md](docs/exporting.md)), run
-in a second release export that keeps every name. In 9 tests Godot's release
+interpreter or do not load in it, 12 of them (19 on x86 and the web, where
+dividing an int by zero crashes it too); compiled, they run there (on Windows
+not yet) and must reach their end. The tests that list or compute names at
+run time, which release name stripping changes
+([docs/exporting.md](docs/exporting.md)), run in a second release export
+that keeps every name. In 17 tests Godot's release
 interpreter leaves a value of another type in a typed variable after an
 error, which compiled code cannot hold: the lines that differ are known, and
 every other line must match. Release counts out of 608 or fewer are from
 before those two groups ran, and set them aside.
 
-On Windows and Android, `objects_by_pointer_freed.gd` is set aside: passing a
-freed object to `add_child()` crashes Godot's own builds there, interpreted
-too. The web sets it aside for the same reason, and
-`object_property_freed.gd`, where Godot's own result varies; without
-threads, five tests that need them as well.
+The web build without threads sets aside five tests that need them.
 
 On Windows and on x86-64 Linux the inline maths tests compare results
 with every NaN alike, as Godot's builds can give a NaN another sign

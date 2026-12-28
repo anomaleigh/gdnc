@@ -97,7 +97,7 @@ func into_param_string() -> void:
 func into_typed_local() -> void:
 	var x = 5
 	var s: String = x
-	print(s)
+	print("local ", s)
 
 
 func bool_into_vector_member() -> void:

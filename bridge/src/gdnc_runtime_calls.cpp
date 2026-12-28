@@ -8,6 +8,7 @@
 #include "gdnc_script.h"
 
 #include <godot_cpp/classes/class_db_singleton.hpp>
+#include <godot_cpp/classes/script.hpp>
 #include <godot_cpp/core/gdextension_interface_loader.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
@@ -65,11 +66,105 @@ static bool resolve_bind(MethodBindCache &p_cache, String &r_error) {
 	return true;
 }
 
+// The entry named `p_name` of a list of methods or properties.
+static Dictionary info_named(const TypedArray<Dictionary> &p_infos, const StringName &p_name) {
+	for (int i = 0; i < p_infos.size(); i++) {
+		const Dictionary info = p_infos[i];
+		if (StringName(info["name"]) == p_name) {
+			return info;
+		}
+	}
+	return Dictionary();
+}
+
+// Whether a script of `p_object` has a function `p_method`, which a call by
+// name reaches before the engine's.
+static bool script_has_function(const Object *p_object, const StringName &p_method) {
+	Script *script = Object::cast_to<Script>(p_object->get_script().get_validated_object());
+	return script != nullptr && !info_named(script->get_script_method_list(), p_method).is_empty();
+}
+
+static Variant::Type type_named(const Dictionary &p_info) {
+	return Variant::Type(int64_t(p_info.get("type", Variant::NIL)));
+}
+
+static bool is_object_property(const Object *p_object, const StringName &p_name) {
+	return Variant::OBJECT == type_named(info_named(ClassDBSingleton::get_singleton()->class_get_property_list(p_object->get_class()), p_name));
+}
+
+// `p_args` with null for each freed object given to an Object parameter of
+// engine method `p_class`.`p_method`, or to an object property by set(): the
+// engine casts it to the parameter's class (VariantCaster), which reads the
+// freed object's, and gives null where it survives that. For one given as a
+// RID, which the engine asks it for, an empty one. Empty if there is none.
+// `r_argument`: the first given as an object, as the called method counts them
+// (call()'s error does), else -1. `p_object`, if any, is the one called.
+[[gnu::cold]] static std::vector<const Variant *> without_freed(const Object *p_object, StringName p_class, StringName p_method, const Variant *const *p_args, int p_argc, int &r_argument) {
+	static const Variant null;
+	static const Variant no_rid = RID();
+	r_argument = -1;
+	int first = 0; // call()'s own arguments come after the name it calls.
+	while (p_object != nullptr && p_method == StringName("call") && first < p_argc && (type_of(*p_args[first]) == Variant::STRING || type_of(*p_args[first]) == Variant::STRING_NAME)) {
+		p_method = *p_args[first++];
+		p_class = p_object->get_class();
+		if (script_has_function(p_object, p_method)) {
+			return {};
+		}
+	}
+	std::vector<const Variant *> args(p_args, p_args + p_argc);
+	if (p_object != nullptr && p_method == StringName("set") && p_argc == first + 2) {
+		if (!is_freed(*p_args[first + 1]) || script_has_function(p_object, "_set") || !is_object_property(p_object, *p_args[first])) {
+			return {};
+		}
+		args[first + 1] = &null;
+		r_argument = 1;
+		return args;
+	}
+	const Array parameters = info_named(ClassDBSingleton::get_singleton()->class_get_method_list(p_class), p_method).get("args", Array());
+	bool found = false;
+	for (int i = MIN(p_argc, first + int(parameters.size())) - 1; i >= first; i--) {
+		const Variant::Type type = type_named(parameters[i - first]);
+		if (type == Variant::OBJECT && is_freed(*p_args[i])) {
+			args[i] = &null;
+			r_argument = i - first;
+			found = true;
+		} else if (no_rid_of_freed(type, *p_args[i])) {
+			args[i] = &no_rid;
+			found = true;
+		}
+	}
+	return found ? args : std::vector<const Variant *>();
+}
+
+void call_with_freed(Variant &p_base, const StringName &p_method, const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallError &r_error) {
+	const Object *object = p_base.get_validated_object();
+	int argument = -1;
+	std::vector<const Variant *> args;
+	if (object != nullptr && !script_has_function(object, p_method)) {
+		args = without_freed(object, object->get_class(), p_method, p_args, p_argc, argument);
+	}
+	p_base.callp(p_method, args.empty() ? p_args : args.data(), p_argc, r_ret, r_error);
+	if (argument >= 0 && r_error.error == GDEXTENSION_CALL_OK) {
+		r_error = { GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT, argument, Variant::OBJECT };
+	}
+}
+
+void set_named_freed(Variant &p_base, const StringName &p_name, const Variant &p_value, bool &r_valid) {
+	const Object *object = p_base.get_validated_object();
+	const Variant name = p_name;
+	const Variant *args[] = { &name, &p_value };
+	int argument;
+	const std::vector<const Variant *> found = object != nullptr ? without_freed(object, String(), "set", args, 2, argument) : std::vector<const Variant *>();
+	p_base.set_named(p_name, found.empty() ? p_value : *found[1], r_valid);
+	r_valid = r_valid && found.empty();
+}
+
 // Calls the method bind in `p_cache` on the engine object `p_object` (held
 // by `p_base`), which is null for static methods.
 // `p_base` is the receiver as the script held it, for the error message;
 // null for the script's own object, of which one is built only then.
-static bool call_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_object, const Variant *p_base, const Variant **p_args, int p_argc, Variant *r_ret, String &r_error) {
+// `p_passes_any`: a method that hands its arguments on, freed objects too.
+static bool call_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_object, const Variant *p_base, const Variant **p_args, int p_argc, Variant *r_ret, String &r_error, bool p_passes_any = false) {
 	if (!resolve_bind(p_cache, r_error)) {
 		return false;
 	}
@@ -78,7 +173,18 @@ static bool call_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_object, c
 	GDExtensionCallError error;
 	LocalVariant result;
 	Variant &ret = result.get();
-	gdextension_interface::object_method_bind_call(p_cache.method_bind(), p_object, reinterpret_cast<GDExtensionConstVariantPtr *>(p_args), p_argc, &ret, &error);
+	int argument = -1;
+	std::vector<const Variant *> args;
+	if (!p_passes_any && has_freed(p_args, p_argc)) [[unlikely]] {
+		args = without_freed(p_object != nullptr ? object_variant(p_object).get_validated_object() : nullptr, p_cache.class_name, p_cache.method, p_args, p_argc, argument);
+	}
+	gdextension_interface::object_method_bind_call(p_cache.method_bind(), p_object, reinterpret_cast<GDExtensionConstVariantPtr *>(args.empty() ? p_args : args.data()), p_argc, &ret, &error);
+	if (argument >= 0 && error.error == GDEXTENSION_CALL_OK) {
+		error = { GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT, argument, Variant::OBJECT };
+		if (r_ret != nullptr) {
+			assign(*r_ret, ret); // A release build goes on with it.
+		}
+	}
 	if (error.error != GDEXTENSION_CALL_OK) {
 		// OPCODE_CALL_METHOD_BIND and OPCODE_CALL_NATIVE_STATIC.
 		r_error = p_object != nullptr ? call_failure(error, StringName(p_cache.method), p_base != nullptr ? *p_base : object_variant(p_object), p_args, p_argc, ret)
@@ -92,7 +198,7 @@ static bool call_bind(MethodBindCache &p_cache, GDExtensionObjectPtr p_object, c
 }
 
 bool call_discarded(MethodBindCache &p_cache, GDExtensionObjectPtr p_self, const Variant **p_args, int p_argc, String &r_error) {
-	return call_bind(p_cache, p_self, nullptr, p_args, p_argc, nullptr, r_error);
+	return call_bind(p_cache, p_self, nullptr, p_args, p_argc, nullptr, r_error, true);
 }
 
 bool call_super_native(MethodBindCache &p_cache, GDExtensionObjectPtr p_self, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
@@ -206,7 +312,11 @@ static bool call_script_static_by_name(const char *p_method, const Variant &p_ba
 }
 
 bool call_method_bind(MethodBindCache &p_cache, const Variant &p_base, const Variant **p_args, int p_argc, Variant &r_ret, String &r_error) {
+#ifdef DEBUG_ENABLED
 	GDExtensionObjectPtr object = call_receiver(p_base);
+#else
+	GDExtensionObjectPtr object = wrong_class_kept.load(std::memory_order_relaxed) ? checked_receiver(p_cache, p_base) : call_receiver(p_base);
+#endif
 	if (object == nullptr) {
 		r_error = method_bind_error(p_cache, p_base);
 		return false;
@@ -289,6 +399,34 @@ bool test_class(ObjectClass &p_cache, const char *p_class, GDExtensionObjectPtr 
 	return true;
 }
 
+std::atomic<bool> wrong_class_kept{ false };
+
+GDExtensionObjectPtr checked_receiver(MethodBindCache &p_cache, const Variant &p_base) {
+	const GDExtensionObjectPtr object = held_object(p_base);
+	if (object == nullptr) {
+		return nullptr;
+	}
+	const void *vtable;
+	std::memcpy(&vtable, object, sizeof(vtable));
+	if (vtable == p_cache.receiver.passed.load(std::memory_order_relaxed)) {
+		return object;
+	}
+	const StringName name(p_cache.class_name);
+	if (!is_engine_class(object, name)) {
+		return nullptr;
+	}
+	// An extension's class has its engine base's vtable, so it is tested every time.
+	const ClassDBSingleton::APIType api = ClassDBSingleton::get_singleton()->class_get_api_type(name);
+	if (api == ClassDBSingleton::API_CORE || api == ClassDBSingleton::API_EDITOR) {
+		p_cache.receiver.passed.store(vtable, std::memory_order_relaxed);
+	}
+	return object;
+}
+
+bool ptrcall_checked(MethodBindCache &p_cache, const Variant &p_base, const void **p_args, void *r_ret) {
+	return ptrcall_method_bind(p_cache, checked_receiver(p_cache, p_base), p_args, r_ret);
+}
+
 // Whether a property access on `p_base` may skip Object::get()/set(): the
 // call site's class allows it (no_extension_accessors()), the object is of
 // that class, and its script, if any, has no corresponding hook (_get or
@@ -305,7 +443,7 @@ bool resolve_property_access(PropertyCache &p_cache, GDExtensionObjectPtr p_base
 		direct = resolve_bind(p_cache.accessor, error) && no_extension_accessors(p_cache.accessor.class_name) ? 1 : 0;
 		p_cache.direct.store(direct, std::memory_order_release);
 	}
-	if (direct != 1 || !is_of_class(p_cache.receiver, p_cache.accessor.class_name, p_base)) {
+	if (direct != 1 || !is_of_class(p_cache.accessor.receiver, p_cache.accessor.class_name, p_base)) {
 		return false;
 	}
 	// object_has_script_method() is false without a script instance, which
@@ -335,6 +473,9 @@ String method_bind_error(const MethodBindCache &p_cache, const Variant &p_base) 
 		if (!resolve_bind(lookup, error)) {
 			return error;
 		}
+	}
+	if (held_object(p_base) != nullptr) { // Of another class (wrong_class_kept).
+		return vformat("Cannot call method '%s' of '%s' on a value of type '%s'.", p_cache.method, p_cache.class_name, debug_type_name(p_base));
 	}
 	// METHOD_CALL_ON_FREED_INSTANCE_ERROR and METHOD_CALL_ON_NULL_VALUE_ERROR.
 	return vformat(is_freed(p_base) ? "Cannot call method '%s' on a previously freed instance." : "Cannot call method '%s' on a null value.", p_cache.method);
@@ -506,7 +647,11 @@ bool reflect_call(const char *p_method, const Variant &p_base, const Variant *p_
 		r_ret = is_engine_class(object->_owner, StringName(*p_arg));
 		return true;
 	}
-	return false;
+	// The interpreter's script objects have no script instance: their script
+	// is null (not a null object, as Object::get_script() makes it of one),
+	// and setting null changes nothing (Object::set_script() would take away
+	// the instance that answers calls of its static functions).
+	return std::strcmp(p_method, "get_script") == 0 || (std::strcmp(p_method, "set_script") == 0 && p_arg != nullptr && is_null(*p_arg));
 }
 
 // The checks of VariantUtilityFunctions (core/variant/variant_utility.cpp)
@@ -587,6 +732,10 @@ static void variant_utility_checks(const char *p_function, const Variant **p_arg
 		} else if (!is_number(*p_args[2])) {
 			invalid(2, x_type);
 		}
+	} else if (is("str") && p_argc < 1) {
+		r_error = { GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS, 0, 1 };
+	} else if ((is("max") || is("min")) && p_argc < 2) {
+		r_error = { GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS, 0, 2 };
 	} else if (is("max") || is("min")) {
 		for (int i = 0; i < p_argc && r_error.error == GDEXTENSION_CALL_OK; i++) {
 			if (!is_number(*p_args[i])) {
@@ -635,6 +784,8 @@ bool check_utility_call(const char *p_function, const Variant **p_args, int p_ar
 	if (!message.is_empty()) {
 		r_error = { GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT, 0, Variant::NIL };
 		r_ret = message;
+	} else if (r_error.error != GDEXTENSION_CALL_OK && std::strcmp(p_function, "str") == 0) {
+		r_ret = String(); // What str() returns with its error, the others null.
 	}
 	return r_error.error == GDEXTENSION_CALL_OK;
 }
@@ -724,6 +875,10 @@ Variant class_get_property(GDExtensionObjectPtr p_object, const StringName &p_na
 
 Error class_set_property(GDExtensionObjectPtr p_object, const StringName &p_name, const Variant &p_value) {
 	static MethodBindCache cache = { "ClassDB", "class_set_property", INT64_C(1690314931), nullptr };
+	if (is_freed(p_value) && is_object_property(object_variant(p_object).get_validated_object(), p_name)) [[unlikely]] {
+		class_set_property(p_object, p_name, Variant()); // As without_freed().
+		return ERR_INVALID_DATA;
+	}
 	const void *args[] = { &p_object, &p_name, &p_value };
 	int64_t ret = ERR_UNAVAILABLE;
 	ptrcall_method_bind(cache, ClassDBSingleton::get_singleton()->_owner, args, &ret);

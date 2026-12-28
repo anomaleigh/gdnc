@@ -36,15 +36,6 @@ inline void construct_empty(godot::Variant &r_target, godot::Variant::Type p_typ
 	godot::gdextension_interface::variant_construct(static_cast<GDExtensionVariantType>(p_type), r_target._native_ptr(), nullptr, 0, &error);
 }
 
-// After a failed read into the temporary `r_target`, which leaves it as it
-// was: the empty value of its type if nothing was put there yet, as the
-// interpreter starts its typed temporaries with, where ours start nil.
-[[gnu::cold]] inline void empty_if_unset(godot::Variant &r_target, godot::Variant::Type p_type) {
-	if (type_of(r_target) == godot::Variant::NIL) {
-		construct_empty(r_target, p_type);
-	}
-}
-
 // Whether an engine method writes an Array or Dictionary result over a null
 // one, and a NodePath over zero bytes, as over an empty value it made
 // (find_empty_results()).
@@ -128,6 +119,16 @@ inline void assign(godot::Variant &r_target, godot::Variant &&p_value) {
 	std::memcpy(old, r_target._native_ptr(), sizeof(old));
 	std::memcpy(r_target._native_ptr(), p_value._native_ptr(), sizeof(old));
 	std::memcpy(p_value._native_ptr(), old, sizeof(old));
+}
+// The temporary `p_value` given to a function: moved, unless it may hold an
+// object, whose reference the caller keeps until the call returns.
+inline void pass_temporary(godot::Variant &r_argument, godot::Variant &p_value) {
+	const godot::Variant::Type type = type_of(p_value);
+	if (type == godot::Variant::OBJECT || type == godot::Variant::CALLABLE || is_container(type)) {
+		assign(r_argument, static_cast<const godot::Variant &>(p_value));
+	} else {
+		assign(r_argument, std::move(p_value));
+	}
 }
 inline LocalVariant &LocalVariant::operator=(const godot::Variant &p_value) {
 	assign(get(), p_value);
@@ -582,10 +583,14 @@ inline void assign(godot::Variant &r_target, const Conversion &p_conversion) {
 		return;
 	}
 	// A release build's unchecked ASSIGN_TYPED_BUILTIN: Variant::construct()
-	// with no constructor taking the value leaves the variable as it was.
+	// with no constructor taking the value leaves the variable as it was. A
+	// new variable's null, which code after this may not read as its type,
+	// becomes an empty value.
 	LocalVariant converted;
 	if (construct(p_conversion.type, p_conversion.value, converted.get())) {
 		assign(r_target, std::move(converted.get()));
+	} else if (type_of(r_target) != p_conversion.type) {
+		construct_empty(r_target, p_conversion.type);
 	}
 }
 // assign() into a variable whose type always holds reference counts (an
@@ -673,6 +678,12 @@ inline void object_result(GDExtensionObjectPtr p_object, bool p_owned, godot::Va
 	}
 	object_result_engine(p_object, p_owned, r_value);
 }
+// How many instances of compiled scripts were destroyed, from 1: an object
+// freed or given another script destroys its instance. Relaxed: only what the
+// function's own thread destroys is looked for, as another thread freeing the
+// object is a race in GDScript too.
+[[gnu::visibility("hidden")]] extern std::atomic<uint64_t> instances_gone;
+
 // `self` as a Variant, for the reads of it in a function that reads it as
 // one (Address::SELF), built once per run of the function as
 // GDScriptFunction::call() builds stack[ADDR_STACK_SELF], where a Variant
@@ -687,7 +698,12 @@ class SelfVariant {
 	alignas(godot::Variant) uint8_t raw[sizeof(godot::Variant)];
 
 public:
-	explicit SelfVariant(GDExtensionObjectPtr p_object) {
+	// instances_gone when the object was last known to be as it was: here, as
+	// a run of the function begins, or by is_running_self(). 0 without one.
+	uint64_t seen;
+
+	explicit SelfVariant(GDExtensionObjectPtr p_object) :
+			seen(p_object != nullptr ? instances_gone.load(std::memory_order_relaxed) : 0) {
 		struct ObjData {
 			uint64_t id;
 			GDExtensionObjectPtr object;

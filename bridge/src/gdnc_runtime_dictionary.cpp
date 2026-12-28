@@ -86,6 +86,22 @@ static bool can_overwrite(const Variant &p_dictionary, Variant::Type p_type) {
 			(typed == Variant::NIL || (typed == p_type && p_type != Variant::OBJECT));
 }
 
+// A key a Dictionary has is written as set_keyed() writes it.
+void set_named_not_member(Variant &p_base, const StringName &p_name, const Variant &p_value, bool &r_valid) {
+	if (is_freed(p_value)) [[unlikely]] {
+		set_named_freed(p_base, p_name, p_value, r_valid);
+		return;
+	}
+	const uint8_t *element;
+	if (type_of(p_base) == Variant::DICTIONARY && can_overwrite(p_base, type_of(p_value)) &&
+			dictionary_element(p_base, Variant::STRING_NAME, 0, name_data(p_name), element) == DictionaryFind::FOUND) {
+		assign(const_cast<Variant &>(dictionary_value(element)), p_value);
+		r_valid = true;
+		return;
+	}
+	p_base.set_named(p_name, p_value, r_valid);
+}
+
 static bool dictionary_overwrite(const Variant &p_dictionary, const Variant &p_key, const Variant &p_value) {
 	if (!can_overwrite(p_dictionary, type_of(p_value))) {
 		return false;
@@ -145,6 +161,10 @@ bool set_keyed(Variant &r_base, const Variant &p_index, const Variant &p_value) 
 		return true;
 	}
 	bool valid = false;
+	if (type_of(r_base) == Variant::OBJECT && is_freed(p_value) && (type_of(p_index) == Variant::STRING || type_of(p_index) == Variant::STRING_NAME)) [[unlikely]] {
+		set_named_freed(r_base, p_index, p_value, valid);
+		return valid;
+	}
 	r_base.set(p_index, p_value, &valid);
 	return valid;
 }

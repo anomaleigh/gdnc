@@ -1,0 +1,12 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://gdnc/preload_circle_bullet.notest.gd" id="1"]
+[ext_resource type="Script" path="res://gdnc/preload_circle_look.notest.gd" id="2"]
+
+[sub_resource type="Resource" id="s"]
+script = ExtResource("2")
+size = 7
+
+[node name="Bullet" type="Node"]
+script = ExtResource("1")
+look = SubResource("s")

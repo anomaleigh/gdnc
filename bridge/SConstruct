@@ -38,9 +38,23 @@ env.Append(CPPPATH=["src/"], CPPDEFINES=[("GDNC_VERSION", release_notes.current_
 if not env.get("is_msvc", False):
     env.Append(CCFLAGS=["-ffp-contract=off"])
 
-# Check at run time what the compiler proved (GDNC_PROVED, gdnc_runtime_values.h).
+# A guard that declares a function instead, or a variable read before it is
+# set, works or not by chance: refused here, in the build the tests use (a
+# project's export is not stopped by a warning).
+if sys.platform == "darwin":
+    env.Append(CCFLAGS=["-Werror=vexing-parse", "-Werror=uninitialized", "-Werror=sometimes-uninitialized"])
+
+# Check at run time what the compiler proved (GDNC_PROVED, gdnc_runtime_values.h),
+# with every variable not set yet holding junk, so one read too early shows.
+# conditional-uninitialized only here: elsewhere it takes a value read behind
+# its own flag (cached<n>, emit_indexed()) for one never set.
 if ARGUMENTS.get("verify") == "1":
-    env.Append(CPPDEFINES=["GDNC_VERIFY"])
+    env.Append(CPPDEFINES=["GDNC_VERIFY"], CCFLAGS=["-ftrivial-auto-var-init=pattern", "-Werror=conditional-uninitialized"])
+
+# Objects of each kind of build under names of their own: scons goes by its
+# notes of what it built, so after a build stopped half-way it took objects of
+# a release build for the debug build's.
+env["SHOBJSUFFIX"] = env["suffix"] + (".verify" if ARGUMENTS.get("verify") == "1" else "") + env["SHOBJSUFFIX"]
 
 # The bridge itself, plus the project's generated script code.
 compiled = ARGUMENTS.get("compiled")

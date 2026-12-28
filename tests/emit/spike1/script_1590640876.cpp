@@ -73,15 +73,29 @@ static gdnc::DebugFunction debug_fn0__ready("_ready", SCRIPT_PATH, 16);
 void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 	Instance *self = static_cast<Instance *>(p_self);
 	(void)self;
-	gdnc::LocalVariant t0_v_storage;
-	Variant &t0_v = t0_v_storage.get();
 	gdnc::LocalVariant t1_v_storage;
 	Variant &t1_v = t1_v_storage.get();
 	gdnc::LocalVariant t2_v_storage;
 	Variant &t2_v = t2_v_storage.get();
+	gdnc::LocalVariant t0_v_storage;
+	Variant &t0_v = t0_v_storage.get();
 #ifdef DEBUG_ENABLED
 	gdnc::DebugFrame gdnc_frame(debug_fn0__ready, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
+#endif
+#ifdef DEBUG_ENABLED
+	if (unlikely(gdnc_frame.too_deep())) {
+		gdnc::stack_overflow(SCRIPT_PATH, 15);
+		gdnc::clear(*r_ret);
+		return;
+	}
+#else
+	const gdnc::CallDepth gdnc_depth;
+	if (unlikely(gdnc_depth.too_deep())) {
+		gdnc::stack_overflow(SCRIPT_PATH, 15);
+		gdnc::clear(*r_ret);
+		return;
+	}
 #endif
 	// L16: counter = Counter.new()
 	GDNC_CALL_LINE(16, gdnc_frame.snapshot(""));
@@ -94,6 +108,9 @@ void fn0__ready_native(void *p_self, gdnc::NativeResult<bool> *r_ret) {
 		gdnc::LocalString error_storage;
 		String &error = error_storage.get();
 		if (!gdnc::script_new(script, compiled, nullptr, 0, ret, error)) {
+			#ifdef DEBUG_ENABLED
+			gdnc::clear(t0_v);
+			#endif
 			GDNC_SNAPSHOT(gdnc_frame.snapshot("")); gdnc::runtime_error(SCRIPT_PATH, 16, error);
 			#ifdef DEBUG_ENABLED
 			gdnc::clear(*r_ret); return;
@@ -192,14 +209,21 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 	Instance *self = static_cast<Instance *>(p_self);
 	(void)self;
 	int64_t t0_i = 0;
-	gdnc::LocalVariant t1_v_storage;
-	Variant &t1_v = t1_v_storage.get();
 	int64_t l4_i = 0;
 	[[maybe_unused]] bool l4_w = false;
 	bool t2_b = false;
+	gdnc::LocalVariant t1_v_storage;
+	Variant &t1_v = t1_v_storage.get();
 #ifdef DEBUG_ENABLED
 	gdnc::DebugFrame gdnc_frame(debug_fn1__process, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
+#endif
+#ifdef DEBUG_ENABLED
+	if (unlikely(gdnc_frame.too_deep())) {
+		gdnc::stack_overflow(SCRIPT_PATH, 21);
+		gdnc::clear(*r_ret);
+		return;
+	}
 #endif
 	// L22: frames += 1
 	GDNC_LINE(22, gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));
@@ -220,16 +244,24 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		#endif
 		#ifndef DEBUG_ENABLED
 		if (!gdnc::call_named(self->m2.get(), name_6(), args, 1, ret.get(), call_error))
+		#else
+		if (!gdnc::refuse_freed(self->m2.get(), call_error))
 		#endif
 		if (!gdnc::call_script_function(self->m2.get(), name_6(), args, 1, ret.get(), call_error))
-		self->m2.get().callp(name_6(), args, 1, ret.get(), call_error);
+		gdnc::call_engine(self->m2.get(), name_6(), args, 1, ret.get(), call_error);
 		if (call_error.error == GDEXTENSION_CALL_ERROR_INVALID_METHOD) { gdnc::call_script_static(self->m2.get(), name_6(), args, 1, ret.get(), call_error); }
 		#ifdef DEBUG_ENABLED
 		if (gdnc::type_of(ret.get()) == Variant::NIL && ((base_type == Variant::OBJECT && gdnc::is_void_method(self->m2.get(), "add")))) {
+			#ifdef DEBUG_ENABLED
+			gdnc::clear(t1_v);
+			#endif
 			GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, String("Trying to get a return value of a method that returns \"void\"")); gdnc::clear(*r_ret); return;
 		}
 		#endif
 		if (call_error.error != GDEXTENSION_CALL_OK) {
+			#ifdef DEBUG_ENABLED
+			gdnc::clear(t1_v);
+			#endif
 			GDNC_SNAPSHOT(gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i))); gdnc::runtime_error(SCRIPT_PATH, 23, gdnc::call_failure(call_error, name_6(), self->m2.get(), args, 1, ret.get()));
 			#ifdef DEBUG_ENABLED
 			gdnc::clear(*r_ret); return;
@@ -333,6 +365,13 @@ void fn2_implicit_new(void *p_self, const Variant *const *p_args, GDExtensionInt
 #ifdef DEBUG_ENABLED
 	gdnc::DebugFrame gdnc_frame(debug_fn2_implicit_new, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
+#endif
+#ifdef DEBUG_ENABLED
+	if (unlikely(gdnc_frame.too_deep())) {
+		gdnc::stack_overflow(SCRIPT_PATH, 0);
+		gdnc::clear(*r_ret);
+		return;
+	}
 #endif
 	// L9: @export var speed: int = 3
 	GDNC_ENGINE_LINE(9, gdnc_frame.snapshot(""));

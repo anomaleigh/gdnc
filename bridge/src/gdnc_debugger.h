@@ -202,16 +202,41 @@ template <typename T>
 // costs a link and an unlink per call, and a store of the line before a
 // call out (GDNC_TRACKED_CALL_LINE).
 struct StackFrame;
-extern thread_local StackFrame *stack_top;
+// Variables of a thread used from other files say that they start as
+// constants: the compiler otherwise calls a function that sets them up, if
+// there is one, and lld's x86 code calls it even when there is none.
+[[clang::require_constant_initialization]] extern thread_local StackFrame *stack_top;
+
+// GDScriptFunction::MAX_CALL_DEPTH: a script function called deeper within
+// others ends at once, with an empty value (ScriptEmitter::depth_check()).
+constexpr int MAX_CALL_DEPTH = 2048;
+// Reports it, at the function's line `p_line`.
+[[gnu::cold]] void stack_overflow(const char *p_path, int p_line);
+
+// The calls within each other on this thread of the functions that may call
+// themselves, in release builds, which keep no StackFrame.
+class CallDepth {
+	[[gnu::visibility("hidden"), clang::require_constant_initialization]] static thread_local int calls;
+	int &depth = calls; // Found once: a thread's own variable takes a call to find.
+
+public:
+	CallDepth() { depth++; }
+	~CallDepth() { depth--; }
+	CallDepth(const CallDepth &) = delete;
+	CallDepth &operator=(const CallDepth &) = delete;
+	bool too_deep() const { return depth > MAX_CALL_DEPTH; }
+};
 
 struct StackFrame {
 	DebugFunction &function;
 	int line = 0;
+	const int depth; // How many frames there are, with this one.
 
 	explicit StackFrame(DebugFunction &p_function) :
-			function(p_function), prev(stack_top) {
+			function(p_function), depth(stack_top != nullptr ? stack_top->depth + 1 : 1), prev(stack_top) {
 		stack_top = this;
 	}
+	bool too_deep() const { return depth > MAX_CALL_DEPTH; }
 	~StackFrame() { stack_top = prev; }
 
 	StackFrame(const StackFrame &) = delete;
@@ -330,6 +355,8 @@ void breakpoint_statement();
 // always_track_call_stacks says, as Godot's release interpreter does
 // (read at start-up, register_types.cpp).
 [[gnu::visibility("hidden")]] extern bool reports_call_stack;
+// How many frames of it: debug/settings/gdscript/max_call_stack.
+[[gnu::visibility("hidden")]] extern int max_call_stack;
 
 // The calling thread's stack: level 0 is the innermost frame. nullptr past
 // the end, and empty when it is not reported (above).

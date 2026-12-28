@@ -250,30 +250,51 @@ with its location:
   "a number is required";
 - a failed call, property read, constructor or `GDScript.new()` gives the
   value the engine left: null, the callee's empty return value, or a
-  message ("Instance base is null.");
+  message ("Instance base is null."); a variable or result of a built-in
+  type gets the type's empty value instead (below);
 - an assignment to a typed variable converts the value unchecked, as the
   variable type's constructor does (`"12"` into an `int` is 12), and
   leaves the variable as it was where no constructor takes the value (an
   `int` into a `String`);
-- a failed set, and a read out of bounds, change nothing.
+- a failed cast gives null for a script's class (`5 as Enemy`), the value
+  itself for an engine class (`5 as Node` is 5), and a built-in type's empty
+  value (`null as Array` is `[]`);
+- a failed set changes nothing, and a read out of bounds gives whatever the
+  place for its result held before, which can differ from the interpreter's.
 
 Where Godot's release interpreter leaves the function (a typed return of
 the wrong type, a typed array or dictionary of the wrong element type, an
 operator with no meaning for its operands, a call through `super`) or
-crashes (an engine method called on `null` or a freed object, an invalid
-cast, a failed iterator), a compiled release build reports the error and leaves the
-function. Like Godot's release interpreter, it returns null, except from a
-typed return of a builtin type (`-> String`, `-> Vector2`), which gives the
-type's empty value (`""`, `Vector2(0, 0)`); a debug build, compiled or
-interpreted, returns the return type's empty value (`{}`, `[]`, `""`) in
-every case.
+crashes (an engine method called on `null`, a freed object
+cast to a class, a failed iterator), a compiled release build reports the error and
+leaves the function, which returns its return type's empty value (`0`, `""`,
+`[]`, `{}`), as in every debug build.
 
-Two differences remain: a compiled variable or function result typed `int`
-(or `float`, `bool`, `Vector2`...) only ever holds that type, where the
-release interpreter can leave null or an error message in it after an
-error: the function returns 0 (or that type's empty value) instead of
-null. And where a failed read changes nothing (an index out of range or a
-missing key of a typed Array or Dictionary), its result is what an earlier
+Freed objects: a call by name on one, a second `free()` of it and a loop
+over it report the error and go on. Godot checks these only with a debugger
+attached; otherwise it can crash, in debug builds too. A freed object given
+to an engine method or property that takes an object
+(`parent.add_child(freed)`) reports the error, and the engine gets null for
+it: Godot reads the freed object to find out, and can crash. Neither release
+build checks for a freed object before an engine method called through a
+variable of a known class (`node.get_path()` with `var node: Node`), nor as
+a value put into a typed Array: only debug builds report those, and a release
+build may crash.
+
+An object of another class kept in a typed variable after the error: an engine
+method of the variable's class called on it, and `free()` of a `RefCounted`,
+report the error, where Godot's release interpreter uses the object as what it
+is not, and can crash. The method call leaves the function, as one on null.
+
+Two differences remain. A compiled variable or function result of a
+built-in type (`int`, `Vector2`, `String`, `Array`, `Dictionary`...) only
+ever holds that type: after an error it has the type's empty value, where the
+release interpreter can leave null or an error message in it, and crash when
+the code goes on to use it (`enemy.items.has("key")` with a null `enemy`).
+A function given such a value runs, where the release interpreter, which
+cannot pass null as an `int` or a `String`, leaves the call out in silence.
+And where a failed read changes nothing (an index out of range, a
+missing key of a typed Array or Dictionary, or a cast to a built-in type), its result is what an earlier
 operation left in the same place: compiled code can have the type's empty
 value (`""`, 0) or a condition's `false` there where the interpreter has an
 earlier line's value or null.
@@ -286,8 +307,8 @@ line, through the slower lookup by name.
 ## Engine messages
 
 Errors the engine itself prints (`ERROR: ...`, as opposed to script
-errors) read the same compiled as interpreted, with four exceptions the
-engine's own code imposes, which no extension can change:
+errors) read the same compiled as interpreted, with these exceptions, which
+the engine's own code imposes and no extension can change:
 
 - A message naming a script's class says `GDNCScript` where the
   interpreter's says `GDScript` (for example "Attempted to push_back an
@@ -295,6 +316,11 @@ engine's own code imposes, which no extension can change:
   uses the script object's class, and compiled scripts are GDNC's. In the
   same way a message naming a coroutine's state says `GDNCFunctionState`
   where the interpreter's says `GDScriptFunctionState`.
+- A script error on an engine class held as a value (`var c = Node`) names
+  the class, as the interpreter's does, unless a script the game runs
+  interpreted made the value (`GDScript.new()`, a mod): then it says
+  `GDScriptNativeClass`, as the engine gives an extension no way to ask
+  such a value for its class.
 - A message naming a lambda shows no name where the interpreter's shows
   `<anonymous lambda>` (for example a signal calling a lambda with the
   wrong number of arguments): the engine asks the callable for its method,
@@ -312,6 +338,10 @@ engine's own code imposes, which no extension can change:
   errors: "Error loading resource: 'res://...'.". The engine's
   ResourceLoader class, the only loader an extension can call, adds it;
   the interpreter calls the engine's internal loader, which does not.
+- Emitting a signal that a script object does not have (`Signal(MyScript,
+  "typo").emit()`) prints "Can't emit non-existing signal" compiled, and
+  nothing interpreted: the engine checks it only for an object with a
+  script of its own, which a compiled script is to it.
 
 - A resource whose script preloads that same resource (`const BASE :=
   preload("stats.tres")` in the script of `stats.tres`): code that runs
@@ -320,7 +350,45 @@ engine's own code imposes, which no extension can change:
   makes it so (`editor/export/convert_text_resources_to_binary`, on by
   default). Loaded from a text file (Run Compiled), or read by the script of
   a sub-resource or of a scene's node, the constant is null until the file
-  has loaded: the engine does not let an extension reach it before.
+  has loaded: the engine does not let an extension reach it before. Such a
+  file loads when the constant is first read, not with the script: Godot
+  loads it then without its script. So does a scene whose node has the
+  script that preloads it, if the script is being loaded by its path or for
+  the scene; until the constant is read, or the script has an instance made
+  after the load, it does not keep the scene loaded.
+  Where the game loads that scene with another cache mode than usual
+  (`CACHE_MODE_IGNORE`, `CACHE_MODE_REPLACE`), GDScript's constant stays an
+  empty scene for good; compiled, it is the scene.
+- A script in a circle of files (a button's script names the class of a
+  panel, which preloads the button's scene): GDScript loads it or fails with
+  "Could not preload resource file", depending on which of the files the game
+  loads first. Compiled, it loads in either order.
+- A script extending one that failed to load and names itself (as most with a
+  `class_name` do): in an exported game GDScript fails the first such script
+  it loads, and lets later ones load in part, with "Failed to compile depended
+  scripts", their static functions working and `new()` giving an object without
+  a script. Compiled, each of them fails as the first does.
+- An inner class extending an inner class of a script that failed to load:
+  GDScript's `new()` can print an engine error ("p_script->implicit_initializer"
+  is null) and give null. Compiled, it gives the object.
+- A script that fails to load because it uses another that failed: both report
+  why, but the compiled one may repeat fewer of the errors that follow from
+  the first.
+- An object given another script (`set_script()`) by a function the running
+  one calls: the running function's later calls to its own functions go to
+  the old script's, where GDScript looks each up in the new script. Where the
+  running function calls `set_script()` itself, they go to the new one's.
+- A `RefCounted` that is being destroyed (`NOTIFICATION_PREDELETE`): `self` is
+  null by then in GDScript, so that calling one of the object's own functions,
+  or anything through `self.`, is a script error; in an exported game GDScript
+  leaves the call out, or crashes. Compiled, the function is called. Nodes
+  and other objects that are freed have their `self` in both.
+- Two threads that load scripts sharing a dependency at the same moment: the
+  second does not wait until the first has loaded all that the shared script
+  preloads, so its static variables may be set before a setter of such a
+  resource runs, and are set even if a script it uses then fails to load.
+  Godot makes the second thread wait, which can hang the game when each
+  thread needs a file the other is loading.
 
 The C++ location after `at:` differs too, where GDNC reports the error
 from its own code.

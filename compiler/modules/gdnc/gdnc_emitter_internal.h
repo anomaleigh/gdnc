@@ -18,11 +18,13 @@
 #include "core/math/math_funcs.h"
 #include "core/object/class_db.h"
 #include "core/object/method_bind.h"
+#include "core/templates/rb_map.h"
 
 #include "modules/gdscript/gdscript.h"
 #include "modules/gdscript/gdscript_utility_functions.h"
 
 #include <cstdio>
+#include <functional>
 
 namespace gdnc::emitter_internal {
 
@@ -89,6 +91,10 @@ void protect_bytes(Vector<uint8_t> &p_data, const Vector<uint8_t> &p_key, uint64
 
 // Emits one script. Holds the state of the function being emitted.
 class ScriptEmitter {
+public:
+	static bool is_lambda(const IRClass &p_class, int p_function);
+
+private:
 	const Project &project;
 	const IRClass &ir;
 	const int index;
@@ -135,8 +141,23 @@ class ScriptEmitter {
 	static String frame_field(const String &p_type, const String &p_name);
 	static String frame_field_access(const String &p_type, const String &p_name);
 	int resume_points = 0;
+	bool in_assert = false; // In the code of an assert(), which release builds leave out.
+	HashSet<int> assert_resume_points;
 	// The variables declare_variables() declared, e.g. "l4_v".
 	Vector<String> declared_variables;
+	// Those whose release may free an object (may_free_object()), by slot, a
+	// temporary's counted from FIRST_TEMPORARY.
+	static constexpr uint32_t FIRST_TEMPORARY = 1 << 24;
+	RBMap<uint32_t, String> freeing_variables;
+	uint32_t loop_slots(int p_op) const;
+	// The slots left holding an object that an op takes for another variable (find_slot_releases()).
+	HashMap<int, Vector<uint32_t>> slot_releases;
+	HashSet<uint32_t> kept_slots; // Every such slot of the function, and those a String or packed array overwrites.
+	void find_slot_releases();
+	int released_op = -1; // The last op whose slots were released.
+	bool over_dictionary(int p_op) const;
+	void release_slots(int p_op, const String &p_more = String());
+	bool releases_in_loop() const;
 	int op_line = 0;
 	String out;
 	int depth = 1;
@@ -180,6 +201,11 @@ class ScriptEmitter {
 		int first_op = 0;
 		Vector<Pair<String, String>> controls;
 		String step; // A range's step, as C++.
+		// The C++ variables holding a `for`'s copy of its container and, for
+		// one iterated by the engine, its counter: for<id>_array... or, where
+		// they may free an object, Godot's slots for them (loop_slots()).
+		String container;
+		String counter;
 		String batch_bound; // The for<id>_ variable a batch's end is set in, if a count by 1 to it ends the loop.
 	};
 	Vector<Loop> loops;
@@ -243,13 +269,14 @@ class ScriptEmitter {
 	// `const Variant *` read() reads through instead, for the next op only.
 	HashMap<uint32_t, String> lent_temporaries;
 	int lent_op = -1;
+	int moved_op = -1; // The last assignment that swapped its variable's old value into its source.
 	int next_self_cache = 0;
 	bool op_keeps_self_cache = false;
 
 	// `signal_name.emit(...)` calls whose Signal emit_own_signal() did not
 	// build: the call op's index -> the signal's name.
-	HashMap<int, StringName> own_signal_emits;
-	HashMap<int, StringName> own_signal_awaits;
+	HashMap<int, int> own_signal_emits;
+	HashMap<int, int> own_signal_awaits;
 	// Set while emit_variant_builtin_method() emits the engine's call behind
 	// a native Dictionary read.
 	bool dictionary_read_fallback = false;
@@ -281,7 +308,8 @@ class ScriptEmitter {
 	void line(const String &p_text);
 	static String set_result(const String &p_value, Kind p_kind);
 	String set_empty_result();
-	String fail_runtime(const String &p_message_expr, bool p_empty_in_release = false);
+	String fail_runtime(const String &p_message_expr);
+	String failed_result(const IRAddress &p_target, const String &p_variable);
 	String fail_runtime_or(const String &p_message_expr, const String &p_release);
 	String failed_read_release(const IRAddress &p_target);
 	String checked_conversion(const String &p_value, Variant::Type p_type, const String &p_on_fail, bool p_discarded = false);
@@ -308,13 +336,13 @@ class ScriptEmitter {
 	bool emit_assign_default_parameter(const IROp &p_op);
 	String signature_comment(const IRFunction &p_function) const;
 	bool is_accessor(const StringName &p_name) const;
-	static bool is_lambda(const IRClass &p_class, int p_function);
 	bool emit_await(const IROp &p_op);
 	static String read_local_variant_expr(const String &p_variant, Kind p_kind);
 	bool emit_lambda(const IROp &p_op);
 	String debug_function(int p_index) const;
 	Vector<Pair<String, String>> debug_locals(int p_line) const;
 	String debug_frame(int p_index) const;
+	String depth_check();
 	String debug_snapshot(int p_line) const;
 	bool has_native_entry(int p_script, int p_function) const;
 	static bool takes_argc(const IRFunction &p_function);
@@ -332,6 +360,7 @@ class ScriptEmitter {
 	bool line_runs_engine_code(int p_start) const;
 	bool runs_no_script(const IROp &p_op) const;
 	static bool may_hold_object(const IRAddress &p_address);
+	static bool may_free_object(const GDScriptDataType &p_type);
 	// Per op of the function: whether it is in a loop iterating a value that
 	// may be an object (find_object_loops()).
 	Vector<bool> in_object_loop;
@@ -373,6 +402,7 @@ class ScriptEmitter {
 	String cached_name(const String &p_text);
 	String cached_string(const String &p_text);
 	String cached_method_callable(const String &p_object, const StringName &p_method);
+	String cached_signal(const String &p_object, const StringName &p_signal);
 	String cached_node_path(const String &p_text);
 	String intern(const char *p_prefix, const char *p_type, const char *p_function, const String &p_text);
 	String first_use(const char *p_prefix, const String &p_key, const String &p_text, const String &p_make, int p_length = 60);
@@ -382,6 +412,7 @@ class ScriptEmitter {
 	String embedded_constant(const Variant &p_value);
 	StringName native_class_name(const IRAddress &p_address) const;
 	int base_script(int p_script) const;
+	String and_subclasses(int p_script) const;
 	bool inherits(int p_script, int p_ancestor) const;
 	static String member_field(const String &p_object, const IRMember &p_member);
 	int first_own_member(int p_script) const;
@@ -403,6 +434,8 @@ class ScriptEmitter {
 	bool emit_store_global(const IROp &p_op, bool p_by_index);
 	bool emit_static_variable(const IROp &p_op, bool p_set);
 	bool emit_script_named(const IROp &p_op, int p_script, bool p_set);
+	bool emit_script_member(const IROp &p_op, int p_script, bool p_set);
+	bool emit_unless_failed(int p_script, const std::function<bool()> &p_by_name, const std::function<bool()> &p_direct);
 	String utility_callable(const StringName &p_name);
 	static String unsupported_constant(const Variant &p_value);
 	String read(const IRAddress &p_address);
@@ -468,6 +501,7 @@ class ScriptEmitter {
 	bool emit_untyped_field(const IROp &p_op);
 	bool is_object_argument(const IRAddress &p_arg, const PropertyInfo &p_info) const;
 	String object_value_argument(const IRAddress &p_value, const MethodBind *p_bind);
+	void clear_failed_result(const IROp &p_op, const String &p_called = String());
 	void emit_variant_method_call(const IROp &p_op, const String &p_class, const String &p_method);
 	bool emit_method_bind(const IROp &p_op);
 	bool emit_call_native_static(const IROp &p_op);
@@ -485,6 +519,7 @@ class ScriptEmitter {
 	bool emit_devirtualized_call(const IROp &p_op, const String &p_name);
 	bool emit_dynamic_call(const IROp &p_op, const String &p_name);
 	bool emit_untyped_container_read(const IROp &p_op, const String &p_name);
+	bool swaps_own_script() const;
 	bool emit_call_self(const IROp &p_op);
 	bool emit_super_call(const IROp &p_op);
 	bool emit_native_super_call(const IROp &p_op);
@@ -494,6 +529,22 @@ class ScriptEmitter {
 	void emit_method_call(const IROp &p_op, int p_owner, int p_function, const String &p_self, const Vector<IRAddress> &p_args, const Vector<String> &p_override_symbols, const Vector<Vector<int>> &p_override_classes);
 	bool same_builtin_type(const GDScriptDataType &p_value, const GDScriptDataType &p_param) const;
 	bool object_value_check(const IRAddress &p_value, const GDScriptDataType &p_type, String &r_check);
+	bool sets_member_directly(const IRMember &p_member, const IRAddress &p_value, String &r_check);
+	bool emit_own_member(const IROp &p_op, bool p_set);
+	// Temporaries that are a variable of `self` in place, not a copy of its
+	// value (emit_in_place()): slot -> the pointer to it and the last op
+	// that uses it.
+	struct InPlace {
+		String pointer;
+		int last = -1;
+	};
+	HashMap<uint32_t, InPlace> in_place;
+	int in_place_end(const IRAddress &p_temporary, const GDScriptDataType &p_type, Vector<String> &r_checks);
+	bool emit_in_place(const IRAddress &p_temporary, const IRMember &p_member, const String &p_check, const std::function<void()> &p_copy);
+	bool emit_own_accessor(const IROp &p_op, bool p_set);
+	String running_self() const;
+	bool family_has_function(const StringName &p_name) const;
+	bool emit_own_engine_call(const IROp &p_op, const String &p_name);
 	bool native_call_possible(int p_owner, int p_function, const Vector<IRAddress> &p_args, String &r_guard);
 	void emit_native_call(const IROp &p_op, int p_owner, int p_function, const String &p_self, const Vector<IRAddress> &p_args);
 	static bool passed_twice(const Vector<IRAddress> &p_args, int p_index);
@@ -509,7 +560,7 @@ class ScriptEmitter {
 
 	// gdnc_emitter_members.cpp: members, properties and signals.
 	const MethodBind *native_property_bind(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value);
-	bool open_native_property(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value, const String &p_object);
+	bool open_native_property(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value, const String &p_object, bool p_own = false);
 	String declare_property_result(const MethodBind *p_bind, const String &p_storage);
 	void store_property_result(const MethodBind *p_bind, const String &p_storage, const String &p_moved, const IRAddress &p_target);
 	// Whether engine method `p_bind` returns a Ref<T> (its return class is
@@ -531,7 +582,7 @@ class ScriptEmitter {
 	bool emit_own_signal(const IROp &p_op);
 	int property_set_after(int p_index, const IRAddress &p_object);
 	int own_signal_emit_call(int p_index);
-	bool emit_own_signal_emit(const IROp &p_op, const StringName &p_signal);
+	bool emit_own_signal_emit(const IROp &p_op, int p_read);
 	bool emit_own_method_callable(const IROp &p_op);
 	void emit_self_and_name(const IROp &p_op, const char *p_function, const StringName &p_name);
 	void write_back(const IRAddress &p_base);
@@ -591,6 +642,7 @@ class ScriptEmitter {
 	bool written_flag(uint32_t p_slot) const;
 	bool operator_runs_script(const IROp &p_op) const;
 	bool operator_reports_engine_error(const IROp &p_op) const;
+	bool conversion_runs_engine_code(const IROp &p_op) const;
 	void split_loop_locals(IRFunction &r_body, const HashMap<uint32_t, Variant::Type> &p_lists) const;
 	void infer_local_types();
 	// Binary op index -> operand kinds proven at this read.
@@ -703,7 +755,7 @@ class ScriptEmitter {
 		Vector<String> objects_valid;
 		for (int i = 0; i < args.size(); i++) {
 			if (args[i].mode == Address::SELF && is_object_argument(args[i], bind->get_argument_info(i))) {
-				line(vformat("GDExtensionObjectPtr o%d = self->owner.object();", i)); // Alive while its function runs.
+				line(vformat("GDExtensionObjectPtr o%d = %s ? self->owner.object() : gdnc::validated_object(self_variant.get());", i, running_self())); // The function may have freed it.
 			} else if (is_object_argument(args[i], bind->get_argument_info(i))) {
 				line(vformat("GDExtensionObjectPtr o%d = nullptr;", i));
 				const StringName class_name = bind->get_argument_info(i).class_name;
@@ -780,7 +832,8 @@ class ScriptEmitter {
 		return true;
 	}
 
-	// A call of get_class(), is_class() or get_method(), which the engine
+	// A call of get_class(), is_class(), get_method(), get_script() or
+	// set_script(), which the engine
 	// answers differently for GDNC's compiled scripts and callables than for
 	// the interpreter's (gdnc::reflect_call()): compiled code asks the
 	// runtime first, and makes the call `p_emit_call` emits only where the
@@ -789,7 +842,8 @@ class ScriptEmitter {
 	bool emit_reflected(const IROp &p_op, const String &p_method, EmitCall p_emit_call) {
 		const Vector<IRAddress> &args = list(p_op, "args");
 		const IRAddress &base = address(p_op, "base");
-		const bool reflection = (p_method == "get_class" && args.is_empty()) || (p_method == "is_class" && args.size() == 1) || (p_method == "get_method" && args.is_empty());
+		const bool reflection = (p_method == "get_class" && args.is_empty()) || (p_method == "is_class" && args.size() == 1) || (p_method == "get_method" && args.is_empty()) ||
+				(p_method == "get_script" && args.is_empty()) || (p_method == "set_script" && args.size() == 1);
 		// `self` is an instance's owner: neither a script nor a callable;
 		// neither is a value typed as a script's instance, or as a native
 		// class no GDNCScript (a ScriptExtension, shown as a GDScript) or

@@ -1,0 +1,22 @@
+bool ResourceLoader::exists(const String &p_path, const String &p_type_hint) {
+	String local_path = _validate_local_path(p_path);
+
+	if (ResourceCache::has(local_path)) {
+		return true; // If cached, it probably exists
+	}
+
+	String path = _path_remap(local_path);
+
+	// Try all loaders and pick the first match for the type hint
+	for (int i = 0; i < loader_count; i++) {
+		if (!loader[i]->recognize_path(path, p_type_hint)) {
+			continue;
+		}
+
+		if (loader[i]->exists(path)) {
+			return true;
+		}
+	}
+
+	return false;
+}

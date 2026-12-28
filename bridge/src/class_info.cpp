@@ -10,6 +10,7 @@
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/resource_uid.hpp>
+#include <godot_cpp/classes/worker_thread_pool.hpp>
 #include <godot_cpp/core/gdextension_interface_loader.hpp>
 #include <godot_cpp/core/memory.hpp>
 
@@ -302,7 +303,20 @@ static thread_local std::vector<const CompiledClass *> loading_dependencies;
 // The compiled class of the file `p_path` (a class's path, or an inner
 // class's fully qualified name) is in.
 static const CompiledClass *file_class(const char *p_path) {
-	return find_class(String::utf8(p_path).get_slice("::", 0));
+	return find_class(script_path_of(String::utf8(p_path)));
+}
+
+// How many classes' static variables this thread is giving their types' empty
+// values: a typed container's element script is then only made, not loaded
+// (intern_compiled_script()).
+static thread_local int making_defaults = 0;
+
+static void make_defaults(const ClassInfo *p_info) {
+	if (p_info->static_default != nullptr) {
+		making_defaults++;
+		p_info->static_default();
+		making_defaults--;
+	}
 }
 
 // GDScript::_static_default_init() for the class and its inner classes, once:
@@ -314,9 +328,7 @@ static void default_statics(const CompiledClass *p_compiled) {
 		return;
 	}
 	p_compiled->statics_defaulted = true;
-	if (p_compiled->info->static_default != nullptr) {
-		p_compiled->info->static_default();
-	}
+	make_defaults(p_compiled->info);
 	for (const char *path : p_compiled->info->inner_classes) {
 		if (const CompiledClass *inner = find_class(String::utf8(path))) {
 			default_statics(inner);
@@ -358,17 +370,20 @@ static std::vector<const CompiledClass *> inner_classes_of(const CompiledClass *
 	return inner;
 }
 
-// GDScriptCompiler::_compile_class() (_static_default_init(), for the class
-// and, recursively, its inner classes): new static storage with each
-// type's default value.
-static void reset_statics(const CompiledClass *p_compiled) {
-	if (p_compiled->info->static_free != nullptr) {
-		p_compiled->info->static_free();
-		p_compiled->info->static_create();
-		if (p_compiled->info->static_default != nullptr) {
-			p_compiled->info->static_default();
-		}
+// New static storage for the class with each type's default value, then the
+// old one's values released.
+static void replace_statics(const CompiledClass *p_compiled) {
+	if (p_compiled->info->static_create != nullptr) {
+		void *old = p_compiled->info->static_create();
+		make_defaults(p_compiled->info);
+		p_compiled->info->static_free(old);
 	}
+}
+
+// GDScriptCompiler::_compile_class() (_static_default_init(), for the class
+// and, recursively, its inner classes).
+static void reset_statics(const CompiledClass *p_compiled) {
+	replace_statics(p_compiled);
 	for (const CompiledClass *inner : inner_classes_of(p_compiled)) {
 		reset_statics(inner);
 	}
@@ -388,9 +403,46 @@ static std::mutex loaded_mutex;
 
 bool first_load(const CompiledClass *p_compiled) {
 	std::lock_guard<std::mutex> lock(loaded_mutex);
-	const bool first = !p_compiled->loaded;
-	p_compiled->loaded = true;
-	return first;
+	if (p_compiled->loaded != 0) {
+		return false;
+	}
+	static uint32_t loads = 0;
+	p_compiled->loaded = ++loads;
+	return true;
+}
+
+static void add_class_and_inner(const CompiledClass *p_compiled, std::vector<const CompiledClass *> &r_classes) {
+	r_classes.push_back(p_compiled);
+	for (const CompiledClass *inner : inner_classes_of(p_compiled)) {
+		add_class_and_inner(inner, r_classes);
+	}
+}
+
+std::vector<const CompiledClass *> loaded_classes() {
+	std::vector<const CompiledClass *> files;
+	std::vector<const CompiledClass *> classes;
+	if (registry == nullptr) {
+		return classes;
+	}
+	{
+		std::lock_guard<std::mutex> lock(loaded_mutex);
+		for (const KeyValue<String, CompiledClass> &entry : *registry) {
+			if (entry.value.loaded != 0) {
+				files.push_back(&entry.value);
+			}
+		}
+	}
+	std::sort(files.begin(), files.end(), [](const CompiledClass *p_a, const CompiledClass *p_b) { return p_a->loaded < p_b->loaded; });
+	for (const CompiledClass *file : files) {
+		add_class_and_inner(file, classes);
+	}
+	return classes;
+}
+
+void release_statics() {
+	for (const CompiledClass *compiled : loaded_classes()) {
+		replace_statics(compiled);
+	}
 }
 
 // default_statics() by a thread that may not be the one initialising.
@@ -439,6 +491,7 @@ bool load_dependencies(const CompiledClass *p_compiled) {
 			continue;
 		}
 		ensure_static_init(other);
+		cache_script(other->info);
 	}
 	loading_dependencies.pop_back();
 	return failed;
@@ -517,6 +570,11 @@ bool fails_to_load_here(const CompiledClass *p_compiled, const String &p_path, L
 	if (p_print == PRINT_NOTHING) {
 		return true;
 	}
+	// What the analyser preloads before it fails, held while the parser is.
+	std::vector<Variant> preloaded;
+	for (const String &resource : String::utf8(entry + 1).get_slice("\x1f", 2).split("\x1d", false)) {
+		preloaded.push_back(load_quietly(resource));
+	}
 	// GDScript::reload(): each analysis error, as a script error.
 	for (const String &error : String::utf8(entry + 1).get_slice("\x1f", 1).split("\x1d", false)) {
 		const String message = "Parse Error: " + error.get_slice("\x1e", 1);
@@ -531,6 +589,11 @@ bool fails_to_load_here(const CompiledClass *p_compiled, const String &p_path, L
 	return true;
 }
 
+bool script_failed(const ClassInfo *p_class) {
+	const CompiledClass *file = file_class(p_class->path);
+	return file != nullptr && failed_analysis(file) != nullptr;
+}
+
 // ClassInfo::load_folded of the class and its inner classes.
 static void load_folded(const CompiledClass *p_compiled) {
 	if (p_compiled->info->load_folded != nullptr) {
@@ -538,6 +601,159 @@ static void load_folded(const CompiledClass *p_compiled) {
 	}
 	for (const CompiledClass *inner : inner_classes_of(p_compiled)) {
 		load_folded(inner);
+	}
+}
+
+static std::mutex script_loads_mutex;
+static std::vector<const CompiledClass *> script_loads; // Under way, on any thread.
+
+// A file load_circle() is loading, and the scripts waiting for it.
+struct CircleLoad {
+	String file; // As the resource loader passes it to its loaders.
+	std::vector<const CompiledClass *> waiting; // loading_dependencies.
+	std::vector<int64_t> tasks; // The engine's pool tasks loading it (loads_file()).
+};
+static std::vector<CircleLoad *> circle_loads; // On any thread.
+static thread_local String *asked_file = nullptr; // file_as_loaded()'s.
+
+// The file ResourceLoader::_load() asks its loaders for (_path_remap(), which
+// extensions lack): ResourceLoader::exists() asks this library's, the first.
+static String file_as_loaded(const String &p_path) {
+	String file;
+	asked_file = &file;
+	ResourceLoader::get_singleton()->exists(p_path);
+	asked_file = nullptr;
+	return file;
+}
+
+void loads_file(const String &p_file) {
+	if (asked_file != nullptr) {
+		*asked_file = p_file;
+		return;
+	}
+	std::lock_guard<std::mutex> lock(script_loads_mutex);
+	for (CircleLoad *circle : circle_loads) {
+		if (circle->file == p_file) {
+			circle->tasks.push_back(WorkerThreadPool::get_singleton()->get_caller_task_id());
+		}
+	}
+}
+
+ScriptLoad::ScriptLoad(const CompiledClass *p_compiled) :
+		compiled(p_compiled), own_waiting(loading_dependencies.size()) {
+	std::lock_guard<std::mutex> lock(script_loads_mutex);
+	script_loads.push_back(compiled);
+	// ResourceLoader::load() on a thread of the engine's pool makes a task of
+	// it, which may run on another: the scripts waiting for it there are not
+	// this one's to initialise.
+	if (circle_loads.empty()) {
+		return;
+	}
+	const int64_t task = WorkerThreadPool::get_singleton()->get_caller_task_id();
+	for (const CircleLoad *circle : circle_loads) {
+		if (task < 0 || std::find(circle->tasks.begin(), circle->tasks.end(), task) == circle->tasks.end()) {
+			continue;
+		}
+		for (const CompiledClass *waiting : circle->waiting) {
+			if (!initialised_later(waiting)) {
+				loading_dependencies.push_back(waiting);
+			}
+		}
+	}
+}
+
+ScriptLoad::~ScriptLoad() {
+	loading_dependencies.resize(own_waiting);
+	std::lock_guard<std::mutex> lock(script_loads_mutex);
+	script_loads.erase(std::find(script_loads.begin(), script_loads.end(), compiled));
+}
+
+bool initialised_later(const CompiledClass *p_compiled) {
+	return std::find(loading_dependencies.begin(), loading_dependencies.end(), p_compiled) != loading_dependencies.end();
+}
+
+static std::vector<std::pair<const ClassInfo *, String>> unkept_circles; // Under script_loads_mutex.
+
+void keep_circles(const ClassInfo *p_info) {
+	std::vector<String> paths;
+	{
+		std::lock_guard<std::mutex> lock(script_loads_mutex);
+		for (const auto &[info, path] : unkept_circles) {
+			if (info == p_info) {
+				paths.push_back(path);
+			}
+		}
+	}
+	bool all = true;
+	for (const String &path : paths) {
+		const Ref<Resource> resource = ResourceLoader::get_singleton()->get_cached_ref(path);
+		if (resource.is_null()) {
+			all = false;
+			continue;
+		}
+		intern_value(resource);
+		std::lock_guard<std::mutex> lock(script_loads_mutex);
+		unkept_circles.erase(std::remove(unkept_circles.begin(), unkept_circles.end(), std::pair(p_info, path)), unkept_circles.end());
+	}
+	const uint8_t checks = p_info->circle_checks;
+	p_info->circle_checks = all || checks == 0 ? 0 : checks - 1;
+}
+
+// Loads a resource the script preloads whose load may load the script: the
+// last of `p_files`, after those it asks for that may be loading already (a
+// "C" entry of ClassInfo::load_errors). A file that asks for one being loaded
+// fails to load, or loads without its script, so none is loaded if the
+// resource loader is loading a script of them, and the resource is not if one
+// of the others is (load_quietly() gives null): then its constant loads it
+// when first read, by when they are loaded.
+static void load_circle(const CompiledClass *p_compiled, const char *p_files) {
+	std::vector<String> resources;
+	bool own = false; // Loading for the resource itself, or by its path.
+	bool others = false;
+	{
+		std::lock_guard<std::mutex> lock(script_loads_mutex);
+		for (const String &file : String::utf8(p_files).split("\x1f")) {
+			const CompiledClass *script = find_class(file);
+			if (script == nullptr) {
+				resources.push_back(file);
+			} else if (std::find(script_loads.begin(), script_loads.end(), script) != script_loads.end()) {
+				(script == p_compiled ? own : others) = true;
+			}
+		}
+		if (own && !others) {
+			// ResourceLoader::ensure_resource_ref_override_for_outer_load():
+			// further out, GDScript's constant holds an empty resource instead.
+			// shortcut: looked for by the script's next 100 instances; raise it
+			// if a file makes more of them as it loads.
+			unkept_circles.emplace_back(p_compiled->info, resources.back());
+			p_compiled->info->circle_checks = 100;
+		}
+	}
+	if (own || others) {
+		return;
+	}
+	// What loads may use the script, not initialised yet, as in GDScript.
+	default_statics_in_turn(p_compiled);
+	loading_dependencies.push_back(p_compiled);
+	std::vector<Variant> loaded; // Kept, for the next to find.
+	for (const String &file : resources) {
+		CircleLoad circle{ file_as_loaded(file), loading_dependencies, {} };
+		{
+			std::lock_guard<std::mutex> lock(script_loads_mutex);
+			circle_loads.push_back(&circle);
+		}
+		loaded.push_back(load_quietly(file));
+		{
+			std::lock_guard<std::mutex> lock(script_loads_mutex);
+			circle_loads.erase(std::find(circle_loads.begin(), circle_loads.end(), &circle));
+		}
+		if (loaded.back().get_validated_object() == nullptr) {
+			break;
+		}
+	}
+	loading_dependencies.pop_back();
+	if (loaded.back().get_validated_object() != nullptr) {
+		intern_value(loaded.back()); // Kept, as the script's constant keeps it.
 	}
 }
 
@@ -549,6 +765,12 @@ void print_load_errors(const CompiledClass *p_compiled, bool p_preload) {
 		if (entry[0] == 'R') {
 			if (p_preload) {
 				intern_resource(entry + 1); // Kept, as the script's constant keeps it.
+			}
+			continue;
+		}
+		if (entry[0] == 'C') {
+			if (p_preload) {
+				load_circle(p_compiled, entry + 1);
 			}
 			continue;
 		}
@@ -610,52 +832,75 @@ void reload_class(const CompiledClass *p_compiled) {
 static HashMap<const ClassInfo *, Variant *> *compiled_scripts = nullptr;
 static std::mutex compiled_scripts_mutex;
 
-const Variant *intern_compiled_script(const ClassInfo *p_info) {
-	if (const Variant *cached = p_info->interned_script.load(std::memory_order_acquire)) {
-		return cached;
-	}
-	{
-		std::lock_guard<std::mutex> lock(compiled_scripts_mutex);
-		if (compiled_scripts == nullptr) {
-			compiled_scripts = memnew((HashMap<const ClassInfo *, Variant *>));
-		}
-		if (Variant *const *found = compiled_scripts->getptr(p_info)) {
-			p_info->interned_script.store(*found, std::memory_order_release);
-			return *found;
-		}
-	}
-	Variant *script = nullptr;
-	const CompiledClass *compiled = find_class(String::utf8(p_info->path));
-	// Inner classes and built-in scripts (paths with "::") have no file of
-	// their own to load.
-	if (!String::utf8(p_info->path).contains("::")) {
-		script = memnew(Variant(ResourceLoader::get_singleton()->load(String::utf8(p_info->path))));
-	} else {
-		Ref<GDNCScript> inner;
-		inner.instantiate();
-		inner->set_compiled_class(compiled);
-		script = memnew(Variant(inner));
-	}
-	std::lock_guard<std::mutex> lock(compiled_scripts_mutex);
-	if (Variant *const *found = compiled_scripts->getptr(p_info)) {
-		memdelete(script);
-		return *found;
-	}
-	compiled_scripts->insert(p_info, script);
-	p_info->interned_script.store(script, std::memory_order_release);
-	return script;
+// Inner classes and built-in scripts (paths with "::") have no file of their
+// own to load.
+static bool has_file(const ClassInfo *p_info) {
+	return !String::utf8(p_info->path).contains("::");
 }
 
-void intern_loaded_script(const ClassInfo *p_info, const Variant &p_script) {
+const Variant *make_script(const ClassInfo *p_info) {
+	if (const Variant *made = p_info->interned_script.load(std::memory_order_acquire)) {
+		return made;
+	}
+	Ref<GDNCScript> script;
+	script.instantiate();
+	if (!script_failed(p_info)) { // Else a script without members, as GDScript leaves it.
+		script->set_compiled_class(find_class(String::utf8(p_info->path)));
+	}
+	if (has_file(p_info)) {
+		script->set_path_cache(String::utf8(p_info->path));
+	}
 	std::lock_guard<std::mutex> lock(compiled_scripts_mutex);
 	if (compiled_scripts == nullptr) {
 		compiled_scripts = memnew((HashMap<const ClassInfo *, Variant *>));
 	}
-	if (!compiled_scripts->has(p_info)) {
-		Variant *script = memnew(Variant(p_script));
-		compiled_scripts->insert(p_info, script);
-		p_info->interned_script.store(script, std::memory_order_release);
+	if (Variant *const *found = compiled_scripts->getptr(p_info)) {
+		return *found; // Another thread's.
 	}
+	Variant *made = memnew(Variant(script));
+	compiled_scripts->insert(p_info, made);
+	p_info->interned_script.store(made, std::memory_order_release);
+	return made;
+}
+
+void cache_script(const ClassInfo *p_info) {
+	const Variant *made = p_info->interned_script.load(std::memory_order_acquire);
+	const String path = String::utf8(p_info->path);
+	if (made == nullptr || !has_file(p_info) || ResourceLoader::get_singleton()->has_cached(path)) {
+		return;
+	}
+	const Ref<GDNCScript> script = *made;
+	script->set_path_cache(String()); // Else the engine takes the script as cached.
+	script->take_over_path(path);
+}
+
+const Variant *intern_compiled_script(const ClassInfo *p_info) {
+	if (const Variant *cached = p_info->interned_script.load(std::memory_order_acquire)) {
+		return cached;
+	}
+	const Variant *script = make_script(p_info);
+	if (making_defaults > 0 || !has_file(p_info)) {
+		return script;
+	}
+	// Not by the resource loader, as GDScriptCache: its load would be under way
+	// while the script's dependencies initialise, and a resource with this
+	// script that one of them loads would fail (ERR_BUSY).
+	const CompiledClass *compiled = find_class(String::utf8(p_info->path));
+	if (compiled != nullptr && first_load(compiled)) {
+		const String path = String::utf8(p_info->path);
+		if (!fails_to_load_here(compiled, path, PRINT_RELOAD_AND_LOADER)) {
+			const ScriptLoad load(compiled);
+			print_load_errors(compiled, true);
+			if (load_dependencies(compiled)) {
+				fail_dependent(compiled, path, true);
+			}
+			if (!initialised_later(compiled)) {
+				ensure_static_init(compiled);
+			}
+		}
+		cache_script(p_info);
+	}
+	return script;
 }
 
 void release_scripts() {
@@ -673,7 +918,7 @@ void clear_registry() {
 	if (registry != nullptr) {
 		for (const KeyValue<String, CompiledClass> &entry : *registry) {
 			if (entry.value.info->static_free != nullptr) {
-				entry.value.info->static_free();
+				entry.value.info->static_free(nullptr);
 			}
 		}
 		memdelete(registry);

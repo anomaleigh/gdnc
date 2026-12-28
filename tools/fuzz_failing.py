@@ -7,7 +7,12 @@ types. A debug build stops the function there; a release build goes on with
 what the interpreter's stack slot would hold, so these run in release too,
 all of them.
 
-Left out: what crashes Godot's release interpreter (an engine method called
+Every third script puts what fails into variables, members, parameters and
+results of a declared type, and uses them as that type. Godot's release
+interpreter leaves null in them and crashes, so there only the compiled game
+runs in release, and must reach its end (TYPED).
+
+Left out of the others: what crashes Godot's release interpreter (an engine method called
 with too few arguments, division by zero on x86), and what compiled code
 gives differently after an error (docs/debugging.md, "Release builds after a
 runtime error"): a typed result of another type (len(5)), and a failed read
@@ -32,6 +37,37 @@ FAILS = ['any_dict["missing"]', "any_dict[n + 50]", "any_dict.missing", "any_dic
          'sqrt(same("x"))', 'maxi(same("x"), n)', 'any_list.slice("x")', "same(Thing).nothing", "same(self).nothing", "same(self).nosuch(n)", 'any_dict["b"]["missing"]', "any_dict[\"b\"][9]",
          "any_list[0][0]", "any_list[1].x", "same(null).x.y", "any_dict.get(\"b\")[8]", "Callable(self, \"nosuch\").call(n)", "same(make_any).call()", "any_thing.kept[44]", "any_thing[\"nothing\"]",
          "held[n + 60]"]
+
+TYPED = "# Compiled only in release."  # In a script's text: see above.
+# How a value of each declared type is used, by expression; {} is the variable.
+USES = {
+    "Array": ["{}.size()", "{}.is_empty()", "{}.duplicate()", "{} + [1]", "{} == []", "1 in {}", "{}.map(same)", "{}.slice(0, 2)", "{}.front()", "{}[0]", "{}.hash() != 0", "str({})", "PackedInt32Array({})"],
+    "Dictionary": ["{}.size()", "{}.has(\"a\")", "{}.get(\"a\", 3)", "{}.keys()", "{}.values()", "\"a\" in {}", "{} == {{}}", "{}.duplicate()", "{}.a", "{}[\"a\"]", "{}.merged({{1: 2}})", "str({})"],
+    "Array[int]": ["{}.size()", "{}.duplicate()", "{}[0]", "{} == [1]", "{}.max()"],
+    "Dictionary[String, int]": ["{}.size()", "{}.has(\"a\")", "{}[\"a\"]", "{}.keys()"],
+    "PackedInt32Array": ["{}.size()", "{}[0]", "{} + PackedInt32Array([1])", "{}.has(1)", "{}.duplicate()", "Array({})", "{}.to_byte_array().size()"],
+    "PackedStringArray": ["{}.size()", "\",\".join({})", "{}[0]", "{}.has(\"a\")"],
+    "PackedVector2Array": ["{}.size()", "{}[0].x", "{} == PackedVector2Array()"],
+    "String": ["{}.length()", "{} + \"b\"", "{} == \"\"", "{}.to_upper()", "{}[0]", "{}.split(\",\")", "\"a\" in {}", "\"%s\" % {}", "{}.hash() != 0"],
+    "StringName": ["{}.length()", "{} == &\"\"", "str({})", "{}.to_upper()"],
+    "NodePath": ["{}.is_empty()", "{}.get_name_count()", "str({})", "{} == ^\"\""],
+    "Callable": ["{}.is_valid()", "{}.is_null()", "{}.bind(1).is_valid()", "{}.get_method()", "{}.get_object()"],
+    "Signal": ["{}.is_null()", "{}.get_name()", "{}.get_object()"],
+    "RID": ["{}.is_valid()", "{}.get_id()"],
+    "Vector2": ["{}.x", "{} * 2.0", "{}.length()", "{}[0]"],
+    "Color": ["{}.r", "{}.to_html()"],
+    "Transform2D": ["{}.origin", "{}.affine_inverse()", "{} * Vector2.ONE"],
+    "Transform3D": ["{}.origin", "{}.basis.x", "{} * Vector3.ONE"],
+    "Projection": ["{}.x", "{}.inverse().y"],
+    "AABB": ["{}.size", "{}.has_point(Vector3.ZERO)"],
+    "int": ["{} + 1", "{} == 0", "str({})"],
+    "float": ["{} + 1.5", "{} == 0.0"],
+    "bool": ["not {}", "{} == true"],
+    "Thing": ["{} == null", "is_instance_valid({})", "{}.level", "{}.tag.length()", "{}.kept.size()", "{}.kept[0]", "{}.ints_of(1).size()", "{}.take(2)", "{}.nothing"],
+}
+FAILS_IN_DEFAULTS = ["null", "5", '"text"', "Vector2.ONE", "held[60]", "plain[44]", 'table["none"]', "table.nosuch", "same(null).x", "same(null).nosuch()"]
+STEPS = {"Array": ["{}.append(1)", "{}.clear()", "{} += [2]", "{}[0] = 5"], "Dictionary": ["{}[\"z\"] = 1", "{}.erase(\"a\")", "{}.merge({{\"q\": 1}})"], "PackedInt32Array": ["{}.append(1)", "{}[0] = 5"], "PackedStringArray": ["{}.append(\"x\")"],
+         "String": ["{} += \"c\""], "Array[int]": ["{}.append(1)"], "Thing": ["{}.level = 4", "{}.kept.append(1)", "{}.kept = [3]"], "Vector2": ["{}.x = 3.0", "{} += Vector2.ONE"], "Transform3D": ["{}.origin.x = 2.0"], "int": ["{} += 1"]}
 
 HEADER = '''extends RefCounted
 
@@ -100,6 +136,8 @@ func make_any(n):
 
 
 class Program:
+    statements = 3, 6  # In a function.
+
     def __init__(self, seed, index):
         self.rng = random.Random(f"failing {seed} {index}")
         self.header = f"# fuzz.py --failing, seed {seed}, script {index}"
@@ -159,7 +197,7 @@ class Program:
     def function(self, i):
         chunks = [["", "", f"func risk{i}(n: int):", "\tvar any_dict = {\"a\": 1, \"b\": {\"c\": 2}}", "\tvar any_list = same([1, Vector2.ONE, \"s\"])", "\tvar any_packed = same(PackedInt32Array([1, 2]))",
                  "\tvar any_text = same(\"text\")", "\tvar any_thing = same(Thing.new())", "\tvar any_vector = same(Vector2(3, 4))", "\tvar nothing = same(null)", "\tvar thing := Thing.new()"]]
-        for _ in range(self.rng.randint(3, 6)):
+        for _ in range(self.rng.randint(*self.statements)):
             chunks.append(self.statement("\t"))
         return [*chunks, [f"\treturn {self.any()}"]]
 
@@ -168,5 +206,75 @@ class Program:
         return Group(self.header, [("", [HEADER.splitlines(), *tests, *(chunk for function in self.functions for chunk in function)])])
 
 
+def member(type_):
+    return "member_" + "".join(c if c.isalnum() else "_" for c in type_)
+
+
+class TypedProgram(Program):
+    """What fails, held and used as a value of a declared type."""
+
+    statements = 10, 20
+
+    def __init__(self, seed, index):
+        super().__init__(seed, index)
+        self.header += "\n" + TYPED
+
+    def group(self):
+        group = super().group()
+        group.files[0][1].insert(1, self.declarations())
+        return group
+
+    def value(self):
+        return f"same({self.rng.choice(FAILS) if self.rng.random() < 0.7 else self.made()})"
+
+    def uses(self, tab, name, type_):
+        lines = []
+        for _ in range(self.rng.randint(1, 4)):
+            self.count += 1
+            if type_ in STEPS and self.rng.random() < 0.3:
+                lines.append(tab + self.rng.choice(STEPS[type_]).format(name))
+            else:
+                lines.append(f"{tab}print(\"u{self.count} \", show({self.rng.choice(USES[type_]).format(name)}))")
+        if type_ in ("Array", "Dictionary", "PackedInt32Array", "Array[int]", "String", "Dictionary[String, int]") and self.rng.random() < 0.4:
+            lines += [f"{tab}for e{self.count} in {name}:", f"{tab}\tprint(\"e{self.count} \", show(e{self.count}))"]
+        return lines
+
+    def statement(self, tab, depth=0):
+        r = self.rng
+        self.count += 1
+        # A value the engine keeps on the heap is what null in its place breaks; a typed container's failure ends the function.
+        v, type_ = f"v{self.count}", r.choice([type_ for type_ in USES for _ in range(1 if "[" in type_ else 6 if type_ in ("Array", "Dictionary") else 3)])
+        kind = r.randint(0, 10 if depth < 2 else 6)
+        if kind == 0:
+            return [f"{tab}var {v}: {type_} = {self.value()}", *self.uses(tab, v, type_)]
+        if kind == 1:
+            return [f"{tab}var {v} := {self.value()} as {type_.split('[')[0]}", *self.uses(tab, v, type_.split("[")[0])]
+        if kind == 2:
+            return [f"{tab}{member(type_)} = {self.value()}", *self.uses(tab, r.choice(["", "self."]) + member(type_), type_)]
+        if kind == 3:
+            return [f"{tab}var {v}: {type_}", f"{tab}{v} = {self.value()}", *self.uses(tab, v, type_)]
+        if kind == 4:
+            return [f"{tab}var {v} := give_{member(type_)}({self.value()})", *self.uses(tab, v, type_)]
+        if kind == 5:
+            return [f"{tab}take_{member(type_)}()", f"{tab}take_{member(type_)}({self.value()})"]
+        if kind == 6:
+            return [f"{tab}var {v}: {type_} = {self.value()} if n % 2 == 0 else {self.value()}", f"{tab}var f{v} := func(): return {r.choice(USES[type_]).format(v)}", f"{tab}print(\"{v} \", show(f{v}.call()))"]
+        if kind == 7:
+            return [f"{tab}for {v}: {type_} in [{self.value()}, {self.value()}]:", *self.uses(tab + "\t", v, type_)]
+        if kind == 8:
+            return [f"{tab}for q{self.count} in {r.randint(2, 3)}:", *self.block(tab + "\t", depth + 1)]
+        if kind == 9:
+            return [f"{tab}if n > {r.randint(0, 5)}:", *self.block(tab + "\t", depth + 1)]
+        return [f"{tab}match n:", f"{tab}\t0, 1, 2:", *self.block(tab + "\t\t", depth + 1), f"{tab}\t_:", *self.block(tab + "\t\t", depth + 1)]
+
+    def declarations(self):
+        """A member, a function returning and one taking each type."""
+        lines = [f"var {member(type_)}: {type_}" for type_ in USES]
+        for type_ in USES:
+            lines += ["", "", f"func give_{member(type_)}(value) -> {type_}:", "\treturn value"]
+            lines += ["", "", f"func take_{member(type_)}(value: {type_} = same({self.rng.choice(FAILS_IN_DEFAULTS)})) -> void:", *self.uses("\t", "value", type_)]
+        return lines
+
+
 def generate(seed, index):
-    return Program(seed, index).group()
+    return (TypedProgram if index % 3 == 2 else Program)(seed, index).group()

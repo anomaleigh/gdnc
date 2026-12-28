@@ -17,6 +17,11 @@ using Address = GDScriptCodeGenerator::Address;
 // gdnc_instance.cpp), besides the engine class's virtual methods.
 const char *const BRIDGE_HOOKS[] = { "_init", "_notification", "_get", "_set", "_get_property_list", "_to_string", "_static_init", "_validate_property", "_property_can_revert", "_property_get_revert" };
 
+// Methods the engine calls by name on an object of any class, where its own
+// classes bind them: Variant::operator RID(), Viewport::_push_text_input()
+// (the Control with the focus), VoxelGI::_find_meshes() (each Node3D baked).
+const char *const ENGINE_CALLS[] = { "get_rid", "_set_text", "get_meshes" };
+
 // Engine methods that take a member, method or signal name, by the index of
 // that argument: a computed name there cannot be followed. `min_args` tells
 // Object's method from Signal's of the same name on an untyped value:
@@ -425,6 +430,9 @@ NameAnalysis analyse_names(const Project &p_project, const HashMap<String, Strin
 			}
 			for (const char *hook : BRIDGE_HOOKS) {
 				callback = callback || function.name == StringName(hook);
+			}
+			for (const char *call : ENGINE_CALLS) {
+				callback = callback || function.name == StringName(call);
 			}
 			if (callback) {
 				keep(function.name, vformat("engine callback (%s)", ir_class.native_base));

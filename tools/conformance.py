@@ -41,7 +41,7 @@ leave out the debug checks, on both sides, so this covers the code paths
 debug runs never take, and what a release build does after a runtime
 error. RELEASE_CRASHES, the tests that crash Godot's release interpreter
 (on x86 and the web also INT_DIVISION_CRASHES),
-are set aside; those in RELEASE_DIFFERS must differ in the lines listed there and no others. Script errors are not compared:
+are set aside, and run compiled only (DEBUG_CRASHES in debug runs too); those in RELEASE_DIFFERS must differ in the lines listed there and no others. Script errors are not compared:
 Godot's release interpreter reports none. The engine's own errors are (a
 constant a debug build refuses with an error when the script loads is
 computed silently in release).
@@ -78,6 +78,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_targets  # noqa: E402
+import zig_build  # noqa: E402
 from spike1_check import CLI, GDNC, GODOT, CheckFailed, game_lines, import_project, prune_scons_cache  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -97,12 +98,26 @@ CHECK_CUT_SHORT = True
 # Tests that crash Godot's release interpreter: never run in release (a
 # crash opens macOS's "quit unexpectedly" dialog). Check a new test that
 # raises a runtime error in a debug run before letting --release run it.
+# Compiled they do run in release, and must reach their end.
 RELEASE_CRASHES = {
     "res://runtime/features/ctor_as_callable.gd": "Godot's release interpreter crashes printing a constructor Callable",
     "res://runtime/errors/invalid_cast.gd": "Godot's release interpreter crashes after an invalid cast",
     "res://runtime/errors/for_loop_iterator_array_size.gd": "Godot's release interpreter crashes after a failed _iter_next",
-    "res://gdnc/engine_ptrcall.gd": "Godot's release interpreter crashes passing a freed object to an engine method",
+    "res://gdnc/failed_container_casts.gd": "Godot's release interpreter crashes using null as an Array",
+    "res://gdnc/failed_first_values.gd": "Godot's release interpreter crashes using null as an Array",
+    "res://gdnc/free_own_object.gd": "Godot's release analyser does not know free() called by name alone, so the script does not load",
+    "res://gdnc/null_object_values.gd": "Godot's release interpreter crashes using null, or a message, as a Dictionary",
+    "res://gdnc/freed_object_values.gd": "Godot's release interpreter crashes casting a freed object",
+    "res://gdnc/engine_ptrcall.gd": "Godot's release interpreter crashes calling an engine method on null",
+    "res://gdnc/value_type_messages.gd": "Godot's release interpreter crashes using a value of the wrong type as a typed Array",
+    "res://gdnc/wrong_class_receiver.gd": "Godot's release interpreter crashes calling an engine method on an object of another class",
 }
+# The same for Godot's debug builds too, where no debugger is attached.
+DEBUG_CRASHES = {
+    "res://gdnc/freed_object_calls.gd": "Godot's interpreter crashes calling a freed object by name",
+    "res://gdnc/freed_engine_arguments.gd": "Godot's interpreter reads a freed object's class, and can crash",
+}
+RELEASE_CRASHES |= DEBUG_CRASHES
 # Tests whose release output differs after a runtime error, for a reason
 # compiled code keeps (docs/debugging.md, "Release builds after a runtime
 # error"): Godot's release interpreter leaves a value of another type in a
@@ -112,6 +127,16 @@ RELEASE_DIFFERS = {
     "res://runtime/errors/utility_functions.gd": [("Value of type 'Color' can't provide a length.", "0")],
     "res://runtime/errors/untyped_override_return_incompatible_value_coroutine.gd": [("null", "false")],
     "res://gdnc/devirtualized_calls.gd": [("<null>", "0")],
+    "res://gdnc/failed_casts.gd": [("loop 1", "loop 0")],
+    "res://gdnc/failed_script_members.gd": [("icon <null>", "icon "), ("count <null>", "count 0"), *((f"inner {name} <null>", f"inner {name} 0") for name in ("twice", "held", "made")),
+                                            ("list [<null>, <null>]", 'list ["", ""]'), ("child icon <null>", "child icon "), ("child own icon <null>", "child own icon "),
+                                            *((f"child {name} <null>", f"child {name} 0") for name in ("count", "base count", "plain", "own")), ("child made <null>", "child made ")],
+    "res://gdnc/failed_read_after_temporary.gd": [("<String > <StringName > <NodePath > <bool true> <Nil <null>>", "<String > <StringName > <NodePath > <bool true> <Dictionary {  }>")],
+    "res://gdnc/inferred_value_flows.gd": [("<null>", "[]"), ("local <null>", "local ")],
+    "res://gdnc/typed_conversions.gd": [("not reached <null>", "not reached []")],
+    "res://gdnc/typed_container_returns.gd": [("<null>", "[]"), ("<null>", "{  }")],
+    "res://gdnc/typed_dictionary_assign_exact.gd": [("<null>", "{  }")],
+    "res://gdnc/typed_script_containers.gd": [("<null>", "[]")],
     "res://gdnc/native_property_direct.gd": [("Instance base is null.", "(0.0, 0.0)")],
     "res://gdnc/script_member_access.gd": [("<null>", "0")],
     "res://gdnc/is_instance_of_scripts.gd": [("Value argument is a previously freed instance.", "true")],
@@ -119,35 +144,30 @@ RELEASE_DIFFERS = {
     "res://gdnc/inferred_call_arguments.gd": [("Value of type 'int' can't provide a length.", "0"), ("Expected a string of length 1 (a character).", "1")],
     "res://gdnc/native_array_edges.gd": [("<null>", "0"), ("<null>", "false")],
 }
-# Tests set aside on Windows and Android, never run there.
-GODOT_CRASHES_TARGETS = ("windows-", "android-")
-GODOT_CRASHES = {
-    "res://gdnc/objects_by_pointer_freed.gd": "Godot crashes (on 32-bit Windows, hangs) passing a freed object to add_child(), interpreted too",
+# The same, for what the engine says of such a value.
+RELEASE_UNSAID = {
+    "res://runtime/errors/compat_get_property_list.gd": 'Wrong type for "_get_property_list()", must be an array of dictionaries.',
 }
-# Tests set aside on the web (tools/test_targets.py, Web), and on the web
-# build without threads, Godot's default for web exports.
-WEB_SET_ASIDE = {
-    "res://gdnc/objects_by_pointer_freed.gd": "Godot's web build traps passing a freed object to add_child(), interpreted too: "
-                                              "the engine reads the freed object's class (VariantObjectClassChecker)",
-    "res://gdnc/object_property_freed.gd": "Godot's web build gives either of two errors writing a freed object to an object property, interpreted too, "
-                                           "by what its memory holds then (VariantObjectClassChecker)",
-}
+# Tests set aside on the web build without threads, Godot's default for web
+# exports (tools/test_targets.py, Web).
 WEB_NOTHREADS_SET_ASIDE = {
     "res://gdnc/autoload_access_thread.gd": "needs threads",
     "res://gdnc/native_class_value_threads.gd": "needs threads",
+    "res://gdnc/preload_circle_thread.gd": "needs threads",
+    "res://gdnc/preload_own_thread.gd": "needs threads",
     "res://gdnc/threads_first_use.gd": "needs threads",
     "res://gdnc/threads_shared_signals.gd": "needs threads",
     "res://gdnc/threads_shared_values.gd": "needs threads",
+}
+# Tests set aside on every web build.
+WEB_SET_ASIDE = {
+    "res://gdnc/endless_recursion.gd": "the browser's stack ends before Godot's 2048 calls, and its interpreter crashes",
 }
 
 
 def set_aside_on(target):
     """{test: reason} for the tests ``target`` (a TARGETS name) sets aside."""
-    tests = {}
-    if target.startswith(GODOT_CRASHES_TARGETS):
-        tests = GODOT_CRASHES
-    elif target.startswith("web"):
-        tests = {**WEB_SET_ASIDE, **(WEB_NOTHREADS_SET_ASIDE if target in ("web", "web-side") else {})}
+    tests = {**(WEB_SET_ASIDE if target.startswith("web") else {}), **(WEB_NOTHREADS_SET_ASIDE if target in ("web", "web-side") else {})}
     return {test: reason + " (set aside on this target)" for test, reason in tests.items()}
 
 
@@ -172,6 +192,11 @@ INT_DIVISION_CRASHES = {
 # sign of a NaN).
 NAN_BLIND_TARGETS = ("windows-x86_64", "windows-x86_32", "linux-x86_64")
 NAN_BLIND = {"res://gdnc/inline_math.gd", "res://gdnc/inline_methods.gd", "res://gdnc/inline_operators.gd"}
+# Tests whose compiled run alone loads on the engine's pool, where Godot may
+# leak the load's own token, an object without references
+# (ResourceLoader::_run_load_task()).
+POOL_LEAKS = {"res://gdnc/preload_own_thread.gd"}
+POOL_LEAK = ["WARNING: 1 ObjectDB instance was leaked at exit (run with `--verbose` for details)."]
 # The reason of a test set aside for looking names up, which --release runs
 # again with every name kept.
 LOOKS_NAMES_UP = "lists or computes names at run time (set aside with --strip-names)"
@@ -232,7 +257,9 @@ ENGINE_TEXT_LIMITS = ((re.compile(r"'GDNCScript'"), "'GDScript'"), (re.compile(r
 # interpreter's load() calls the engine's own, which does not add it.
 # Left out on both sides (docs/debugging.md, "Engine messages").
 # On iOS the line goes on with the C++ condition ("... Condition ...").
-ENGINE_LINE_LIMITS = (re.compile(r"^Error loading resource: '[^']*'\.(?: |$)"),)
+# And what Godot says of its own bookkeeping, per call, once a debug build is
+# more than 1024 calls deep (GDScriptLanguage::exit_function()).
+ENGINE_LINE_LIMITS = (re.compile(r"^Error loading resource: '[^']*'\.(?: |$)"), re.compile(r"^(GDNC: engine error code \[)?Stack underflow! \(Engine Bug\)"))
 
 
 def engine_errors(stderr):
@@ -253,6 +280,8 @@ def engine_errors(stderr):
     return messages
 
 
+# The function a script error names, with its class: `at: Inner.test (res://x.gd:5)`.
+ERROR_FUNCTION = re.compile(r"^\s+at: (.+) \(res://")
 # A frame of the backtrace under an error: `[0] test (res://x.gd:5)`.
 BACKTRACE_FRAME = re.compile(r"^\s+\[\d+\] (\S+) \((res://[^\s()]+):(-?\d+)\)$")
 
@@ -260,7 +289,8 @@ BACKTRACE_FRAME = re.compile(r"^\s+\[\d+\] (\S+) \((res://[^\s()]+):(-?\d+)\)$")
 def backtraces(stderr):
     """The ordered backtraces under the errors in ``stderr``, script errors'
     and the engine's (ENGINE_LINE_LIMITS left out, as engine_errors()), each
-    a list of (function, path, line) frames, most recent first. Only the
+    a list of the function a script error names and the (function, path,
+    line) frames, most recent first. Only the
     heading differs compiled ("GDNC backtrace": Godot refuses a second
     language named GDScript, docs/debugging.md)."""
     traces = []
@@ -274,6 +304,8 @@ def backtraces(stderr):
                 if not any(pattern.match(message) for pattern in ENGINE_LINE_LIMITS):
                     trace = []
                     traces.append(trace)
+        elif trace is not None and (found := ERROR_FUNCTION.match(line)):
+            trace.append(found.group(1))
         elif trace is not None and (found := BACKTRACE_FRAME.match(line)):
             trace.append((found.group(1), found.group(2), int(found.group(3))))
     return traces
@@ -301,12 +333,18 @@ def printed(stdout):
             for pattern, replacement in ENGINE_TEXT_LIMITS:
                 line = pattern.sub(replacement, line)
             rationale = re.search(r" rationale \[(.*)\]$", line)
-            if rationale and any(pattern.match(rationale.group(1)) for pattern in ENGINE_LINE_LIMITS):
+            if any(pattern.match(line) or (rationale and pattern.match(rationale.group(1))) for pattern in ENGINE_LINE_LIMITS):
                 continue
         elif any(pattern.match(line) for pattern in ENGINE_LINE_LIMITS):
             continue  # iOS prints the engine's errors among the game's lines, message first.
         lines.append(OBJECT_ID.sub(r"\1id>", line))
     return lines
+
+
+# As the game quits, GDScript reports code that reads a static variable
+# already released; compiled code reads an empty one (requirements.md, "Known
+# difference: static variables as the game quits").
+GONE_STATICS = re.compile(r"^SCRIPT ERROR: Static variable does not exist anymore\..*\n(?:[ \t]+.*\n?)*", re.M)
 
 
 def compare(test, interpreted, compiled, release=False, helpers=()):
@@ -318,8 +356,11 @@ def compare(test, interpreted, compiled, release=False, helpers=()):
     """
     if compiled is None:
         return "timed out"
+    interpreted = subprocess.CompletedProcess([], interpreted.returncode, interpreted.stdout, GONE_STATICS.sub("", interpreted.stderr))
     if compiled.returncode < 0:
         return f"crashed (signal {-compiled.returncode})"
+    if compiled.returncode > 128:
+        return f"crashed (exit code {compiled.returncode})"
     if compiled.returncode != interpreted.returncode:
         return f"exit code {compiled.returncode}, interpreted {interpreted.returncode}"
     # The test or a script it loads was not compiled, so the bridge refused it.
@@ -340,14 +381,15 @@ def compare(test, interpreted, compiled, release=False, helpers=()):
         return "error locations differ"
     if not release and runtime_errors(interpreted.stderr, test, helpers) != runtime_errors(compiled.stderr, test, helpers):
         return "error messages differ"
-    if engine_errors(interpreted.stderr) != engine_errors(compiled.stderr):
+    unsaid = RELEASE_UNSAID.get(test) if release else None
+    if [error for error in engine_errors(interpreted.stderr) if error != unsaid] != engine_errors(compiled.stderr):
         return "engine errors differ"
     # Release builds report no backtrace unless the project keeps call stacks.
     if not release and backtraces(interpreted.stderr) != backtraces(compiled.stderr):
         return "backtraces differ"
     # What the engine finds still alive at exit: compiled scripts must be
     # released as interpreted ones are, even from objects a test leaks.
-    if leaks(interpreted.stderr) != leaks(compiled.stderr):
+    if leaks(interpreted.stderr) != leaks(compiled.stderr) and not (test in POOL_LEAKS and leaks(compiled.stderr) == POOL_LEAK):
         return "leaks at exit differ"
     return None
 
@@ -419,8 +461,8 @@ def missing_from_baseline(old, tests):
 
 
 def baseline_regressions(old, new):
-    """Tests that PASS in ``old`` but not in ``new`` (both {test: status})."""
-    return sorted(test for test, status in old.items() if status == "PASS" and new.get(test) != "PASS")
+    """Tests that PASS in ``old`` but not in ``new`` (both {test: status}), or FAIL only in ``new``."""
+    return sorted(test for test, status in old.items() if (status == "PASS" and new.get(test) != "PASS") or (status != "FAIL" and new.get(test) == "FAIL"))
 
 
 def format_results(results):
@@ -441,7 +483,6 @@ TEST_ADDON = "gdnc_test_addon"
 def build_test_addon(project):
     """Build the test add-on into ``project``, with a .gdextension naming its
     library for this machine's editor only."""
-    import zig_build
     zig_build.generate_bindings(64)
     zig = shutil.which("zig")
     if zig is None:
@@ -450,8 +491,9 @@ def build_test_addon(project):
                     "Windows": ("windows", "gdnc_test_addon.dll")}[platform.system()]
     folder = project / TEST_ADDON
     folder.mkdir()
-    built = subprocess.run([zig, "cc", "-shared", "-O1", "-fPIC", "-I", str(zig_build.GEN_DIR / "include"),
-                            str(HERE / "addon" / "test_addon.c"), "-o", str(folder / name)], capture_output=True, text=True)
+    with zig_build.build_lock():  # A build's end empties the cache this one uses.
+        built = subprocess.run([zig, "cc", "-shared", "-O1", "-fPIC", "-I", str(zig_build.GEN_DIR / "include"),
+                                str(HERE / "addon" / "test_addon.c"), "-o", str(folder / name)], capture_output=True, text=True)
     if built.returncode != 0:
         raise CheckFailed(f"building the test add-on failed\n{built.stdout}{built.stderr}")
     arch = "" if os_tag == "macos" else ".arm64" if platform.machine().lower() in ("arm64", "aarch64") else ".x86_64"
@@ -460,7 +502,7 @@ def build_test_addon(project):
         f'[libraries]\n\n{os_tag}.editor{arch} = "res://{TEST_ADDON}/{name}"\n')
 
 
-def make_project(scripts=None):
+def make_project(scripts=None, call_stacks=False):
     """(Re)create the conformance project from Godot's tests and
     tests/conformance, or with ``scripts`` ({path under gdnc/: source}) as
     its only tests (tools/fuzz.py)."""
@@ -470,6 +512,14 @@ def make_project(scripts=None):
     if "[application]\n" not in settings:
         raise CheckFailed(f"no [application] section in {TESTS / 'project.godot'}; cannot set the main scene")
     settings = settings.replace("[application]\n", '[application]\n\nrun/main_scene="res://main.tscn"\n', 1)
+    # Godot's tests keep call stacks in release builds, which few games do; the
+    # release code compiled without them differs (small functions inline in
+    # headers, calls counted by gdnc::CallDepth), and is what players get.
+    kept = "settings/gdscript/always_track_call_stacks=true"
+    if kept not in settings:
+        raise CheckFailed(f"{TESTS / 'project.godot'} no longer sets always_track_call_stacks")
+    if not call_stacks:
+        settings = settings.replace(kept, kept.replace("true", "false"))
     # For gdnc/autoload_access.gd: Godot's tests have no autoload.
     settings += f'\n[autoload]\n\nFeatureAutoload="*{AUTOLOAD}"\n'
     # The targets run exported games, and Apple's arm64 exports need ETC2/ASTC
@@ -532,13 +582,17 @@ def interpreted_key(target):
 
 def run_interpreted(target, test, cache):
     """run_test(target, test, compiled=False), from ``cache`` (a folder, or
-    None for no cache) if it ran before."""
+    None for no cache) if it ran before. A crash may be Godot's own, once in
+    many runs (threads_shared_values.gd on macOS): run once more, never kept."""
     entry = cache / (hashlib.sha256(test.encode()).hexdigest() + ".json") if cache else None
     if entry and entry.exists():
         saved = json.loads(entry.read_text())
         return subprocess.CompletedProcess([], saved["code"], saved["stdout"], saved["stderr"])
     result = run_test(target, test, compiled=False)
-    if entry and result is not None:
+    if result is not None and result.returncode < 0:
+        print(f"{test}: the interpreter crashed (signal {-result.returncode}); running it again", flush=True)
+        result = run_test(target, test, compiled=False)
+    if entry and result is not None and result.returncode >= 0:
         entry.write_text(json.dumps({"code": result.returncode, "stdout": result.stdout, "stderr": result.stderr}))
     return result
 
@@ -675,11 +729,15 @@ def run_all(tests, target, strip_names=False, show_diff=False, split_loops=False
         if test in supported:
             results[test] = ("UNSUPPORTED", reason)
             supported.remove(test)
-    if getattr(target, "config", None) == "template_release":
-        set_aside = {**RELEASE_CRASHES, **(INT_DIVISION_CRASHES if "-x86_" in target.name or target.name.startswith("web") else {})}
-        for test in [test for test in supported if test in set_aside]:
-            results[test] = ("UNSUPPORTED", set_aside[test] + " (set aside with --release)")
-            supported.remove(test)
+    compiled_only = []
+    crashes, release = DEBUG_CRASHES, getattr(target, "config", None) == "template_release"
+    if release:
+        crashes = {**RELEASE_CRASHES, **(INT_DIVISION_CRASHES if "-x86_" in target.name or target.name.startswith("web") else {})}
+    for test in [test for test in supported if test in crashes]:
+        results[test] = ("UNSUPPORTED", crashes[test] + (" (set aside with --release)" if release and test not in DEBUG_CRASHES else ""))
+        supported.remove(test)
+        if test in RELEASE_CRASHES and not isinstance(target, test_targets.Windows):
+            compiled_only.append(test)
     target.tests = supported  # What a Windows bundle runs.
     target.start()
     try:
@@ -733,8 +791,15 @@ def run_all(tests, target, strip_names=False, show_diff=False, split_loops=False
 
         with ThreadPoolExecutor(max_workers=target.workers) as pool:
             results.update(pool.map(one, supported))
+            for test, run in zip(compiled_only, pool.map(lambda test: run_test(target, test, compiled=True), compiled_only)):
+                if run is None or run.returncode != 0:
+                    results[test] = ("FAIL", f"compiled, it {'times out' if run is None else f'ends with exit code {run.returncode}'}, where Godot's interpreter crashes")
     finally:
         target.stop()
+        # Every run generates its scripts anew, so their objects (a gigabyte
+        # after some runs) are never used again.
+        for objects in zig_build.ZIG_DIR.glob("*/*/obj"):
+            shutil.rmtree(zig_build.object_path(EMIT_DIR / "script.cpp", objects).parent, ignore_errors=True)
     return results
 
 
@@ -755,8 +820,17 @@ def self_test():
     """Check the parts that need no Godot."""
     assert set_aside_on("web-side") == set_aside_on("web") and set_aside_on("web-threads-side") == set_aside_on("web-threads")
     assert "res://gdnc/autoload_access_thread.gd" in set_aside_on("web") and "res://gdnc/autoload_access_thread.gd" not in set_aside_on("web-threads")
-    assert set(set_aside_on("windows-x86_32")) == set(set_aside_on("android-arm64")) == set(GODOT_CRASHES) and not set_aside_on("host")
+    assert not set_aside_on("windows-x86_32") and not set_aside_on("host")
+    crash = subprocess.CompletedProcess([], 139, "", "")  # In a container.
+    assert compare("res://a.gd", crash, crash) == "crashed (exit code 139)"  # As Godot's run did: no agreement.
     assert BYTES_HASH.sub("", "a\n9066100 bytes, sha256 811f69c7\nNaN-blind sha256 99\n") == "a\nNaN-blind sha256 99\n"
+    class Crashing:  # Its interpreter crashes on the first run only.
+        codes = [-6, 0]
+
+        def run(self, test, compiled):
+            return subprocess.CompletedProcess([], self.codes.pop(0), "", "")
+
+    assert run_interpreted(Crashing(), "res://a.gd", None).returncode == 0
     missing = utility_coverage()
     assert not missing, f"new GDScript utility functions to port to bridge/src/gdnc_utility.cpp: {missing}"
     # The runtime's GDScriptUtility values and their names in the same order,
@@ -792,9 +866,10 @@ def self_test():
     assert runtime_errors(gdnc_err, "res://errors/a.gd") == [("res://errors/a.gd", 5, "Out of bounds get index '4'")]
     # backtraces(): each error's frames, the heading aside; a warning's and a
     # left-out engine line's are not an error's.
-    assert backtraces(interpreted_err) == [[("test", "res://errors/a.gd", 5), ("_ready", "res://errors/a.gd", 9)]]
+    assert backtraces(interpreted_err) == [["test", ("test", "res://errors/a.gd", 5), ("_ready", "res://errors/a.gd", 9)]]
     assert backtraces(interpreted_err.replace("GDScript backtrace", "GDNC backtrace")) == backtraces(interpreted_err)
     assert backtraces(interpreted_err.replace(":5)\n       [1]", ":4)\n       [1]")) != backtraces(interpreted_err)
+    assert backtraces(interpreted_err.replace("at: test", "at: Inner.test")) != backtraces(interpreted_err)
     warned = "WARNING: w\n   at: f (x.cpp:1)\n   GDScript backtrace (most recent call first):\n       [0] f (res://b.gd:2)\n"
     loading = "ERROR: Error loading resource: 'res://m.tres'.\n   at: load (core/core_bind.cpp:82)\n   GDNC backtrace (most recent call first):\n       [0] test (res://b.gd:4)\n"
     assert backtraces(interpreted_err + warned + loading + "ERROR: e\n   at: f (x.cpp:1)\n") == backtraces(interpreted_err) + [[]]
@@ -803,6 +878,7 @@ def self_test():
     new = {"res://a.gd": "PASS", "res://b.gd": "PASS", "res://c.gd": "UNSUPPORTED"}
     assert baseline_regressions(old, new) == ["res://c.gd"]
     assert baseline_regressions(old, {**new, "res://c.gd": "PASS"}) == []
+    assert baseline_regressions({"res://d.gd": "UNSUPPORTED"}, {"res://d.gd": "FAIL"}) == ["res://d.gd"]
 
     text = format_results({"res://b.gd": ("UNSUPPORTED", "res://b.gd:1: gdnc: unsupported lambda"), "res://a.gd": ("PASS", None)})
     assert text == "PASS res://a.gd\nUNSUPPORTED res://b.gd — res://b.gd:1: gdnc: unsupported lambda\n", text
@@ -825,6 +901,12 @@ def self_test():
     reported = subprocess.CompletedProcess([], 0, "out\n", "ERROR: res://a.gd:3: Division by zero error in operator '/'.\n")
     assert compare("res://a.gd", ok, reported) == "error locations differ"
     assert compare("res://a.gd", ok, reported, release=True) is None
+    leaked = subprocess.CompletedProcess([], 0, "out\n", POOL_LEAK[0] + "\n")
+    assert compare("res://a.gd", ok, leaked) == "leaks at exit differ" and compare(min(POOL_LEAKS), ok, leaked) is None
+    gone = "SCRIPT ERROR: Static variable does not exist anymore. Since the order...\n   at: f (res://a.gd:3)\n   GDScript backtrace (most recent call first):\n       [0] f (res://a.gd:3)\n"
+    other = "SCRIPT ERROR: Division by zero error in operator '/'.\n   at: f (res://a.gd:4)\n"
+    assert GONE_STATICS.sub("", other + gone + other) == other + other
+    assert compare("res://a.gd", subprocess.CompletedProcess([], 0, "out\n", gone), ok) is None
     listed = "res://gdnc/devirtualized_calls.gd"
     nulls, zeros = (subprocess.CompletedProcess([], 0, f"{value}\nafter\n", "") for value in ("<null>", "0"))
     assert compare(listed, nulls, zeros, release=True) is None and compare(listed, nulls, zeros) == "output differs"
@@ -862,6 +944,7 @@ def main():
     parser.add_argument("--release", action="store_true", help="release exports, names stripped")
     parser.add_argument("--verify", action="store_true", help="check at run time what the compiler proved to leave out checks (this Mac only)")
     parser.add_argument("--split-loops", action="store_true", help="run loops in batches, as web release exports do; with --verify, of a few passes")
+    parser.add_argument("--call-stacks", action="store_true", help="with the project setting that keeps call stacks in release builds")
     parser.add_argument("--diff", action="store_true", help="print how each failing test's runs differ")
     parser.add_argument("--target", choices=test_targets.TARGETS, default="host", help="where the tests run (tools/test_targets.py)")
     args = parser.parse_args()
@@ -875,7 +958,7 @@ def main():
         work = REPO / "build" / ("conformance" + (f"-{args.target}" if args.target != "host" else "") + ("-release" if args.release else ""))
         PROJECT, EMIT_DIR, INTERPRETED_CACHE = work / "project", work / "emit", work / "interpreted"
     try:
-        make_project()
+        make_project(call_stacks=args.call_stacks)
         tests = find_tests(PROJECT)
         if args.only:
             tests = [test for test in tests if fnmatch.fnmatch(test, args.only)]

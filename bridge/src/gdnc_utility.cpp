@@ -345,6 +345,10 @@ void call_gdscript_utility(GDScriptUtility p_function, const Variant **p_args, i
 			// builds over its target without releasing it. (r_ret is no argument:
 			// both callers pass a Variant of their own.)
 			clear(r_ret);
+			if (no_rid_of_freed(Variant::Type(type), *p_args[0])) {
+				r_ret = RID();
+				return;
+			}
 			gdextension_interface::variant_construct(GDExtensionVariantType(type), &r_ret, reinterpret_cast<const GDExtensionConstVariantPtr *>(p_args), 1, &r_error);
 		} break;
 		case GDScriptUtility::TYPE_EXISTS: {
@@ -397,6 +401,7 @@ void call_gdscript_utility(GDScriptUtility p_function, const Variant **p_args, i
 		} break;
 		case GDScriptUtility::LOAD: {
 			if (!bad_count(p_argc, 1, 1, r_ret, r_error) && !bad_type(p_args, 0, Variant::STRING, r_ret, r_error)) {
+				const ResourceLoad load{ String(*p_args[0]) }; // For a constant read meanwhile.
 				r_ret = ResourceLoader::get_singleton()->load(String(*p_args[0]));
 			}
 		} break;

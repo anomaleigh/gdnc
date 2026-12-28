@@ -81,6 +81,27 @@ inline bool is_class_in(int32_t p_class, Classes... p_classes) {
 	return ((p_class == p_classes) || ...);
 }
 
+// Whether `r_object`, the object a function runs on, is still there with the
+// instance `p_self` it runs on: not freed, nor given another script, whose
+// instance can be where the old one was: its class must be one of
+// `p_classes`, the function's own and those extending it. Looked up again
+// only once an instance, any, was destroyed since the last time.
+template <typename... Classes>
+[[gnu::noinline]] bool find_running_self(SelfVariant &r_object, const void *p_self, Classes... p_classes) {
+	const uint64_t gone = instances_gone.load(std::memory_order_relaxed);
+	if (p_self == nullptr || compiled_self(r_object.get()) != p_self || !is_class_in(static_cast<const InstanceHeader *>(p_self)->gdnc_class, p_classes...)) {
+		return false;
+	}
+	r_object.seen = gone;
+	return true;
+}
+template <typename... Classes>
+inline bool is_running_self(SelfVariant &r_object, const void *p_self, Classes... p_classes) {
+	// Both expected, for what to do otherwise to be placed out of the way.
+	return __builtin_expect(r_object.seen == instances_gone.load(std::memory_order_relaxed), true) ||
+			__builtin_expect(find_running_self(r_object, p_self, p_classes...), true);
+}
+
 // The base a direct call between compiled functions names in its error
 // messages: the instance's object, or for a static function its script.
 godot::Variant call_base(void *p_instance, const ClassInfo *p_class);

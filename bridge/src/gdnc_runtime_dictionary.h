@@ -221,6 +221,9 @@ inline bool get_named(const godot::Variant &p_base, const godot::StringName &p_n
 	return get_named_not_member(p_base, p_name, r_value);
 }
 
+// set_named() of a name no compiled script has a variable of. Out of line, so
+// that set_named() stays small enough to be inlined.
+void set_named_not_member(godot::Variant &p_base, const godot::StringName &p_name, const godot::Variant &p_value, bool &r_valid);
 // Variant::set_named(), writing a compiled script's variable directly.
 inline void set_named(godot::Variant &p_base, const godot::StringName &p_name, const godot::Variant &p_value, bool &r_valid) {
 	if (InstanceHead *head = compiled_head(p_base)) {
@@ -229,11 +232,7 @@ inline void set_named(godot::Variant &p_base, const godot::StringName &p_name, c
 			return;
 		}
 	}
-	p_base.set_named(p_name, p_value, r_valid);
-}
-// set_named() of a name no compiled script has a variable of.
-inline void set_named_not_member(godot::Variant &p_base, const godot::StringName &p_name, const godot::Variant &p_value, bool &r_valid) {
-	p_base.set_named(p_name, p_value, r_valid);
+	set_named_not_member(p_base, p_name, p_value, r_valid);
 }
 
 } // namespace gdnc

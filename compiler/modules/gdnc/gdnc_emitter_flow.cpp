@@ -12,11 +12,11 @@ namespace gdnc::emitter_internal {
 // into an Array container, as the interpreter's per-type opcodes.
 // The size a counted loop's index runs to, read at every step as the
 // interpreter does: the int, or the Array's or packed array's size.
-static String loop_size(bool p_int_container, const char *p_packed_container, const String &p_v) {
+static String loop_size(bool p_int_container, const char *p_packed_container, const String &p_v, const String &p_container) {
 	if (p_int_container) {
 		return p_v + "size";
 	}
-	return p_packed_container != nullptr ? vformat("gdnc::packed_size<%s>(%sarray)", p_packed_container, p_v) : vformat("gdnc::array_size(%sarray)", p_v);
+	return p_packed_container != nullptr ? vformat("gdnc::packed_size<%s>(%sarray)", p_packed_container, p_v) : vformat("gdnc::array_size(%s)", p_container);
 }
 
 // Splitting a loop (gdnc::Project::split_loops). A browser runs a
@@ -127,7 +127,7 @@ int ScriptEmitter::packed_loop_access(int p_start) const {
 // or i - origin. Keep the original loop for negative indices, sharing,
 // overflow, split loops and debugging. The counter remains live on exit.
 void ScriptEmitter::emit_strided_store(const Loop &p_loop) {
-	if (p_loop.is_for || project.split_loops) {
+	if (p_loop.is_for || project.split_loops || releases_in_loop()) {
 		return;
 	}
 	const Vector<IROp> &ops = function->ops;
@@ -428,7 +428,7 @@ void ScriptEmitter::close_loop(const Loop &p_loop) {
 int ScriptEmitter::decimal_join_end() const {
 	const Vector<IROp> &ops = function->ops;
 	const int start = current_op;
-	if (coroutine || project.split_loops || !loops.is_empty() || start < 4 || start + 9 >= ops.size() ||
+	if (coroutine || project.split_loops || !loops.is_empty() || releases_in_loop() || start < 4 || start + 9 >= ops.size() ||
 			ops[start - 4].op != StringName("construct") || !list(ops[start - 4], "args").is_empty() ||
 			ops[start - 3].op != StringName("assign") || ops[start - 2].op != StringName("clear_temporaries") || ops[start - 1].op != StringName("start_block") ||
 			ops[start + 1].op != StringName("for_range_assignment") || ops[start + 2].op != StringName("for") ||
@@ -567,6 +567,10 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 					declare_local(type, v + "step", vformat("%s(%s.z)", type, list_value));
 				}
 			}
+		} else if (const uint32_t slot = loop_slots(current_op); slot != 0) {
+			loop.counter = vformat("l%d_v", slot);
+			loop.container = vformat("l%d_v", slot + 1);
+			line(vformat("gdnc::assign(%s, gdnc::as_variant(%s));", loop.container, read(list)));
 		} else if (loop.array_container || loop.packed_container || loop.bounded == Variant::STRING) {
 			// A reference to the array, as the interpreter iterates it even if
 			// the variable changes; read natively (gdnc::array_at(),
@@ -617,6 +621,27 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 	if (p_op_name == "for") {
 		const IRAddress &variable = address(p_op, "variable");
 		const bool conversion = text(p_op, "conversion") == "true";
+		const bool loop_kept = !loop.counter.is_empty();
+		if (!loop_kept) {
+			loop.container = v + (loop.array_container ? "array" : "container");
+			loop.counter = v + "counter";
+		}
+		// A coroutine's element is read in a block of its own, not kept in the
+		// frame: that would hold an object after the loop's variable lets go.
+		bool value_open = false;
+		const auto open_value = [&]() {
+			if (coroutine) {
+				line("{");
+				depth++;
+				value_open = true;
+			}
+		};
+		const auto close_value = [&]() {
+			if (value_open) {
+				depth--;
+				line("}");
+			}
+		};
 		String value;
 		Kind value_kind;
 		if (loop.range) {
@@ -631,9 +656,10 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 				// compare, with the step's sign tested once here.
 				declare_local("int64_t", v + "flip", vformat("%sstep < 0 ? -1 : 0", v));
 			}
+			release_slots(current_op, v + "more");
 			if (!conversion) {
 				check_native_ranges(variable, v);
-				if (!loop.batch_bound.is_empty() && !emit_parallel_range(loop, v)) {
+				if (!loop.batch_bound.is_empty() && !releases_in_loop() && !emit_parallel_range(loop, v)) {
 					return false;
 				}
 			}
@@ -646,6 +672,7 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			declare_local("int64_t", v + "size", vformat("gdnc::string_length(%sarray)", v));
 			declare_local("int64_t", v + "count", "0");
 			declare_local("bool", v + "more", v + "size > 0");
+			release_slots(current_op, v + "more");
 			// Into the loop's variable itself where it takes the String as
 			// it is, as ITERATE_STRING writes its iterator.
 			const bool in_place = !conversion && is_variant_variable(variable);
@@ -673,12 +700,14 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			declare_local(ints ? "int64_t" : "double", v + "count", v + "from");
 			const bool stepped = loop.bounded == Variant::VECTOR3 || loop.bounded == Variant::VECTOR3I;
 			declare_local("bool", v + "more", stepped ? vformat("%sfrom == %sto ? false : (%sfrom < %sto ? %sstep > 0 : %sstep < 0)", v, v, v, v, v, v) : vformat("%sfrom < %sto", v, v));
+			release_slots(current_op, v + "more");
 			open_loop(loop, v + "more");
 			value = v + "count";
 			value_kind = ints ? Kind::INT : Kind::FLOAT;
 		} else if (loop.int_container || loop.array_container || loop.packed_container) {
 			declare_local("int64_t", v + "count", "0");
-			declare_local("bool", v + "more", vformat("%s > 0", loop_size(loop.int_container, loop.packed_container, v)));
+			declare_local("bool", v + "more", vformat("%s > 0", loop_size(loop.int_container, loop.packed_container, v, loop.container)));
+			release_slots(current_op, v + "more");
 			const bool string_storage = loop.packed_container && loop.packed_element == Kind::VARIANT && (conversion || !is_variant_variable(variable));
 			if (string_storage) {
 				if (coroutine) {
@@ -688,10 +717,10 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 					line(vformat("Variant &%selement = %selement_storage.get();", v, v));
 				}
 			}
-			if (loop.packed_container && !conversion && !emit_packed_range(loop, v)) {
+			if (loop.packed_container && !conversion && !releases_in_loop() && !emit_packed_range(loop, v)) {
 				return false;
 			}
-			if (loop.int_container && !conversion && !emit_parallel_range(loop, v)) {
+			if (loop.int_container && !conversion && !releases_in_loop() && !emit_parallel_range(loop, v)) {
 				return false;
 			}
 			open_loop(loop, v + "more");
@@ -716,27 +745,39 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 				line(vformat("gdnc::packed_get<%s>(%sarray, %scount, %selement);", loop.packed_container, v, v, v));
 				value = v + "element";
 			} else {
-				// A reference, used at once, saves a copy; a coroutine's locals
-				// are fields of its frame, so it keeps one.
-				declare_local(coroutine ? "Variant" : "const Variant &", v + "value", vformat("gdnc::array_at(%sarray, %scount)", v, v));
+				// A reference, used at once, saves a copy.
+				open_value();
+				line(vformat("const Variant &%svalue = gdnc::array_at(%s, %scount);", v, loop.container, v));
 				value = v + "value";
 				value_kind = Kind::VARIANT;
 			}
 		} else {
-			if (coroutine) {
+			// OPCODE_ITERATE_BEGIN_DICTIONARY leaves the counter if the Dictionary is
+			// empty; the extension's iter_init() writes over it all the same,
+			// without freeing what it holds.
+			const bool kept_dictionary = loop_kept && over_dictionary(current_op);
+			if (loop_kept) {
+				if (!kept_dictionary) {
+					line(vformat("gdnc::clear(%s);", loop.counter)); // OPCODE_ITERATE_BEGIN.
+				}
+			} else if (coroutine) {
 				declare_local("Variant", v + "counter", "Variant()");
 			} else {
 				declare_storage("Variant", v + "counter");
 			}
-			declare_local("bool", v + "valid", "false");
-			declare_local("bool", v + "more", vformat("gdnc::iter_init(%scontainer, %scounter, %svalid)", v, v, v));
+			declare_local("bool", v + "valid", kept_dictionary ? "true" : "false");
+			const String begin = vformat("gdnc::iter_init(%s, %s, %svalid)", loop.container, loop.counter, v);
+			declare_local("bool", v + "more", kept_dictionary ? vformat("gdnc::dictionary_size(%s) != 0 && (gdnc::clear(%s), %s)", loop.container, loop.counter, begin) : begin);
 			line(vformat("if (!%smore && !%svalid) {", v, v));
 			depth++;
 			// Release: OPCODE_ITERATE_BEGIN skips the loop, OPCODE_ITERATE ends it, and
-				// both go on with what iter_get() gave; the function carries on.
-				line(fail_runtime_or(vformat("gdnc::iterate_error(%scontainer, \"init\", %s)", v, loop.object_container ? "true" : "false"), ""));
+			// both go on with what iter_get() gave; the function carries on.
+			line(fail_runtime_or(vformat("gdnc::iterate_error(%s, \"init\", %s)", loop.container, loop.object_container ? "true" : "false"), ""));
 			depth--;
 			line("}");
+			if (over_dictionary(current_op)) {
+				release_slots(current_op, v + "more"); // Else with the element, which an object's script gives.
+			}
 			// Into an untyped variable, the element made in it, as
 			// OPCODE_ITERATE writes its iterator (gdnc::iter_get_into()).
 			const bool into_variable = !coroutine && !conversion && !variable.type.has_type() && is_variant_variable(variable);
@@ -745,32 +786,33 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			}
 			open_loop(loop, v + "more");
 			if (into_variable) {
-				line(vformat("gdnc::iter_get_into(%scontainer, %scounter, %s, %svalid);", v, v, write(variable), v));
+				line(vformat("gdnc::iter_get_into(%s, %s, %s, %svalid);", loop.container, loop.counter, write(variable), v));
 				line(vformat("if (!%svalid) {", v));
 				depth++;
-				line(fail_runtime_or(vformat("gdnc::iterate_error(%scontainer, \"get\", %s)", v, loop.object_container ? "true" : "false"), ""));
+				line(fail_runtime_or(vformat("gdnc::iterate_error(%s, \"get\", %s)", loop.container, loop.object_container ? "true" : "false"), ""));
 				depth--;
 				line("}");
 				return true;
 			}
 			// A reference, used at once (a Dictionary's key is read in
-			// place, gdnc::iter_get()); a coroutine's locals are fields of
-			// its frame, so it keeps a copy.
+			// place, gdnc::iter_get()).
+			open_value();
 			if (coroutine) {
-				declare_local("Variant", v + "value", vformat("%scontainer.iter_get(%scounter, %svalid)", v, v, v));
-			} else {
-				line(vformat("const Variant &%svalue = gdnc::iter_get(%scontainer, %scounter, %sstorage, %svalid);", v, v, v, v, v));
+				line(vformat("gdnc::LocalVariant %sstorage;", v));
 			}
+			line(vformat("const Variant &%svalue = gdnc::iter_get(%s, %s, %sstorage, %svalid);", v, loop.container, loop.counter, v, v));
 			line(vformat("if (!%svalid) {", v));
 			depth++;
-			line(fail_runtime_or(vformat("gdnc::iterate_error(%scontainer, \"get\", %s)", v, loop.object_container ? "true" : "false"), ""));
+			line(fail_runtime_or(vformat("gdnc::iterate_error(%s, \"get\", %s)", loop.container, loop.object_container ? "true" : "false"), ""));
 			depth--;
 			line("}");
 			value = v + "value";
 			value_kind = Kind::VARIANT;
 		}
 		if (conversion) {
-			return store_converted(variable, value, value_kind);
+			const bool stored = store_converted(variable, value, value_kind);
+			close_value();
+			return stored;
 		}
 		if (value_kind == Kind::VARIANT) {
 			// An element of a typed array into a variable of its type: read
@@ -779,6 +821,7 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			value = through_variant(value, value_kind, kind_of(variable.type));
 		}
 		line(store(variable, value));
+		close_value();
 		return true;
 	}
 	if (p_op_name == "endfor") {
@@ -808,12 +851,12 @@ bool ScriptEmitter::emit_loop_op(const IROp &p_op, const String &p_op_name) {
 			line(vformat("%smore = !(%scount >= %sto);", v, v, v));
 		} else if (loop.int_container || loop.array_container || loop.packed_container) {
 			line(vformat("%scount++;", v));
-			line(vformat("%smore = %scount < %s;", v, v, loop_size(loop.int_container, loop.packed_container, v)));
+			line(vformat("%smore = %scount < %s;", v, v, loop_size(loop.int_container, loop.packed_container, v, loop.container)));
 		} else {
-			line(vformat("%smore = gdnc::iter_next(%scontainer, %scounter, %svalid);", v, v, v, v));
+			line(vformat("%smore = gdnc::iter_next(%s, %s, %svalid);", v, loop.container, loop.counter, v));
 			line(vformat("if (!%smore && !%svalid) {", v, v));
 			depth++;
-			line(fail_runtime_or(vformat("gdnc::iterate_error(%scontainer, \"next\", %s)", v, loop.object_container ? "true" : "false"), ""));
+			line(fail_runtime_or(vformat("gdnc::iterate_error(%s, \"next\", %s)", loop.container, loop.object_container ? "true" : "false"), ""));
 			depth--;
 			line("}");
 		}
@@ -997,7 +1040,11 @@ bool ScriptEmitter::emit_cast(const IROp &p_op) {
 	declare_storage("String", "error");
 	line(vformat("if (!%s) {", call));
 	depth++;
-	line(fail_runtime("error"));
+	// Release: the opcodes check nothing and go on, with what the cast left
+	// (nothing: a builtin type's empty value); a freed object crashes those
+	// of an engine class or a script, so there the function is left.
+	const bool builtin = type.kind == GDScriptDataType::BUILTIN;
+	line(fail_runtime_or("error", builtin ? vformat("gdnc::construct_empty(ret, %s);", type_enum(type.builtin_type)) : vformat("if (gdnc::is_freed(gdnc::as_variant(%s))) { %s %s }", value, set_empty_result(), leave())));
 	depth--;
 	line("}");
 	line(store_variant(address(p_op, "target"), "ret"));
@@ -1006,10 +1053,9 @@ bool ScriptEmitter::emit_cast(const IROp &p_op) {
 	return true;
 }
 
-// assert() only runs in debug builds, like the interpreter's OPCODE_ASSERT.
+// assert(), in debug builds only, as all it evaluates (write_assert()).
 bool ScriptEmitter::emit_assert(const IROp &p_op) {
 	const IRAddress &message = address(p_op, "message");
-	line("#ifdef DEBUG_ENABLED");
 	line(vformat("if (!(%s)) {", condition(address(p_op, "test"))));
 	depth++;
 	if (message.mode == Address::NIL) {
@@ -1020,7 +1066,6 @@ bool ScriptEmitter::emit_assert(const IROp &p_op) {
 	}
 	depth--;
 	line("}");
-	line("#endif");
 	return true;
 }
 
@@ -1446,16 +1491,12 @@ bool ScriptEmitter::emit_value_index(const IRAddress &p_base, const IRAddress &p
 }
 
 // What a release build does with the target of a failed read that leaves it
-// as it was (GET_INDEXED_VALIDATED, GET_KEYED_VALIDATED): a typed temporary
-// the interpreter starts with its type's empty value, and ours nil
-// (gdnc::empty_if_unset()). Untyped ones, and those sharing their slots
-// (in_cleared_slot()), start null there too.
+// as it was (GET_INDEXED_VALIDATED, GET_KEYED_VALIDATED): the empty value of
+// its type if nothing was put there yet, as the interpreter starts most typed
+// temporaries with, where ours start nil.
 String ScriptEmitter::failed_read_release(const IRAddress &p_target) {
-	const Variant::Type type = p_target.type.builtin_type;
-	if (p_target.type.kind != GDScriptDataType::BUILTIN || type == Variant::NIL || type == Variant::OBJECT || type >= Variant::DICTIONARY || !is_variant_variable(p_target)) {
-		return String();
-	}
-	return vformat("gdnc::empty_if_unset(%s, %s);", write(p_target), type_enum(type));
+	const String empty = is_variant_variable(p_target) ? failed_result(p_target, write(p_target)) : String();
+	return empty.is_empty() ? empty : vformat("if (gdnc::type_of(%s) == Variant::NIL) { %s }", write(p_target), empty);
 }
 
 // The failure of `[index]` read into or written from `p_value`, with an
@@ -1827,7 +1868,16 @@ bool ScriptEmitter::emit_keyed(const IROp &p_op, bool p_set) {
 	// Dictionary, GET_KEYED_VALIDATED leaves its target as it was.
 	const GDScriptDataType &read_type = address(p_op, p_set ? "target" : "source").type;
 	const bool validated = !p_set && read_type.kind == GDScriptDataType::BUILTIN && Variant::get_member_validated_keyed_getter(read_type.builtin_type) != nullptr;
-	const String release = validated ? failed_read_release(address(p_op, "target")) : direct ? vformat("gdnc::clear(%s);", write(address(p_op, "target"))) : String();
+	String release;
+	if (validated) {
+		release = failed_read_release(address(p_op, "target"));
+	} else if (!p_set && !native) {
+		const String result = direct ? write(address(p_op, "target")) : String("value");
+		release = failed_result(address(p_op, "target"), result);
+		if (release.is_empty() && direct) {
+			release = vformat("gdnc::clear(%s);", result);
+		}
+	}
 	line(fail_runtime_or(vformat("gdnc::keyed_error(%s, %s, %s)", base_variant, index_variant, p_set ? "&gdnc::as_variant(value)" : "nullptr"), release));
 	depth--;
 	line(validated && !direct ? "} else" : "}");
@@ -2977,7 +3027,8 @@ void ScriptEmitter::find_object_locals() {
 }
 
 // Whether the object `p_op` gives is null or of its target's type, in a
-// release build too.
+// release build too (where a failed cast to an engine class gives the value
+// it was given, never an object of another class).
 bool ScriptEmitter::makes_object_of_type(const IROp &p_op) const {
 	return p_op.op == StringName("cast") || p_op.op == StringName("call_method_bind") || p_op.op == StringName("call_method_bind_validated") ||
 			(p_op.op == StringName("call") && native_class_name(address(p_op, "base")) != StringName() && text(p_op, "function") == "new");

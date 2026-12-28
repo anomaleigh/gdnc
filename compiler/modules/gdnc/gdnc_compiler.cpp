@@ -6,7 +6,9 @@
 #include "gdnc_ir.h"
 #include "gdnc_names.h"
 #include "gdnc_recorder.h"
+#include "gdnc_recursion.h"
 #include "gdnc_report.h"
+#include "gdnc_self_members.h"
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
@@ -422,7 +424,7 @@ String GDNCCompiler::write_fat(const String &p_out, const PackedStringArray &p_s
 namespace {
 
 // A built-in GDScript in a scene or resource's text: the range of its
-// section's header, and that of its source property (-1 without one).
+// section's header, and that of its source property.
 struct BuiltinScript {
 	String id;
 	int from = 0;
@@ -451,7 +453,9 @@ int skip_string_or_comment(const String &p_text, int p_at) {
 // The built-in GDScripts of the text scene or resource `p_text`, however its
 // headers are written: Godot's saver puts the type first and an ID in
 // quotes, but its loader takes any order, spacing and number IDs, as tools,
-// hand edits and older formats write them.
+// hand edits and older formats write them. Not one without a source, as the
+// editor can leave behind: Godot never compiles it and gives it to no object,
+// so it stays as it is, here and in an export (GDNCExportPlugin::stand_in()).
 Vector<BuiltinScript> builtin_scripts_in(const String &p_text) {
 	Vector<BuiltinScript> scripts;
 	if (!p_text.contains("\"GDScript\"")) {
@@ -517,6 +521,11 @@ Vector<BuiltinScript> builtin_scripts_in(const String &p_text) {
 			scripts.push_back(script);
 		}
 	}
+	for (int i = scripts.size() - 1; i >= 0; i--) {
+		if (scripts[i].source_from < 0) {
+			scripts.remove_at(i);
+		}
+	}
 	return scripts;
 }
 
@@ -546,7 +555,8 @@ PackedStringArray GDNCCompiler::find_builtin_scripts(const String &p_file) {
 			List<Ref<Resource>> cached;
 			ResourceCache::get_cached_resources(&cached);
 			for (const Ref<Resource> &resource : cached) {
-				if (resource->get_path().begins_with(p_file + "::") && Object::cast_to<GDScript>(resource.ptr()) != nullptr) {
+				const GDScript *script = Object::cast_to<GDScript>(resource.ptr());
+				if (resource->get_path().begins_with(p_file + "::") && script != nullptr && !script->get_source_code().is_empty()) {
 					paths.push_back(resource->get_path());
 				}
 			}
@@ -680,11 +690,33 @@ bool hidden_name(const StringName &p_class) {
 	return true;
 }
 
+// Whether a preload's resource is one a game loads as its script is analysed
+// (a script among them is only parsed then).
+bool is_preloaded_resource(const Ref<Resource> &p_resource) {
+	return p_resource.is_valid() && !Object::cast_to<Script>(p_resource.ptr()) && p_resource->get_path().begins_with("res://");
+}
+
+// Forgets every analysis of `p_paths` still held: scripts that name
+// themselves, or each other in a circle, hold each other's for good
+// (GDScriptParserRef). The next one is made afresh.
+void drop_analyses(const PackedStringArray &p_paths) {
+	for (const String &path : p_paths) {
+		if (GDScriptCache::has_parser(path)) {
+			Error err;
+			const Ref<GDScriptParserRef> held = GDScriptCache::get_parser(path, GDScriptParserRef::EMPTY, err);
+			GDScriptCache::remove_parser(path);
+			held->clear();
+		}
+	}
+}
+
 // Whether the script `p_path` fails GDScript's analysis with the editor's
 // names and those of the other groups in `p_groups` (all of them if null)
 // missing; `r_named`: the hidden names the analysis met; `r_errors`: each
 // error GDScript::reload() prints, as its line, a record separator (\x1e)
-// and its message, separated by group separators (\x1d).
+// and its message, separated by group separators (\x1d); then a unit
+// separator (\x1f) and the resources the analysis preloads before it fails,
+// in order, separated likewise.
 bool fails_analysis(const String &p_path, const HashSet<String> *p_groups, HashMap<StringName, String> &r_named, String &r_errors) {
 	GDScriptParser parser;
 	if (parser.parse(script_source(p_path), p_path, false) != OK) {
@@ -697,9 +729,19 @@ bool fails_analysis(const String &p_path, const HashSet<String> *p_groups, HashM
 	ErrorHandlerList quiet;
 	quiet.errfunc = [](void *, const char *, const char *, int, const char *, const char *, bool, ErrorHandlerType) {};
 	add_error_handler(&quiet);
+	static PackedStringArray *preloads = nullptr;
+	PackedStringArray preloaded;
+	preloads = &preloaded;
+	GDScriptAnalyzer::preload_observer = [](const GDScriptParser::PreloadNode *p_preload) {
+		if (is_preloaded_resource(p_preload->resource)) {
+			preloads->push_back(p_preload->resource->get_path());
+		}
+	};
 	GDScriptAnalyzer analyzer(&parser);
 	const Error err = analyzer.analyze();
 	remove_error_handler(&quiet);
+	GDScriptAnalyzer::preload_observer = nullptr;
+	preloads = nullptr;
 	GDScriptAnalyzer::class_hidden = nullptr;
 	hidden_named = nullptr;
 	hidden_groups = nullptr;
@@ -711,7 +753,7 @@ bool fails_analysis(const String &p_path, const HashSet<String> *p_groups, HashM
 	for (const GDScriptParser::ParserError &error : parser.get_errors()) {
 		errors.push_back(itos(error.start_line) + "\x1e" + error.message);
 	}
-	r_errors = String("\x1d").join(errors);
+	r_errors = String("\x1d").join(errors) + "\x1f" + String("\x1d").join(preloaded);
 	return true;
 }
 
@@ -728,11 +770,17 @@ constexpr int MAX_ADDON_SETS = 4;
 // (gdnc_ir.h): "P", the missing names the script names, comma-separated, a
 // unit separator (\x1f), then the errors (fails_analysis()); none for a set
 // whose analysis passes. fails_to_load_here() takes the entry whose names
-// are those missing where the game runs.
-Vector<String> template_load_failures(const String &p_path) {
+// are those missing where the game runs. A script's error counts against
+// those that use it only as it is found: after a failure the analyses of
+// `p_paths`, every script, are dropped, for the next script to find it too.
+Vector<String> template_load_failures(const String &p_path, const PackedStringArray &p_paths) {
 	HashMap<StringName, String> named;
 	String all_errors;
-	if (!fails_analysis(p_path, nullptr, named, all_errors) || named.is_empty()) {
+	if (!fails_analysis(p_path, nullptr, named, all_errors)) {
+		return Vector<String>();
+	}
+	drop_analyses(p_paths);
+	if (named.is_empty()) {
 		return Vector<String>();
 	}
 	Vector<String> addons;
@@ -802,9 +850,8 @@ static void record_load(const String &p_path, gdnc::IRClass &r_class) {
 	recording_messages = &messages;
 	recording_dependencies = &r_class.dependency_order;
 	GDScriptAnalyzer::preload_observer = [](const GDScriptParser::PreloadNode *p_preload) {
-		const Ref<Resource> &resource = p_preload->resource;
-		if (resource.is_valid() && !Object::cast_to<Script>(resource.ptr()) && resource->get_path().begins_with("res://")) {
-			recording_messages->push_back("R" + resource->get_path());
+		if (is_preloaded_resource(p_preload->resource)) {
+			recording_messages->push_back("R" + p_preload->resource->get_path());
 		}
 	};
 	GDScriptCache::dependency_observer = [](const String &p_owner, const String &p_path) {
@@ -824,7 +871,36 @@ static void record_load(const String &p_path, gdnc::IRClass &r_class) {
 	GDScriptCache::dependency_observer = nullptr;
 	recording_messages = nullptr;
 	recording_dependencies = nullptr;
-	messages.append_array(template_load_failures(p_path));
+}
+
+// A script's analysis loads what those it uses preload, unless one held from
+// before has (drop_analyses()): a base naming the script that extends it. A
+// game may load the script first, so those are recorded afresh.
+static void record_loads_again(const PackedStringArray &p_paths, Vector<gdnc::IRClass> &r_classes) {
+	HashMap<String, int> indices;
+	for (int i = 0; i < p_paths.size(); i++) {
+		indices[p_paths[i]] = i;
+	}
+	const auto misses_one = [&](const gdnc::IRClass &p_class) {
+		for (const String &used : p_class.dependency_order) {
+			const int *index = indices.getptr(used);
+			for (const String &entry : index != nullptr ? r_classes[*index].load_errors : Vector<String>()) {
+				if (entry.begins_with("R") && !p_class.load_errors.has(entry)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	};
+	for (int i = 0; i < p_paths.size(); i++) {
+		if (misses_one(r_classes[i])) {
+			gdnc::IRClass &script = r_classes.write[i];
+			script.load_errors.clear();
+			script.dependency_order.clear();
+			drop_analyses(p_paths);
+			record_load(p_paths[i], script);
+		}
+	}
 }
 
 static bool loads_script(const String &p_path, const String &p_script, const HashMap<String, Vector<String>> &p_loads, HashSet<String> &r_seen) {
@@ -863,12 +939,33 @@ bool gdnc::loads_script(const Project &p_project, const String &p_path, const St
 
 namespace {
 
-// Leaves out of each script's preloads those whose loading may load the
-// script itself, such as the scene whose root has it: loaded as the script
-// loads, the interpreter would find it being loaded already (and take the
-// copy the outer load is filling, which the API extensions have lacks); the
-// compiled script loads it on first use instead, by when it is loaded.
-static void keep_acyclic_preloads(gdnc::Project &r_project, const PackedStringArray &p_paths) {
+// The scripts that loading the resource file `p_path` asks for, and the
+// resource files, each after those it uses, itself last.
+static void files_of(const String &p_path, Vector<String> &r_files) {
+	if (r_files.has(p_path)) {
+		return;
+	}
+	const String extension = p_path.get_extension().to_lower();
+	if (extension != "gd" && extension != "gdc") {
+		List<String> used;
+		ResourceLoader::get_dependencies(p_path, &used);
+		for (const String &entry : used) {
+			files_of(ResourceUID::ensure_path(entry.get_slice("::", entry.get_slice_count("::") - 1)), r_files);
+		}
+	}
+	r_files.push_back(p_path);
+}
+
+// Marks each script's preloads whose loading may load the script itself, such
+// as its own scene, or one whose script names its class: "C" for "R", and those
+// files that load asks for that may be loading already, scripts and what may
+// load the script, for the game to check (load_circle(),
+// bridge/src/class_info.cpp). Leaves out the files that use a resource's
+// script itself, such as its own .tres: the interpreter loads those before the
+// script is compiled, their resources without an instance of it, and the
+// compiled script on first use. (A node's script has no instances in a scene
+// that loads.)
+static void mark_cyclic_preloads(gdnc::Project &r_project, const PackedStringArray &p_paths) {
 	Vector<gdnc::IRClass> &r_classes = r_project.classes;
 	HashMap<String, Vector<String>> &loads = r_project.script_loads;
 	for (int i = 0; i < p_paths.size(); i++) {
@@ -882,9 +979,22 @@ static void keep_acyclic_preloads(gdnc::Project &r_project, const PackedStringAr
 	}
 	for (int i = 0; i < p_paths.size(); i++) {
 		Vector<String> &entries = r_classes.write[i].load_errors;
+		const bool of_nodes = ClassDB::is_parent_class(StringName(r_classes[i].native_base), SNAME("Node"));
 		for (int j = entries.size() - 1; j >= 0; j--) {
-			if (entries[j].begins_with("R") && gdnc::loads_script(r_project, entries[j].substr(1), p_paths[i])) {
-				entries.remove_at(j);
+			String &entry = entries.write[j];
+			if (entry.begins_with("R") && gdnc::loads_script(r_project, entry.substr(1), p_paths[i])) {
+				Vector<String> files, may_be_loading;
+				files_of(entry.substr(1), files);
+				if (!of_nodes && files.has(p_paths[i])) {
+					entries.remove_at(j);
+					continue;
+				}
+				for (const String &file : files) {
+					if (p_paths.has(file) || gdnc::loads_script(r_project, file, p_paths[i])) {
+						may_be_loading.push_back(file);
+					}
+				}
+				entry = "C" + String("\x1f").join(may_be_loading);
 			}
 		}
 	}
@@ -1012,7 +1122,16 @@ void compile_project(const PackedStringArray &p_paths, bool p_strict, gdnc::Proj
 			record_load(p_paths[i], r_project.classes.write[i]);
 		}
 	}
-	keep_acyclic_preloads(r_project, p_paths);
+	record_loads_again(p_paths, r_project.classes);
+	// Then as an exported game analyses them, none with what was found above.
+	drop_analyses(p_paths);
+	for (int i = 0; i < p_paths.size(); i++) {
+		if (r_errors[i].is_empty()) {
+			r_project.classes.write[i].load_errors.append_array(template_load_failures(p_paths[i], p_paths));
+		}
+	}
+	drop_analyses(p_paths);
+	mark_cyclic_preloads(r_project, p_paths);
 	for (const gdnc::IRClass &inner : inner_classes) {
 		r_project.index_of_path[inner.path] = r_project.classes.size();
 		r_project.classes.push_back(inner);
@@ -1036,6 +1155,8 @@ void compile_project(const PackedStringArray &p_paths, bool p_strict, gdnc::Proj
 			}
 		}
 	}
+	gdnc::use_own_members(r_project);
+	gdnc::find_recursive_functions(r_project);
 }
 
 // Decides which names a stripped build of `p_project` keeps
@@ -1063,11 +1184,8 @@ String rewrite_builtin_scripts(const String &p_text, const String &p_path) {
 	int from = 0;
 	for (const BuiltinScript &script : builtin_scripts_in(p_text)) {
 		out += p_text.substr(from, script.from - from) + "[sub_resource type=\"GDNCScript\" id=\"" + script.id + "\"]\nscript/compiled = \"" + (p_path + "::" + script.id).c_escape_multiline() + "\"";
-		from = script.to;
-		if (script.source_from >= 0) {
-			out += p_text.substr(from, script.source_from - from);
-			from = script.source_to;
-		}
+		out += p_text.substr(script.to, script.source_from - script.to);
+		from = script.source_to;
 	}
 	return out + p_text.substr(from);
 }

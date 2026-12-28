@@ -6,8 +6,11 @@
 #include "gdnc_language.h"
 #include "gdnc_runtime.h"
 
+#include <godot_cpp/classes/class_db_singleton.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/file_access.hpp>
+
+#include <unordered_set>
 
 using namespace godot;
 
@@ -69,19 +72,25 @@ namespace {
 
 // The script instance of a compiled script object (set_compiled_class()):
 // its data is the CompiledClass. Calls of anything but a static function
-// fall through to the script object's own methods; the other callbacks are
-// left out, so the engine treats the object as having no script. Looked up
+// fall through to the script object's own methods. Looked up
 // by the name's identity: every call on the script object comes here
 // first, `new()` included.
 void static_call(GDExtensionScriptInstanceDataPtr p_data, GDExtensionConstStringNamePtr p_method, const GDExtensionConstVariantPtr *p_args, GDExtensionInt p_argc, GDExtensionVariantPtr r_ret, GDExtensionCallError *r_error) {
 	const gdnc::CompiledClass *compiled = static_cast<const gdnc::CompiledClass *>(p_data);
 	const gdnc::MethodDesc *const *method = compiled->methods_by_id.getptr(gdnc::name_id(p_method));
 	if (method == nullptr || ((*method)->flags & METHOD_FLAG_STATIC) == 0) {
-		r_error->error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
+		// A script object has no script (gdnc::reflect_call()).
+		static const StringName get_script("get_script");
+		static const StringName set_script("set_script");
+		const uint64_t name = gdnc::name_id(p_method);
+		const bool asks = name == gdnc::name_id(&get_script) && p_argc == 0;
+		const bool clears = name == gdnc::name_id(&set_script) && p_argc == 1 && gdnc::is_null(*static_cast<const Variant *>(p_args[0]));
+		r_error->error = asks || clears ? GDEXTENSION_CALL_OK : GDEXTENSION_CALL_ERROR_INVALID_METHOD;
 		return;
 	}
 	r_error->error = GDEXTENSION_CALL_OK;
 	(*method)->fn(nullptr, reinterpret_cast<const Variant *const *>(p_args), p_argc, static_cast<Variant *>(r_ret), *r_error);
+	gdnc::hand_out_state(*static_cast<Variant *>(r_ret));
 }
 
 // Without it the engine never frees the script object (ScriptInstanceExtension::refcount_decremented()).
@@ -89,11 +98,59 @@ GDExtensionBool static_refcount_decremented(GDExtensionScriptInstanceDataPtr p_d
 	return true;
 }
 
+// Its property `script`, before Object::get() and set() reach get_script()
+// and set_script(): null, and setting null does nothing.
+GDExtensionBool static_get(GDExtensionScriptInstanceDataPtr p_data, GDExtensionConstStringNamePtr p_name, GDExtensionVariantPtr r_ret) {
+	static const StringName script("script");
+	return gdnc::name_id(p_name) == gdnc::name_id(&script); // `r_ret` is null already.
+}
+GDExtensionBool static_set(GDExtensionScriptInstanceDataPtr p_data, GDExtensionConstStringNamePtr p_name, GDExtensionConstVariantPtr p_value) {
+	static const StringName script("script");
+	return gdnc::name_id(p_name) == gdnc::name_id(&script) && gdnc::is_null(*static_cast<const Variant *>(p_value));
+}
+
+// The engine's answer for a callback left out must be the right one: these
+// it reads from an uninitialised bool (Object::to_string(), and in editor
+// builds Object::set() and get()), so a missing one answers at random.
+void static_to_string(GDExtensionScriptInstanceDataPtr p_data, GDExtensionBool *r_is_valid, GDExtensionStringPtr r_out) {
+	*r_is_valid = false; // GDNCScript::_to_string()'s, then.
+}
+GDExtensionBool static_set_fallback(GDExtensionScriptInstanceDataPtr p_data, GDExtensionConstStringNamePtr p_name, GDExtensionConstVariantPtr p_value) {
+	return false;
+}
+GDExtensionBool static_get_fallback(GDExtensionScriptInstanceDataPtr p_data, GDExtensionConstStringNamePtr p_name, GDExtensionVariantPtr r_ret) {
+	return false;
+}
+
+// Asked for a signal, the engine calls the instance's script with no null
+// check (Object::has_signal(), get_signal_list(), connect()...), but a script
+// object has no script: script.get_script() is null. This one answers both:
+// it has no signals, and its reference count is 0, so the Ref that
+// Object::get_script() and set_script() make of it is null
+// (RefCounted::init_ref() refuses an object without references).
+GDNCScript *no_script = nullptr;
+GDExtensionObjectPtr static_get_script(GDExtensionScriptInstanceDataPtr p_data) {
+	return no_script->_owner;
+}
+
 } // namespace
 
+void GDNCScript::make_no_script() {
+	Ref<GDNCScript> made = memnew(GDNCScript);
+	no_script = made.ptr();
+	no_script->reference(); // Kept when `made` goes,
+	made.unref();
+	no_script->unreference(); // and then without references, not freed.
+}
+
+void GDNCScript::free_no_script() {
+	memdelete(no_script);
+	no_script = nullptr;
+}
+
 const GDExtensionScriptInstanceInfo3 gdnc::held_script_info = {
-	/* set_func */ nullptr,
-	/* get_func */ nullptr,
+	/* set_func */ static_set,
+	/* get_func */ static_get,
 	/* get_property_list_func */ nullptr,
 	/* free_property_list_func */ nullptr,
 	/* get_class_category_func */ nullptr,
@@ -109,13 +166,13 @@ const GDExtensionScriptInstanceInfo3 gdnc::held_script_info = {
 	/* get_method_argument_count_func */ nullptr,
 	/* call_func */ static_call,
 	/* notification_func */ nullptr,
-	/* to_string_func */ nullptr,
+	/* to_string_func */ static_to_string,
 	/* refcount_incremented_func */ nullptr,
 	/* refcount_decremented_func */ static_refcount_decremented,
-	/* get_script_func */ nullptr,
+	/* get_script_func */ static_get_script,
 	/* is_placeholder_func */ nullptr,
-	/* set_fallback_func */ nullptr,
-	/* get_fallback_func */ nullptr,
+	/* set_fallback_func */ static_set_fallback,
+	/* get_fallback_func */ static_get_fallback,
 	/* get_language_func */ nullptr,
 	/* free_func */ nullptr,
 };
@@ -136,6 +193,12 @@ void GDNCScript::set_compiled_class(const gdnc::CompiledClass *p_compiled) {
 		// The engine frees it with this object.
 		gdextension_interface::object_set_script_instance(_owner, gdextension_interface::script_instance_create3(&gdnc::held_script_info, const_cast<gdnc::CompiledClass *>(compiled)));
 	}
+}
+
+// For no_script too: in editor builds an object with an invalid script may
+// connect to a signal it does not have (Object::connect()).
+bool GDNCScript::_is_valid() const {
+	return compiled != nullptr || this == no_script;
 }
 
 bool GDNCScript::_can_instantiate() const {
@@ -271,6 +334,35 @@ Variant GDNCScript::_new(const Variant **p_args, GDExtensionInt p_argc, GDExtens
 	return ret;
 }
 
+// Whether Script itself has a member of that name, "free" included. For those
+// Object::get() and set() ask the engine (get_native(), set_native()) before
+// GDScript::_get() and _set(), but an extension's _get() and _set() first. The
+// engine keeps these names as long as the game runs, so their identity will do.
+static bool is_engine_member(const StringName &p_name) {
+	static const std::unordered_set<uint64_t> members = [] {
+		std::unordered_set<uint64_t> found;
+		const auto add = [&found](const StringName &p_member) { found.insert(gdnc::name_id(&p_member)); };
+		ClassDBSingleton *classes = ClassDBSingleton::get_singleton();
+		const StringName script("Script");
+		for (const TypedArray<Dictionary> &list : { classes->class_get_property_list(script), classes->class_get_signal_list(script), classes->class_get_method_list(script) }) {
+			for (int i = 0; i < list.size(); i++) {
+				const Dictionary member = list[i];
+				if ((int64_t(member.get("flags", 0)) & METHOD_FLAG_VIRTUAL) == 0) { // Listed in debug builds, but no member.
+					add(member["name"]);
+				}
+			}
+		}
+		for (const PackedStringArray &list : { classes->class_get_integer_constant_list(script), classes->class_get_enum_list(script) }) {
+			for (const String &member : list) {
+				add(member);
+			}
+		}
+		add("free");
+		return found;
+	}();
+	return members.count(gdnc::name_id(&p_name)) != 0;
+}
+
 bool GDNCScript::_get(const StringName &p_name, Variant &r_ret) const {
 	if (compiled == nullptr) {
 		if (stand_in_path.is_empty() || p_name != StringName("script/compiled")) {
@@ -282,6 +374,9 @@ bool GDNCScript::_get(const StringName &p_name, Variant &r_ret) const {
 	if (p_name == source_name()) {
 		r_ret = _get_source_code();
 		return true;
+	}
+	if (is_engine_member(p_name)) {
+		return false;
 	}
 	if (const gdnc::ConstantDesc *const *constant = compiled->constants.getptr(p_name)) {
 		r_ret = (*constant)->value();
@@ -324,6 +419,9 @@ bool GDNCScript::_set(const StringName &p_name, const Variant &p_value) {
 		_set_source_code(p_value);
 		_reload(true);
 		return true;
+	}
+	if (is_engine_member(p_name)) {
+		return false;
 	}
 	if (const gdnc::PropertyDesc *const *variable = compiled->static_properties.getptr(p_name)) {
 		return (*variable)->set(nullptr, p_value);
@@ -378,6 +476,11 @@ void GDNCScript::_get_property_list(List<PropertyInfo> *p_list) const {
 	for (const gdnc::PropertyDesc &variable : compiled->info->static_properties) {
 		p_list->push_back(PropertyInfo(variable.type, gdnc::to_name(variable.name), PropertyHint(variable.hint), String::utf8(variable.hint_string), variable.usage, gdnc::to_name(variable.class_name)));
 	}
+}
+
+String GDNCScript::_to_string() const {
+	const String name = get_name();
+	return vformat("%s(%s):<GDScript#%d>", name.is_empty() ? name : name + String(" "), get_path(), int64_t(get_instance_id()));
 }
 
 String GDNCScript::_get_source_code() const {

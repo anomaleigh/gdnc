@@ -22,6 +22,9 @@ using namespace godot;
 static const char *const COMPILED_SETTING = "gdnc/compiled";
 static const char *const VERSION_SETTING = "gdnc/version";
 static const char *const OPTION = "gdnc/compile_scripts";
+// What an exported script's file holds (script_sources() in tools/pck_ls.py):
+// not GDScript in either form, so that nothing can run it by mistake.
+static const char *const NO_SOURCE = "GDNC compiled this script: its source is not in the game.\n";
 // Marks an export as a build that ships: its symbol files are kept, where
 // other exports' replace each other (gdnc_export_build.cpp).
 static const char *const KEEP_SYMBOLS = "gdnc/keep_symbols";
@@ -41,6 +44,12 @@ bool GDNCExportPlugin::any_export_failed = false;
 bool GDNCExportPlugin::compiling() const {
 	// get_option() needs an export in progress (a preset).
 	return get_export_preset().is_valid() && bool(get_option(OPTION));
+}
+
+bool GDNCExportPlugin::replaces_builtin_scripts() const {
+	// Written by each build of a project with built-in scripts, and deleted by
+	// one without (write_builtin_overlay() in compiler/modules/gdnc/gdnc_compiler.cpp).
+	return compiling() && FileAccess::file_exists("res://.godot/gdnc/builtin_scripts.pck");
 }
 
 bool GDNCExportPlugin::_supports_platform(const Ref<EditorExportPlatform> &p_platform) const {
@@ -296,19 +305,24 @@ void GDNCExportPlugin::_export_file(const String &p_path, const String &p_type, 
 		}
 	}
 	if (p_path.get_extension().to_lower() == "gd") { // Every script compile_project() found, in any case.
-		// Left out; where GDScript's export leaves `x.gdc` and `x.gd.remap`
-		// (EditorExportPlugin::add_file() with remap), a remap back to
-		// the script's own path, which this library's loader serves:
-		// a game listing its scripts with DirAccess (test runners,
-		// mod loaders) finds the same `.gd.remap` names.
+		// Left out; in its place a file with no source, of the name GDScript's
+		// export gives it (GDScriptExportPlugin::_export_file()): `x.gdc`, with
+		// the engine's `x.gd.remap`, or `x.gd` if the preset exports scripts as
+		// text or the file is empty. A game listing its scripts with DirAccess finds the same names,
+		// and this library's loader serves them.
 		skip();
-		add_file(p_path + String(".remap"), vformat("[remap]\n\npath=\"%s\"\n", p_path.c_escape()).to_utf8_buffer(), false);
+		const Ref<EditorExportPreset> preset = get_export_preset();
+		const bool text = p_path.get_extension() != "gd" || (preset.is_valid() && preset->get_script_export_mode() == EditorExportPreset::MODE_SCRIPT_TEXT) || FileAccess::get_file_as_bytes(p_path).is_empty();
+		add_file(text ? p_path : p_path.get_basename() + String(".gdc"), String(NO_SOURCE).to_utf8_buffer(), !text);
 	}
 }
 
 Ref<Resource> GDNCExportPlugin::stand_in(const Ref<Resource> &p_resource) {
 	if (p_resource.is_null() || !p_resource->is_class("GDScript") || !p_resource->get_path().begins_with(customizing + String("::"))) {
 		return Ref<Resource>();
+	}
+	if (Object::cast_to<Script>(p_resource.ptr())->get_source_code().is_empty()) {
+		return Ref<Resource>(); // Not compiled: GDNCCompiler::find_builtin_scripts().
 	}
 	if (const Ref<Resource> *made = stand_ins.getptr(p_resource->get_instance_id())) {
 		return *made;

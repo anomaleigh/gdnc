@@ -1,6 +1,6 @@
 # Making a GDNC game moddable
 
-A GDNC game ships compiled: no `.gd` file of the game is in the export. Mods
+A GDNC game ships compiled: none of the game's GDScript code is in the export. Mods
 can still be GDScript (requirements.md §7.1). This guide shows how.
 
 ## How mods run
@@ -20,7 +20,9 @@ can still be GDScript (requirements.md §7.1). This guide shows how.
   `user://mods/`.
 - **Mods reach the game by name.** To a mod, compiled scripts look like
   ordinary scripts: it can call their methods, read and set their
-  properties, connect to their signals and add its own nodes.
+  properties, connect to their signals, await their coroutines and add its
+  own nodes. One thing tells them apart: `load("res://item.gd") is GDScript`
+  is false in a mod (`is Script` is true).
 - **Mods load game classes with `load()`.** A mod cannot write a game
   class's `class_name` (`Item.describe_all()` fails to parse: GDScript
   looks for `item.gd`'s source, which the export does not have). Loading

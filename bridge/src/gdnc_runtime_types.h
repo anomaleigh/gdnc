@@ -12,7 +12,7 @@ namespace gdnc {
 bool is_shared(const godot::Variant &p_value);
 
 // Whether `p_value` holds an object that has been freed (as opposed to null).
-bool is_freed(const godot::Variant &p_value);
+inline bool is_freed(const godot::Variant &p_value);
 
 // The check the interpreter makes before storing `p_value` in a variable
 // typed with the engine class `p_class` (ASSIGN_TYPED_NATIVE), or returning
@@ -76,6 +76,11 @@ void call_gdscript_utility(GDScriptUtility p_function, const godot::Variant **p_
 // `r_target`: a new instance, or null with an engine error if the class
 // cannot be instantiated.
 void native_new(const godot::StringName &p_class, godot::Variant &r_target);
+
+// Whether `p_value` is a freed object to make a RID of, with the engine's
+// error: Variant::operator RID() asks the object for one, and looks for a
+// freed one only with a debugger attached; the RID is then empty.
+bool no_rid_of_freed(godot::Variant::Type p_type, const godot::Variant &p_value);
 
 // Variant::construct(p_type, p_value): the conversion GDScript applies to
 // values stored in typed variables, parameters and members. Returns false

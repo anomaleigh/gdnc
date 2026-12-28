@@ -1,0 +1,9 @@
+[gd_scene format=3]
+[ext_resource type="Script" path="res://gdnc/preload_order_named_used.notest.gd" id="1"]
+[ext_resource type="Script" path="res://gdnc/preload_order_named_say.notest.gd" id="2"]
+[sub_resource type="Resource" id="s"]
+script = ExtResource("2")
+text = "the scene of used"
+[node name="Root" type="Node"]
+script = ExtResource("1")
+part = SubResource("s")

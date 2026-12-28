@@ -3,6 +3,7 @@
 // and signals. See gdnc_emitter_internal.h.
 
 #include "gdnc_emitter_internal.h"
+#include "gdnc_self_members.h"
 
 namespace gdnc::emitter_internal {
 
@@ -39,7 +40,7 @@ const MethodBind *ScriptEmitter::native_property_bind(const StringName &p_class,
 	return property_storage(bind, p_set, p_value).is_empty() ? nullptr : bind;
 }
 
-bool ScriptEmitter::open_native_property(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value, const String &p_object) {
+bool ScriptEmitter::open_native_property(const StringName &p_class, const StringName &p_name, bool p_set, const IRAddress &p_value, const String &p_object, bool p_own) {
 	const MethodBind *bind = native_property_bind(p_class, p_name, p_set, p_value);
 	if (bind == nullptr) {
 		return false;
@@ -48,8 +49,10 @@ bool ScriptEmitter::open_native_property(const StringName &p_class, const String
 	const String storage = property_storage(bind, p_set, p_value);
 	const int index = ClassDB::get_property_index(p_class, p_name);
 	// The accessor's call: gdnc::get/set_native_property(cache, object, ...),
-	// or the indexed one with the index first.
-	const String call = index >= 0 ? vformat("%s_indexed_property(cache, %s, INT64_C(%d), ", p_set ? "set" : "get", p_object, index) : vformat("%s_native_property(cache, %s, ", p_set ? "set" : "get", p_object);
+	// or the indexed one with the index first. `p_own`: `p_object` is the
+	// function's own object, or null (gdnc::own_property()).
+	const String verb = String(p_set ? "set" : "get") + (p_own ? "_own" : "");
+	const String call = index >= 0 ? vformat("%s_indexed_property(cache, %s, INT64_C(%d), ", verb, p_object, index) : vformat("%s_native_property(cache, %s, ", verb, p_object);
 	line("{");
 	depth++;
 	line(vformat("static gdnc::PropertyCache cache = { { %s, %s, INT64_C(%d), nullptr }, -1 };", c_string(p_class), c_string(accessor), (int64_t)bind->get_hash()));
@@ -139,13 +142,8 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 	const Kind member_kind = kind_of(member->type);
 	const IRAddress &value = address(p_op, p_set ? "source" : "target");
 	String check;
-	if (p_set) {
-		const bool untyped = !member->type.has_type();
-		const bool exact = member->type.kind == GDScriptDataType::BUILTIN && !is_typed_container(member->type) && value.type.kind == GDScriptDataType::BUILTIN && value.type.builtin_type == member->type.builtin_type;
-		const bool container = is_typed_container(member->type) && same_builtin_type(value.type, member->type);
-		if (!untyped && !exact && !container && !(kind_of(value.type) == Kind::VARIANT && object_value_check(value, member->type, check))) {
-			return false;
-		}
+	if (p_set && !sets_member_directly(*member, value, check)) {
+		return false;
 	}
 	Vector<String> classes;
 	for (int candidate = 0; candidate < project.classes.size(); candidate++) {
@@ -351,6 +349,232 @@ String ScriptEmitter::read_self_cache(int p_slot, const String &p_variable) {
 	return vformat("self%d = gdnc::compiled_self(gdnc::as_variant(%s)); class%d = self%d != nullptr ? static_cast<gdnc::InstanceHeader *>(self%d)->gdnc_class : -1;", p_slot, p_variable, p_slot, p_slot, p_slot);
 }
 
+// Whether a set by name stores `p_value` in `p_member` as it is, needing
+// no conversion or check but `r_check`, if any (emit_compiled_member()).
+bool ScriptEmitter::sets_member_directly(const IRMember &p_member, const IRAddress &p_value, String &r_check) {
+	const bool untyped = !p_member.type.has_type();
+	const bool exact = p_member.type.kind == GDScriptDataType::BUILTIN && !is_typed_container(p_member.type) && p_value.type.kind == GDScriptDataType::BUILTIN && p_value.type.builtin_type == p_member.type.builtin_type;
+	const bool container = is_typed_container(p_member.type) && same_builtin_type(p_value.type, p_member.type);
+	return untyped || exact || container || (kind_of(p_value.type) == Kind::VARIANT && object_value_check(p_value, p_member.type, r_check));
+}
+
+// The test that `self` is still the object the function began with and has
+// its script: neither was undone by code run since (gdnc::is_running_self()).
+String ScriptEmitter::running_self() const {
+	return vformat("gdnc::is_running_self(self_variant, self%s)", and_subclasses(index));
+}
+
+// Whether this script, one it extends or one extending it has a function
+// `p_name`: what its object may answer to that name.
+bool ScriptEmitter::family_has_function(const StringName &p_name) const {
+	int function = -1;
+	if (find_function(index, p_name, function) >= 0) {
+		return true;
+	}
+	for (int candidate = 0; candidate < project.classes.size(); candidate++) {
+		if (inherits(candidate, index) && find_function(candidate, p_name, function) >= 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// `self.x = v` and the read of `self.x += v`, for a variable of the script,
+// where use_own_members() could not make it a plain one: the variable in
+// place while `self` is still the object the function began with and has its
+// script, else the lookup by name. Returns false, emitting nothing, where
+// it does not apply.
+bool ScriptEmitter::emit_own_member(const IROp &p_op, bool p_set) {
+	const IRMember *member = own_member(ir, p_op);
+	const IRAddress &value = address(p_op, p_set ? "source" : "target");
+	String check;
+	if (member == nullptr || (p_set && !sets_member_directly(*member, value, check))) {
+		return false;
+	}
+	const Kind member_kind = kind_of(member->type);
+	const String field = member_field("self", *member);
+	const String same = running_self();
+	const auto by_name_or_copied = [&]() {
+		line(vformat("if (%s) {", same));
+		line("\t" + store(value, through_variant(field, member_kind, kind_of(value.type))));
+		line("} else {");
+		depth++;
+		emit_named_lookup(p_op, false);
+		depth--;
+		line("}");
+	};
+	if (!p_set) {
+		if (!emit_in_place(value, *member, same, by_name_or_copied)) {
+			by_name_or_copied();
+		}
+		return true;
+	}
+	line(check.is_empty() ? vformat("if (%s) {", same) : vformat("if (%s && %s) {", same, check));
+	line(vformat(member_kind == Kind::VARIANT ? "\tgdnc::assign(%s, %s);" : "\t%s = %s;", field, read(value)));
+	line("} else {");
+	depth++;
+	emit_named_lookup(p_op, p_set);
+	depth--;
+	line("}");
+	return true;
+}
+
+// `self.x = v` and a read of `self.x` for a variable with a setter or getter:
+// the function called directly, as for `x`, where GDScriptInstance::set() and
+// get() would call it by name with the value as it is. Else as
+// emit_own_member(); false, emitting nothing, where it does not apply.
+bool ScriptEmitter::emit_own_accessor(const IROp &p_op, bool p_set) {
+	const StringName name = text(p_op, "name");
+	const IRMember *member = nullptr;
+	for (const IRMember &candidate : ir.members) {
+		member = candidate.name == name ? &candidate : member;
+	}
+	const IRAddress &value = address(p_op, p_set ? "source" : "target");
+	const StringName accessor = member == nullptr ? StringName() : p_set ? member->setter : member->getter;
+	String check;
+	int unused_function;
+	if (address(p_op, p_set ? "target" : "source").mode != Address::SELF || accessor == StringName() || find_function(index, accessor, unused_function) < 0 ||
+			(p_set ? !sets_member_directly(*member, value, check) : type_to_text(value.type) != type_to_text(member->type))) {
+		return false;
+	}
+	const auto field = [](const char *p_key, IRField::Kind p_kind) {
+		IRField made;
+		made.key = p_key;
+		made.kind = p_kind;
+		return made;
+	};
+	IROp call;
+	call.op = "call_self";
+	call.line = p_op.line;
+	IRField target = field("target", IRField::ADDRESS);
+	IRField function_name = field("function", IRField::TEXT);
+	function_name.text = accessor;
+	IRField args = field("args", IRField::ADDRESS_LIST);
+	if (p_set) {
+		args.list.push_back(value);
+	} else {
+		target.address = value;
+	}
+	call.fields = { target, function_name, args };
+	line(vformat("if (%s%s) {", running_self(), check.is_empty() ? String() : " && " + check));
+	depth++;
+	const bool emitted = emit_resolved_call(call, index, "p_self", true);
+	depth--;
+	line("} else {");
+	depth++;
+	emit_named_lookup(p_op, p_set);
+	depth--;
+	line("}");
+	return emitted;
+}
+
+// The last op that uses temporary `p_temporary`, which the current op reads
+// a packed array or an Array of plain values into (`p_type`; or untyped, which
+// may hold one), where nothing up to it runs other code: the variable itself
+// serves as well as a copy, which would only count one more reference to the
+// same elements. In `r_checks`, what must hold as it runs: the temporaries it
+// writes are empty (releasing a value may run code), and an untyped variable
+// it reads an element of holds no object, whose script would give it (_get()).
+// -1 where that is not so.
+int ScriptEmitter::in_place_end(const IRAddress &p_temporary, const GDScriptDataType &p_type, Vector<String> &r_checks) {
+	if (coroutine || p_temporary.mode != Address::TEMPORARY || kind_of(p_temporary.type) != Kind::VARIANT || type_to_text(p_temporary.type) != type_to_text(p_type) ||
+			(p_type.has_type() && (!is_inert_type(p_type) || p_type.builtin_type < Variant::ARRAY))) {
+		return -1;
+	}
+	const auto is_it = [&](const IRAddress &p_address) { return p_address.mode == Address::TEMPORARY && p_address.slot == p_temporary.slot; };
+	const auto is_empty = [&](const IRAddress &p_address) {
+		if (!nil_temporaries.has(p_address.slot)) {
+			r_checks.push_back(vformat("gdnc::type_of(gdnc::as_variant(%s)) == Variant::NIL", read(p_address)));
+		}
+	};
+	is_empty(p_temporary);
+	HashSet<uint32_t> written;
+	int last = -1;
+	for (int i = current_op + 1; i < function->ops.size() && function->ops[i].line == op_line; i++) {
+		const IROp &op = function->ops[i];
+		const String name = op.op;
+		if (name == "clear_temporaries") {
+			return last;
+		}
+		bool used = false;
+		for (const IRField &field : op.fields) {
+			field.for_each_address([&](const IRAddress &p_address) { used = used || is_it(p_address); });
+		}
+		const bool shared_test = name == "jump_if_shared" || name == "end_jump_if_shared";
+		const bool writes_it = name == "set" && is_it(address(op, "target"));
+		// Only where the value is a copy, so never here: written back.
+		const bool writes_back = name == "set_named" && address(op, "target").mode == Address::SELF && is_it(address(op, "source"));
+		const bool reads = name == "get" || name == "binary_operator" || name == "unary_operator";
+		if (!(shared_test || writes_it || writes_back || reads) || (name == "jump_if_shared" && !used)) {
+			return -1;
+		}
+		if (reads) {
+			// Into a temporary that is empty, so nothing is released.
+			const IRAddress &target = address(op, "target");
+			if (target.mode != Address::TEMPORARY || is_it(target) || written.has(target.slot)) {
+				return -1;
+			}
+			if (kind_of(target.type) == Kind::VARIANT) {
+				is_empty(target);
+			}
+			written.insert(target.slot);
+			if (name == "binary_operator" && operator_runs_script(op)) {
+				return -1;
+			}
+		}
+		if (name == "get" && !is_it(address(op, "source"))) {
+			const IRAddress &base = address(op, "source");
+			if (!base.type.has_type() && (base.mode == Address::MEMBER || base.mode == Address::LOCAL_VARIABLE || base.mode == Address::FUNCTION_PARAMETER)) {
+				r_checks.push_back(vformat("gdnc::type_of(gdnc::as_variant(%s)) != Variant::OBJECT", read(base)));
+			} else if (base.type.kind != GDScriptDataType::BUILTIN || base.type.builtin_type == Variant::OBJECT) {
+				return -1;
+			}
+		}
+		if (used) {
+			last = i;
+		}
+	}
+	return -1;
+}
+
+// Reads `p_member` of `self` into `p_temporary` as a pointer to the variable
+// (in_place_end()), where `p_check` holds (none if empty) and the values are
+// of the types that needs; else as `p_copy` emits it. Returns false, emitting
+// nothing, where it does not apply.
+bool ScriptEmitter::emit_in_place(const IRAddress &p_temporary, const IRMember &p_member, const String &p_check, const std::function<void()> &p_copy) {
+	Vector<String> values;
+	const int last = in_place_end(p_temporary, p_member.type, values);
+	if (last < 0) {
+		return false;
+	}
+	const String pointer = vformat("in_place%d", current_op);
+	const String field = member_field("self", p_member);
+	Vector<String> checks;
+	if (!p_check.is_empty()) {
+		checks.push_back(p_check);
+	}
+	if (!p_member.type.has_type()) {
+		checks.push_back(vformat("gdnc::is_packed_array(gdnc::type_of(%s))", field));
+	}
+	checks.append_array(values);
+	// Declared, then set: a loop's `continue` may jump past it.
+	line(vformat("Variant *%s;", pointer));
+	if (checks.is_empty()) {
+		line(vformat("%s = &%s;", pointer, field));
+	} else {
+		line(vformat("if (%s) {", String(" && ").join(checks)));
+		line(vformat("\t%s = &%s;", pointer, field));
+		line("} else {");
+		depth++;
+		p_copy();
+		line(vformat("%s = &%s;", pointer, write(p_temporary)));
+		depth--;
+		line("}");
+	}
+	in_place[p_temporary.slot] = { pointer, last };
+	return true;
+}
+
 bool ScriptEmitter::emit_named(const IROp &p_op, bool p_set) {
 	if (const int script = script_index(address(p_op, p_set ? "target" : "source")); script >= 0) {
 		return emit_script_named(p_op, script, p_set);
@@ -361,7 +585,7 @@ bool ScriptEmitter::emit_named(const IROp &p_op, bool p_set) {
 // get_named/set_named on anything but a project script's own names: a
 // compiled instance's member, a value's, or an object's property.
 bool ScriptEmitter::emit_object_named(const IROp &p_op, bool p_set) {
-	if (emit_compiled_member(p_op, p_set)) {
+	if (emit_compiled_member(p_op, p_set) || emit_own_member(p_op, p_set) || emit_own_accessor(p_op, p_set)) {
 		return true;
 	}
 	if (!p_set && (emit_own_signal(p_op) || emit_own_method_callable(p_op))) {
@@ -372,11 +596,17 @@ bool ScriptEmitter::emit_object_named(const IROp &p_op, bool p_set) {
 	}
 	const String name = text(p_op, "name");
 	const IRAddress &object = address(p_op, p_set ? "target" : "source");
-	const StringName class_name = engine_class_of(object_type(object));
+	// The script's own object: no script it can have (other than one set
+	// since the function began) answers for its engine properties.
+	const bool own = object.mode == Address::SELF && !family_has_function(p_set ? "_set" : "_get");
+	const StringName class_name = own ? StringName(ir.native_base) : engine_class_of(object_type(object));
 	// A held RefCounted cannot have been freed. Keep validation for
 	// Nodes and for receivers without a statically known lifetime.
 	const bool held = class_name != StringName() && ClassDB::is_parent_class(class_name, StringName("RefCounted"));
 	String object_pointer = vformat("gdnc::%s(gdnc::as_variant(%s))", held ? "held_object" : "validated_object", read(object));
+	if (own) {
+		object_pointer = vformat("(%s ? self->owner.object() : nullptr)", running_self());
+	}
 	// A get and then a set of the same object on one line (`node.position
 	// += v`), with only native arithmetic between: the set reuses the
 	// object the get validated (an engine call), as nothing in between can
@@ -405,7 +635,7 @@ bool ScriptEmitter::emit_object_named(const IROp &p_op, bool p_set) {
 		object_pointer = vformat("(%s != nullptr ? %s : %s)", paired_object, paired_object, object_pointer);
 		paired_property_set = -1;
 	}
-	const bool direct = open_native_property(class_name, StringName(name), p_set, address(p_op, p_set ? "source" : "target"), object_pointer);
+	const bool direct = open_native_property(class_name, StringName(name), p_set, address(p_op, p_set ? "source" : "target"), object_pointer, own);
 	if (!paired.is_empty()) {
 		line(paired + " = nullptr;");
 	}
@@ -425,7 +655,7 @@ bool ScriptEmitter::emit_untyped_field(const IROp &p_op) {
 	const IRAddress &base = address(p_op, "source");
 	const IRAddress &target = address(p_op, "target");
 	const StringName name = text(p_op, "name");
-	if (object_type(base).has_type()) {
+	if (base.mode == Address::SELF || object_type(base).has_type()) {
 		return false; // A typed value's fields and properties have their own paths, an object's too.
 	}
 	const Kind target_kind = kind_of(target.type);
@@ -517,7 +747,7 @@ void ScriptEmitter::emit_named_lookup(const IROp &p_op, bool p_set) {
 	if (p_set) {
 		line(fail_runtime_or(vformat("gdnc::set_named_error(%s, %s, gdnc::as_variant(%s))", read(address(p_op, "target")), string_expr(message_name(name)), read(address(p_op, "source"))), ""));
 	} else {
-		line(fail_runtime_or(vformat("gdnc::get_named_error(gdnc::as_variant(%s), %s)", read(address(p_op, "source")), string_expr(message_name(name))), ""));
+		line(fail_runtime_or(vformat("gdnc::get_named_error(gdnc::as_variant(%s), %s)", read(address(p_op, "source")), string_expr(message_name(name))), failed_result(address(p_op, "target"), "value")));
 	}
 	depth--;
 	line("}");
@@ -557,7 +787,7 @@ bool ScriptEmitter::emit_own_signal(const IROp &p_op) {
 		const IROp &next = function->ops[current_op + 1];
 		if (next.op == StringName("await") && address(next, "operand").mode == Address::TEMPORARY &&
 				address(next, "operand").slot == target.slot) {
-			own_signal_awaits[current_op + 1] = name;
+			own_signal_awaits[current_op + 1] = current_op;
 			line(vformat("gdnc::clear(%s);", write(target)));
 			return true;
 		}
@@ -566,7 +796,7 @@ bool ScriptEmitter::emit_own_signal(const IROp &p_op) {
 	// (emit_own_signal_emit()), and the Signal is never built.
 	const int emit = own_signal_emit_call(current_op);
 	if (emit >= 0) {
-		own_signal_emits[emit] = name;
+		own_signal_emits[emit] = current_op;
 		return true;
 	}
 	emit_self_and_name(p_op, "object_signal", name);
@@ -625,7 +855,9 @@ int ScriptEmitter::own_signal_emit_call(int p_index) {
 	static const char *const BRANCHING[] = { "if", "else", "for", "while", "break", "continue", "and_", "or_", "ternary", "return", "await", "jump", "block", "match", "assert" };
 	for (int i = p_index + 1; i < function->ops.size(); i++) {
 		const IROp &op = function->ops[i];
-		if (op.op == StringName("call") && same(address(op, "base")) && text(op, "function") == "emit" && address(op, "target").mode == Address::NIL) {
+		// `self.told.emit()` is recorded as a method of a Signal, `told.emit()` as a call by name.
+		const bool typed = op.op == StringName("call_builtin_type");
+		if ((typed || op.op == StringName("call")) && same(address(op, "base")) && text(op, typed ? "method" : "function") == "emit" && address(op, "target").mode == Address::NIL) {
 			for (const IRAddress &arg : list(op, "args")) {
 				if (same(arg)) {
 					return -1;
@@ -650,17 +882,20 @@ int ScriptEmitter::own_signal_emit_call(int p_index) {
 // own_signal_emit_call() found it: Object.emit_signal(name, args) on the
 // owner, which, as Signal::emit() does, calls emit_signalp() with that
 // name and those arguments.
-bool ScriptEmitter::emit_own_signal_emit(const IROp &p_op, const StringName &p_signal) {
+// Freed, or with another script since the function began, the object is asked
+// for the signal by name (op `p_read`, which read it), as the interpreter does.
+bool ScriptEmitter::emit_own_signal_emit(const IROp &p_op, int p_read) {
 	const MethodBind *bind = ClassDB::get_method(StringName("Object"), StringName("emit_signal"));
 	if (bind == nullptr) {
 		return fail(p_op.line, "call of Object.emit_signal");
 	}
 	const Vector<IRAddress> &args = list(p_op, "args");
-	line("{");
+	const IROp &read_op = function->ops[p_read];
+	line(vformat("if (%s) {", running_self()));
 	depth++;
 	line(vformat("static gdnc::MethodBindCache cache = { \"Object\", \"emit_signal\", INT64_C(%d), nullptr };", (int64_t)bind->get_hash()));
 	Vector<String> pointers;
-	pointers.push_back(vformat("&gdnc::as_variant(%s)", cached_name(p_signal)));
+	pointers.push_back(vformat("&gdnc::as_variant(%s)", cached_name(text(read_op, "name"))));
 	for (int i = 0; i < args.size(); i++) {
 		pointers.push_back(variant_argument(args[i], i));
 	}
@@ -672,6 +907,11 @@ bool ScriptEmitter::emit_own_signal_emit(const IROp &p_op, const StringName &p_s
 	line(fail_runtime_or("error", ""));
 	depth--;
 	line("}");
+	depth--;
+	line("} else {");
+	depth++;
+	emit_named_lookup(read_op, false);
+	emit_dynamic_call(p_op, "emit");
 	depth--;
 	line("}");
 	return true;
@@ -705,15 +945,19 @@ bool ScriptEmitter::emit_own_method_callable(const IROp &p_op) {
 void ScriptEmitter::emit_self_and_name(const IROp &p_op, const char *p_function, const StringName &p_name) {
 	const IRAddress &target = address(p_op, "target");
 	const String call = vformat("gdnc::%s(self->owner.object(), %s, ", p_function, cached_name(p_name));
+	line(vformat("if (%s) {", running_self()));
+	depth++;
 	if (is_variant_variable(target) && target.mode != Address::MEMBER) {
 		line(call + write(target) + ");");
-		return;
+	} else {
+		line("gdnc::LocalVariant value;");
+		line(call + "value.get());");
+		line(store_variant(target, "value.get()"));
 	}
-	line("{");
+	depth--;
+	line("} else {");
 	depth++;
-	line("gdnc::LocalVariant value;");
-	line(call + "value.get());");
-	line(store_variant(target, "value.get()"));
+	emit_named_lookup(p_op, false); // Freed, or with another script.
 	depth--;
 	line("}");
 }

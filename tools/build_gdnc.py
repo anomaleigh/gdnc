@@ -102,6 +102,9 @@ def build():
         print("".join(LOG.read_text().splitlines(keepends=True)[-40:]), file=sys.stderr)
         return False
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    # A new file, not the old one written over: macOS kills a program whose
+    # file changed under a signature it has already read.
+    OUTPUT.unlink(missing_ok=True)
     shutil.copy2(SOURCE / "bin" / f"godot.{PLATFORM}.editor.{ARCH}{EXE}", OUTPUT)
     # Self-contained: its editor settings and caches stay in build/bin/editor_data
     # (tools/package_toolchain.py does the same in the toolchain).

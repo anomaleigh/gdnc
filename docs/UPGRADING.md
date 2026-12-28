@@ -204,11 +204,18 @@ On every upgrade, check that the analyser still loads preloads there and
 that no new `dependencies[...].insert()` bypasses the hook;
 `mirror_check.py` watches `get_full_script()` and `finish_compiling()`, and
 `res://gdnc/preload_order.gd` compares the order with an interpreted
-export. A preload whose loading may load the script itself (the scene
-whose root has it) stays loaded on first use (`keep_acyclic_preloads()`):
-GDScript takes the copy the outer load is filling, which the extension
-API lacks. Code that load runs may read the constant already
-(`gdnc::FirstUse`). `intern_resource()` then finds the resource by its path
+export. A file that leads back to the script (its own scene, or one whose
+script names its class; `mark_cyclic_preloads()`) loads with it too, unless
+a script that file needs is being loaded already: then on first use
+(`load_circle()`; `res://gdnc/preload_circle_*.gd`), as GDScript loads it
+then without that script, or takes the copy the outer load is filling, which
+the extension API lacks. A resource with the script that preloads it is
+always loaded on first use: GDScript loads it before that script is compiled,
+without an instance of it (`preload_circle_own_resource.gd`). Code that load runs may read the constant
+already (`gdnc::FirstUse`), and on a thread of the engine's pool a load finds
+only itself under way, not one around it: `load_quietly()` keeps its own list
+(`res://gdnc/preload_own_thread.gd`; `mirror_check.py` watches
+`ResourceLoader::_load_complete_inner()`). `intern_resource()` then finds the resource by its path
 in the engine's cache, where the binary loader puts it before setting its
 properties and the text loader only at the end: until then the read gives
 null, and the constant is made again at the next one. On every upgrade,
@@ -447,7 +454,10 @@ interpreter's prologue and its copy of the stack at an await;
 resumed coroutine that returns emits `completed` before its variables
 are released, and an await lists its frame before it connects the
 signal, as `OPCODE_AWAIT` lists its state first: once connected, a
-signal emitted on another thread may resume the frame at once. A
+signal emitted on another thread may resume the frame at once. The
+interpreter awaits no other class than its own, so a call from outside
+compiled code gets an interpreted state that waits for the compiled one
+(`gdnc::hand_out_state()`, `mod_script.gd`). A
 script's `reload()` cancels the waiting coroutines of its class and inner
 classes, newest first, as recompiling cancels them
 (`GDScript::cancel_pending_functions()`). A hand call of
@@ -524,6 +534,24 @@ on each type's constructor from its own type being a plain copy (an
 Array or Dictionary shared), as `Variant::_register_variant_constructors()`
 registers it. `mirror_check.py` watches that list; `cast_results.gd`
 covers it.
+
+**Calls within calls.** Godot ends a script function called more than
+`MAX_CALL_DEPTH` deep. Compiled code does too: on the frames debug builds
+keep (`gdnc::StackFrame::depth`), and in release builds by a count in the
+functions that may call themselves (`gdnc_recursion.cpp`).
+`mirror_check.py` watches the limit; `tests/conformance/gdnc/endless_recursion.gd`
+covers it.
+
+**Variables written through `self.`.** Godot's compiler records `self.x = v`
+as a lookup by name, which `gdnc_self_members.cpp` makes a plain write where
+`GDScriptInstance::set()` would store the value as it is: no setter or getter,
+and a value of the variable's type or, between bool, int and float, one it
+converts as an assignment does. `mirror_check.py` watches that function;
+`tests/conformance/gdnc/self_members.gd` covers it. Elsewhere, and for
+setters, getters, engine properties, engine methods and signals through
+`self.`, the emitter goes straight to what the lookup would find while
+`gdnc::is_running_self()` holds, and looks it up by name otherwise:
+`self_access.gd` and `self_gone.gd` cover it.
 
 **Calls by name on compiled objects.** In release builds, a call by name
 on a value holding an object with a compiled script calls the script's
@@ -746,7 +774,11 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   reports a null one that godot-cpp destroys (`phase3_check.py`,
   `extension`). `mirror_check.py`:
   `engine_array__ref`, `engine_array__unref`, `engine_dictionary__ref`,
-  `engine_nodepath_assign`. The check at start-up calls `duplicate()` by
+  `engine_nodepath_assign`. The engine's methods that resize the Array they are
+  given (`PtrToArgVectorFromArray`, for a `Vector<Variant>`, `Vector<RID>`
+  or `Vector<Plane>`) crash on null data: `declare_heap_result()` gives them
+  a made one, and `mirror_check.py` (`RESIZING_METHODS`,
+  `engine_vector_results.gd`) fails if the engine gains another. The check at start-up calls `duplicate()` by
   its hash, from the Array and Dictionary entries of `extension_api.json`.
 - **A StringName's text** (`name_characters()`, `assign_name_text()`,
   `find_name_string()`; `textual_constructors.gd`, `string_in.gd`): the

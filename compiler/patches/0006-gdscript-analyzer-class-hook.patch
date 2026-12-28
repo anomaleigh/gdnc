@@ -11,8 +11,9 @@ where they are missing; the compiled game then fails to load it, with
 those errors, wherever its engine lacks them. Every class check of the
 analyser goes through class_exists(). GDScript's globals also name every
 class (GDScriptLanguage::init()), so an identifier skips the global of a
-hidden class too, as a template, which has neither, does. While the hook
-is null, nothing changes.
+hidden class too, as a template, which has neither, does. A script that
+fails without the hidden classes has no constants to read, though this
+build has loaded it whole. While the hook is null, nothing changes.
 
 Applied only to GDNC's compiler build (tools/build_gdnc.py), never to the
 engine games run on.
@@ -28,7 +29,21 @@ engine games run on.
  		Variant constant = GDScriptLanguage::get_singleton()->get_any_global_constant(name);
  		p_identifier->type_constraint = type_from_variant(constant, p_identifier);
  		p_identifier->is_constant = true;
-@@ -6683,7 +6683,12 @@
+@@ -5450,6 +5450,13 @@
+ 	if (!is_base_value_reduced) {
+ 		return Variant();
+ 	}
++	if (class_hidden != nullptr) { // GDNC patch 0006: a script that fails without the class has no constants there.
++		const GDScript *base_script = Object::cast_to<GDScript>(base_value.get_validated_object());
++		Error err;
++		if (base_script != nullptr && GDScriptCache::has_parser(base_script->get_script_path()) && !GDScriptCache::get_parser(base_script->get_script_path(), GDScriptParserRef::EMPTY, err)->get_parser()->get_errors().is_empty()) {
++			return Variant();
++		}
++	}
+ 
+ 	if (p_subscript->is_attribute) {
+ 		bool is_valid = false;
+@@ -6683,7 +6690,12 @@
  	static_context = previous_static_context;
  }
  

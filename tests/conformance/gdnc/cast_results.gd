@@ -40,4 +40,20 @@ func test():
 		var again = list as Array
 		again = node as Node2D
 	node.free()
+	test_null_casts()
 	print("end")
+
+
+# A cast that finds no object: to a script class a plain null
+# (OPCODE_CAST_TO_SCRIPT), to an engine class the null object it was given.
+class Part extends Node:
+	var id := 3
+
+
+func test_null_casts() -> void:
+	var holder := Node.new()
+	var part := holder.get_node_or_null("missing") as Part
+	var node := holder.get_node_or_null("missing") as Node2D
+	var untyped = holder.get_node_or_null("missing") as Part
+	print(typeof(part), " ", typeof(node), " ", typeof(untyped))
+	holder.free()

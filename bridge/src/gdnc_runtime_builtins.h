@@ -219,6 +219,7 @@ inline godot::String str(const First &p_first, const Rest &...p_rest) {
 	((s += stringify(p_rest)), ...);
 	return s;
 }
+inline godot::String str() { return godot::String(); } // An error, reported in debug builds before the call.
 
 // max(), min(), clamp(), abs() and sign() with Variant parameters, given
 // ints and floats, as VariantUtilityFunctions computes them: comparisons

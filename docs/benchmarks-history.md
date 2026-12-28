@@ -5,6 +5,17 @@ all of release exports, with the work behind each change. Older full
 tables are summarised in [Figures over time](#figures-over-time-from-2026-12-01-2026-12-17)
 and kept whole in git history.
 
+## Objects freed in GDScript's order (2026-12-25)
+
+rc7 against rc6.10, `layout_bench.py` (five layouts, 45 pairs). A loop
+or `match` whose variables take stack slots that may still hold an object
+now frees it when GDScript does: `game_match` +4 %, `game_typed_loops` and
+`game_self_lambdas` +2 %. These are the cost of the right order, and each
+stays more than twice as fast as interpreted. `grit_build_text` (+4 %),
+`indexing`, `dynamic_calls` and the `dict_*` cases (about +2 %, up to 7 % in
+one layout) run the same instructions as before, at other addresses and
+stack offsets. The rest is unchanged.
+
 ## Numeric recurrences, container scans, helper calls and engine dispatch (2026-12-20)
 
 Integer recurrences interleave independent states; an untyped array built

@@ -59,6 +59,13 @@ class GDNCExportPlugin : public godot::EditorExportPlugin {
 	// Whether the current export compiles (the preset's option).
 	bool compiling() const;
 
+	// Whether the current export compiles and its files hold built-in
+	// scripts, which the build has just looked for. Only then does GDNC
+	// customize any: customizing resources, Godot follows one that leads
+	// back to itself without end, and the editor crashes
+	// (EditorExportPlatform::_export_customize_object()).
+	bool replaces_builtin_scripts() const;
+
 	// While a release web export whose game is linked into the engine runs:
 	// the template that holds both, which _get_export_options_overrides()
 	// gives Godot in place of the preset's.
@@ -104,8 +111,8 @@ public:
 	void _export_end() override;
 	void _export_file(const godot::String &p_path, const godot::String &p_type, const godot::PackedStringArray &p_features) override;
 
-	bool _begin_customize_scenes(const godot::Ref<godot::EditorExportPlatform> &p_platform, const godot::PackedStringArray &p_features) const override { return compiling(); }
-	bool _begin_customize_resources(const godot::Ref<godot::EditorExportPlatform> &p_platform, const godot::PackedStringArray &p_features) const override { return compiling(); }
+	bool _begin_customize_scenes(const godot::Ref<godot::EditorExportPlatform> &p_platform, const godot::PackedStringArray &p_features) const override { return replaces_builtin_scripts(); }
+	bool _begin_customize_resources(const godot::Ref<godot::EditorExportPlatform> &p_platform, const godot::PackedStringArray &p_features) const override { return replaces_builtin_scripts(); }
 	godot::Node *_customize_scene(godot::Node *p_scene, const godot::String &p_path) override;
 	godot::Ref<godot::Resource> _customize_resource(const godot::Ref<godot::Resource> &p_resource, const godot::String &p_path) override;
 	// The stand-ins depend on the files, which Godot's export cache already

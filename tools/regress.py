@@ -192,12 +192,18 @@ STEPS = [
     ("linux", "full", check("linux_check")),
     ("feature_map", "full", check("feature_map")),
     ("conformance_strip", "full", check("conformance", "--strip-names")),
+    # A project that keeps call stacks in release builds.
+    ("conformance_stacks", "full", check("conformance", "--release", "--verify", "--call-stacks")),
     # The web's loops, run in batches: here, pausing every few passes.
     ("conformance_batches", "full", check("conformance", "--release", "--verify", "--split-loops")),
     # The same random scripts every time: a new difference shows as a failure here.
     ("fuzz", "full", check("fuzz", "--seed", "1", "--count", "200")),
     ("fuzz_scripts", "full", check("fuzz", "--scripts", "--seed", "1", "--count", "60")),
+    # Seed 2 holds the project that found the endless load of 1.0.0-rc6.10.
+    ("fuzz_resources", "full", check("fuzz", "--resources", "--seed", "2", "--count", "40")),
+    ("fuzz_unloadable", "full", check("fuzz", "--unloadable", "--seed", "1", "--count", "40")),
     ("fuzz_failing", "full", check("fuzz", "--failing", "--seed", "1", "--count", "60")),
+    ("fuzz_lifetimes", "full", check("fuzz", "--lifetimes", "--seed", "1", "--count", "60")),
     ("fuzz-x86_32", "full", check("fuzz", "--seed", "1", "--count", "200", "--target", "linux-x86_32")),
     # 32-bit engines: their own layouts (the native paths' probes) and arm32's float maths (the inline set).
     # At the same time: each spends most of its time waiting on emulation.

@@ -1,0 +1,1 @@
+		instances.add(&instance->script_instance_list);

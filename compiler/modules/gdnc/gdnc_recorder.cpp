@@ -424,6 +424,7 @@ void GDNCRecordingGenerator::set_initial_line(int p_line) {
 
 void GDNCRecordingGenerator::write_newline(int p_line) {
 	line = p_line;
+	statement_begin = function.ops.size();
 	inner.write_newline(p_line);
 }
 
@@ -788,6 +789,21 @@ void GDNCRecordingGenerator::write_return(const Address &p_return_value, bool p_
 
 void GDNCRecordingGenerator::write_assert(const Address &p_test, const Address &p_message) {
 	record("assert", { field("test", p_test), field("message", p_message) });
+	// A release template's GDScript compiles nothing of the statement, so its
+	// condition and message do not run there: an `if` on the build around them.
+	IRField condition;
+	condition.key = "condition";
+	condition.kind = IRField::ADDRESS;
+	condition.address.mode = Address::CONSTANT;
+	condition.address.constant = true;
+	condition.address.type.kind = GDScriptDataType::BUILTIN;
+	condition.address.type.builtin_type = Variant::BOOL;
+	IROp begin;
+	begin.op = "if";
+	begin.line = line;
+	begin.fields = { condition, text_field("debug_only", flag(true)) };
+	function.ops.insert(statement_begin, begin);
+	record("endif", { text_field("debug_only", flag(true)) });
 	inner.write_assert(p_test, p_message);
 }
 

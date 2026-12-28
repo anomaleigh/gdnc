@@ -2391,8 +2391,12 @@ L1:
 	cset	w0, lo
 	ret
 
-== hot_ptrcall (23 instructions)
+== hot_ptrcall (29 instructions)
 	mov	x3, x2
+	adrp	x8, gdnc::wrong_class_kept@PAGE21
+	ldrb	w8, [x8] ; gdnc::wrong_class_kept@PAGEOFF12
+	cmp	w8, #0x1
+	b.eq	L2
 	ldr	w8, [x1]
 	ldr	x1, [x1, #0x10]
 	cmp	w8, #0x18
@@ -2416,6 +2420,9 @@ L1:
 	mov	x1, x9
 	mov	x2, #0x0
 	b	gdnc::ptrcall_method_bind(gdnc::MethodBindCache&, void*, void const**, void*)@BRANCH26
+L2:
+	mov	x2, #0x0
+	b	gdnc::ptrcall_checked(gdnc::MethodBindCache&, godot::Variant const&, void const**, void*)@BRANCH26
 
 == hot_compare_literal (108 instructions)
 	stp	x24, x23, [sp, #-0x40]!

@@ -44,6 +44,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pck_ls  # noqa: E402
 from package_toolchain import package  # noqa: E402
 from spike1_check import EXPORTS, CheckFailed, app_binary, expect_no_sources, export, remove_exports  # noqa: E402
 
@@ -202,9 +203,8 @@ def interpreted_presets(original):
 
 def expect_sources(pck):
     """Fail unless the exported pack ``pck`` holds GDScript: an interpreted export left compiled would be timed against itself."""
-    listing = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "pck_ls.py"), str(pck)], capture_output=True, text=True)
-    if not any(entry.endswith((".gd", ".gdc")) for entry in listing.stdout.splitlines()):
-        raise CheckFailed(f"the interpreted export holds no GDScript: it was compiled\n{listing.stdout}{listing.stderr}")
+    if not pck_ls.script_sources(pck):
+        raise CheckFailed(f"the interpreted export holds no GDScript: it was compiled\n{pck_ls.list_entries(pck)}")
 
 
 def symbol_folders(game):

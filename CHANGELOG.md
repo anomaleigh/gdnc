@@ -5,6 +5,184 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc7 for Godot 4.8 (2026-12-28)
+
+### Fixed
+
+- **A mod can await the game's coroutines**: `await item.open()` in a mod went
+  on at once with an object as the result, where the function waits. The
+  same went for static functions, lambdas and other Callables given to a mod.
+- **A release build finds the methods the engine calls on any object**: a
+  script's own `get_rid()` (its object used as a RID), `_set_text()` (text
+  typed into a Control with the focus) and `get_meshes()` (a `VoxelGI` being
+  baked) were not called in a release build, whose names are stripped.
+- **A release build no longer crashes after a script error** on a value of a
+  built-in type: with a null `enemy`, `enemy.items.has("key")` used the null
+  as a Dictionary. The step now gives an empty one, after the error. The same
+  for a new variable: `var items: Array = enemy.items`. Godot's own release
+  build can crash there.
+- **A failed cast no longer ends the function in a release build**: after
+  `null as Array` or `5 as Enemy` the rest of the function was skipped, where
+  Godot's release build goes on. It now goes on too, after the error.
+- **`str` used as a value no longer gives broken strings**: `",".join(
+  numbers.map(str))`, or `var to_text := str` and `to_text.call(5)`, gave
+  values that crashed the game when used, in debug and release builds.
+- **A release build no longer waits forever for a signal of null**: after
+  `await enemy.died` with a null `enemy`, the rest of the function never ran.
+  It now goes on after the error, as in Godot.
+- **A project with an empty `str()` in a script exports again**: the C++ made
+  from it did not compile. As in Godot, the line now reports an error when it
+  runs.
+- **A script's `resource_path` is its file again** where the script has a
+  constant or static variable of that name. The same for its other names that
+  are also members of Godot's `Script`, such as `resource_name`.
+- **`Animation.method_track_get_params()` no longer crashes the game**, in
+  debug and release builds. Reported by frozenwill (#17).
+- **Resources in a static list load when their own script uses the list**:
+  with `static var items: Array[Item] = [load("a.tres"), ...]` in a script
+  that `item.gd` preloads, each of them failed to load ("Can't load
+  dependency"). Reported by dmsmaxim, with a fix (#18).
+- **A constant Array or Dictionary typed with an engine class keeps its
+  type**: `const NONE: Dictionary[String, Material]` was refused by a
+  parameter of that type. Reported by dmsmaxim, with the fix (#18).
+- **An engine method called on an object of the wrong class no longer crashes
+  a release build**: after `var node: Node = made` with an object that is no
+  `Node`, which GDNC reports there, `node.queue_free()` used it as one. The
+  call is now refused, with an error. The same for `free()` of a `RefCounted`,
+  which was deleted while still in use. Godot's own release build can crash
+  at both.
+- **An error printed while a value is converted now names its line**: with
+  `return value` in a function returning a `Color` and a text that names no
+  colour, the backtrace said line 0, or the line before.
+- **Calling a function of a freed object no longer crashes the game**, as in
+  an `_exit_tree()` that calls an autoload while the game closes: it reports
+  the error and goes on. The same for a second `free()` and a loop over a
+  freed object. Godot checks these only with a debugger attached.
+- **A freed object given to the engine** (`parent.add_child(freed)`,
+  `node.owner = freed`) is no longer read: the engine gets null, and the
+  script the error. It could crash or corrupt memory, as in Godot. One given
+  as a RID gives an empty RID, and one freed by the loop over it ends the loop.
+- **A resource loaded with `ResourceLoader.load_threaded_request()` no
+  longer crashes the game** when its script preloads another resource with
+  that same script and a setter reads it: the preload was loaded again,
+  inside itself, without end.
+- **A static variable made from a preloaded scene** (`static var pool =
+  [SCENE.instantiate()]`) is no longer sometimes empty when the script is
+  loaded with `load_threaded_request()` and the scene uses that script: a
+  busy computer could set it before the scene had loaded.
+- **A script's preloaded resource loads before its static variables are set**
+  also where the resource's script is waiting for that script to load.
+- **A base script that names a script extending it, and preloads its own
+  scene**, has its static variables set before the scene's resources are
+  made, as in Godot: such a resource read them empty as it loaded.
+- **A scene whose script preloads the scene itself stays loaded**, as in
+  Godot: loading it again read its file again until the script used the
+  constant, and lost the changes the game had made to the scene's resources.
+- **A preloaded scene whose scripts use the script that preloads it loads
+  with that script**, as in GDScript, instead of at its first use, where it
+  could cause a hitch: an enemy that preloads its bullet, whose script tests
+  `is Enemy`, or a bullet script that preloads its own scene.
+- **A parameter's default value of another type than the parameter is
+  converted**, as in GDScript: `func delete(rows: PackedInt32Array = [1, 2])`
+  called without its argument got an empty array in a release build, and an
+  error in a debug build. The same went for the other types GDScript converts
+  by itself, such as an Array default for any packed array, or a String made
+  by a call for a StringName.
+- **Objects are freed in the same order as in GDScript** when a function
+  returns, an instance goes, a lambda or a waiting coroutine is dropped, and
+  within a statement or when a later variable takes a finished loop's place. Code
+  that runs as an object is freed (`NOTIFICATION_PREDELETE`) could run in the
+  opposite order, and so find an object it uses already gone.
+- **Objects held by static variables are told when the game quits**: their
+  `NOTIFICATION_PREDELETE` code never ran then. Objects left in a reference
+  cycle now lose their scripts in GDScript's order too.
+- **`null as SomeScript` gives `null`** where the value was an empty object:
+  `typeof()` gave `TYPE_OBJECT` for it. Casting a value that is no object to a
+  script's class now gives GDScript's own error message.
+- **A value put in a typed array or dictionary it does not fit is named in
+  full in the error**, as in GDScript: `Array[String]` or
+  `RefCounted (enemy.gd)`, where it said `Array` or `Object`.
+- **A script error in a class with a name says so**, as in GDScript:
+  `at: Enemy.hit (res://enemy.gd:12)`, in the output and the editor's error
+  list. It gave the function's name alone.
+- **An error while a default value is worked out names the function's line**
+  in its backtrace, and `get_stack()` does; both said line 0.
+- **A game that finds its scripts by listing a folder** (`DirAccess`) finds
+  and loads them, as Dialogic does its text and portrait animations: the
+  export left out the `.gdc` files such code looks for. Each is now there
+  under its usual name, with no code in it.
+- **A script that cannot load in an exported game has no functions there**, as
+  in GDScript. One that names an editor class (`EditorInterface`), as many
+  add-ons' scripts do, does not load in a game; other scripts could still call
+  its static functions and use its static variables and inner classes, where
+  GDScript reports an error. A script that extends such a script now gives
+  GDScript's own error too.
+  The scenes and resources such a script preloads are loaded before it fails,
+  as in GDScript, with the code and errors of their own scripts.
+  A script that extends one naming itself (as most with a `class_name` do)
+  fails with it too; it stayed usable.
+  Its errors are all there now: one was left out where a script used a
+  constant list or dictionary made from such a script's constants.
+- **`assert()` runs nothing in a release build**, as in GDScript. GDNC left out
+  the test alone: a call in the condition or the message still ran, as in
+  `assert(map.add_monster(player))`, and cost its time.
+- **Exporting a project with a resource that leads back to itself no longer
+  crashes the editor**, as Pixelorama's panel layouts do, whose halves know
+  the layout they are in. Godot follows such a resource without end when an
+  export plugin looks through resources, which GDNC did in every export. It
+  now does so only in a project with built-in scripts, to replace them.
+- **A function that calls itself without end no longer crashes the game**: it
+  stops at 2048 calls within each other, as in GDScript, with GDScript's
+  "Stack overflow" error in a debug build.
+- **A script printed or made a String reads as in GDScript**,
+  `(res://enemy.gd):<GDScript#123>`: code that looks for `<GDScript#`, as the
+  Gut add-on does, took a compiled script for something else.
+- **Asking a script value about signals no longer crashes the game**:
+  `some_script.has_signal("x")`, `get_signal_list()` and connecting to a
+  signal it does not have.
+- A script value made a String was now and then empty; its `get_script()` was
+  a null object rather than null; and `set_script(null)` on it stopped calls
+  of its static functions by name.
+- **Writing a variable through `self.` is as fast as writing it alone** in a
+  loop such as `self.buffer[i] = self.buffer[i] * 0.5`, now up to nine times
+  as fast as before. Each write looked the variable up by name. After a call,
+  which may free the object or give it another script, a check takes the
+  lookup's place. Packed arrays and typed arrays of plain values are changed
+  in place, also ones in an untyped variable, instead of through a second
+  reference to them. Reported and measured by qpeq (github,
+  [#16](https://github.com/anomaleigh/gdnc/issues/16)).
+- **The rest of what `self.` reaches costs about what it does without it**:
+  variables with a setter or getter, the engine's own properties and methods
+  (`self.rotation = 0.5`, `self.set_z_index(1)`), signals
+  (`self.hit.emit()`). Writing a Dictionary's key by name (`stats.hp = 5`)
+  is faster too.
+- **A function that goes on after its own object is freed** reports GDScript's
+  error at `self.some_signal`, `self.some_method`, `await self.some_signal`
+  or `self` given to a call, instead of reading freed memory.
+- **A preloaded resource passed where an RID is wanted compiles**, as in
+  `RenderingServer.canvas_item_add_texture_rect(item, rect, ICON)`: GDNC
+  refused the script ("unsupported constant of type RID").
+- **`free()` called by a script on its own object compiles**: GDNC refused a
+  script calling it by that name alone.
+- **A function that gives its own object another script** (`set_script()`)
+  and then calls one of its functions by name calls the new script's, as in
+  GDScript, or reports that it has none. It called the old one's.
+- **A parameter written over no longer frees the object the caller passed**
+  before the call ends, where the caller made it for the call: `f(Item.new())`.
+- **A signal of a script or another constant object** (`Signal(MyScript,
+  "grabbed")`, the usual way to make a static signal) compiles. It failed
+  the export with "unsupported constant of type Signal".
+- **Endless recursion through a constant Callable** (`Callable(MyScript,
+  "go").call()` inside `go()`) reports the error in a release build, as
+  other recursion does. It crashed.
+- **A project with an empty built-in script exports**: a scene or resource
+  that names a built-in script without any code, which the editor can leave
+  behind, failed the export with "cannot load the built-in script". Godot
+  ignores such a script, and now GDNC does.
+- **A project with templates for new scripts** in `script_templates` exports:
+  the template (`extends _BASE_`) failed the export, as no script can.
+- **A failed export shows Godot's error first**, not only where it is.
+
 ## 1.0.0-rc6.10 for Godot 4.8 (2026-12-25)
 
 ### Fixed

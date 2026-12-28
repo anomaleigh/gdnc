@@ -79,6 +79,13 @@
 # (`body.position` in a collision handler): Object::get() and set() ask
 # the node's script for _get() and _set() first.
 #
+# game_self_members is a particle step whose arrays, counters, vector and
+# variable with a setter are reached through `self.`, as many write every
+# variable of a script, one array untyped.
+#
+# game_recursion walks a grid and a tree of pieces with functions that call
+# themselves, as pathfinding, flood fills and a board game's search do.
+#
 # game_text_arguments passes String and StringName constants to helper
 # functions, as games name items, states and animations in calls.
 #
@@ -265,6 +272,10 @@ func run_all() -> void:
 	report("game_grid", game_grid(N), start)
 	start = Time.get_ticks_usec()
 	report("game_packed", game_packed(N), start)
+	start = Time.get_ticks_usec()
+	report("game_self_members", Swarm.new().game_self_members(N), start)
+	start = Time.get_ticks_usec()
+	report("game_recursion", game_recursion(N), start)
 	start = Time.get_ticks_usec()
 	report("game_names", game_names(N), start)
 	start = Time.get_ticks_usec()
@@ -789,6 +800,75 @@ func game_packed(n: int) -> float:
 		flags[j] = (flags[j] + 1) & 255
 		total += flags[j]
 	return total
+
+
+func game_recursion(n: int) -> int:
+	var total := 0
+	for i in range(n / 262144):
+		total += search(12, i)
+		var cells := PackedByteArray()
+		cells.resize(32 * 32)
+		total += flood(cells, i & 31, 5)
+		total += flood_fill(cells, 40)
+	return total
+
+
+# A two-way search to `depth`, its score a plain number.
+func search(depth: int, score: int) -> int:
+	if depth == 0:
+		return score & 7
+	return maxi(search(depth - 1, score * 3 + 1), -search(depth - 1, score + depth))
+
+
+func flood(cells: PackedByteArray, x: int, y: int) -> int:
+	return cells[y * 32 + x] + (flood(cells, x - 1, y) if x > 0 else 0)
+
+
+func flood_fill(cells: PackedByteArray, left: int) -> int:
+	if left == 0:
+		return cells.size()
+	return flood_fill(cells, left - 1) + 1
+
+
+# A simulation step written through `self.`: elements, a sum, a vector's
+# part and an untyped count, in a loop with no call and in one with.
+class Swarm:
+	extends RefCounted
+	var speeds := PackedFloat32Array()
+	var heights := PackedFloat32Array()
+	var drift := Vector2(0.5, 0.25)
+	var energy := 0.0
+	var steps = 0
+	var trail = PackedFloat32Array()
+	var health := 100.0:
+		set(value):
+			health = maxf(value, 0.0)
+
+	func game_self_members(n: int) -> float:
+		self.speeds.resize(1024)
+		self.heights.resize(1024)
+		self.trail.resize(1024)
+		for i in 1024:
+			self.speeds[i] = i * 0.5
+		for pass_ in range(n / 65536):
+			self.step(1024)
+		for i in range(n / 128):
+			self.settle(i & 1023)
+			self.drift.x += 0.5
+			self.energy += self.drift.x
+			self.steps += 1
+			self.trail[i & 1023] += self.drift.x
+			self.health -= 0.001
+		return self.energy + self.steps + self.trail[7] + self.health
+
+	func step(count: int) -> void:
+		for i in count:
+			self.speeds[i] = self.speeds[i] * 0.98 + 0.25
+			self.heights[i] += self.speeds[i] * 0.016
+			self.energy += self.heights[i]
+
+	func settle(i: int) -> void:
+		self.heights[i] = 0.0
 
 
 # States and names compared as a state machine compares them: typed

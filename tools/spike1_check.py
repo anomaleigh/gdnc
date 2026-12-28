@@ -24,6 +24,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pck_ls  # noqa: E402
+
 REPO = Path(__file__).resolve().parent.parent
 PROJECT = REPO / "tests" / "projects" / "spike1"
 BRIDGE = REPO / "bridge"
@@ -220,21 +222,21 @@ def export(preset, app, project=PROJECT, release=False):
     return result
 
 
-def expect_no_sources(pck, main_scene=True, remaps=True):
-    """Fail if the exported pack ``pck`` contains a GDScript source (a .gd or .gdc file, or a built-in script's), lists no script as .gd.remap (with ``remaps``), or (with ``main_scene``) lacks main.tscn."""
+def expect_no_sources(pck, main_scene=True, listed=True):
+    """Fail if the exported pack ``pck`` contains a GDScript source (a .gd or .gdc file's, or a built-in script's), lists no script (with ``listed``), or (with ``main_scene``) lacks main.tscn."""
     listing = run([sys.executable, str(REPO / "tools" / "pck_ls.py"), str(pck)])
     if listing.returncode != 0:
         raise CheckFailed(f"pck_ls failed\n{listing.stderr}")
     entries = listing.stdout.splitlines()
-    sources = [entry for entry in entries if entry.endswith((".gd", ".gdc"))]
+    sources = pck_ls.script_sources(pck)
     if sources:
         raise CheckFailed("export contains GDScript sources: " + ", ".join(sources))
     # A built-in script's source, in a text or binary scene or resource.
     if b"script/source" in Path(pck).read_bytes():
         raise CheckFailed("export contains the source of a built-in script")
-    # As GDScript's export does, each script is listed as `x.gd.remap` (here back to itself).
-    if remaps and not any(entry.endswith(".gd.remap") for entry in entries):
-        raise CheckFailed("export lists no compiled script as .gd.remap")
+    # As in GDScript's export, each script has a file (here one with no source in it).
+    if listed and not any(entry.endswith((".gd", ".gdc")) for entry in entries):
+        raise CheckFailed("export lists no compiled script")
     if main_scene and not any("main.tscn" in entry for entry in entries):
         raise CheckFailed("pck listing looks wrong (no main scene):\n" + listing.stdout)
 
@@ -245,8 +247,8 @@ def check_no_sources():
     pck = next(APP.glob("Contents/Resources/*.pck"), None)
     if pck is None:
         raise CheckFailed(f"no .pck found in {APP}/Contents/Resources")
-    # This export leaves the scripts out with a filter (the export plugin does not compile), so no remaps.
-    expect_no_sources(pck, remaps=False)
+    # This export leaves the scripts out with a filter (the export plugin does not compile), so none is listed.
+    expect_no_sources(pck, listed=False)
     print("PASS no-sources")
 
 

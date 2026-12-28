@@ -22,11 +22,21 @@ using namespace godot;
 
 namespace gdnc {
 
+// GDScript's local name of a class (GDScript::local_name): its class_name, or
+// an inner class's name; empty if it has none.
+static String local_name(const ClassInfo *p_info) {
+	if (p_info->global_name[0] != '\0') {
+		return String::utf8(p_info->global_name);
+	}
+	const String path = String::utf8(p_info->path);
+	return script_path_of(path) != path ? path.get_slice("::", path.get_slice_count("::") - 1) : String();
+}
+
 void runtime_error(const char *p_path, int p_line, const String &p_message) {
 	// The error's own frame on the error's line, for the backtrace printed
 	// with it: compiled code stores the line only before calling out
 	// (GDNC_CALL_LINE), where the interpreter's OPCODE_LINE stores every one.
-	StackFrame *frame = stack_level(0);
+	StackFrame *frame = stack_top;
 	if (frame != nullptr) {
 		frame->line = p_line;
 	}
@@ -34,7 +44,12 @@ void runtime_error(const char *p_path, int p_line, const String &p_message) {
 	// As the interpreter reports a runtime error (the end of
 	// GDScriptFunction::call(), gdscript_vm.cpp): a script error at the
 	// function and line, then a stop in the debugger, which cannot continue.
-	gdextension_interface::print_script_error(p_message.utf8().get_data(), frame != nullptr ? frame->function.name : "", p_path, p_line, false);
+	String function;
+	if (frame != nullptr) {
+		const String name = local_name(static_cast<DebugFrame *>(frame)->class_info);
+		function = (name.is_empty() ? name : name + String(".")) + String::utf8(frame->function.name);
+	}
+	gdextension_interface::print_script_error(p_message.utf8().get_data(), function.utf8().get_data(), p_path, p_line, false);
 	if (debugger_active) {
 		GDNCLanguage::get_singleton()->debug_break(p_message, false);
 	}
@@ -43,17 +58,18 @@ void runtime_error(const char *p_path, int p_line, const String &p_message) {
 #endif
 }
 
+void stack_overflow(const char *p_path, int p_line) {
+	runtime_error(p_path, p_line, "Stack overflow. Check for infinite recursion in your script.");
+}
+
 String script_debug_name(const Object *p_script) {
 	const GDNCScript *compiled = Object::cast_to<GDNCScript>(p_script);
 	if (compiled != nullptr && compiled->get_compiled_class() != nullptr) {
-		// GDScript's local name (the class_name, or an inner class's name),
-		// else the file name of its path.
+		// Its local name, else the file name of its path: `x.gdc` if loaded so.
 		const ClassInfo *info = compiled->get_compiled_class()->info;
-		if (info->global_name[0] != '\0') {
-			return String::utf8(info->global_name);
-		}
-		const String path = String::utf8(info->path);
-		return script_path_of(path) != path ? path.get_slice("::", path.get_slice_count("::") - 1) : path.get_file();
+		const String name = local_name(info);
+		const String loaded = compiled->get_path();
+		return !name.is_empty() ? name : (loaded.get_extension() == "gdc" ? loaded : String::utf8(info->path)).get_file();
 	}
 	// shortcut: an interpreted GDScript (a mod's) is named by its global
 	// name or file, as other scripts are; for its inner classes GDScript uses
@@ -371,7 +387,7 @@ String container_type_error(const Variant &p_value, const String &p_expected, bo
 	}
 	const bool is_array = p_expected.begins_with("Array");
 	if (type_of(p_value) != (is_array ? Variant::ARRAY : Variant::DICTIONARY)) {
-		return vformat(R"(Trying to assign a value of type "%s" to a variable of type "%s".)", Variant::get_type_name(type_of(p_value)), p_expected);
+		return vformat(R"(Trying to assign a value of type "%s" to a variable of type "%s".)", debug_type_name(p_value), p_expected);
 	}
 	return vformat(R"(Trying to assign %s of type "%s" to a variable of type "%s".)", is_array ? "an array" : "a dictionary", debug_type_name(p_value), p_expected);
 }

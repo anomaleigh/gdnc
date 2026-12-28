@@ -1,0 +1,2 @@
+class_name PreloadOrderNamed_base_by
+extends PreloadOrderNamed_base

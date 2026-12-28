@@ -30,6 +30,13 @@ void fn0_add_native(void *p_self, int64_t p0, gdnc::NativeResult<int64_t> *r_ret
 	gdnc::DebugFrame gdnc_frame(debug_fn0_add, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
 #endif
+#ifdef DEBUG_ENABLED
+	if (unlikely(gdnc_frame.too_deep())) {
+		gdnc::stack_overflow(SCRIPT_PATH, 8);
+		gdnc::assign(*r_ret, static_cast<int64_t>(0));
+		return;
+	}
+#endif
 	// L9: total += n
 	GDNC_LINE(9, gdnc_frame.snapshot("n", gdnc::debug_value(p0)));
 	// binary_operator
@@ -73,6 +80,13 @@ void fn1_implicit_new(void *p_self, const Variant *const *p_args, GDExtensionInt
 #ifdef DEBUG_ENABLED
 	gdnc::DebugFrame gdnc_frame(debug_fn1_implicit_new, &class_info, self, self != nullptr ? self->owner.object() : nullptr);
 	const bool gdnc_debugging = gdnc::debugger_active;
+#endif
+#ifdef DEBUG_ENABLED
+	if (unlikely(gdnc_frame.too_deep())) {
+		gdnc::stack_overflow(SCRIPT_PATH, 0);
+		gdnc::clear(*r_ret);
+		return;
+	}
 #endif
 	// L5: var total := 0
 	GDNC_ENGINE_LINE(5, gdnc_frame.snapshot(""));

@@ -1610,7 +1610,7 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 		line(vformat("if (!gdnc::construct_scalar(gdnc::as_variant(%s), value, error)) {", read(args[0])));
 		depth++;
 		// Release: OPCODE_CONSTRUCT goes on, its target as it was.
-		line(fail_runtime_or("error", ""));
+		line(fail_runtime_or("error", failed_read_release(target)));
 		depth--;
 		line("} else {");
 		depth++;
@@ -1624,7 +1624,7 @@ bool ScriptEmitter::emit_construct(const IROp &p_op) {
 		line(vformat("if (!gdnc::construct_call(%s, %s, %d, ret, error)) {", type_enum(type), arguments, args.size()));
 		depth++;
 		// Release: OPCODE_CONSTRUCT goes on, its target as it was.
-		line(fail_runtime_or("error", ""));
+		line(fail_runtime_or("error", failed_read_release(target)));
 		depth--;
 		line("} else {");
 		depth++;

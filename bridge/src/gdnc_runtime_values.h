@@ -233,6 +233,12 @@ inline godot::Variant::Type type_of(const godot::Variant &p_value) {
 	return godot::Variant::Type(type);
 }
 
+inline void hand_out_state(godot::Variant &r_value) {
+	if (unlikely(type_of(r_value) == godot::Variant::OBJECT)) {
+		hand_out_object(r_value);
+	}
+}
+
 // The types for which Variant::needs_deinit is false: nil, bool, int, float,
 // Vector2/2i/3/3i/4/4i, Rect2/2i, Plane, Quaternion, Color and RID.
 inline bool is_trivial(godot::Variant::Type p_type) {
@@ -296,6 +302,7 @@ inline GDExtensionObjectPtr held_object(const godot::Variant &p_value) {
 // (OPCODE_CALL_METHOD_BIND and OPCODE_CALL_METHOD_BIND_VALIDATED_RETURN in
 // gdscript_vm.cpp), so calling a method on a freed object is undefined
 // behaviour there in both. Null for null, which is reported.
+// Once `wrong_class_kept`, checked_receiver() instead.
 inline GDExtensionObjectPtr call_receiver(const godot::Variant &p_base) {
 #ifdef DEBUG_ENABLED
 	return held_object(p_base);
@@ -323,6 +330,11 @@ inline bool ptrcall_cached(MethodBindCache &p_cache, GDExtensionObjectPtr p_obje
 // Self properties already have a raw owner. Other receivers must pass
 // the normal lifetime check before taking the same cached path.
 inline bool ptrcall_method_bind(MethodBindCache &p_cache, const godot::Variant &p_base, const void **p_args, void *r_ret) {
+#ifndef DEBUG_ENABLED
+	if (wrong_class_kept.load(std::memory_order_relaxed)) [[unlikely]] {
+		return ptrcall_checked(p_cache, p_base, p_args, r_ret); // A tail call, so the usual path saves no registers for it.
+	}
+#endif
 	return ptrcall_cached(p_cache, call_receiver(p_base), p_args, r_ret);
 }
 
@@ -361,7 +373,7 @@ inline bool direct_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base,
 		if (offset >= 0) {
 			const void *script;
 			std::memcpy(&script, static_cast<const uint8_t *>(p_base) + offset, sizeof(script));
-			if (script == nullptr && is_of_class(p_cache.receiver, p_cache.accessor.class_name, p_base)) {
+			if (script == nullptr && is_of_class(p_cache.accessor.receiver, p_cache.accessor.class_name, p_base)) {
 				return true;
 			}
 		}
@@ -401,6 +413,44 @@ inline bool set_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_
 	}
 	const void *args[] = { &p_index, p_value };
 	godot::gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_base, args, nullptr);
+	return true;
+}
+
+// The same for the object of the running function, whose class and script the
+// caller knows (is_running_self()), with no _get or _set: `p_owner` is null
+// where it is no longer that.
+inline bool own_property(PropertyCache &p_cache, GDExtensionObjectPtr p_owner, bool p_set) {
+	return p_owner != nullptr && (p_cache.direct.load(std::memory_order_acquire) == 1 || resolve_property_access(p_cache, p_owner, p_set));
+}
+inline bool get_own_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_owner, void *r_value) {
+	if (!own_property(p_cache, p_owner, false)) {
+		return false;
+	}
+	godot::gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_owner, nullptr, r_value);
+	return true;
+}
+inline bool get_own_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_owner, int64_t p_index, void *r_value) {
+	if (!own_property(p_cache, p_owner, false)) {
+		return false;
+	}
+	const void *args[] = { &p_index };
+	godot::gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_owner, args, r_value);
+	return true;
+}
+inline bool set_own_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_owner, const void *p_value) {
+	if (!own_property(p_cache, p_owner, true)) {
+		return false;
+	}
+	const void *args[] = { p_value };
+	godot::gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_owner, args, nullptr);
+	return true;
+}
+inline bool set_own_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_owner, int64_t p_index, const void *p_value) {
+	if (!own_property(p_cache, p_owner, true)) {
+		return false;
+	}
+	const void *args[] = { &p_index, p_value };
+	godot::gdextension_interface::object_method_bind_ptrcall(p_cache.accessor.method_bind(), p_owner, args, nullptr);
 	return true;
 }
 
@@ -481,11 +531,68 @@ inline InstanceHead *compiled_head(const godot::Variant &p_value) {
 	return object != nullptr ? native_instance_head(object, offset) : nullptr;
 }
 
-// call_member_named() on the compiled script instance of the object
-// `p_base` holds; false where there is none.
+// Before a call the engine makes on `p_base`: true, with the error, where it
+// holds null or a freed object. Variant::callp() looks for a freed one only
+// with a debugger attached, and otherwise calls into its freed memory.
+inline bool refuse_freed(const godot::Variant &p_base, GDExtensionCallError &r_error) {
+	if (type_of(p_base) != godot::Variant::OBJECT || held_object(p_base) != nullptr) [[likely]] {
+		return false;
+	}
+	r_error.error = GDEXTENSION_CALL_ERROR_INSTANCE_IS_NULL;
+	return true;
+}
+
+// The same before free(), which a RefCounted refuses: Object::callp() tests
+// for one in debug builds only (and says so itself), and else deletes it
+// while others hold it.
+inline bool refuse_free(const godot::Variant &p_base, GDExtensionCallError &r_error) {
+	if (refuse_freed(p_base, r_error)) {
+		return true;
+	}
+#ifndef DEBUG_ENABLED
+	if (is_ref_counted(p_base)) {
+		r_error.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD; // As Object::callp().
+		return true;
+	}
+#endif
+	return false;
+}
+
+// call_member_named() on `p_head`, compiled_head() of `p_base`; false where
+// there is none and the engine can make the call (refuse_freed()).
+inline bool call_named(InstanceHead *p_head, const godot::Variant &p_base, const godot::StringName &p_name, const godot::Variant **p_args, int p_argument_count, godot::Variant &r_return, GDExtensionCallError &r_error) {
+	return p_head != nullptr ? call_member_named(p_head, p_name, p_args, p_argument_count, r_return, r_error) : refuse_freed(p_base, r_error);
+}
+// The same, looking the object up once for both.
 inline bool call_named(const godot::Variant &p_base, const godot::StringName &p_name, const godot::Variant **p_args, int p_argument_count, godot::Variant &r_return, GDExtensionCallError &r_error) {
-	InstanceHead *head = compiled_head(p_base);
+	if (type_of(p_base) != godot::Variant::OBJECT) {
+		return false;
+	}
+	const GDExtensionObjectPtr object = held_object(p_base);
+	if (object == nullptr) [[unlikely]] {
+		r_error.error = GDEXTENSION_CALL_ERROR_INSTANCE_IS_NULL;
+		return true;
+	}
+	const int32_t offset = instance_lookup.script_instance_offset.load(std::memory_order_acquire);
+	InstanceHead *head = offset < 0 ? nullptr : native_instance_head(object, offset);
 	return head != nullptr && call_member_named(head, p_name, p_args, p_argument_count, r_return, r_error);
+}
+
+inline bool has_freed(const godot::Variant *const *p_args, int p_argc) {
+	for (int i = 0; i < p_argc; i++) {
+		if (is_freed(*p_args[i])) [[unlikely]] {
+			return true;
+		}
+	}
+	return false;
+}
+
+inline void call_engine(godot::Variant &p_base, const godot::StringName &p_method, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error) {
+	if (type_of(p_base) == godot::Variant::OBJECT && has_freed(p_args, p_argc)) [[unlikely]] {
+		call_with_freed(p_base, p_method, p_args, p_argc, r_ret, r_error);
+		return;
+	}
+	p_base.callp(p_method, p_args, p_argc, r_ret, r_error);
 }
 
 // call_held_script_function(), with every value that holds no compiled

@@ -44,6 +44,7 @@ class GDNCRecordingGenerator : public GDScriptCodeGenerator {
 	GDScriptByteCodeGenerator inner;
 	IRFunction function;
 	int line = 0;
+	int statement_begin = 0; // The first op after the most recent write_newline().
 	// The variables of the current block, by name, and of those around it:
 	// as the bytecode generator's add_stack_identifier() and
 	// pop_stack_identifiers() track them for the debugger.

@@ -53,7 +53,9 @@ void debug_stopped() {
 // The innermost frame of each thread. Its depth is counted when asked
 // (stack_size()), so a call costs no more than linking its frame.
 thread_local StackFrame *stack_top = nullptr;
+thread_local int CallDepth::calls = 0;
 
+int max_call_stack = 1024;
 #ifdef DEBUG_ENABLED
 bool reports_call_stack = true;
 #else
@@ -279,16 +281,26 @@ void breakpoint_statement() {
 	GDNCLanguage::get_singleton()->debug_break("Breakpoint Statement", true);
 }
 
+// The deepest frame shown: GDScriptLanguage::enter_function() keeps none past
+// its limit, a project setting.
+static StackFrame *listed_top() {
+	StackFrame *frame = reports_call_stack ? stack_top : nullptr;
+	while (frame != nullptr && frame->depth > max_call_stack) {
+		frame = frame->caller();
+	}
+	return frame;
+}
+
 int stack_size() {
 	int size = 0;
-	for (StackFrame *frame = reports_call_stack ? stack_top : nullptr; frame != nullptr; frame = frame->caller()) {
+	for (StackFrame *frame = listed_top(); frame != nullptr; frame = frame->caller()) {
 		size++;
 	}
 	return size;
 }
 
 StackFrame *stack_level(int p_level) {
-	StackFrame *frame = reports_call_stack ? stack_top : nullptr;
+	StackFrame *frame = listed_top();
 	for (int i = 0; i < p_level && frame != nullptr; i++) {
 		frame = frame->caller();
 	}
@@ -297,7 +309,7 @@ StackFrame *stack_level(int p_level) {
 
 TypedArray<Dictionary> stack_info(const char *p_source_key, const char *p_function_key) {
 	TypedArray<Dictionary> stack;
-	for (StackFrame *frame = reports_call_stack ? stack_top : nullptr; frame != nullptr; frame = frame->caller()) {
+	for (StackFrame *frame = listed_top(); frame != nullptr; frame = frame->caller()) {
 		Dictionary level;
 		level[p_source_key] = String::utf8(frame->function.source);
 		level[p_function_key] = String::utf8(frame->function.name);

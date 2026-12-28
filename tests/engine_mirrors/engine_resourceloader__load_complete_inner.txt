@@ -1,0 +1,127 @@
+Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Error *r_error, MutexLock<SafeBinaryMutex<BINARY_MUTEX_TAG>> &p_thread_load_lock) {
+	if (r_error) {
+		*r_error = OK;
+	}
+
+	ThreadLoadTask *load_task_ptr = nullptr;
+	if (p_load_token.task_if_unregistered) {
+		load_task_ptr = p_load_token.task_if_unregistered;
+	} else {
+		if (!thread_load_tasks.has(p_load_token.local_path)) {
+			if (r_error) {
+				*r_error = ERR_BUG;
+			}
+			ERR_FAIL_V_MSG(Ref<Resource>(), "Bug in ResourceLoader logic, please report.");
+		}
+
+		ThreadLoadTask &load_task = thread_load_tasks[p_load_token.local_path];
+
+		if (load_task.status == THREAD_LOAD_IN_PROGRESS) {
+			DEV_ASSERT((load_task.task_id == 0) != (load_task.thread_id == 0));
+
+			if ((load_task.task_id != 0 && load_task.task_id == WorkerThreadPool::get_singleton()->get_caller_task_id()) ||
+					(load_task.thread_id != 0 && load_task.thread_id == Thread::get_caller_id())) {
+				// Load is in progress, but it's precisely this thread the one in charge.
+				// That means this is a cyclic load.
+				if (r_error) {
+					*r_error = ERR_BUSY;
+				}
+				return Ref<Resource>();
+			}
+
+			bool loader_is_wtp = load_task.task_id != 0;
+			if (loader_is_wtp) {
+				// Loading thread is in the worker pool.
+				p_thread_load_lock.temp_unlock();
+
+				// The wtp won't let us wait on tasks that are older than us. But ResourceLoader has its own
+				// deadlock detection and prevention in _run_load_task(), rely on that instead.
+				load_task.load_token->reference();
+				_run_load_task(&load_task);
+
+				p_thread_load_lock.temp_relock();
+				load_task.awaited = true;
+				// Mark nested loads with the same task id as awaited.
+				for (KeyValue<String, ResourceLoader::ThreadLoadTask> &E : thread_load_tasks) {
+					if (E.value.task_id == load_task.task_id) {
+						E.value.awaited = true;
+					}
+				}
+
+				DEV_ASSERT(load_task.status == THREAD_LOAD_FAILED || load_task.status == THREAD_LOAD_LOADED);
+			} else if (load_task.need_wait) {
+				// Loading thread is main or user thread.
+				if (!load_task.cond_var) {
+					load_task.cond_var = memnew(ConditionVariable);
+				}
+				load_task.awaiters_count++;
+				do {
+					load_task.cond_var->wait(p_thread_load_lock);
+					DEV_ASSERT(thread_load_tasks.has(p_load_token.local_path) && p_load_token.get_reference_count());
+				} while (load_task.need_wait);
+				load_task.awaiters_count--;
+				if (load_task.awaiters_count == 0) {
+					memdelete(load_task.cond_var);
+					load_task.cond_var = nullptr;
+				}
+
+				DEV_ASSERT(load_task.status == THREAD_LOAD_FAILED || load_task.status == THREAD_LOAD_LOADED);
+			}
+		}
+
+		if (cleaning_tasks) {
+			load_task.resource = Ref<Resource>();
+			load_task.error = FAILED;
+		}
+
+		load_task_ptr = &load_task;
+	}
+
+	Ref<Resource> resource = load_task_ptr->resource;
+	if (r_error) {
+		*r_error = load_task_ptr->error;
+	}
+
+	if (resource.is_valid()) {
+		if (load_task_ptr->parent_task) {
+			if (!load_task_ptr->connections_propagated) {
+				// A task awaiting another => Let the awaiter accumulate the resource changed connections.
+				DEV_ASSERT(load_task_ptr->parent_task != load_task_ptr);
+				for (const ThreadLoadTask::ResourceChangedConnection &rcc : load_task_ptr->resource_changed_connections) {
+					load_task_ptr->parent_task->resource_changed_connections.push_back(rcc);
+				}
+				load_task_ptr->connections_propagated = true;
+			}
+		} else {
+			p_thread_load_lock.temp_unlock();
+
+			// A leaf task being awaited => Propagate the resource changed connections.
+			if (Thread::is_main_thread()) {
+				// On the main thread it's safe to migrate the connections to the standard signal mechanism.
+				for (const ThreadLoadTask::ResourceChangedConnection &rcc : load_task_ptr->resource_changed_connections) {
+					if (rcc.callable.is_valid()) {
+						rcc.source->connect_changed(rcc.callable, rcc.flags);
+					}
+				}
+			} else {
+				// On non-main threads, we have to queue and call it done when processed.
+				if (!load_task_ptr->resource_changed_connections.is_empty()) {
+					for (const ThreadLoadTask::ResourceChangedConnection &rcc : load_task_ptr->resource_changed_connections) {
+						if (rcc.callable.is_valid()) {
+							MessageQueue::get_main_singleton()->push_callable(callable_mp(rcc.source, &Resource::connect_changed).bind(rcc.callable, rcc.flags));
+						}
+					}
+					if (!import_thread) { // Main thread is blocked by initial resource reimport, do not wait.
+						CoreBind::Semaphore done;
+						MessageQueue::get_main_singleton()->push_callable(callable_mp(&done, &CoreBind::Semaphore::post).bind(1));
+						done.wait();
+					}
+				}
+			}
+
+			p_thread_load_lock.temp_relock();
+		}
+	}
+
+	return resource;
+}

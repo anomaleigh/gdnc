@@ -11,7 +11,8 @@
 // CPU, and type_exists() the engine's list of classes (an export template
 // has no editor classes; a GDExtension adds its own where it loads). And a
 // property of a preloaded resource with a script (`DATA.speed`) is whatever
-// that script's code gives on the machine it runs on. For each such value the
+// that script's code gives on the machine it runs on. And a resource's RID
+// (`const ID: RID = preload(...)`) is another at each run. For each such value the
 // compiler records a Fold: the engine's own
 // steps that produced it, over values that are the same everywhere.
 // Generated code runs those steps through the engine on the device, once,

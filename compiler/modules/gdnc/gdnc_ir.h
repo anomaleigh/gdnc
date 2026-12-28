@@ -98,6 +98,7 @@ struct IRFunction {
 	Vector<IRScopeChange> scope_changes; // In the order the compiler made them.
 	GDScriptDataType return_type;
 	Vector<IROp> ops;
+	bool may_call_itself = false; // Through any calls (find_recursive_functions()).
 	int initial_line = 0; // The `func` line: where errors before the first statement (default arguments) are reported.
 };
 
@@ -150,7 +151,8 @@ struct IRClass {
 	// And, in order among them, "R" then the path of each resource the
 	// script preloads: GDScript's analyser loads it then
 	// (GDScriptAnalyzer::reduce_preload()). Scripts are not among them, the
-	// analyser only parses those; they load as dependencies.
+	// analyser only parses those; they load as dependencies. "C" for one that
+	// may load the script itself (mark_cyclic_preloads()).
 	Vector<String> load_errors;
 	// The scripts' paths it depends on, in the order GDScript names them
 	// as it compiles the script (GDScriptCache's `dependencies`):
