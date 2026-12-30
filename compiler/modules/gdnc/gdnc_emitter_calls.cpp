@@ -787,6 +787,14 @@ bool ScriptEmitter::emit_call_gdscript_utility(const IROp &p_op) {
 		if ((extension == "gd" || extension == "gdc") && !project.index_of_path.has(absolute) && FileAccess::exists(absolute)) {
 			return reject(p_op.line, vformat("loading script '%s', which is not part of the build", path), "Add it to the project's scripts (it is not among those GDNC compiled), or remove the load.");
 		}
+		line("{");
+		depth++;
+		declare_storage("Variant", "ret");
+		line(vformat("gdnc::load_file(gdnc::as_variant(%s), ret);", read(args[0])));
+		line(store_variant(address(p_op, "target"), "ret"));
+		depth--;
+		line("}");
+		return true;
 	}
 	line("{");
 	depth++;
@@ -1513,6 +1521,19 @@ String ScriptEmitter::and_subclasses(int p_script) const {
 	return classes;
 }
 
+// Whether an object is of engine class `p_class` can be told by the class's
+// tag: not an extension's class (its tag is its engine base's), nor one a
+// compiled script answers as a GDScript (gdnc::is_engine_class()).
+bool ScriptEmitter::tested_by_tag(const StringName &p_class) {
+	return ClassDB::get_api_type(p_class) == ClassDB::API_CORE && !ClassDB::is_parent_class(p_class, "ScriptExtension") && !ClassDB::is_parent_class(p_class, "GDScript");
+}
+
+// Engine class `p_class` as the runtime's class tests take it: this place's
+// gdnc::ObjectClass and the name, or the interned name.
+String ScriptEmitter::tested_class(const StringName &p_class) {
+	return tested_by_tag(p_class) ? vformat("[]() -> gdnc::ObjectClass & { static gdnc::ObjectClass passed; return passed; }(), %s", c_string(p_class)) : native_class_name(p_class);
+}
+
 // The run-time test that `p_value`, a Variant, holds what a variable of
 // object type `p_type` (an engine class, or a project script's class)
 // takes, as the interpreter checks it (GDScriptDataType::is_type()): a
@@ -1525,12 +1546,8 @@ bool ScriptEmitter::object_value_check(const IRAddress &p_value, const GDScriptD
 		// Of the type's class or a subclass, as the value's type shows (a
 		// script's instances are of its engine class), but tested all the
 		// same: a release build can hold an object of another class there.
-		// By name for an extension's class (is_native_argument()) and for
-		// those a compiled script answers as a GDScript (is_engine_class()).
-		const bool by_tag = ClassDB::get_api_type(p_type.native_type) == ClassDB::API_CORE && !ClassDB::is_parent_class(p_type.native_type, "ScriptExtension") && !ClassDB::is_parent_class(p_type.native_type, "GDScript");
-		r_check = by_tag && value_class != StringName() && ClassDB::is_parent_class(value_class, p_type.native_type)
-				? vformat("gdnc::is_native_argument(gdnc::as_variant(%s), []() -> gdnc::ObjectClass & { static gdnc::ObjectClass passed; return passed; }(), %s)", variable, c_string(p_type.native_type))
-				: vformat("gdnc::is_native_argument(gdnc::as_variant(%s), %s)", variable, native_class_name(p_type.native_type));
+		const bool shown = value_class != StringName() && ClassDB::is_parent_class(value_class, p_type.native_type);
+		r_check = vformat("gdnc::is_native_argument(gdnc::as_variant(%s), %s)", variable, shown ? tested_class(p_type.native_type) : native_class_name(p_type.native_type));
 		return true;
 	}
 	const int declared = script_type_index(p_type);

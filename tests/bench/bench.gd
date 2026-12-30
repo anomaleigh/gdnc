@@ -81,7 +81,8 @@
 #
 # game_self_members is a particle step whose arrays, counters, vector and
 # variable with a setter are reached through `self.`, as many write every
-# variable of a script, one array untyped.
+# variable of a script, one array untyped. game_self_untyped is one with no
+# types at all.
 #
 # game_recursion walks a grid and a tree of pieces with functions that call
 # themselves, as pathfinding, flood fills and a board game's search do.
@@ -92,6 +93,23 @@
 # self_simulation and self_simulation_untyped move entities kept in packed
 # arrays of a script that writes every member as `self.x`, typed and
 # untyped: GDScript compiles most uses of `self.x` to a lookup by name.
+# game_dictionary_names reads and writes a Dictionary's String keys as fields
+# (`item.count += 1`), as games use save data, JSON and table literals.
+# game_property_writes sets an engine object's properties through an untyped
+# parameter. game_type_tests asks the kind of a node that mostly is another
+# (`body is Enemy`, `node as Control`), as collision and input handlers do.
+# game_loads loads a file that is loaded already.
+# game_choices looks a value up in a list written in place
+# (`state in [State.RUN, State.JUMP]`), as state machines and input do.
+# game_characters reads a text a character at a time (`line[i] == "#"`), as
+# level files and small parsers do.
+# game_packed_maths limits, fades and compares numbers in packed arrays
+# (`heat[i] = clampf(heat[i] - absf(wind[i]) * 0.1, 0.0, 9.0)`), as
+# simulations of heat, water and damage do. game_packed_colors fades and
+# tints a PackedColorArray, as code drawing gradients and vertex colours does.
+# game_packed_search looks for ids in packed arrays, short and long
+# (`if id in owned`), as inventories, unlocks and grids of tiles do.
+# game_text_formats makes a clock, a score line and a label with `%`.
 #
 # The grit_* benchmarks are Grit's (grit_compute.gd, grit_simulation.gd),
 # with Grit's inputs: integer and float loops, particles, string building,
@@ -281,6 +299,8 @@ func run_all() -> void:
 	start = Time.get_ticks_usec()
 	report("game_self_members", Swarm.new().game_self_members(N), start)
 	start = Time.get_ticks_usec()
+	report("game_self_untyped", UntypedSwarm.new().game_self_untyped(N), start)
+	start = Time.get_ticks_usec()
 	report("game_recursion", game_recursion(N), start)
 	start = Time.get_ticks_usec()
 	report("game_names", game_names(N), start)
@@ -392,6 +412,26 @@ func run_all() -> void:
 	report("game_untyped_packed_loops", game_untyped_packed_loops(N), start)
 	run_self_simulation("self_simulation", SelfSimulation.new())
 	run_self_simulation("self_simulation_untyped", SelfSimulationUntyped.new())
+	start = Time.get_ticks_usec()
+	report("game_dictionary_names", game_dictionary_names(N), start)
+	start = Time.get_ticks_usec()
+	report("game_property_writes", game_property_writes(N), start)
+	start = Time.get_ticks_usec()
+	report("game_type_tests", game_type_tests(N), start)
+	start = Time.get_ticks_usec()
+	report("game_loads", game_loads(N), start)
+	start = Time.get_ticks_usec()
+	report("game_choices", game_choices(N), start)
+	start = Time.get_ticks_usec()
+	report("game_characters", game_characters(N), start)
+	start = Time.get_ticks_usec()
+	report("game_packed_maths", game_packed_maths(N), start)
+	start = Time.get_ticks_usec()
+	report("game_packed_colors", game_packed_colors(N), start)
+	start = Time.get_ticks_usec()
+	report("game_packed_search", game_packed_search(N), start)
+	start = Time.get_ticks_usec()
+	report("game_text_formats", game_text_formats(N), start)
 	run_grit()
 
 
@@ -887,6 +927,27 @@ class Swarm:
 
 	func settle(i: int) -> void:
 		self.heights[i] = 0.0
+
+
+# The same step of a script without types.
+class UntypedSwarm:
+	extends RefCounted
+	var speeds = PackedFloat32Array()
+	var heights = PackedFloat32Array()
+	var gravity = -9.8
+	var delta = 0.016
+
+	func game_self_untyped(n):
+		self.speeds.resize(1024)
+		self.heights.resize(1024)
+		for pass_ in range(n / 65536):
+			self.step(1024)
+		return self.heights[7] + self.speeds[9]
+
+	func step(count):
+		for i in count:
+			self.speeds[i] += self.gravity * self.delta
+			self.heights[i] += self.speeds[i] * self.delta
 
 
 # States and names compared as a state machine compares them: typed
@@ -1960,6 +2021,147 @@ func read_buffer(data: PackedInt32Array, wait: bool) -> int:
 
 # An untyped scratch variable used for a grid index, then for a movement
 # cost. Both paths assign a float before the cost is scaled.
+func game_dictionary_names(n: int) -> int:
+	var items := [{"count": 1, "worth": 3}, {"count": 2, "worth": 5}]
+	var total := 0
+	for i in range(n / 16):
+		var item: Dictionary = items[i & 1]
+		item.count = i & 7
+		item.worth += 1
+		total += item.count * 2 + item.worth
+	return total
+
+
+func game_property_writes(n: int) -> float:
+	var node := Node2D.new()
+	write_properties(node, n)
+	var total := node.rotation + node.z_index
+	node.free()
+	return total
+
+
+func write_properties(node, n: int) -> void:
+	for i in range(n / 32):
+		node.rotation = i * 0.001
+		node.z_index = i & 7
+		node.visible = true
+
+
+func game_type_tests(n: int) -> int:
+	var nodes: Array[Node] = [Node2D.new(), Ship.new(), Label.new(), Node.new()]
+	var total := 0
+	for i in range(n / 32):
+		var node := nodes[i & 3]
+		if node is Ship:
+			total += 1
+		elif node is CanvasItem:
+			total += 2
+		var control := node as Control
+		if control != null:
+			total += 4
+	for node in nodes:
+		node.free()
+	return total
+
+
+func game_choices(n: int) -> int:
+	var actions := ["move", "jump", "fire", "wait"]
+	var found := 0
+	for i in range(n / 32):
+		var action: String = actions[i & 3]
+		if i & 7 in [1, 2, 5]:
+			found += 1
+		if action in ["jump", "fire"]:
+			found += 2
+		if action not in ["move", "wait", "idle"]:
+			found += 1
+	return found
+
+
+func game_characters(n: int) -> int:
+	var line := "#..#...o..##..x.#..o....#...x..#"
+	var found := 0
+	for i in range(n / 32):
+		if line[i & 31] == "#":
+			found += 1
+		var letter := line[-1 - (i & 15)]
+		if letter == "o" or letter == "x":
+			found += 2
+	return found
+
+
+func game_packed_maths(n: int) -> float:
+	var heat := PackedFloat32Array()
+	var wind := PackedFloat32Array()
+	var health := PackedInt32Array()
+	for i in 1024:
+		heat.append(i % 9)
+		wind.append(sin(i))
+		health.append(i % 100 + 50)
+	for turn in range(n / 16384):
+		for i in range(1024):
+			heat[i] = clampf(heat[i] - absf(wind[i]) * 0.1, 0.0, 9.0)
+		for i in range(1024):
+			wind[i] = sqrt(maxf(heat[i], 0.25)) / 3.0
+		for i in range(1024):
+			health[i] = maxi(health[i] - 3, 10)
+	return heat[700] + wind[701] + health[702]
+
+
+func game_packed_colors(n: int) -> float:
+	var colors := PackedColorArray()
+	for i in 512:
+		colors.append(Color(i / 512.0, 0.5, 1.0 - i / 512.0))
+	var light := 0.0
+	for turn in range(n / 4096):
+		for i in range(512):
+			colors[i] = colors[i] * 0.98 + Color(0.01, 0.005, 0.0)
+		for i in range(512):
+			var c := colors[i]
+			colors[i] = Color(c.r * 0.5 + c.g * 0.5, c.g, c.b, 1.0)
+		light += colors[turn & 511].r
+	return light
+
+
+func game_packed_search(n: int) -> int:
+	var team := PackedInt32Array([3, 14, 15, 92, 65])
+	var owned := PackedInt32Array()
+	var visited := PackedInt64Array()
+	for i in 200:
+		owned.append(i * 7 % 1000)
+		visited.append(i * i)
+	var found := 0
+	for i in range(n / 16):
+		var id := i % 100
+		if id in team:
+			found += 1
+		if id in owned:
+			found += 1
+		if id in visited:
+			found += 1
+	return found
+
+
+func game_text_formats(n: int) -> int:
+	var player := "Player"
+	var length := 0
+	for i in range(n / 64):
+		var clock := "%02d:%02d" % [i / 60 % 60, i % 60]
+		var score := "%s: %d/%d" % [player, i % 90, 90]
+		var label := "Wave %s" % player
+		length += clock.length() + score.length() + label.length()
+	return length
+
+
+func game_loads(n: int) -> int:
+	var total := 0
+	for i in range(n / 400):
+		var scene := load("res://spawned.tscn") as PackedScene
+		if scene != null:
+			total += 1
+	return total
+
+
 func game_local_branches(n: int) -> float:
 	var total := 0.0
 	var value = 0

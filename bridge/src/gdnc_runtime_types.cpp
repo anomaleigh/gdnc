@@ -6,6 +6,7 @@
 #include "gdnc_instance.h"
 #include "gdnc_script.h"
 
+#include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/script.hpp>
 #include <godot_cpp/core/gdextension_interface_loader.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -137,7 +138,9 @@ bool cast_builtin(const Variant &p_value, Variant::Type p_type, Variant &r_ret, 
 	return true;
 }
 
-bool cast_native(const Variant &p_value, const StringName &p_class, Variant &r_ret, String &r_error) {
+// `value as Class` and `value is Class`, `p_is_class` deciding for a live object.
+template <typename F>
+static bool cast_object(const Variant &p_value, F &&p_is_class, Variant &r_ret, String &r_error) {
 	const GDExtensionObjectPtr object = held_object(p_value);
 	if (object == nullptr && is_freed(p_value)) {
 		r_error = "Trying to cast a freed object.";
@@ -148,12 +151,31 @@ bool cast_native(const Variant &p_value, const StringName &p_class, Variant &r_r
 		assign(r_ret, p_value); // As a release game goes on with.
 		return false;
 	}
-	if (object != nullptr && !is_engine_class(object, p_class)) {
+	if (object != nullptr && !p_is_class(object)) {
 		clear(r_ret);
 	} else {
 		assign(r_ret, p_value);
 	}
 	return true;
+}
+
+template <typename F>
+static bool test_object(const Variant &p_value, F &&p_is_class, bool &r_result, String &r_error) {
+	const GDExtensionObjectPtr object = held_object(p_value);
+	if (object == nullptr && is_freed(p_value)) {
+		r_error = "Left operand of 'is' is a previously freed instance.";
+		return false;
+	}
+	r_result = object != nullptr && p_is_class(object);
+	return true;
+}
+
+bool cast_native(const Variant &p_value, const StringName &p_class, Variant &r_ret, String &r_error) {
+	return cast_object(p_value, [&](GDExtensionObjectPtr p_object) { return is_engine_class(p_object, p_class); }, r_ret, r_error);
+}
+
+bool cast_native(const Variant &p_value, ObjectClass &p_cache, const char *p_class, Variant &r_ret, String &r_error) {
+	return cast_object(p_value, [&](GDExtensionObjectPtr p_object) { return is_of_class(p_cache, p_class, p_object); }, r_ret, r_error);
 }
 
 // The GDNCScript of compiled class `p_class`, for typing a container with it.
@@ -407,11 +429,14 @@ static const CompiledClass *script_compiled_class(GDExtensionObjectPtr p_object)
 }
 
 // Whether `p_object` (not null) runs compiled script `p_class` or a script
-// extending it: natively from its compiled script instance, or, without one
-// (a placeholder instance), from its script.
+// extending it, from its compiled script instance. Without one it runs none,
+// even with a script (one its engine class does not fit), as the interpreter
+// decides it (OPCODE_TYPE_TEST_SCRIPT); only the editor makes placeholder
+// instances, whose class is their script's.
 static bool has_script(GDExtensionObjectPtr p_object, const ClassInfo *p_class) {
+	static const bool editor = Engine::get_singleton()->is_editor_hint();
 	const CompiledClass *own = instance_class(p_object);
-	for (const CompiledClass *compiled = own != nullptr ? own : script_compiled_class(p_object); compiled != nullptr; compiled = base_of(compiled)) {
+	for (const CompiledClass *compiled = own != nullptr || !editor ? own : script_compiled_class(p_object); compiled != nullptr; compiled = base_of(compiled)) {
 		if (compiled->info == p_class) {
 			return true;
 		}
@@ -538,13 +563,11 @@ bool is_native_argument(const Variant &p_value, const StringName &p_class) {
 }
 
 bool is_native(const Variant &p_value, const StringName &p_class, bool &r_result, String &r_error) {
-	const GDExtensionObjectPtr object = held_object(p_value);
-	if (object == nullptr && is_freed(p_value)) {
-		r_error = "Left operand of 'is' is a previously freed instance.";
-		return false;
-	}
-	r_result = object != nullptr && is_engine_class(object, p_class);
-	return true;
+	return test_object(p_value, [&](GDExtensionObjectPtr p_object) { return is_engine_class(p_object, p_class); }, r_result, r_error);
+}
+
+bool is_native(const Variant &p_value, ObjectClass &p_cache, const char *p_class, bool &r_result, String &r_error) {
+	return test_object(p_value, [&](GDExtensionObjectPtr p_object) { return is_of_class(p_cache, p_class, p_object); }, r_result, r_error);
 }
 
 // OPCODE_CONSTRUCT_TYPED_ARRAY and _DICTIONARY (declared beside typed_array()):

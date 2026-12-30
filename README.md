@@ -129,7 +129,7 @@ test suites compiled as they do interpreted.
    machine in the background, about 160 MB, into Godot's editor data
    folder next to the export templates; an export started before that
    finishes waits for it. Each other platform you export to adds a
-   runtime pack (20–35 MB) on its first export.
+   runtime pack (15–37 MB, 52 MB for the web) on its first export.
    Without an internet connection, the packs can be downloaded elsewhere
    and installed by hand
    ([exporting.md](docs/exporting.md#without-an-internet-connection)).
@@ -180,25 +180,25 @@ there were then. Each is compared between a compiled and an interpreted
 export made with Godot's official template (in the iOS simulator, with
 Godot's engine built for it from the same source). No test failed; the rest
 are set aside, as explained below. Checked against Godot 4.8 stable on
-2026-12-14 to 2026-12-28.
+2026-12-14 to 2026-12-29.
 
 | Platform | Architecture | Built | Run here | Debug conformance | Release conformance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 667/669 | 658/670 | done |
+| macOS | arm64 | yes | yes | 676/678 | 666/678 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | — | done |
-| Linux | x86-64 | yes | yes (Docker) | 667/669 | 650/669 | done |
+| Linux | x86-64 | yes | yes (Docker) | 676/678 | 659/678 | done |
 | Linux | arm64 | yes | yes (Docker) | 667/669 | 657/669 | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 667/669 | 650/669 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 676/678 | 650/669 | done |
 | Linux | arm32 | yes | yes (Docker, emulated) | 667/669 | 657/669 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 668/670 | 651/670 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 676/678 | 659/678 | done |
 | Windows | arm64 | yes | not yet | — | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 668/670 | 651/670 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 676/678 | 659/678 | done |
 | Android | arm64 | yes | yes (emulator, Android 15) | 572/573 | 499/573 | done |
 | Android | arm32, x86-64, x86 | yes | no | — | — | built only |
-| iOS | arm64 | device and simulator | yes (simulator) | 667/669 | 610/613 | done |
+| iOS | arm64 | device and simulator | yes (simulator) | 667/669 | 658/670 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | — | built only |
-| Web | single-threaded | yes | yes (headless Chrome, macOS) | 601/608 | 643/670 | done |
+| Web | single-threaded | yes | yes (headless Chrome, macOS) | 601/608 | 650/678 | done |
 | Web | multi-threaded | yes | yes (headless Chrome, macOS) | 606/608 | 650/670 | done |
 
 "Built only" means the GDNC library is checked for its format,
@@ -221,7 +221,10 @@ error, which compiled code cannot hold: the lines that differ are known, and
 every other line must match. Release counts out of 608 or fewer are from
 before those two groups ran, and set them aside.
 
-The web build without threads sets aside five tests that need them.
+The web sets aside three more: two of endless recursion, which ends the
+browser's stack before Godot's limit, and one of two scenes that use each
+other, which Godot cannot load there. The web build without threads also sets aside the seven
+tests that need them.
 
 On Windows and on x86-64 Linux the inline maths tests compare results
 with every NaN alike, as Godot's builds can give a NaN another sign
@@ -229,8 +232,18 @@ with every NaN alike, as Godot's builds can give a NaN another sign
 
 ## Special Thanks
 
-[AntzGames](https://youtube.com/@AntzGames) for his invaluable help, testing
-and feedback during the development of gdnc.
+[AntzGames](https://youtube.com/@AntzGames) for their invaluable help, testing
+and feedback during the development of GDNC.
+
+Thank you to everyone who has reported a problem, suggested an improvement or
+sent a fix: [Barugon](https://github.com/Barugon),
+[Captain7seven](https://github.com/Captain7seven),
+[dmsmaxim](https://github.com/dmsmaxim),
+[frozenwill](https://github.com/frozenwill),
+[gitshipdone](https://github.com/gitshipdone),
+[obsurveyor](https://github.com/obsurveyor) and
+[qpeq](https://github.com/qpeq). The [changelog](CHANGELOG.md) says who
+reported what.
 
 ## Additional Information
 

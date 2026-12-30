@@ -9,7 +9,8 @@ checks that:
   like stock Godot;
 - `dump` records Godot's code generation for a script as text IR that matches
   the approved golden files in tests/ir/, deterministically;
-- scripts with errors are reported and leave no recorder state behind.
+- scripts with errors are reported and leave no recorder state behind;
+- whole projects compile without touching freed memory (memory_check).
 
 Usage:
     python3 tools/spike2_check.py [--skip-build]
@@ -25,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import godot_version  # noqa: E402
+import memory_check  # noqa: E402
 from spike1_check import CLI, GDNC, CheckFailed, expect_output, run, import_project  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -251,6 +253,15 @@ def check_autoload_dependency():
     print("PASS autoload-dependency")
 
 
+def check_memory(temp):
+    """Whole projects compile with the system's memory checks on."""
+    tour = shutil.copytree(REPO / "tests" / "projects" / "tour", Path(temp) / "tour", ignore=shutil.ignore_patterns("bin", ".godot", "build"))
+    import_project(tour, godot=str(GDNC))  # For the names of its classes.
+    for project in (SPIKE1, tour):
+        memory_check.compile_checked(project, "emit-all", str(Path(temp) / "out" / project.name))
+    print("PASS memory")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--skip-build", action="store_true", help="use the existing build/bin/gdnc")
@@ -277,6 +288,8 @@ def main():
             check_format()
             check_features()
             check_autoload_dependency()
+            if sys.platform in memory_check.CHECKS:
+                check_memory(temp)
     except CheckFailed as failure:
         print(f"FAIL {failure}")
         return 1

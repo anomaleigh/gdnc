@@ -38,6 +38,9 @@ String ScriptEmitter::inline_operator(Variant::Operator p_op, Variant::Type p_le
 			return vformat("(%s * %s)", p_a, p_b);
 		}
 	}
+	if ((p_op == Variant::OP_ADD || p_op == Variant::OP_SUBTRACT) && p_left == Variant::COLOR && p_right == p_left) {
+		return vformat(p_op == Variant::OP_ADD ? "(%s + %s)" : "(%s - %s)", p_a, p_b);
+	}
 	const char *symbol = nullptr;
 	switch (p_op) {
 		case Variant::OP_ADD:
@@ -73,6 +76,119 @@ String ScriptEmitter::inline_operator(Variant::Operator p_op, Variant::Type p_le
 		return vformat("gdnc::wrap_vector_%s(%s, %s)", p_op == Variant::OP_ADD ? "add" : p_op == Variant::OP_SUBTRACT ? "sub" : "mul", p_a, p_b);
 	}
 	return same || same_int || scaled || scaling ? vformat("(%s %s %s)", p_a, symbol, p_b) : String();
+}
+
+// The placeholders of literal String `p_format`, or -1 unless they are only
+// `%d` and `%s`, plain or with a width below 100 (`%02d`, `%5d`, `%-12s`), and
+// `%%`; `r_parts` is then the C++ initialiser of its gdnc::TextParts
+// (String::sprintf()).
+int ScriptEmitter::text_parts(const IRAddress &p_format, String &r_parts) {
+	if (p_format.mode != Address::CONSTANT || p_format.fold.is_valid() || p_format.constant.get_type() != Variant::STRING) {
+		return -1;
+	}
+	const String format = p_format.constant;
+	const int length = format.length();
+	int values = 0;
+	int from = 0;
+	PackedStringArray parts;
+	for (int i = 0; i < length; i++) {
+		if (format[i] != '%') {
+			continue;
+		}
+		const int begin = i++;
+		if (i < length && format[i] == '%') {
+			// `%%`: the text up to and with the first of them.
+			parts.push_back(vformat("{ %d, %d, 0, 0 }", from, begin + 1 - from));
+			from = i + 1;
+			continue;
+		}
+		const char32_t flag = i < length ? format[i] : 0;
+		if (flag == '-' || flag == '0') {
+			i++;
+		}
+		int width = 0;
+		// A zero here is a flag again, or the `-` flag's error.
+		if (i < length && format[i] >= '1' && format[i] <= '9') {
+			width = format[i++] - '0';
+			if (i < length && is_digit(format[i])) {
+				width = width * 10 + (format[i++] - '0');
+			}
+		}
+		const char32_t type = i < length ? format[i] : 0;
+		if ((type != 'd' && type != 's') || (type == 'd' && flag == '-') || (type == 's' && flag == '0')) {
+			return -1;
+		}
+		const char32_t kind = flag == '0' || flag == '-' ? flag : type;
+		parts.push_back(vformat("{ %d, %d, '%c', %d }", from, begin - from, kind, width));
+		from = i + 1;
+		values++;
+	}
+	if (from < length) {
+		parts.push_back(vformat("{ %d, %d, 0, 0 }", from, length - from));
+	}
+	r_parts = String(", ").join(parts);
+	return values <= 8 ? values : -1; // gdnc::MAX_TEXT_VALUES.
+}
+
+// Whether op `p_op` makes an Array that only the next op reads, a literal
+// format (`"%s: %d" % [name, count]`) with a placeholder for each value:
+// gdnc::format_text() then takes the values themselves.
+bool ScriptEmitter::formats_array(int p_op) {
+	const Vector<IROp> &ops = function->ops;
+	if (p_op < 0 || p_op + 1 >= ops.size() || ops[p_op].op != StringName("construct_array") || ops[p_op + 1].op != StringName("binary_operator") || text(ops[p_op + 1], "operator") != Variant::get_operator_name(Variant::OP_MODULE)) {
+		return false;
+	}
+	const IRAddress &array = address(ops[p_op], "target");
+	const Vector<IRAddress> &values = list(ops[p_op], "args");
+	const IRAddress &used = address(ops[p_op + 1], "right");
+	const IRAddress &target = address(ops[p_op + 1], "target");
+	if (array.mode != Address::TEMPORARY || used.mode != Address::TEMPORARY || used.slot != array.slot || (target.mode == Address::TEMPORARY && target.slot == array.slot) || !is_heap_builtin(used) || !is_heap_builtin(address(ops[p_op + 1], "left"))) {
+		return false;
+	}
+	for (const IRAddress &value : values) {
+		if (value.mode == Address::TEMPORARY && value.slot == array.slot) {
+			return false;
+		}
+	}
+	String parts;
+	HashMap<int, bool> known;
+	return !values.is_empty() && text_parts(address(ops[p_op + 1], "left"), parts) == values.size() && dead_from(array.slot, p_op + 2, known);
+}
+
+// `%` on a literal String with a value for each placeholder.
+bool ScriptEmitter::emit_text_format(const IRAddress &p_target, const IRAddress &p_format, const IRAddress &p_values) {
+	const bool array = formats_array(current_op - 1);
+	const Kind kind = kind_of(p_values.type);
+	String parts;
+	const int count = text_parts(p_format, parts);
+	if (!array && (count != 1 || !(kind == Kind::INT || (is_heap_builtin(p_values) && (p_values.type.builtin_type == Variant::STRING || p_values.type.builtin_type == Variant::STRING_NAME))))) {
+		return false;
+	}
+	line("{");
+	depth++;
+	line(vformat("static constexpr gdnc::TextPart parts[] = { %s };", parts));
+	PackedStringArray values;
+	if (array) {
+		formatted_array = -1;
+		const Vector<IRAddress> &made = list(function->ops[current_op - 1], "args");
+		for (int i = 0; i < made.size(); i++) {
+			values.push_back(variant_argument(made[i], i));
+		}
+	} else {
+		values.push_back(variant_argument(p_values, 0));
+	}
+	line(vformat("const Variant *const values[] = { %s };", String(", ").join(values)));
+	const bool direct = is_variant_variable(p_target);
+	if (!direct) {
+		declare_storage("Variant", "result");
+	}
+	line(vformat("gdnc::format_text(gdnc::as_variant(%s), parts, std::size(parts), values, %d, %s, %s);", read(p_format), count, array ? "&" + write(p_values) : String("nullptr"), direct ? write(p_target) : String("result")));
+	if (!direct) {
+		line(store_variant(p_target, "result"));
+	}
+	depth--;
+	line("}");
+	return true;
 }
 
 // write_binary_operator()/write_unary_operator() with both operand types
@@ -120,6 +236,9 @@ bool ScriptEmitter::emit_value_operator(const IRAddress &p_target, Variant::Oper
 			if (at >= 0 && pattern.length() <= 64 && pattern.count("%") == 1) {
 				format = vformat("gdnc::format_decimal(gdnc::as_variant(%s), %d, %d, %s, %%s);", read(p_left), pattern.length(), at, read(*p_right));
 			}
+		}
+		if (format.is_empty() && emit_text_format(p_target, p_left, *p_right)) {
+			return true;
 		}
 		if (format.is_empty()) {
 			format = vformat("gdnc::format_validated(gdnc::as_variant(%s), gdnc::as_variant(%s), %%s);", read(p_left), read(*p_right));
@@ -197,6 +316,11 @@ bool ScriptEmitter::emit_value_operator(const IRAddress &p_target, Variant::Oper
 	if (p_op == Variant::OP_IN && right_heap && right_type == Variant::ARRAY && !left_heap && compared_by_integers) {
 		line(vformat("static const GDExtensionPtrOperatorEvaluator evaluate = gdnc::ptr_operator(Variant::OP_IN, %s, Variant::ARRAY);", type_enum(left_type)));
 		line(vformat("const bool result = gdnc::array_has(%s, %s, %s, evaluate);", type_enum(left_type), a, read(*p_right)));
+	} else if (p_op == Variant::OP_IN && right_heap && !left_heap && ((left_type == Variant::INT && right_type >= Variant::PACKED_BYTE_ARRAY && right_type <= Variant::PACKED_FLOAT64_ARRAY) || (left_type == Variant::FLOAT && (right_type == Variant::PACKED_FLOAT32_ARRAY || right_type == Variant::PACKED_FLOAT64_ARRAY)))) {
+		// A float in integers is left to the engine: C++ does not define
+		// every conversion.
+		line(vformat("static const GDExtensionPtrOperatorEvaluator evaluate = gdnc::ptr_operator(Variant::OP_IN, %s, %s);", type_enum(left_type), type_enum(right_type)));
+		line(vformat("const bool result = gdnc::packed_has<%s>(%s, %s, evaluate);", Variant::get_type_name(right_type), a, read(*p_right)));
 	} else if (!inlined.is_empty()) {
 		line(vformat("const %s result = %s;", cpp_type(result_kind), inlined));
 	} else {
@@ -1161,7 +1285,7 @@ bool ScriptEmitter::emit_type_test(const IROp &p_op) {
 	}
 	String test;
 	if (type.kind == GDScriptDataType::NATIVE) {
-		test = vformat("gdnc::is_native(gdnc::as_variant(%s), %s, result, error)", value, native_class_name(type.native_type));
+		test = vformat("gdnc::is_native(gdnc::as_variant(%s), %s, result, error)", value, tested_class(type.native_type));
 	} else if (is_script_type(type)) {
 		const String script = script_class(type);
 		if (script.is_empty()) {

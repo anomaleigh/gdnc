@@ -302,11 +302,11 @@ Downloads come in packs, so an export fetches only what it needs:
 
 | Pack | Holds | Size |
 | --- | --- | ---: |
-| `gdnc-host-<version>-<host>.zip` | `gdnc`, zig, the runtime headers, licences | 154 MB (macOS arm64) |
+| `gdnc-host-<version>-<host>.zip` | `gdnc`, zig, the runtime headers, licences | 153–166 MB (macOS arm64: 156 MB) |
 | `gdnc-runtime-<version>-macos-arm64.zip` | the runtime for macOS games | 20 MB |
-| `gdnc-runtime-<version>-linux-x86_64.zip` | … for Linux x86-64 games | 28 MB |
-| `gdnc-runtime-<version>-linux-arm64.zip` | … for Linux arm64 games | 32 MB |
-| `gdnc-runtime-<version>-windows-x86_64.zip` | … for Windows games | 35 MB |
+| `gdnc-runtime-<version>-linux-x86_64.zip` | … for Linux x86-64 games | 29 MB |
+| `gdnc-runtime-<version>-linux-arm64.zip` | … for Linux arm64 games | 33 MB |
+| `gdnc-runtime-<version>-windows-x86_64.zip` | … for Windows games | 36 MB |
 | `gdnc-runtime-<version>-<target>.zip` | one for each other target: macOS x86-64, Linux x86-32 and arm32, Windows arm64 and x86-32, Android (arm64, arm32, x86-64, x86), iOS and visionOS (device and simulator), web (with and without threads: 52 MB each, as they also hold Godot's web engine, ready to link into) | |
 
 A universal macOS export needs both macOS runtime packs; iOS and visionOS
@@ -314,7 +314,7 @@ each need their device and simulator packs. Host packs are published for
 macOS, Linux and Windows, each on arm64 and x86-64.
 
 When the editor opens with nothing cached, it downloads the host pack and
-the runtime pack for the machine it runs on in the background (174 MB on
+the runtime pack for the machine it runs on in the background (176 MB on
 a Mac), and prints its progress in the Output panel; meanwhile the Run
 Compiled button is dimmed and its tooltip says how far it has got. An export started
 before that finishes waits for it. While an export or Run Compiled

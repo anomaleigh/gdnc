@@ -157,13 +157,14 @@ def check_local_specialisation():
             raise CheckFailed(f"local specialisation: check decimal join in {name}")
 
     cpp = emit_local_scripts("node_creation.gd")
-    if cpp.count("gdnc::format_decimal(") != 3 or "gdnc::format_validated(" not in cpp:
+    if cpp.count("gdnc::format_decimal(") != 3 or "gdnc::format_text(" not in cpp:
         raise CheckFailed("local specialisation: plain and formatted decimal labels")
     if '"set_name"' not in cpp or "const StringName direct(" not in cpp:
         raise CheckFailed("local specialisation: node name conversion")
 
     cpp = emit_local_scripts("await_self.gd")
-    if cpp.count("gdnc::await_signal(") != 2 or cpp.count("gdnc::await_begin(") != 1:
+    # Each direct wait has the dynamic one beside it, for a `self` freed since.
+    if cpp.count("running ? gdnc::await_signal(") != 2 or cpp.count("gdnc::await_begin(") != 3:
         raise CheckFailed("local specialisation: direct and dynamic signal waits")
 
     cpp = emit_local_scripts("stride_updates.gd")

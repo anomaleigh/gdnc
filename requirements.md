@@ -1,7 +1,7 @@
 # GDScript Native Compiler (GDNC) — Requirements
 
 **Status:** Source of truth for the project; phases 1–7 are done, Phase 8 is ongoing (§9)
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-29
 **Baseline:** the one pinned Godot release (§4.4), named in the README
 
 GDNC is an independent GDScript compiler plus a Godot editor plugin. It compiles an existing Godot game's GDScript into native code at export time, without a custom Godot editor, engine or export templates.
@@ -258,7 +258,7 @@ Status: **full coverage.** Every GDScript feature compiles; nothing in Godot's o
 | Scripts created at run time      | Run interpreted (§2.3) |
 | `@tool` scripts                  | Interpreted in the editor, as always; compiled like any script in the game |
 
-Known differences that remain, because the engine gives an extension no way to match them: compiled scripts are `GDScript`s to compiled code (`get_class()`, `is_class()`), but the engine itself (its messages, the remote inspector, and interpreted code such as mods) sees `GDNCScript`; containers typed `GDScript` are typed `Script` (`get_typed_class_name()` says `Script`); a non-static function of a script named like a method of the script object (`get_path()`), called on the script through a Callable or by interpreted code, runs that method, where GDScript refuses the call (compiled code calling it by name is refused, as GDScript refuses it); backtraces are headed "GDNC backtrace"; Godot's debugger cannot evaluate expressions in compiled builds, and its locals view lists every local of the function. §2.3 lists three more.
+Known differences that remain, because the engine gives an extension no way to match them: compiled scripts are `GDScript`s to compiled code (`get_class()`, `is_class()`), but the engine itself (its messages, the remote inspector, and interpreted code such as mods) sees `GDNCScript`; containers typed `GDScript` are typed `Script` (`get_typed_class_name()` says `Script`); a non-static function of a script named like a method of the script object (`get_path()`), called on the script through a Callable or by interpreted code, runs that method, where GDScript refuses the call (compiled code calling it by name is refused, as GDScript refuses it); backtraces are headed "GDNC backtrace"; Godot's debugger cannot evaluate expressions in compiled builds, and its locals view lists every local of the function. §2.3 lists more.
 
 ## 5.1 Semantics that must match the interpreter
 
@@ -306,7 +306,7 @@ Calls from the engine into scripts (`_process`, signals, …) always arrive as V
 
 - Avoid reference-count churn (borrow arguments, move temporaries).
 - Intern constant strings once, on first use.
-- Release builds: `-O3`. LTO and PGO were considered and not adopted: zig cannot do them for every target.
+- Release builds: clang's `-O2`, all zig passes on for `-O3` too (a real `-O3` was measured and not adopted: `docs/benchmarks.md`). LTO and PGO were considered and not adopted: zig cannot do them for every target.
 - Keep the null checks GDScript semantics require; drop debug-only checks in release.
 
 ## 6.6 Managing expectations
@@ -363,9 +363,9 @@ Goal: apart from installing it, a developer should barely notice GDNC is there.
 
 ## 8.1 Install (once per project)
 
-- Install the GDNC addon from its release zip (later also from the Godot Asset Store) into `addons/gdnc/` and restart the editor; it is a GDExtension, so there is nothing to enable. No other setup.
+- Install the GDNC addon from the Godot Asset Store or its release zip into `addons/gdnc/` and restart the editor; it is a GDExtension, so there is nothing to enable. No other setup.
 - When the editor opens (in the background, so the first export does not wait for it), the plugin downloads the matching `gdnc` and toolchain for the developer's OS into a shared user-level cache (like Godot's export template manager). The version is matched to the running Godot automatically. Nothing large is added to the project.
-- Each time the editor opens, it checks for a newer GDNC for its Godot version (a bug fix) and downloads it in the background; the next export uses it. When the addon itself is out of date, the editor says so, with the link to the new one.
+- Each time the editor opens, it checks for a newer GDNC for its Godot version (a bug fix) and downloads it in the background; the next export uses it. When the addon itself is out of date, the editor asks whether to update it, and **Update and Restart** does (with the link, where it cannot).
 
 ## 8.2 Day to day
 

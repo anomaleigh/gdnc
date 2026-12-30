@@ -44,7 +44,7 @@ below has a setting for it).
    folders). Otherwise use File > Symbols..., select the GDNC library, and
    add the `.dSYM`.
 3. Samples in compiled code then show as
-   `gdnc_script_4::fn0__init(...)`, with `item.gd` lines in the source view.
+   `gdnc_script_731855530::fn0__init(...)`, with `item.gd` lines in the source view.
 
 `xctrace` and `atos` use the same `.dSYM`:
 

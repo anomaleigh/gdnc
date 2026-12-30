@@ -800,12 +800,20 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   `Dictionary::getptr()` does: the typed key check, the key's hash
   (`hash_one_uint64()` of an int, a StringName's stored hash,
   `String::hash()` of a String: `string_hash()`), the HashMap's robin-hood
-  probe, and the key comparison (`StringLikeVariantComparator`). Any case
+  probe, and the key comparison (`StringLikeVariantComparator`). `.name` also finds
+  a String key by its text (`other_text_element()`;
+  `by_name_and_type_tests.gd`). Any case
   it cannot settle (another key type, a typed key of another type, a
   String and a StringName that may be equal) goes to the engine. `mirror_check.py` lists every engine
   function involved (`dictionary_*`); port a change there before
   updating its snapshot, and keep `check_dictionary_layout()`'s checks
   covering it.
+- **`is` with a script** (`has_script()` in `gdnc_runtime_types.cpp`;
+  `by_name_and_type_tests.gd`): an object is of a script only through its
+  script instance, so one whose class its script does not fit is of none
+  (`OPCODE_TYPE_TEST_SCRIPT`). Only the editor makes placeholder instances;
+  if a release makes them in games, `has_script()` must ask the object's
+  script there too. `mirror_check.py`: `vm_type_test_script`.
 - **`for` over an untyped Array** (`iter_init()`, `iter_get()` and
   `iter_next()` in `gdnc_runtime_assign.h`; `untyped_array_for.gd`): the Array
   cases of `Variant::iter_init()`, `iter_get()` and `iter_next()`
@@ -904,10 +912,19 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   it keeps, change the check to match. `mirror_check.py`: `string_substr`,
   `string_append_utf32`, `string_append_utf32_unchecked`,
   `interface_string_new_utf32_len`.
+- **A String's character read by index** (`string_get_char()` in
+  `gdnc_runtime_containers.cpp`; `string_index_reads.gd`): `text[i]` made as a
+  loop's character is, with `VariantIndexedSetGet_String::get()`'s bounds.
+  The engine makes it with `String::chr()`, which replaces the characters
+  above, so those are left to it. `mirror_check.py`: `string_indexed_set`
+  (the whole struct), `string_chr`, `string_append_utf32`.
 - **Packed array `==`** (`same_packed()`; `generic_packed_equality.gd`):
   sizes, then the elements as `Vector::operator==` compares them
   (`are_spans_equal()`, `Span ==`). `mirror_check.py`: `vector_equal`,
   `are_spans_equal`, `span_equal`.
+- **Typed `in` a packed array of numbers** (`packed_has()`, `has_number()`;
+  `packed_search.gd`): `Vector::find()` with the int or float converted to
+  the element type. `mirror_check.py`: as the untyped one below.
 - **Untyped `in`** (`packed_find()`, `string_has()`,
   `evaluate_native_in()`, `evaluate_at_place()`; `packed_in.gd`,
   `string_in.gd`): the operand types each `in` evaluator is registered for,
@@ -980,6 +997,11 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   `engine_variant_assign`, `engine_variant_reference`, `engine_ptrtoarg_ref`,
   `engine_variantinternal_object_assign`, `engine_objdata_ref_pointer`,
   `engine_objectid_is_ref_counted`.
+- **Literal formats of ints and Strings** (`text_parts()` in the emitter,
+  `format_text()`; `text_formats.gd`): `String::sprintf()` for `%d` and `%s`
+  with a width, `0` and `-` flags; any other placeholder, or a value of
+  another type, goes to the engine. `mirror_check.py`: `string_sprintf`,
+  `string_lpad`, `string_rpad`, `string_num_int64`.
 - **String formats** (`format_validated()`; `string_format_errors.gd`):
   `OperatorEvaluatorStringFormat`, whose errors are engine errors; used
   only where the interpreter caches that evaluator (typed operands, and a

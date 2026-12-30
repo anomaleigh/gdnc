@@ -485,8 +485,8 @@ bool check_variant_layout() {
 	check_container_refcounts();
 	check_internal_layout();
 	check_packed_layout();
-	check_dictionary_layout();
 	find_name_string();
+	check_dictionary_layout();
 	check_dictionary_writes();
 	check_array_writes();
 	empty_string_is_zero = empty_is_zero<String>() && empty_is_zero<StringName>();

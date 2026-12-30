@@ -52,3 +52,24 @@ func test() -> void:
 	print(sqrt(whole), " ", sqrt(16), " ", deg_to_rad(180), " ", smoothstep(0, 10, whole), " ", wrapf(whole, 0, 5), " ", snappedf(whole, 2), " ", is_equal_approx(whole, 7.0000001), " ", is_zero_approx(0))
 	var big := 9007199254740993
 	print(var_to_str(sqrt(big)), " ", var_to_str(snappedf(big, 1.0)))
+
+	# Two zeros of different signs: the second is given. The negative one is
+	# computed: as a constant it is kept as the 0.0 before it.
+	floats.append(floats[0] * floats[3])
+	for x in floats:
+		print(var_to_bytes([minf(x, 0.0), minf(0.0, x), maxf(x, 0.0), maxf(0.0, x), clampf(x, 0.0, 1.0), clampf(x, -1.0, 0.0)]).hex_encode())
+	negative_zero(floats)
+
+
+func negative_zero(floats: Array[float]) -> void:
+	var limit := -0.0
+	for x in floats:
+		print(var_to_bytes([minf(x, limit), minf(limit, x), maxf(x, limit), maxf(limit, x)]).hex_encode())
+	var values := PackedFloat64Array(floats + floats)
+	var least := values.duplicate()
+	var most := values.duplicate()
+	for i in values.size():
+		least[i] = minf(values[i], limit)
+	for i in values.size():
+		most[i] = maxf(limit, values[i])
+	print(var_to_bytes(least).hex_encode(), " ", var_to_bytes(most).hex_encode())

@@ -4,7 +4,37 @@
 namespace gdnc::emitter_internal {
 
 static bool packed_vector(Kind p_kind) {
-	return p_kind == value_kind(Variant::VECTOR2) || p_kind == value_kind(Variant::VECTOR3);
+	return p_kind == value_kind(Variant::VECTOR2) || p_kind == value_kind(Variant::VECTOR3) ||
+			p_kind == value_kind(Variant::VECTOR4) || p_kind == value_kind(Variant::COLOR);
+}
+
+// Whether `p_op` is a utility call emitted as plain arithmetic on native
+// numbers (emit_inline_utility()): it cannot fail or
+// run other code. posmod() and wrapi() can divide by zero, so are not;
+// max() and the others of any type give a Variant.
+bool ScriptEmitter::is_pure_number_call(const IROp &p_op) const {
+	static const char *const PURE[] = { "absi", "absf", "maxi", "maxf", "mini", "minf", "clampi", "clampf", "lerpf", "sqrt" };
+	const String name = text(p_op, "function");
+	const Vector<IRAddress> &args = list(p_op, "args");
+	bool pure = false;
+	for (const char *function_name : PURE) {
+		pure = pure || name == function_name;
+	}
+	if (!pure || address(p_op, "target").mode == Address::NIL) {
+		return false;
+	}
+	for (int i = 0; i < args.size(); i++) {
+		const IRAddress &arg = args[i];
+		const Kind kind = kind_of(arg.type);
+		if ((kind != Kind::INT && kind != Kind::FLOAT) || arg.fold.is_valid() ||
+				(arg.mode != Address::LOCAL_VARIABLE && arg.mode != Address::TEMPORARY && arg.mode != Address::CONSTANT && arg.mode != Address::FUNCTION_PARAMETER)) {
+			return false;
+		}
+		if (kind == Kind::FLOAT && Variant::get_utility_function_argument_type(name, i) != Variant::FLOAT) {
+			return false;
+		}
+	}
+	return true;
 }
 
 // Prove a common contiguous index for all accesses. Keep the original
@@ -141,15 +171,29 @@ bool ScriptEmitter::emit_packed_range(Loop &p_loop, const String &p_control) {
 		} else if (name == "binary_operator") {
 			const String symbol = text(op, "operator");
 			if (symbol != "+" && symbol != "-" && symbol != "*" && symbol != "&" && symbol != "|" && symbol != "^" &&
-					symbol != "==" && symbol != "!=" && symbol != "<" && symbol != ">" && symbol != "<=" && symbol != ">=") {
+					symbol != "==" && symbol != "!=" && symbol != "<" && symbol != ">" && symbol != "<=" && symbol != ">=" &&
+					!(symbol == "/" && kind_of(address(op, "target").type) == Kind::FLOAT)) {
+				return true;
+			}
+		} else if (name == "unary_operator") {
+			const Kind kind = kind_of(address(op, "operand").type);
+			if (text(op, "operator") != "-" || (kind != Kind::INT && kind != Kind::FLOAT)) {
+				return true;
+			}
+		} else if (name == "call_utility") {
+			if (!is_pure_number_call(op)) {
 				return true;
 			}
 		} else if (name == "get_named") {
-			if (!packed_vector(kind_of(address(op, "source").type))) {
+			// A field read in place: a Color's `h` or `v` is a call.
+			const Kind source = kind_of(address(op, "source").type);
+			if (!packed_vector(source) || plain_field(builtin_type_of(source), StringName(text(op, "name"))).is_empty()) {
 				return true;
 			}
 		} else if (name == "construct") {
-			if (!is_scalar(kind_of(address(op, "target").type))) {
+			// A number, or a vector or Color from its components.
+			const Kind target = kind_of(address(op, "target").type);
+			if (!is_scalar(target) && (!packed_vector(target) || component_type(builtin_type_of(target), list(op, "args").size()) == Variant::NIL)) {
 				return true;
 			}
 			for (const IRAddress &arg : list(op, "args")) {

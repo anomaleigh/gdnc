@@ -5,6 +5,53 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc7.1 for Godot 4.8 (2026-12-30)
+
+### Fixed
+
+- **The compiler no longer crashes on some projects** ("corrupted
+  double-linked list" or signal 11 when building or exporting, mostly on
+  Linux): from 1.0.0-rc7 it could use memory it had freed when a project has
+  lambdas or functions whose names start with `_`. On every platform the same
+  mistake left a few functions of a release build without the check that
+  stops endless recursion as GDScript does. Reported by qpeq (github,
+  [#20](https://github.com/anomaleigh/gdnc/pull/20)) and gitshipdone (github,
+  [#21](https://github.com/anomaleigh/gdnc/issues/21)), each with its cause
+  and fix.
+- **The compiler no longer crashes on scenes that use each other** (two
+  levels with a door to each other) where a script of theirs preloads one of
+  them, as it did in 1.0.0-rc7.
+- **Untyped packed arrays reached through `self.` cost less to change**:
+  `self.heights[i] += self.speeds[i] * self.delta`, with none of them typed,
+  took a second reference to the array on every pass and now changes it in
+  place, as it does without `self.`. Reported and measured by qpeq (github,
+  [#16](https://github.com/anomaleigh/gdnc/issues/16)).
+- **Everyday code that gained little from compiling now gains more**: a
+  Dictionary's String keys used as fields (`item.count += 1`, on save data
+  and JSON), `body is Enemy` and `node as Control` on nodes that are
+  something else, a property set through an untyped variable, and `load()`
+  of a file that is loaded already.
+- **`state in [State.RUN, State.JUMP]` is much faster**: a list of constants
+  written in place is made once, not at every test.
+- **A text's characters read by index are faster**: `line[i] == "#"`, as in
+  level files and small parsers.
+- **An untyped value put into a typed variable costs no call again**
+  (`var item: String = items[i]`), as before 1.0.0-rc7. Found by qpeq
+  (github, [#16](https://github.com/anomaleigh/gdnc/issues/16)), who counted
+  the instructions.
+- `minf(x, 0.0)` and `maxf(0.0, x)` give the zero GDScript gives when `x` is
+  the other zero (`-0.0` beside `0.0`): on 64-bit ARM they could give the
+  wrong one, which `1.0 / x` and `atan2()` show.
+- **Loops over packed arrays that use `absf()`, `clampf()`, `maxf()`, `sqrt()`
+  and the like, negation or float division** can now compute several elements
+  at a time in release builds, as those with plain arithmetic do. So can
+  loops over a `PackedColorArray` or `PackedVector4Array`, and those that
+  make a vector or colour from numbers.
+- **`x in packed_array` is faster** for a packed array of numbers, the more so
+  the longer the array: several elements are compared at a time.
+- **Texts made with `%d` and `%s` are faster**, with several values
+  (`"%s: %d" % [name, count]`) or a width (`"%02d:%02d" % [minutes, seconds]`).
+
 ## 1.0.0-rc7 for Godot 4.8 (2026-12-28)
 
 ### Fixed
@@ -717,6 +764,8 @@ Compiled code is now 5.1× faster than interpreted on average, up from 4.8×
   engine singleton it read. Godot frees these three after unloading
   GDNC's library, and on Windows that called into the unloaded library.
   Compiled code now reads every singleton as the engine's own object.
+  Reported by frozenwill (github,
+  [#10](https://github.com/anomaleigh/gdnc/issues/10)).
 - **Scripts naming an add-on missing on the export platform fail as in
   GDScript.** A script naming a class or singleton of a GDExtension that
   has no library for the platform exported to (a Steam or voice add-on in a

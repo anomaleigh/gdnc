@@ -258,6 +258,24 @@ public:
 };
 
 void format_decimal(const godot::Variant &p_format, int p_length, int p_at, int64_t p_value, godot::Variant &r_target);
+
+// A literal format's text (`length` characters of it from `from`) and the
+// placeholder after it: 'd', '0' (a 'd' padded with zeros), 's', '-' (an 's'
+// padded on its right) or, after the last one, 0.
+struct TextPart {
+	int from;
+	int length;
+	char kind;
+	int width;
+};
+inline constexpr int MAX_TEXT_VALUES = 8;
+
+// A literal String formatted with the values its placeholders take in turn
+// (String::sprintf()), written once: ints, Strings and StringNames. Any other
+// is formatted by the engine, given the Array the script wrote, made in
+// `r_array`; null for a single value written without one.
+void format_text(const godot::Variant &p_format, const TextPart *p_parts, int p_part_count, const godot::Variant *const *p_values, int p_count, godot::Variant *r_array, godot::Variant &r_target);
+
 // `p_format % p_values` on a String or StringName as the interpreter's
 // validated evaluator computes it (OperatorEvaluatorStringFormat::
 // validated_evaluate()): a formatting error is an engine error, the result

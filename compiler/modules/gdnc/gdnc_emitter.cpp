@@ -2204,6 +2204,7 @@ bool ScriptEmitter::emit_function(int p_index) {
 	own_signal_emits.clear();
 	own_signal_awaits.clear();
 	lazy_defaults.clear();
+	formatted_array = -1;
 	paired_property_set = -1;
 	next_loop_id = 0;
 	logic_ops.clear();
@@ -2900,6 +2901,9 @@ bool ScriptEmitter::emit_ops_body() {
 				line(vformat("GDNC_WRITTEN(l%d_w, true);", slot));
 				flag_set_at[slot] = block_depth;
 			}
+		}
+		if (formatted_array >= 0 && formatted_array < op_index) {
+			return fail(op.line, "a formatted Array left out (a GDNC bug)");
 		}
 		for (const KeyValue<uint32_t, LazyDefault> &lazy : lazy_defaults) {
 			if (lazy.value.get_op <= op_index) {
