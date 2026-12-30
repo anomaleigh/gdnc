@@ -371,6 +371,7 @@ PASS res://gdnc/self_arguments.gd
 PASS res://gdnc/self_elements.gd
 PASS res://gdnc/self_first_last.gd
 PASS res://gdnc/self_gone.gd
+PASS res://gdnc/self_member_access.gd
 PASS res://gdnc/self_members.gd
 PASS res://gdnc/self_references.gd
 PASS res://gdnc/self_values.gd

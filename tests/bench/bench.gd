@@ -90,6 +90,9 @@
 # game_text_arguments passes String and StringName constants to helper
 # functions, as games name items, states and animations in calls.
 #
+# self_simulation and self_simulation_untyped move entities kept in packed
+# arrays of a script that writes every member as `self.x`, typed and
+# untyped: GDScript compiles most uses of `self.x` to a lookup by name.
 # game_dictionary_names reads and writes a Dictionary's String keys as fields
 # (`item.count += 1`), as games use save data, JSON and table literals.
 # game_property_writes sets an engine object's properties through an untyped
@@ -115,6 +118,8 @@ extends Node
 
 const GritCompute = preload("res://grit_compute.gd")
 const GritSimulation = preload("res://grit_simulation.gd")
+const SelfSimulation = preload("res://self_simulation.gd")
+const SelfSimulationUntyped = preload("res://self_simulation_untyped.gd")
 const Spawned = preload("res://spawned.tscn")
 const N := 4_000_000
 # Times each benchmark is called in one launch: a browser runs a first call
@@ -405,6 +410,8 @@ func run_all() -> void:
 	report("game_untyped_vectors", game_untyped_vectors(), start)
 	start = Time.get_ticks_usec()
 	report("game_untyped_packed_loops", game_untyped_packed_loops(N), start)
+	run_self_simulation("self_simulation", SelfSimulation.new())
+	run_self_simulation("self_simulation_untyped", SelfSimulationUntyped.new())
 	start = Time.get_ticks_usec()
 	report("game_dictionary_names", game_dictionary_names(N), start)
 	start = Time.get_ticks_usec()
@@ -426,6 +433,16 @@ func run_all() -> void:
 	start = Time.get_ticks_usec()
 	report("game_text_formats", game_text_formats(N), start)
 	run_grit()
+
+
+# Setting up is not timed.
+func run_self_simulation(name: String, simulation: RefCounted) -> void:
+	simulation.setup(50_000, 50.0)
+	var start := Time.get_ticks_usec()
+	for i in range(3):
+		simulation.step(1.0 / 60.0)
+		simulation.pack_transforms()
+	report(name, var_to_str(simulation.checksum()), start)
 
 
 func run_grit() -> void:
