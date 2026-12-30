@@ -1,0 +1,8 @@
+String String::rpad(int p_min_length, const String &p_character) const {
+	String s = *this;
+	int padding = p_min_length - s.length();
+	if (padding > 0) {
+		s += p_character.repeat(padding);
+	}
+	return s;
+}

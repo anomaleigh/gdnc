@@ -69,10 +69,10 @@ the last step names. The commands are for PowerShell.
    Output panel shows `GDNC: compiling scripts for windows-x86_64
    (template_debug), build key ...`, then `GDNC: compiled scripts for
    windows-x86_64 in` some seconds, and the folder holds `tour.exe`,
-   `tour.pck` and `libgdnc.windows.template_debug.x86_64.dll`.
+   `tour.pck` and `tour.dll`, the compiled scripts.
 6. **Release export.** Export again with **Export With Debug** unticked,
    to `C:\gdnc-test\out\release\tour.exe`: `(template_release)` this
-   time, and `libgdnc.windows.template_release.x86_64.dll`.
+   time, with its own `tour.dll`.
 7. **Run both exports,** each with its output saved:
 
    ```

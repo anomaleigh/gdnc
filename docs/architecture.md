@@ -95,7 +95,8 @@ source.
     member its member's type. Calls between compiled
     scripts are direct C++ calls where the types allow. The work is split
     by job across `gdnc_emitter_*.cpp` (values, operators, calls, members,
-    flow), around the `ScriptEmitter` class in `gdnc_emitter_internal.h`.
+    flow, and loops that compute several elements at a time in
+    `gdnc_emitter_parallel.cpp`), around the `ScriptEmitter` class in `gdnc_emitter_internal.h`.
   - `gdnc_names.*`: which names a release build must keep (anything looked
     up by name at run time) and which it can strip.
   - `gdnc_report.*`: the fallback report (`gdnc report`): code that stays

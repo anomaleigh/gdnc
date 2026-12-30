@@ -148,7 +148,9 @@ MIRRORS = [
     ("string_resize_extension", "core/extension/gdextension_interface.cpp", "block", r"^static GDExtensionInt gdextension_string_resize\(", "bridge/src/gdnc_runtime_operators.cpp: DecimalJoin"),
     ("string_write_extension", "core/extension/gdextension_interface.cpp", "block", r"^static char32_t \*gdextension_string_operator_index\(", "bridge/src/gdnc_runtime_operators.cpp: DecimalJoin"),
     ("string_join", "core/string/ustring.cpp", "block", r"^String String::join\(", "bridge/src/gdnc_runtime_operators.cpp: DecimalJoin"),
-    ("string_sprintf", "core/string/ustring.cpp", "block", r"^String String::sprintf\(", "bridge/src/gdnc_runtime_operators.cpp: format_decimal(); compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
+    ("string_sprintf", "core/string/ustring.cpp", "block", r"^String String::sprintf\(", "bridge/src/gdnc_runtime_operators.cpp: format_decimal(), format_native(); compiler/modules/gdnc/gdnc_emitter_operators.cpp: text_parts()"),
+    ("string_lpad", "core/string/ustring.cpp", "block", r"^String String::lpad\(", "bridge/src/gdnc_runtime_operators.cpp: format_native()"),
+    ("string_rpad", "core/string/ustring.cpp", "block", r"^String String::rpad\(", "bridge/src/gdnc_runtime_operators.cpp: format_native()"),
     ("string_equal", "core/string/ustring.cpp", "block", r"^bool String::operator==\(const String &p_str\) const", "bridge/src/gdnc_runtime_arrays.h: same_string()"),
     ("span_equal", "core/templates/span.h", "block", r"^bool operator==\(const Span<LHS> &p_lhs, const Span<RHS> &p_rhs\)", "bridge/src/gdnc_runtime_arrays.h: same_string(); bridge/src/gdnc_runtime_operators.cpp: same_packed()"),
     ("string_length", "core/string/ustring.h", "block", r"_FORCE_INLINE_ int length\(\) const", "bridge/src/gdnc_runtime_arrays.h: string_length()"),
@@ -219,12 +221,13 @@ MIRRORS = [
     ("array_append", "core/variant/array.h", "lines:1", r"_FORCE_INLINE_ void append\(const Variant &p_value\)", f"{EMITTER}: infer_local_types()"),
     ("array_push_back", "core/variant/array.cpp", "block", r"^void Array::push_back\(const Variant &p_value\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::append(); compiler/modules/gdnc/gdnc_emitter_flow.cpp: infer_local_types()"),
     ("array_clear", "core/variant/array.cpp", "block", r"^void Array::clear\(\)", "bridge/src/gdnc_runtime_indexing.h: NativeArray::clear()"),
-    ("string_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_String \{", "bridge/src/gdnc_runtime_containers.cpp: string_set_char()"),
+    ("string_indexed_set", "core/variant/variant_setget.cpp", "block", r"^struct VariantIndexedSetGet_String \{", "bridge/src/gdnc_runtime_containers.cpp: string_set_char(), string_get_char()"),
+    ("string_chr", "core/string/ustring.h", "block", r"^\tstatic String chr\(char32_t p_char\)", "bridge/src/gdnc_runtime_containers.cpp: string_get_char()"),
     # A String loop's character (string_character()): substr()'s copy of
     # it as it is, which the engine's UTF-32 constructor matches but for
     # the characters it replaces, and the interface's constructor.
     ("string_substr", "core/string/ustring.cpp", "block", r"^String String::substr\(int p_from, int p_chars\) const", "bridge/src/gdnc_runtime_containers.cpp: string_character()"),
-    ("string_append_utf32", "core/string/ustring.cpp", "block", r"^Error String::append_utf32\(const Span<char32_t> &p_cstr\)", "bridge/src/gdnc_runtime_containers.cpp: string_character()"),
+    ("string_append_utf32", "core/string/ustring.cpp", "block", r"^Error String::append_utf32\(const Span<char32_t> &p_cstr\)", "bridge/src/gdnc_runtime_containers.cpp: string_character(), string_get_char()"),
     ("string_append_utf32_unchecked", "core/string/ustring.cpp", "block", r"^void String::append_utf32_unchecked\(", "bridge/src/gdnc_runtime_containers.cpp: string_character()"),
     ("interface_string_new_utf32_len", "core/extension/gdextension_interface.cpp", "block", r"^static void gdextension_string_new_with_utf32_chars_and_len\(", "bridge/src/gdnc_runtime_containers.cpp: string_character()"),
     # An Array, Dictionary or NodePath result written over null data (ResultSlot; find_empty_results()).
@@ -234,7 +237,7 @@ MIRRORS = [
     ("engine_nodepath_assign", "core/string/node_path.cpp", "block", r"^void NodePath::operator=\(const NodePath &p_path\)", "bridge/src/gdnc_runtime_assign.h: ResultSlot"),
     # `x in array` scanned natively (array_has(); hash_compare and the comparator are the dictionary_ entries above).
     ("array_find", "core/variant/array.cpp", "block", r"^int Array::find\(const Variant &p_value", "bridge/src/gdnc_runtime_indexing.h: array_has()"),
-    ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"bridge/src/gdnc_runtime_indexing.h: array_has(); {EMITTER}: emit_value_operator(); bridge/src/gdnc_runtime_operators.cpp: packed_find(), evaluate_at_place()"),
+    ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"bridge/src/gdnc_runtime_indexing.h: array_has(); {EMITTER}: emit_value_operator(); bridge/src/gdnc_runtime_indexing.h: packed_has(); bridge/src/gdnc_runtime_operators.cpp: packed_find(), evaluate_at_place()"),
     ("operator_InDictionaryHas", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInDictionaryHas\b(?!Nil)", "bridge/src/gdnc_runtime_operators.cpp: evaluate_at_place()"),
     # `in` a packed array, untyped (evaluate_native_in()): the operand types registered, and Vector::find() comparing
     # each element with the operand converted to the element type.
@@ -246,8 +249,8 @@ MIRRORS = [
     ("operator_in_evaluators", "core/variant/variant_op.h", "lines:107", r"^class OperatorEvaluatorInStringFind;", "bridge/src/gdnc_runtime_operators.cpp: evaluate_at_place()"),
     ("engine_string_find", "core/string/ustring.cpp", "block", r"^int String::find\(const String &p_str, int p_from\) const", "bridge/src/gdnc_runtime_operators.cpp: string_has()"),
     ("operator_in_packed", "core/variant/variant_op.cpp", "lines:22", r"register_op<OperatorEvaluatorInArrayFind<int64_t, PackedByteArray>>", "bridge/src/gdnc_runtime_operators.cpp: evaluate_native_in()"),
-    ("engine_vector_find", "core/templates/vector.h", "block", r"^\s+Size find\(const T &p_val, Size p_from = 0\) const \{", "bridge/src/gdnc_runtime_operators.cpp: packed_find()"),
-    ("engine_span_find", "core/templates/span.h", "block", r"^constexpr int64_t Span<T>::find\(const T &p_val", "bridge/src/gdnc_runtime_operators.cpp: packed_find()"),
+    ("engine_vector_find", "core/templates/vector.h", "block", r"^\s+Size find\(const T &p_val, Size p_from = 0\) const \{", "bridge/src/gdnc_runtime_operators.cpp: packed_find(); bridge/src/gdnc_runtime_indexing.h: has_number()"),
+    ("engine_span_find", "core/templates/span.h", "block", r"^constexpr int64_t Span<T>::find\(const T &p_val", "bridge/src/gdnc_runtime_operators.cpp: packed_find(); bridge/src/gdnc_runtime_indexing.h: has_number()"),
     ("dictionary_hashmap_fields", "core/templates/hash_map.h", "lines:7", r"HashMapElement<TKey, TValue> \*\*_elements = nullptr;", "bridge/src/gdnc_runtime_assign.h: dictionary_element(); bridge/src/gdnc_runtime_dictionary.h: dictionary_size()"),
     # Overwrites of a key a Dictionary holds, in the engine's memory (dictionary_overwrite(), check_dictionary_writes();
     # keyed_get above covers VariantKeyedSetGetDictionary::set(), key_validate the value check, dictionary_private the struct).
@@ -580,6 +583,7 @@ MIRRORS = [
     ("vm_set_named", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_SET_NAMED\)", "bridge/src/gdnc_runtime_values.h"),
     ("vm_store_global", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_STORE_GLOBAL\)", "bridge/src/gdnc_runtime_constants.h"),
     ("vm_type_test_array", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_TYPE_TEST_ARRAY\)", "compiler/modules/gdnc/gdnc_emitter_operators.cpp"),
+    ("vm_type_test_script", "modules/gdscript/gdscript_vm.cpp", "block", r"OPCODE\(OPCODE_TYPE_TEST_SCRIPT\)", "bridge/src/gdnc_runtime_types.cpp"),
     # A struct copied because the extension API leaves out a field.
     ("profiling_info", "core/object/script_language.h", "block", r"struct ProfilingInfo \{", "bridge/src/gdnc_language.cpp: EngineProfilingInfo"),
     # godot-cpp's renaming of engine identifiers that are C++ keywords (a path from thirdparty/godot).
@@ -677,6 +681,7 @@ WATCHED_AS = {
     "ContainerTypeValidate::validate": "dictionary_key_validate",
     "VariantIndexedSetGet_Array::set": "array_indexed_set",
     "VariantIndexedSetGet_String::set": "string_indexed_set",
+    "VariantIndexedSetGet_String::get": "string_indexed_set",
     "VariantIndexedSetGet_Dictionary::get": "dictionary_indexed_get",
     "VariantKeyedSetGetDictionary::set": "dictionary_keyed_get",
 }

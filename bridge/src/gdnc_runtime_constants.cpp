@@ -17,7 +17,6 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
-#include <algorithm>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -118,16 +117,19 @@ const Variant &FirstUse::make(const Variant *(*p_make)()) {
 	return *first;
 }
 
-// The files this thread is loading for a constant or a script's load().
-static thread_local std::vector<String> loading;
+// The innermost file this thread is loading for a constant or a script's load().
+[[clang::require_constant_initialization]] static thread_local const ResourceLoad *innermost = nullptr;
 
 ResourceLoad::ResourceLoad(const String &p_path) :
-		again(std::find(loading.begin(), loading.end(), p_path) != loading.end()) {
-	loading.push_back(p_path);
+		path(p_path), outer(innermost) {
+	for (const ResourceLoad *load = outer; load != nullptr && !again; load = load->outer) {
+		again = load->path == path;
+	}
+	innermost = this;
 }
 
 ResourceLoad::~ResourceLoad() {
-	loading.pop_back();
+	innermost = outer;
 }
 
 // The interpreted script of the functions `p_functions`, made at its first use

@@ -58,6 +58,9 @@ enum class DictionaryFind {
 	FOUND,
 	ENGINE, // Only the engine can tell: not natively readable, or a key of another type that may compare equal.
 };
+// Whether the String key `p_key` has the text of the StringName whose data is
+// `p_name` (StringLikeVariantComparator): `{"a": 1}.a`. Out of line, as string_hash().
+DictionaryFind text_key_is_name(const godot::Variant &p_key, const uint8_t *p_name);
 
 // HashMap::_probe_length_cmp().
 constexpr bool probe_length_less(uint32_t p_a, uint32_t p_b, uint32_t p_idx) {
@@ -74,7 +77,12 @@ constexpr bool probe_length_less(uint32_t p_a, uint32_t p_b, uint32_t p_idx) {
 // key of the other string type with the same hash (equal to it if its text
 // is), an empty StringName, or the layout not found.
 // The key is `p_int` for an int, or the data of a StringName or String,
-// `p_name` (a String's characters; null for an empty String).
+// `p_name` (a String's characters; null for an empty String). With
+// `TEXT_KEYS`, a StringName finds a String key by its text, in a Dictionary
+// typed with String keys too (validate() keeps the text, and so the hash).
+// That is for other_text_element() alone: here it made the lookups of other
+// keys slower (grit_count_keys +5 %).
+template <bool TEXT_KEYS = false>
 inline DictionaryFind dictionary_element(const godot::Variant &p_dictionary, godot::Variant::Type p_key_type, int64_t p_int, const uint8_t *p_name, const uint8_t *&r_element) {
 	if (!dictionary_layout.native) {
 		return DictionaryFind::ENGINE;
@@ -82,7 +90,7 @@ inline DictionaryFind dictionary_element(const godot::Variant &p_dictionary, god
 	const uint8_t *dictionary = pointer_in(reinterpret_cast<const uint8_t *>(internal_pointer<godot::Dictionary>(p_dictionary)), 0);
 	int32_t typed_key;
 	std::memcpy(&typed_key, dictionary + dictionary_layout.typed_key, sizeof(typed_key));
-	if (typed_key != godot::Variant::NIL && typed_key != p_key_type) {
+	if (typed_key != godot::Variant::NIL && typed_key != p_key_type && !(TEXT_KEYS && typed_key == godot::Variant::STRING)) {
 		return DictionaryFind::ENGINE;
 	}
 	uint32_t hash;
@@ -151,7 +159,12 @@ inline DictionaryFind dictionary_element(const godot::Variant &p_dictionary, god
 					return DictionaryFind::FOUND;
 				}
 			} else if ((p_key_type == godot::Variant::STRING_NAME && type == godot::Variant::STRING) || (p_key_type == godot::Variant::STRING && type == godot::Variant::STRING_NAME)) {
-				return DictionaryFind::ENGINE; // StringLikeVariantComparator: equal if the text is.
+				// StringLikeVariantComparator: equal if the text is.
+				const DictionaryFind find = TEXT_KEYS ? text_key_is_name(key, p_name) : DictionaryFind::ENGINE;
+				if (find != DictionaryFind::ABSENT) {
+					r_element = element;
+					return find;
+				}
 			}
 		}
 		first = false;
@@ -195,14 +208,23 @@ inline const godot::Variant &dictionary_value(const uint8_t *p_element) {
 
 inline void assign(godot::Variant &r_target, const godot::Variant &p_value);
 
+// dictionary_element<true>() for the StringName `p_name`, out of line: for a
+// name dictionary_element() leaves to the engine (`d.a` with a String key).
+DictionaryFind other_text_element(const godot::Variant &p_dictionary, const godot::StringName &p_name, const uint8_t *&r_element);
+// `d.name`, in a Dictionary with a StringName key or a String one.
+inline DictionaryFind dictionary_named_element(const godot::Variant &p_dictionary, const godot::StringName &p_name, const uint8_t *&r_element) {
+	const DictionaryFind find = dictionary_element(p_dictionary, godot::Variant::STRING_NAME, 0, name_data(p_name), r_element);
+	return find == DictionaryFind::ENGINE ? other_text_element(p_dictionary, p_name, r_element) : find;
+}
+
 // Variant::get_named() (see get_named_engine()), reading a compiled
-// script's variable, or a Dictionary's value (dictionary_element()),
+// script's variable, or a Dictionary's value (dictionary_named_element()),
 // directly. The emitter uses get_named_not_member() for a name no compiled
 // script has a variable of: that variable lookup could only miss.
 inline bool get_named_not_member(const godot::Variant &p_base, const godot::StringName &p_name, godot::Variant &r_value) {
 	if (type_of(p_base) == godot::Variant::DICTIONARY) {
 		const uint8_t *element;
-		switch (dictionary_element(p_base, godot::Variant::STRING_NAME, 0, name_data(p_name), element)) {
+		switch (dictionary_named_element(p_base, p_name, element)) {
 			case DictionaryFind::FOUND:
 				assign(r_value, dictionary_value(element));
 				return true;

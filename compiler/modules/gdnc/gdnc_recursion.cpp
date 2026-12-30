@@ -191,8 +191,8 @@ void find_recursive_functions(Project &r_project) {
 	const int engine = graph.node(ENGINE);
 	for (const String &name : functions) {
 		if (name.begins_with("_") || name.begins_with("<")) {
-			const int called = graph.node(name); // First: it may move `calls`.
-			graph.calls[engine].insert(called);
+			const int reached = graph.node(name); // First: it may move `calls`.
+			graph.calls[engine].insert(reached);
 		}
 	}
 	for (const IRClass &ir_class : r_project.classes) {

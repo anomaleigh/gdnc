@@ -223,6 +223,7 @@ private:
 	};
 	bool analyse_parallel_range(ParallelRange &r_plan) const;
 	bool emit_parallel_range(Loop &p_loop, const String &p_control);
+	bool is_pure_number_call(const IROp &p_op) const;
 	bool emit_packed_range(Loop &p_loop, const String &p_control);
 	void open_loop(Loop &p_loop, const String &p_condition);
 	void close_loop(const Loop &p_loop);
@@ -467,6 +468,10 @@ private:
 	// gdnc_emitter_operators.cpp: operators, builtin values and construction.
 	static String inline_operator(Variant::Operator p_op, Variant::Type p_left, Variant::Type p_right, const String &p_a, const String &p_b);
 	bool emit_value_operator(const IRAddress &p_target, Variant::Operator p_op, const IRAddress &p_left, const IRAddress *p_right);
+	static int text_parts(const IRAddress &p_format, String &r_parts);
+	bool formats_array(int p_op);
+	int formatted_array = -1; // The op of an Array left to gdnc::format_text() (formats_array()).
+	bool emit_text_format(const IRAddress &p_target, const IRAddress &p_format, const IRAddress &p_values);
 	bool is_heap_builtin(const IRAddress &p_address);
 	String operand_storage(const IRAddress &p_address, bool p_heap, const String &p_name);
 	static String plain_field(Variant::Type p_type, const StringName &p_name);
@@ -528,6 +533,8 @@ private:
 	static String instance_class(const String &p_self);
 	void emit_method_call(const IROp &p_op, int p_owner, int p_function, const String &p_self, const Vector<IRAddress> &p_args, const Vector<String> &p_override_symbols, const Vector<Vector<int>> &p_override_classes);
 	bool same_builtin_type(const GDScriptDataType &p_value, const GDScriptDataType &p_param) const;
+	static bool tested_by_tag(const StringName &p_class);
+	String tested_class(const StringName &p_class);
 	bool object_value_check(const IRAddress &p_value, const GDScriptDataType &p_type, String &r_check);
 	bool sets_member_directly(const IRMember &p_member, const IRAddress &p_value, String &r_check);
 	bool emit_own_member(const IROp &p_op, bool p_set);

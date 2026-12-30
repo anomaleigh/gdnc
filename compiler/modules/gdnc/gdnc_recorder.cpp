@@ -440,8 +440,45 @@ void GDNCRecordingGenerator::write_unary_operator(const Address &p_target, Varia
 	inner.write_unary_operator(p_target, p_operator, p_left_operand);
 }
 
+// `x in ["a", "b"]`: the interpreter makes the Array on every run and only
+// `in` reads it, so a list of constants is one constant Array instead, as
+// `x in NAMES` reads. Only values, which nothing can change or tell apart
+// from another equal one; none whose value the device computes (a fold).
+void GDNCRecordingGenerator::use_constant_list() {
+	const int last = function.ops.size() - 1;
+	if (last < 1 || function.ops[last - 1].op != StringName("construct_array")) {
+		return;
+	}
+	const IROp &list = function.ops[last - 1];
+	IRAddress right = function.ops[last].fields[3].address;
+	const IRAddress &made = list.fields[0].address;
+	if (right.mode != Address::TEMPORARY || made.mode != right.mode || made.slot != right.slot) {
+		return;
+	}
+	Array values;
+	for (const IRAddress &element : list.fields[1].list) {
+		const Variant::Type type = element.constant.get_type();
+		if (element.mode != Address::CONSTANT || element.fold.is_valid() || (type != Variant::BOOL && type != Variant::INT && type != Variant::FLOAT && type != Variant::STRING && type != Variant::STRING_NAME)) {
+			return;
+		}
+		values.push_back(element.constant);
+	}
+	if (values.is_empty()) {
+		return;
+	}
+	values.make_read_only();
+	right.mode = Address::CONSTANT;
+	right.slot = UINT32_MAX; // None of the interpreter's.
+	right.constant = values;
+	function.ops.write[last].fields.write[3].address = right;
+	function.ops.remove_at(last - 1);
+}
+
 void GDNCRecordingGenerator::write_binary_operator(const Address &p_target, Variant::Operator p_operator, const Address &p_left_operand, const Address &p_right_operand) {
 	record("binary_operator", { field("target", p_target), text_field("operator", Variant::get_operator_name(p_operator)), field("left", p_left_operand), field("right", p_right_operand) });
+	if (p_operator == Variant::OP_IN) {
+		use_constant_list();
+	}
 	inner.write_binary_operator(p_target, p_operator, p_left_operand, p_right_operand);
 }
 

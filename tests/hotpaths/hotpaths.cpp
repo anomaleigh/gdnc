@@ -39,6 +39,8 @@ HOT int64_t hot_int_modulo(int64_t p_a, int64_t p_b) { return gdnc::int_mod(p_a,
 HOT void hot_assign_variant(Variant &r_target, const Variant &p_value) { gdnc::assign(r_target, p_value); }
 HOT void hot_assign_int(Variant &r_target, int64_t p_value) { gdnc::assign(r_target, p_value); }
 HOT void hot_assign_float(Variant &r_target, double p_value) { gdnc::assign(r_target, p_value); }
+// `var item: String = items[i]`: the untyped value, a temporary, into the variable.
+HOT void hot_assign_typed(Variant &r_target, Variant &p_value) { gdnc::assign_to_counted(r_target, gdnc::convert_discarded(p_value, Variant::STRING)); }
 HOT void hot_clear(Variant &r_target) { gdnc::clear(r_target); }
 // A temporary leaving its scope (every `const gdnc::LocalVariant a0{...}`).
 HOT void hot_local_variant_end(gdnc::LocalVariant *p_value) { p_value->~LocalVariant(); }

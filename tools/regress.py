@@ -7,9 +7,11 @@
   the pinned Godot (mirror_check), the machine code of the runtime's inline
   fast paths (hotpath_check), the compiler build and its IR golden files
   (spike2), the C++ golden files (spike3), the conformance suite (Godot's
-  GDScript tests and tests/conformance/gdnc/) in debug and in release, the real projects' own
-  test suites, interpreted and compiled, and the phase 3 project (exports
-  through the plugin, Run Compiled, built-in scripts). Run before each merge.
+  GDScript tests and tests/conformance/gdnc/) in debug and in release, the
+  compiler's own use of memory (memory_check), the real projects' own
+  test suites, interpreted and compiled, the phase 3 project (exports
+  through the plugin, Run Compiled, built-in scripts), and a short run of the
+  physics and network soak. Run before each merge.
 - full: every check: the quick ones, every phase's export checks (all
   targets, Linux in Docker, iOS), the debuggers, the feature tour and map,
   the conformance suite with stripped names, in batches, and in debug and
@@ -179,9 +181,15 @@ STEPS = [
     # What players get. After the debug run, whose results it reads. --verify
     # here too: the fast paths only release builds have are proved nowhere else.
     ("conformance_release", "quick", check("conformance", "--release", "--verify")),
+    # The compiler on the same scripts, with macOS trapping any use of freed memory.
+    ("memory", "quick", check("memory_check")),
     ("testbed_monsters", "quick", testbed_steps("monsters")),
     ("testbed_battle-board", "quick", testbed_steps("battle-board")),
     ("phase3", "quick", check("phase3_check")),
+    # Bodies and RPCs for a while: what is left at exit, and whether anything grows.
+    ("soak", "quick", check("soak_check")),
+    # The same for long enough to show memory lost in small pieces.
+    ("soak_long", "full", check("soak_check", "--seconds", "600")),
     ("spike1", "full", check("spike1_check")),
     ("phase5", "full", check("phase5_check")),
     ("phase6", "full", check("phase6_check")),

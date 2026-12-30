@@ -92,9 +92,14 @@ void set_named_not_member(Variant &p_base, const StringName &p_name, const Varia
 		set_named_freed(p_base, p_name, p_value, r_valid);
 		return;
 	}
+	if (type_of(p_base) == Variant::OBJECT) { // The engine's call, with nothing after it (it stores 0 or 1).
+		static_assert(sizeof(GDExtensionBool) == sizeof(bool));
+		gdextension_interface::variant_set_named(p_base._native_ptr(), p_name._native_ptr(), p_value._native_ptr(), reinterpret_cast<GDExtensionBool *>(&r_valid));
+		return;
+	}
 	const uint8_t *element;
 	if (type_of(p_base) == Variant::DICTIONARY && can_overwrite(p_base, type_of(p_value)) &&
-			dictionary_element(p_base, Variant::STRING_NAME, 0, name_data(p_name), element) == DictionaryFind::FOUND) {
+			dictionary_named_element(p_base, p_name, element) == DictionaryFind::FOUND) {
 		assign(const_cast<Variant &>(dictionary_value(element)), p_value);
 		r_valid = true;
 		return;
@@ -187,13 +192,24 @@ bool string_key_is(const Variant &p_key, const uint8_t *p_chars) {
 	return same_string_data(pointer_in(reinterpret_cast<const uint8_t *>(internal_pointer<String>(p_key)), 0), p_chars);
 }
 
+DictionaryFind text_key_is_name(const Variant &p_key, const uint8_t *p_name) {
+	if (name_string_offset < 0 || !string_size_native) {
+		return DictionaryFind::ENGINE;
+	}
+	return string_key_is(p_key, pointer_in(p_name, name_string_offset)) ? DictionaryFind::FOUND : DictionaryFind::ABSENT;
+}
+
+DictionaryFind other_text_element(const Variant &p_dictionary, const StringName &p_name, const uint8_t *&r_element) {
+	return dictionary_element<true>(p_dictionary, Variant::STRING_NAME, 0, name_data(p_name), r_element);
+}
+
 // What dictionary_element() finds for `p_key` in `p_dictionary` agrees with
 // the engine: FOUND with the engine's value, ABSENT where the engine has no
 // such key, ENGINE only where `p_engine_allowed`.
 static bool dictionary_read_matches(const Dictionary &p_dictionary, const Variant &p_key, bool p_engine_allowed = false) {
 	const Variant held = p_dictionary;
 	const uint8_t *element = nullptr;
-	switch (dictionary_element(held, p_key, element)) {
+	switch (type_of(p_key) == Variant::STRING_NAME ? dictionary_named_element(held, *internal_pointer<StringName>(p_key), element) : dictionary_element(held, p_key, element)) {
 		case DictionaryFind::FOUND:
 			return p_dictionary.has(p_key) && dictionary_value(element) == p_dictionary[p_key];
 		case DictionaryFind::ABSENT:
@@ -275,10 +291,10 @@ void check_dictionary_layout() {
 	for (int i = 0; i < 12; i++) {
 		matches = matches && dictionary_read_matches(untyped, StringName(vformat("gdnc_probe_%d", i)));
 	}
-	// Equal to the String key: the engine's comparison decides.
+	// Equal to the String key, found by its text (text_key_is_name()).
 	matches = matches && dictionary_read_matches(untyped, StringName("gdnc_probe_text"), true);
 	// String keys: found, missing, empty, wider than Latin-1, and equal to a
-	// StringName key (the engine's comparison decides).
+	// StringName key; and typed keys looked up as the other type of text.
 	if (string_size_native) {
 		Dictionary texts;
 		const String words[] = { String("gdnc_probe_text"), String(), String::utf8("gdnc ü probe"), String::utf8("€ ✓ 🙂") };
@@ -301,6 +317,10 @@ void check_dictionary_layout() {
 		typed_text.set_typed(Variant::STRING, StringName(), Variant(), Variant::NIL, StringName(), Variant());
 		typed_text[String("a")] = 1;
 		matches = matches && dictionary_read_matches(typed_text, String("a")) && dictionary_read_matches(typed_text, String("b")) && dictionary_read_matches(typed_int, String("a"), true);
+		typed_name[StringName("a")] = 1;
+		for (const char *text : { "a", "b" }) {
+			matches = matches && dictionary_read_matches(typed_text, StringName(text), true) && dictionary_read_matches(typed_name, String(text), true);
+		}
 	}
 	// A long table, with collisions and long probes.
 	Dictionary large;

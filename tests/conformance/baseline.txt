@@ -122,6 +122,7 @@ PASS res://gdnc/bounded_for_loops.gd
 PASS res://gdnc/builtin_heap_results.gd
 PASS res://gdnc/builtin_operands.gd
 PASS res://gdnc/builtin_variant_parameters.gd
+PASS res://gdnc/by_name_and_type_tests.gd
 PASS res://gdnc/call_boundary.gd
 PASS res://gdnc/callable_values.gd
 PASS res://gdnc/cast_errors.gd
@@ -204,6 +205,7 @@ PASS res://gdnc/heap_results.gd
 PASS res://gdnc/heap_results_unwritten.gd
 PASS res://gdnc/hook_result_errors.gd
 PASS res://gdnc/in_freed_object.gd
+PASS res://gdnc/in_literal_lists.gd
 PASS res://gdnc/indexed_access.gd
 PASS res://gdnc/indexed_properties.gd
 PASS res://gdnc/indexed_write_errors.gd
@@ -279,6 +281,7 @@ PASS res://gdnc/native_property_variant.gd
 PASS res://gdnc/new_virtual_base.gd
 PASS res://gdnc/node_creation.gd
 PASS res://gdnc/node_path_constants.gd
+PASS res://gdnc/notification_recursion.gd
 PASS res://gdnc/null_comparisons.gd
 PASS res://gdnc/null_object_values.gd
 PASS res://gdnc/numeric_paths.gd
@@ -303,6 +306,9 @@ PASS res://gdnc/packed_in.gd
 PASS res://gdnc/packed_loop.gd
 PASS res://gdnc/packed_method_results.gd
 PASS res://gdnc/packed_range.gd
+PASS res://gdnc/packed_range_colors.gd
+PASS res://gdnc/packed_range_maths.gd
+PASS res://gdnc/packed_search.gd
 PASS res://gdnc/packed_string_array_moves.gd
 PASS res://gdnc/packed_string_reads.gd
 PASS res://gdnc/packed_string_writes.gd
@@ -337,6 +343,7 @@ PASS res://gdnc/reflection_calls.gd
 PASS res://gdnc/replaced_script_state.gd
 PASS res://gdnc/rpc_config.gd
 PASS res://gdnc/scalar_conversions.gd
+PASS res://gdnc/scene_circle.gd
 PASS res://gdnc/script_argument_classes.gd
 PASS res://gdnc/script_as_text.gd
 PASS res://gdnc/script_cache_modes.gd
@@ -361,6 +368,7 @@ PASS res://gdnc/script_values.gd
 PASS res://gdnc/scripts_as_gdscript.gd
 PASS res://gdnc/self_access.gd
 PASS res://gdnc/self_arguments.gd
+PASS res://gdnc/self_elements.gd
 PASS res://gdnc/self_first_last.gd
 PASS res://gdnc/self_gone.gd
 PASS res://gdnc/self_members.gd
@@ -394,6 +402,7 @@ PASS res://gdnc/string_property_reads.gd
 PASS res://gdnc/stringname_property_reads.gd
 PASS res://gdnc/super_engine_method.gd
 PASS res://gdnc/temporary_values.gd
+PASS res://gdnc/text_formats.gd
 PASS res://gdnc/textual_constructors.gd
 PASS res://gdnc/threaded_load.gd
 PASS res://gdnc/threads_first_use.gd

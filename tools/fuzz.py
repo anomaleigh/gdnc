@@ -117,6 +117,10 @@ OPTIMISATIONS = {
     "local Arrays held natively": r"NativeArray<",
     "a range loop's bounds checked once": r"range_fits\(",
     "a range loop over packed arrays": r"PackedLoop<\w+> span",
+    "a range loop of maths over packed arrays": r"PackedLoop<\w+> span(?:(?!endfor)[^\n]*\n){1,14}?[^\n]*gdnc::utility::(?:abs|max|min|clamp|lerp|sqrt)",
+    "a range loop over packed colours": r"PackedLoop<PackedColorArray> span",
+    "a number searched for in a packed array": r"gdnc::packed_has<",
+    "a text formatted from its values": r"gdnc::format_text\([^\n]*&t\d",
     "a packed array indexed in a loop": r"PackedLoop<\w+> packed",
     "sums in order": r"gather = ",
     "an index wrapped to the size": r"int64_t period",
@@ -131,6 +135,11 @@ OPTIMISATIONS = {
     "results written in place": r"ResultSlot",
     "a variable's element written through self": r"// L\d+: self\.\w+\[[^\n]*\] = [^\n]*\n(?:(?!\s*// L)[^\n]*\n)*?[^\n]*packed_set<\w+>\(self->m",
     "a variable written through self after a call": r"is_running_self\(",
+    "a class tested by its tag": r"(?:is|cast)_native\([^\n]*gdnc::ObjectClass &",
+    "a plain value written by name": r"set_named\w*\([^\n]*gdnc::LocalVariant\(",
+    "a list of constants made once": r"OP_IN, Variant::Type\(2\)[^\n]*\n[^\n]*array_has\([^\n]*constant_\d+\(\)",
+    "a text's character read by index": r"// L\d+: letter = text\[[^\n]*\n(?:(?!\s*// L)[^\n]*\n)*?[^\n]*get_indexed\(",
+    "an untyped variable's element changed in place": r"is_running_self\([^\n]*is_packed_array\([^\n]*is_packed_array\(",
 }
 
 
@@ -916,7 +925,9 @@ class Generator:
         rng = self.rng
         name, i = self.name("idiom"), self.name("i")
         number = rng.choice([i, f"{i} * 7 - 20", f"({i} * {rng.choice(['9223372036854775807', '-3', '1000003'])}) ^ off", f"{i} & off"])
-        kind = rng.randrange(12)
+        kind = rng.randrange(16)
+        # A value's bits, but not a NaN's sign, which is not kept (docs/architecture.md).
+        bits = lambda value: f'var_to_bytes({value}).hex_encode().replace("c0ff", "c07f").replace("f8ff", "f87f")'  # noqa: E731
         if kind == 0:  # A store every few elements, as a sieve's.
             type_ = rng.choice(["PackedByteArray", "PackedInt32Array", "PackedInt64Array"])
             compare = rng.choice(["<", "<="])
@@ -925,6 +936,44 @@ class Generator:
             where = f"{i} - {origin}" if origin else i
             body = [f"var v{': ' + type_ if rng.random() < 0.7 else ''} = {type_}()", f"v.resize(maxi({size}{f' - {origin}' if origin else ''}, 0))", f"var {i} := {origin} + off", f"var step := {rng.choice(['1', '2', '3', 'off + 1'])}",
                     f"while {i} {compare} n:", f"\tv[{where}] = {rng.choice([0, 1, 300, -1])}", f"\t{i} += step", f"print({i}, v)"]
+        elif kind == 12:  # Maths functions on packed arrays, index by index.
+            float_ = rng.random() < 0.6
+            type_ = rng.choice(["PackedFloat32Array", "PackedFloat64Array"] if float_ else ["PackedByteArray", "PackedInt32Array", "PackedInt64Array"])
+            suffix = "f" if float_ else "i"
+            odd = ["NAN", "INF", "-INF", "-0.0", "0.0", "1.5", "-2.25", "1e30"] if float_ else ["0", "7", "-7", "255", "-9223372036854775808"]
+            term = lambda: rng.choice(["v[k]", "v[k]", "w[k]", "w[k]", "limit", "k", rng.choice(odd)])  # noqa: E731
+            work = lambda: rng.choice([f"abs{suffix}(v[k])", f"max{suffix}({term()}, w[k])", f"max{suffix}(v[k], {term()})", f"min{suffix}({term()}, w[k])", f"min{suffix}(v[k], {term()})", f"clamp{suffix}(v[k], {term()}, {term()})", "(-w[k])", *(["sqrt(v[k])", f"lerpf(v[k], {term()}, {term()})", f"({term()} * 1.0 / w[k])"] if float_ else [])])  # noqa: E731
+            body = [f"var v := {type_}([{', '.join(rng.choices(odd, k=5))}])", f"var w := {type_}([{', '.join(rng.choices(odd, k=5))}])", "for q in n:", f"\tv.append(q * {'0.7' if float_ else '5'} - off)", f"\tw.append({'q * -0.3' if float_ else '-q'})",
+                    f"var limit := {rng.choice(['off * 0.3', 'NAN', '-0.0'] if float_ else ['off', '-9223372036854775808'])}", f"var out := {type_}()", "out.resize(v.size())", f"var total := {'0.0' if float_ else '0'}"]
+            # One function a loop, its bits printed: a sum would hide them behind a NaN.
+            for _ in range(rng.randint(3, 6)):
+                body += [f"for k in {rng.choice(['v.size()', 'range(v.size())'])}:", f"\t{rng.choice(['out', 'out', 'out', 'v'])}[k] = {work()}{rng.choice(['', '', ' - ' + work()])}", f"print(out, {bits('out')} if n < 9 else hash(out))"]
+            body += ["for k in range(w.size()):", f"\ttotal += {work()}{rng.choice(['', ' + ' + work()])}", f"print(v, {bits('total')})"]
+        elif kind == 13:  # Colours and vectors in packed arrays, index by index.
+            type_, fields = rng.choice([("Color", "rgba"), ("Color", "rgba"), ("Vector4", "xyzw"), ("Vector3", "xyz"), ("Vector2", "xy")])
+            number = lambda: rng.choice(["0.5", "-0.0", "NAN", "INF", "1e30", "k", "by", f"v[k].{rng.choice(fields)}", f"w[k].{rng.choice(fields)}", *(["v[k].h", "v[k].v", "w[k].r8"] if type_ == "Color" else [])])  # noqa: E731
+            made = lambda count=len(fields): f"{type_}({', '.join(number() for _ in range(count))})"  # noqa: E731
+            work = lambda: rng.choice(["v[k]", "w[k]", made(), *([made(3)] if type_ == "Color" else [])])  # noqa: E731
+            body = [f"var by := {rng.choice(['off * 0.3', '0.1'])}", f"var v := Packed{type_}Array()", f"var w := Packed{type_}Array()", f"for k in n * {rng.choice([1, 3])}:", f"\tv.append({type_}({', '.join(rng.choice(['k * 0.1', '0.7', 'k - 3.0', '-0.0']) for _ in fields)}))", f"\tw.append({type_}({', '.join(rng.choice(['1.0 / k', '0.3', 'off']) for _ in fields)}))", "var total := 0.0"]
+            for _ in range(rng.randint(2, 5)):
+                step = rng.choice([f"{rng.choice('vw')}[k] = {work()} {rng.choice('+-*')} {work()}", f"v[k] = {work()} * {rng.choice(['0.98', 'by'])}", f"v[k] {rng.choice('+-')}= w[k]", f"v[k] = {made()}", f"total += v[k].{rng.choice(fields)} * w[k].{rng.choice(fields)}"])
+                body += [f"for k in {rng.choice(['v.size()', 'range(v.size())'])}:", f"\t{step}", f"print({bits('v')} if n < 9 else hash({bits('v')}), hash({bits('w')}), {bits('total')})"]
+        elif kind == 15:  # Values put into a literal text, some of types their placeholders do not take.
+            body = ['var word := "wörd" + str(off)', 'var name := StringName("n" + word)', "var any = [n, word, null, 2.5][off]", f"for {i} in range(-1, n):"]
+            for _ in range(rng.randint(2, 4)):
+                count = rng.randint(1, 4)
+                marks = [rng.choice(["%d", "%d", "%02d", "%5d", "%014d", "%s", "%s", "%8s", "%-9s", *(["%x", "%+d", "%.1f", "%-4d"] if rng.random() < 0.2 else [])]) for _ in range(count)]
+                texts = [rng.choice([number, number, i, "-7", "-9223372036854775808"]) if mark[-1] in "dx" and rng.random() < 0.9 else rng.choice([number, "word", "word", "name", "word.left(0)", "any", "(n * 0.5)", "[n]"]) for mark in marks]
+                if rng.random() < 0.05:
+                    texts.append("n")
+                text = "".join(rng.choice(["", " ", ": ", "ü", "%%", "/"]) + mark for mark in marks) + rng.choice(["", "", "!", "%%"])
+                body.append(f"\tprint(\"{text}\" % " + (f"({texts[0]}))" if len(texts) == 1 and rng.random() < 0.5 else f"[{', '.join(texts)}])"))
+        elif kind == 14:  # A number searched for in a packed array: at each place, and not there.
+            type_ = rng.choice(["PackedByteArray", "PackedInt32Array", "PackedInt64Array", "PackedFloat32Array", "PackedFloat64Array"])
+            value = rng.choice(["q", "q + 0", "300 - q", "q + 4294967296", *(["q * 0.1", "NAN", "-0.0", "q * 1e300"] if "Float" in type_ else [])])
+            element = rng.choice(["q", "q * 3 - 5", "n - q", *(["q * 0.1", "NAN"] if "Float" in type_ else [])])
+            body = [f"var v{rng.choice([' := ', ' = ', f': {type_} = '])}{type_}()", f"for q in n * {rng.choice([1, 4, 9])} + off:", f"\tv.append({element})", "var found := []",
+                    "for q in range(-2, v.size() + 2):", f"\tif {value} {rng.choice(['in', 'in', 'not in'])} v:", "\t\tfound.append(q)", "print(found.size(), found)"]
         elif kind == 1:  # A packed array gone over by its elements.
             type_ = rng.choice(["PackedByteArray", "PackedInt32Array", "PackedInt64Array", "PackedFloat32Array", "PackedFloat64Array"])
             step = rng.choice(["total += e", "total += e * 2", "if e > 3:\n\t\ttotal += e", "total = maxf(total, e)" if "Float" in type_ else "total = maxi(total, e)", "total = total * 0.5 + e" if "Float" in type_ else "total ^= e"])
@@ -1086,6 +1135,48 @@ class Generator:
         body += [f"out.append({show.replace('{w: i}', '{w: n}')})" for show in rng.sample(shows, rng.randint(2, 6))]
         return [f"func {name}(n: int) -> String:", self.code([*body, f"return var_to_str([{', '.join(makes)}]) + str(out)"])], name
 
+    def names_function(self):
+        """Text keys read and written as fields and as the other type of
+        text, in Dictionaries typed and not, two with the same hash ("bA" and
+        "ab"); objects tested against classes they have and have not; and
+        properties written by name."""
+        rng = self.rng
+        name, kind = self.name("names"), self.name("K")
+        parent = rng.choice(["Node", "Node2D", "Control"])
+        self.more_classes += self.code([f"class {kind} extends {parent}:", "\tvar more := 1"])
+        keys = ["a", "bA", "ab", "count", "other"]
+        type_ = rng.choice(["", "", "", ": Dictionary", ": Dictionary[String, int]", ": Dictionary[StringName, int]", ": Dictionary[String, Variant]"])
+        whole = "int]" in type_
+        literal = lambda key: rng.choice(["", "&"]) + f'"{key}"'  # noqa: E731
+        first = rng.sample(keys, rng.randint(1, 4))
+        value = lambda: rng.choice(["i", "n * 3", "-7", "i + n"] + ([] if whole else ['str(i)', "0.5", "[i]", "Vector2(i, 2)", "null"]))  # noqa: E731
+        steps = []
+        for _ in range(rng.randint(3, 9)):
+            key, other = rng.choice(keys), rng.choice(first)
+            steps += rng.choice([[f"record.{key} = {value()}"], [f"record[{literal(key)}] = {value()}"], [f"out.append(record.get({literal(key)}, -1))"], [f"out.append(record.has({literal(key)}))"], [f"out.append({literal(key)} in record)"],
+                                 [f"record.{other} = i", f"record.{other} += n", f"out.append(record.{other})"], [f"record[{literal(other)}] = i", f"out.append([record.{other}, record[{literal(other)}]])"], [f"if record.has({literal(key)}):", f"\tout.append(record.{key})"], [f"record.erase({literal(key)})"], ["out.append(record.size())"]])
+        # Lists of constants, made once, and some that are not; small values, so that each place in a list is found.
+        for tested, values in (("i", ["0", "1", "2", "3", "4", "1.0", "true", "-7"]), ("i * 0.5", ["0.0", "0.5", "1.0", "1", "1.5", "2.0"]), ("str(i)", ['"0"', '"1"', '&"2"', '&"3"', '"4"', "3"]), ("record.size()", ["0", "1", "2", "3", "4", "5"])):
+            listed = rng.sample(values, rng.randint(1, len(values))) + rng.choice([[], [], [], ["n"], ["null"], ["[i]"]])
+            steps.append(f"out.append({tested} {rng.choice(['in', 'in', 'not in'])} [{', '.join(listed)}])")
+        # Characters read by index into variables of each kind, kept and changed.
+        text = rng.choice(['"héllo😀中e"', '"abcab"', 'str(n * 1234567 + 1000)'])
+        index = lambda: rng.choice(["i % text.length()", "-1 - i % text.length()", "0", "-1", "(i * 3 + n) % text.length()"])  # noqa: E731
+        for _ in range(rng.randint(1, 5)):
+            steps += rng.choice([[f"letter = text[{index()}]"], [f"letter = text[{index()}]", "kept.append(letter)"], [f"any = text[{index()}]", "kept.append(any)"], [f"any = {rng.choice(['i', '[i]', 'RefCounted.new()', 'letter', 'null'])}"],
+                                 [f"out.append(text[{index()}] == {rng.choice(['letter', chr(34) + 'a' + chr(34), f'text[{index()}]'])})"], [f'letter = text[{index()}]', 'letter[0] = "z"', "out.append(letter)"], [f"letter += text[{index()}]"], [f"text[{index()}] = text[{index()}]"], ["any = any[-1] if any is String else text[0]"]])
+        engine = ["Node", "Node2D", "CanvasItem", "Control", "Resource", "Button", "Object"]
+        tests = []
+        for k in range(rng.randint(2, 6)):
+            class_ = rng.choice([*engine, kind, kind])
+            tests += rng.choice([[f"out.append(thing is {class_})"], [f"var cast{k} := thing as {class_}", f"out.append(cast{k} != null)"], [f"if thing is {kind}:", "\tthing.more += n", "\tout.append(thing.more)"],
+                                 ["if thing is Node:", f"\tthing.process_priority = {rng.choice(['n', 'n + 2', 'n * 1.5'])}", "\tout.append(thing.process_priority)"], ["if thing is CanvasItem:", f"\tthing.visible = {rng.choice(['n > 1', 'false', 'n'])}", "\tthing.modulate = Color(0.5, n, 1)", "\tout.append([thing.visible, thing.modulate])"],
+                                 ["if thing is Node2D:", "\tthing.position = Vector2(n, 2)", "\tthing.rotation = n", "\tout.append([thing.position, thing.rotation])"]])
+        things = rng.sample(["Node.new()", "Node2D.new()", "Control.new()", "RefCounted.new()", "Gradient.new()", "null", f"{kind}.new()", f"{kind}.new()"], rng.randint(3, 7))
+        body = ["var out := []", f"var text{rng.choice([' :=', ' :=', ' ='])} {text}", f"var letter{rng.choice([' :=', ' ='])} \"a\"", "var any = null", "var kept := []", f"var record{type_} = {{{', '.join(f'{literal(key)}: {k}' for k, key in enumerate(first))}}}", f"for i in {rng.randint(1, 5)}:", *("\t" + step for step in steps),
+                "out.append([text, letter, kept])", "out.append([record, record.keys().map(func(key): return typeof(key))])", f"var things := [{', '.join(things)}]", "for pass_ in 2:", "\tfor thing in things:", *("\t\t" + test for test in tests), "for thing in things:", "\tif thing is Node:", "\t\tthing.free()"]
+        return [f"func {name}(n: int) -> String:", self.code([*body, "return str(out)"])], name
+
     def pool_function(self, names):
         """The functions ``names`` run by several threads at once, each with
         its own data, before or after test() runs them itself."""
@@ -1108,6 +1199,10 @@ class Generator:
                  "PackedFloat32Array": "PackedFloat32Array([1, 2, 3, 4])", "Array[int]": "[1, 2, 3, 4]", "Array": "[1, 2.5, 3, 4]", "": "2"}
         own = {name: self.name("o") for name in kinds}
         prog.members += [simple(f"var {own[kind]}{': ' * bool(kind)}{kind} = {value}") for kind, value in kinds.items()]
+        # Untyped, holding packed arrays: changed in place where nothing between
+        # reading and writing them runs code, so by operators alone.
+        loose = [self.name("o") for _ in range(2)]
+        prog.members += [simple(f"var {name} = PackedFloat32Array([1, 2, 3, 4])") for name in loose]
         numbers, arrays = [own["int"], own["float"], own[""]], [own[kind] for kind in kinds if "Array" in kind]
         bump = self.name("h")
         at = lambda: rng.choice(["i", "i", "(i + 1) & 3", "3 - i", "0"])  # noqa: E731
@@ -1126,8 +1221,15 @@ class Generator:
                 return f"({read(depth - 1)} if {read(depth - 1)} > 2 {rng.choice(['and', 'or'])} {read(depth - 1)} < 9 else {read(depth - 1)})"
             return f"({read(depth - 1)} {rng.choice('+-*')} {read(depth - 1)})"
 
+        def element():
+            """`self.a[i] += self.b[i] * x`."""
+            number = lambda: rng.choice([f"self.{rng.choice(numbers)}", "0.5", f"self.{rng.choice(loose)}[{at()}]"])  # noqa: E731
+            return f"self.{rng.choice(loose)}[{at()}] {rng.choice(['=', '+=', '-='])} {rng.choice(['', '-'])}self.{rng.choice(loose + arrays[1:2])}[{at()}] {rng.choice('+-*')} {number()}"
+
         def write():
-            kind, op = rng.randrange(9), rng.choice(["=", "+=", "-="])
+            kind, op = rng.randrange(12), rng.choice(["=", "+=", "-="])
+            if kind > 8:
+                return element()
             if kind < 3:
                 target = rng.choice(numbers)
                 # An int variable takes a small number: C++ leaves the
@@ -1158,8 +1260,8 @@ class Generator:
                                f"self.{own['PackedFloat32Array']}[{at()}] {rng.choice(['=', '+='])} {bump}(i)", f"self.{own['PackedInt32Array']}[1] += {bump}(i)"])
 
         tree = lambda code: nested([simple(line.replace("{", "{{").replace("}", "}}")) for line in code])  # noqa: E731
-        shown = "print(" + ', " ", '.join(own.values()) + ")"
-        prog.funcs.append([f"func {bump}(i: int) -> int:", tree([f"{own['int']} = i", f"{own['float']} += 1", f"{own['PackedInt32Array']}[1] = i", f"{own['PackedFloat32Array']} = PackedFloat32Array([4, 3, 2, i])", f"{own['']} = i", "return i + 1"])])
+        shown = "print(" + ', " ", '.join([*own.values(), *loose]) + ")"
+        prog.funcs.append([f"func {bump}(i: int) -> int:", tree([f"{own['int']} = i", f"{own['float']} += 1", f"{own['PackedInt32Array']}[1] = i", f"{own['PackedFloat32Array']} = PackedFloat32Array([4, 3, 2, i])", f"{own['']} = i", f"{loose[0]} = PackedFloat32Array([i, 5, 6, 7])", "return i + 1"])])
         for _ in range(rng.randint(1, 3)):
             name = self.name("h")
             prog.funcs.append([f"func {name}(n: int) -> void:", tree(["var i := 1", *[first()] * (rng.random() < 0.5), *body(1) * rng.randint(0, 1), rng.choice(["for q in n:", "while i < n:"]), "\ti = (i + 1) % 4 if n < 9 else n", *("\t" + line for line in body(1)), "\tif i == 0:", "\t\tbreak", *body(1) * rng.randint(0, 1)])])
@@ -1203,7 +1305,7 @@ class Generator:
         # the release runs, so only some scripts may make one.
         risky = rng.random() < 0.4
         made = [self.hot_function(risky) for _ in range(rng.randint(5, 9) if risky else rng.randint(2, 4))] + [self.idiom_function() for _ in range(rng.randint(2, 5))] + [self.unset_function() for _ in range(rng.random() < 0.3)] + [self.trust_function() for _ in range(rng.random() < 0.3)]
-        texts = [make() for make in rng.choices((self.family_function, self.space_function), k=rng.randint(1, 3))]
+        texts = [make() for make in rng.choices((self.family_function, self.space_function, self.names_function), k=rng.randint(1, 3))]
         made += [(function, [simple(f"print({name}({n}))") for n in rng.sample(range(5), 2)]) for function, name in texts]
         if rng.random() < 0.4:
             made.insert(rng.choice([0, len(made)]), self.pool_function([name for _, name in texts]))

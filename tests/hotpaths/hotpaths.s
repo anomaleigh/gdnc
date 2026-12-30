@@ -795,6 +795,26 @@ L1:
 	ldp	d9, d8, [sp], #0x30
 	ret
 
+== hot_assign_typed (17 instructions)
+	sub	sp, sp, #0x20
+	ldr	w8, [x1]
+	cmp	w8, #0x4
+	b.ne	L1
+	ldr	x8, [x0, #0x10]
+	ldr	q0, [x0]
+	ldr	x9, [x1, #0x10]
+	ldr	q1, [x1]
+	str	q1, [x0]
+	str	x9, [x0, #0x10]
+	str	q0, [x1]
+	str	x8, [x1, #0x10]
+	add	sp, sp, #0x20
+	ret
+L1:
+	mov	w2, #0x4
+	add	sp, sp, #0x20
+	b	gdnc::assign_constructed(godot::Variant&, godot::Variant const&, godot::Variant::Type)@BRANCH26
+
 == hot_clear (94 instructions)
 	stp	x20, x19, [sp, #-0x20]!
 	stp	x29, x30, [sp, #0x10]
@@ -1086,7 +1106,7 @@ L1:
 	mov	w1, #0x2
 	mov	x21, x2
 	mov	x3, #0x0
-	bl	gdnc::dictionary_element(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&)@BRANCH26
+	bl	gdnc::DictionaryFind gdnc::dictionary_element<false>(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&)@BRANCH26
 	cbz	w0, L8
 	cmp	w0, #0x1
 	b.ne	L6
@@ -2550,7 +2570,7 @@ L16:
 	mov	x0, x21
 	b	L1
 
-== gdnc::dictionary_element(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&) (234 instructions)
+== gdnc::DictionaryFind gdnc::dictionary_element<false>(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&) (234 instructions)
 	sub	sp, sp, #0x80
 	stp	x28, x27, [sp, #0x20]
 	stp	x26, x25, [sp, #0x30]
@@ -2567,7 +2587,7 @@ L16:
 	adrp	x19, gdnc::internal_inline_native@PAGE21
 	ldrb	w8, [x19] ; gdnc::internal_inline_native@PAGEOFF12
 	cmp	w8, #0x1
-	b.ne	L25
+	b.ne	L26
 	add	x0, x0, #0x8
 L1:
 	ldr	x22, [x0]
@@ -2651,38 +2671,38 @@ L9:
 	cmp	w9, w23
 	csinc	w25, wzr, w24, eq
 	cmp	w8, w20
-	b.ne	L15
+	b.ne	L16
 	ldr	x26, [x21, x24, lsl #3]
 	mov	x0, x26
-	ldr	w8, [x0, #0x10]!
-	cmp	w8, w1
+	ldr	w9, [x0, #0x10]!
+	cmp	w9, w1
 	b.ne	L10
 	cmp	w1, #0x2
 	b.ne	L11
 	ldr	x8, [x26, #0x18]
 	cmp	x8, x2
-	b.ne	L15
+	b.ne	L16
 	b	L14
 L10:
 	cmp	w1, #0x4
-	ccmp	w8, #0x15, #0x0, eq
-	cset	w9, eq
-	cmp	w8, #0x4
+	ccmp	w9, #0x15, #0x0, eq
+	cset	w8, eq
+	cmp	w9, #0x4
 	ccmp	w1, #0x15, #0x0, eq
 	mov	w0, #0x2
-	b.eq	L8
-	tbz	w9, #0x0, L15
-	b	L8
+	b.eq	L15
+	tbz	w8, #0x0, L16
+	b	L15
 L11:
 	cmp	w1, #0x15
 	b.ne	L13
 	ldrb	w8, [x19] ; gdnc::internal_inline_native@PAGEOFF12
-	tbz	w8, #0x0, L26
+	tbz	w8, #0x0, L27
 	add	x0, x26, #0x18
 L12:
 	ldr	x8, [x0]
 	cmp	x8, x3
-	b.ne	L15
+	b.ne	L16
 	b	L14
 L13:
 	str	w1, [sp, #0x1c]
@@ -2695,74 +2715,75 @@ L13:
 	ldr	x2, [sp, #0x8]
 	mov	x3, x27
 	mov	x4, x28
-	tbz	w0, #0x0, L15
+	tbz	w0, #0x0, L16
 L14:
-	str	x26, [x4]
 	mov	w0, #0x1
-	b	L8
 L15:
+	str	x26, [x4]
+	b	L8
+L16:
 	ldr	w8, [x22, w25, uxtw #2]
 	cbz	w8, L5
 	str	w1, [sp, #0x1c]
 	str	x4, [sp, #0x10]
-	b	L18
-L16:
+	b	L19
+L17:
 	cmp	w24, w8
 	ccmp	w25, w8, #0x0, lo
 	b.hs	L5
-L17:
+L18:
 	mov	w0, #0x0
 	add	w8, w25, #0x1
 	cmp	w8, w23
 	csinc	w25, wzr, w25, eq
 	ldr	w8, [x22, w25, uxtw #2]
 	cbz	w8, L8
-L18:
+L19:
 	cmp	w8, w20
-	b.ne	L19
+	b.ne	L20
 	ldr	x26, [x21, x25, lsl #3]
 	mov	x0, x26
-	ldr	w8, [x0, #0x10]!
-	cmp	w8, w1
-	b.ne	L20
-	cmp	w1, #0x2
+	ldr	w9, [x0, #0x10]!
+	cmp	w9, w1
 	b.ne	L21
+	cmp	w1, #0x2
+	b.ne	L22
 	ldr	x8, [x26, #0x18]
 	cmp	x8, x2
-	b.ne	L17
+	b.ne	L18
 	b	L14
-L19:
+L20:
 	udiv	w9, w8, w23
 	msub	w8, w9, w23, w8
 	cmp	w25, w24
-	b.hs	L16
+	b.hs	L17
 	cmp	w24, w8
 	ccmp	w25, w8, #0x2, hs
-	b.lo	L17
+	b.lo	L18
 	b	L5
-L20:
+L21:
 	cmp	w1, #0x4
-	ccmp	w8, #0x15, #0x0, eq
-	cset	w9, eq
-	cmp	w8, #0x4
+	ccmp	w9, #0x15, #0x0, eq
+	cset	w8, eq
+	cmp	w9, #0x4
 	ccmp	w1, #0x15, #0x0, eq
 	mov	w0, #0x2
-	b.eq	L8
-	tbz	w9, #0x0, L17
-	b	L8
-L21:
+	b.eq	L15
+	tbz	w8, #0x0, L18
+	b	L15
+L22:
 	cmp	w1, #0x15
-	b.ne	L23
+	b.ne	L24
 	ldrb	w8, [x19] ; gdnc::internal_inline_native@PAGEOFF12
 	cmp	w8, #0x1
-	b.ne	L24
+	b.ne	L25
 	add	x0, x26, #0x18
-L22:
+L23:
 	ldr	x8, [x0]
 	cmp	x8, x3
-	b.ne	L17
+	b.ne	L18
 	b	L14
-L23:
+L24:
 	mov	x1, x3
 	mov	x27, x3
 	mov	x28, x2
@@ -2771,9 +2792,9 @@ L23:
 	mov	x2, x28
 	mov	x3, x27
 	ldr	x4, [sp, #0x10]
-	tbz	w0, #0x0, L17
+	tbz	w0, #0x0, L18
 	b	L14
-L24:
+L25:
 	adrp	x8, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
 	ldr	x8, [x8] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
 	ldr	x8, [x8, #0xa8]
@@ -2784,8 +2805,8 @@ L24:
 	mov	x1, x28
 	ldp	x2, x4, [sp, #0x8]
 	mov	x3, x27
-	b	L22
-L25:
+	b	L23
+L26:
 	adrp	x8, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
 	ldr	x8, [x8] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
 	ldr	x8, [x8, #0xd8]
@@ -2799,7 +2820,7 @@ L25:
 	mov	x3, x23
 	mov	x4, x20
 	b	L1
-L26:
+L27:
 	adrp	x8, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
 	ldr	x8, [x8] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
 	ldr	x8, [x8, #0xa8]
@@ -2811,6 +2832,179 @@ L26:
 	ldp	x2, x4, [sp, #0x8]
 	mov	x3, x27
 	b	L12
+
+== gdnc::assign_constructed(godot::Variant&, godot::Variant const&, godot::Variant::Type) (50 instructions)
+	sub	sp, sp, #0x60
+	stp	x20, x19, [sp, #0x40]
+	stp	x29, x30, [sp, #0x50]
+	add	x29, sp, #0x50
+	mov	x20, x2
+	mov	x19, x0
+	stp	xzr, xzr, [sp]
+	str	xzr, [sp, #0x10]
+	mov	x2, sp
+	mov	x0, x20
+	bl	gdnc::construct(godot::Variant::Type, godot::Variant const&, godot::Variant&)@BRANCH26
+	ldr	w8, [x19]
+	cbz	w0, L1
+	mov	w9, #0xf7ef
+	movk	w9, #0x90, lsl #16
+	mov	w10, #0x1
+	lsl	x8, x10, x8
+	tst	x8, x9
+	b.eq	L2
+	ldr	w8, [sp]
+	lsr	x8, x9, x8
+	tbz	w8, #0x0, L2
+	ldr	q0, [sp]
+	str	q0, [x19]
+	ldr	x8, [sp, #0x10]
+	str	x8, [x19, #0x10]
+	b	L3
+L1:
+	cmp	w8, w20
+	b.eq	L3
+	mov	x0, x19
+	mov	x1, x20
+	bl	gdnc::construct_empty(godot::Variant&, godot::Variant::Type)@BRANCH26
+	b	L3
+L2:
+	ldr	x8, [x19, #0x10]
+	ldr	q0, [x19]
+	ldr	q1, [sp]
+	str	q1, [x19]
+	ldr	x9, [sp, #0x10]
+	str	x9, [x19, #0x10]
+	str	q0, [sp]
+	str	x8, [sp, #0x10]
+L3:
+	ldr	w8, [sp]
+	cmp	w8, #0x4
+	b.lo	L4
+	mov	x0, sp
+	bl	gdnc::release_counted(godot::Variant&)@BRANCH26
+L4:
+	ldp	x29, x30, [sp, #0x50]
+	ldp	x20, x19, [sp, #0x40]
+	add	sp, sp, #0x60
+	ret
+
+== gdnc::construct_empty(godot::Variant&, godot::Variant::Type) (106 instructions)
+	sub	sp, sp, #0x30
+	stp	x20, x19, [sp, #0x10]
+	stp	x29, x30, [sp, #0x20]
+	add	x29, sp, #0x20
+	mov	x20, x1
+	mov	x19, x0
+	ldr	w8, [x0]
+	cmp	w8, #0x18
+	b.ne	L5
+	ldr	x9, [x19, #0x8]
+	tbz	x9, #0x3f, L9
+	adrp	x9, gdnc::refcount_offset@PAGE21
+	ldr	w9, [x9] ; gdnc::refcount_offset@PAGEOFF12
+	tbnz	w9, #0x1f, L8
+	ldr	x10, [x19, #0x10]
+	add	x11, x10, x9
+	ldapr	w12, [x11]
+	cmp	w12, #0x3
+	b.lo	L2
+	mov	x11, x12
+L1:
+	sub	w13, w12, #0x1
+	add	x14, x10, x9
+	casal	w11, w13, [x14]
+	cmp	w11, w12
+	b.eq	L9
+	mov	x12, x11
+	cmp	w11, #0x2
+	b.hi	L1
+L2:
+	adrp	x11, gdnc::instance_lookup@GOT_LOAD_PAGE21
+	ldr	x11, [x11] ; gdnc::instance_lookup@GOT_LOAD_PAGEOFF12
+	add	x12, x11, #0x20
+	ldaprb	w12, [x12]
+	cmp	w12, #0x1
+	b.ne	L8
+	ldpsw	x12, x13, [x11, #0x18]
+	ldr	x12, [x10, x12]
+	ldr	x13, [x10, x13]
+	orr	x12, x12, x13
+	cbnz	x12, L8
+	ldr	w12, [x11]
+	ldr	x12, [x10, w12, sxtw]
+	cbz	x12, L3
+	ldrsw	x13, [x11, #0x4]
+	ldr	x12, [x12, x13]
+	ldr	x11, [x11, #0x10]
+	cmp	x12, x11
+	b.ne	L8
+L3:
+	add	x11, x10, x9
+	ldapr	w12, [x11]
+	cmp	w12, #0x2
+	b.lo	L8
+	mov	x11, x12
+L4:
+	sub	w13, w12, #0x1
+	add	x14, x10, x9
+	casal	w11, w13, [x14]
+	cmp	w11, w12
+	b.eq	L9
+	mov	x12, x11
+	cmp	w11, #0x2
+	b.hs	L4
+	b	L8
+L5:
+	sub	w9, w8, #0x1b
+	cmp	w9, #0x1
+	b.hi	L7
+	adrp	x9, gdnc::container_refcount_native@PAGE21
+	ldrb	w9, [x9] ; gdnc::container_refcount_native@PAGEOFF12
+	cmp	w9, #0x1
+	b.ne	L8
+	ldr	x9, [x19, #0x8]
+	ldapr	w11, [x9]
+	cmp	w11, #0x2
+	b.lo	L8
+	mov	x10, x11
+L6:
+	sub	w12, w11, #0x1
+	casal	w10, w12, [x9]
+	cmp	w10, w11
+	b.eq	L9
+	mov	x11, x10
+	cmp	w10, #0x2
+	b.hs	L6
+	b	L8
+L7:
+	mov	w9, #0x1
+	lsl	x9, x9, x8
+	mov	w10, #0xf7ef
+	movk	w10, #0x90, lsl #16
+	tst	x9, x10
+	b.ne	L9
+L8:
+	adrp	x9, gdnc::destroy_variant@PAGE21
+	add	x9, x9, #0x0 ; gdnc::destroy_variant@PAGEOFF12
+	ldr	x8, [x9, x8, lsl #3]
+	mov	x0, x19
+	blr	x8
+L9:
+	str	wzr, [x19]
+	adrp	x8, _variant_construct@GOT_LOAD_PAGE21
+	ldr	x8, [x8] ; _variant_construct@GOT_LOAD_PAGEOFF12
+	ldr	x8, [x8]
+	add	x4, sp, #0x4
+	mov	x0, x20
+	mov	x1, x19
+	mov	x2, #0x0
+	mov	w3, #0x0
+	blr	x8
+	ldp	x29, x30, [sp, #0x20]
+	ldp	x20, x19, [sp, #0x10]
+	add	sp, sp, #0x30
+	ret
 
 == bool gdnc::array_get_other<long long>(godot::Variant const&, long long, long long&) (87 instructions)
 	sub	sp, sp, #0x50
@@ -2844,7 +3038,7 @@ L1:
 	mov	w1, #0x2
 	mov	x2, x20
 	mov	x3, #0x0
-	bl	gdnc::dictionary_element(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&)@BRANCH26
+	bl	gdnc::DictionaryFind gdnc::dictionary_element<false>(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&)@BRANCH26
 	cbz	w0, L5
 	cmp	w0, #0x1
 	b.ne	L4
@@ -2945,7 +3139,7 @@ L1:
 	mov	w1, #0x2
 	mov	x2, x20
 	mov	x3, #0x0
-	bl	gdnc::dictionary_element(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&)@BRANCH26
+	bl	gdnc::DictionaryFind gdnc::dictionary_element<false>(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&)@BRANCH26
 	cbz	w0, L5
 	cmp	w0, #0x1
 	b.ne	L4

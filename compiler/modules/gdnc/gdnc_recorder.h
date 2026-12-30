@@ -82,6 +82,7 @@ class GDNCRecordingGenerator : public GDScriptCodeGenerator {
 	void keep_constant(uint32_t p_index, const Variant &p_constant, bool p_read_next);
 	void attach_fold(IRAddress &r_address);
 	void check_reads(const char *p_op, const Vector<IRField> &p_fields);
+	void use_constant_list();
 	void uncertain_read();
 
 	void record(const char *p_op, const Vector<IRField> &p_fields = Vector<IRField>(), uint32_t p_method_hash = 0);

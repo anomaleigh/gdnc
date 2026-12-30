@@ -162,6 +162,8 @@ WEB_NOTHREADS_SET_ASIDE = {
 # Tests set aside on every web build.
 WEB_SET_ASIDE = {
     "res://gdnc/endless_recursion.gd": "the browser's stack ends before Godot's 2048 calls, and its interpreter crashes",
+    "res://gdnc/notification_recursion.gd": "the browser's stack ends before Godot's 2048 calls, and its interpreter crashes",
+    "res://gdnc/scene_circle.gd": "Godot cannot load scenes that use each other there, which an export leaves as text: its web build stops at a missing resource (web_main.cpp), and the text loader fails with \"Busy\"",
 }
 
 
@@ -375,14 +377,17 @@ def compare(test, interpreted, compiled, release=False, helpers=()):
         return "GDNC reported a bug"
     expected, actual = printed(interpreted.stdout), printed(compiled.stdout)
     differing = [lines for lines in zip(expected, actual) if lines[0] != lines[1]]
-    if len(expected) != len(actual) or differing != (RELEASE_DIFFERS.get(test, []) if release else []):
+    # iOS's log drops the spaces a line ends with, which the listed lines have.
+    listed = [tuple(line.rstrip() for line in lines) for lines in (RELEASE_DIFFERS.get(test, []) if release else [])]
+    if len(expected) != len(actual) or [tuple(line.rstrip() for line in lines) for lines in differing] != listed:
         return "output differs"
     if not release and error_locations(interpreted.stderr, test, helpers) != error_locations(compiled.stderr, test, helpers):
         return "error locations differ"
     if not release and runtime_errors(interpreted.stderr, test, helpers) != runtime_errors(compiled.stderr, test, helpers):
         return "error messages differ"
     unsaid = RELEASE_UNSAID.get(test) if release else None
-    if [error for error in engine_errors(interpreted.stderr) if error != unsaid] != engine_errors(compiled.stderr):
+    # iOS's log has the error's code after its message.
+    if [error for error in engine_errors(interpreted.stderr) if unsaid is None or not (error == unsaid or error.startswith(unsaid + " "))] != engine_errors(compiled.stderr):
         return "engine errors differ"
     # Release builds report no backtrace unless the project keeps call stacks.
     if not release and backtraces(interpreted.stderr) != backtraces(compiled.stderr):
@@ -901,6 +906,18 @@ def self_test():
     reported = subprocess.CompletedProcess([], 0, "out\n", "ERROR: res://a.gd:3: Division by zero error in operator '/'.\n")
     assert compare("res://a.gd", ok, reported) == "error locations differ"
     assert compare("res://a.gd", ok, reported, release=True) is None
+    # What RELEASE_DIFFERS and RELEASE_UNSAID list, also as iOS's log has it; in release only, and nothing else.
+    test, unsaid = "res://gdnc/inferred_value_flows.gd", "res://runtime/errors/compat_get_property_list.gd"
+    def output(out, err=""):
+        return subprocess.CompletedProcess([], 0, out, err)
+    for end in (" ", ""):
+        assert compare(test, output("<null>\nlocal <null>\n"), output(f"[]\nlocal{end}\n"), release=True) is None
+    assert compare(test, output("<null>\nlocal <null>\n"), output("[]\nlocal \n")) == "output differs"
+    assert compare(test, output("<null>\nlocal <null>\n"), output("[]\nlocal 0\n"), release=True) == "output differs"
+    for code in ("", ' Condition "x" is true.'):
+        said = output("", f"ERROR: {RELEASE_UNSAID[unsaid]}{code}\n")
+        assert compare(unsaid, said, output(""), release=True) is None and compare(unsaid, said, output("")) == "engine errors differ"
+    assert compare(unsaid, output("", "ERROR: other\n"), output(""), release=True) == "engine errors differ"
     leaked = subprocess.CompletedProcess([], 0, "out\n", POOL_LEAK[0] + "\n")
     assert compare("res://a.gd", ok, leaked) == "leaks at exit differ" and compare(min(POOL_LEAKS), ok, leaked) is None
     gone = "SCRIPT ERROR: Static variable does not exist anymore. Since the order...\n   at: f (res://a.gd:3)\n   GDScript backtrace (most recent call first):\n       [0] f (res://a.gd:3)\n"

@@ -232,10 +232,14 @@ static bool packed_find(const Variant &p_array, const V &p_value, Variant &r_tar
 	const uint8_t *data = packed_elements<A>(p_array);
 	const int64_t size = cow_size(data);
 	bool found = false;
-	for (int64_t i = 0; i < size && !found; i++) {
-		E element;
-		std::memcpy(&element, data + i * int64_t(sizeof(E)), sizeof(E));
-		found = element == value;
+	if constexpr (std::is_arithmetic_v<E>) {
+		found = has_number(data, size, value);
+	} else {
+		for (int64_t i = 0; i < size && !found; i++) {
+			E element;
+			std::memcpy(&element, data + i * int64_t(sizeof(E)), sizeof(E));
+			found = element == value;
+		}
 	}
 	assign(r_target, found);
 	return true;
@@ -550,6 +554,97 @@ void format_decimal(const Variant &p_format, int p_length, int p_at, int64_t p_v
 	std::memcpy(out, pattern + p_at + 2, suffix * sizeof(char32_t));
 	out[suffix] = 0;
 	assign(r_target, String(text));
+}
+
+// The characters of a String or of a StringName's text, read in the engine's
+// memory; false for other types, and where that is not known.
+static bool native_text(const Variant &p_value, const char32_t *&r_text, int64_t &r_length) {
+	const Variant::Type type = type_of(p_value);
+	if (!string_size_native || (type != Variant::STRING && (type != Variant::STRING_NAME || name_string_offset < 0))) {
+		return false;
+	}
+	const uint8_t *data = type == Variant::STRING ? held_pointer(p_value) : name_characters(p_value);
+	const int64_t size = cow_size(data);
+	r_text = reinterpret_cast<const char32_t *>(data);
+	r_length = size > 0 ? size - 1 : 0;
+	return true;
+}
+
+static bool format_native(const Variant &p_format, const TextPart *p_parts, int p_part_count, const Variant *const *p_values, Variant &r_target) {
+	struct Piece {
+		const char32_t *text;
+		int64_t length;
+		char32_t digits[20];
+	} pieces[MAX_TEXT_VALUES];
+	int64_t total = 0;
+	int values = 0;
+	for (int i = 0; i < p_part_count; i++) {
+		const TextPart &part = p_parts[i];
+		total += part.length;
+		if (part.kind == 0) {
+			continue;
+		}
+		Piece &piece = pieces[values];
+		const Variant &value = *p_values[values++];
+		if (type_of(value) == Variant::INT) {
+			piece.text = piece.digits;
+			piece.length = write_decimal(piece.digits, to_int(value)) - piece.digits;
+		} else if (part.kind == 'd' || part.kind == '0' || !native_text(value, piece.text, piece.length)) {
+			return false;
+		}
+		total += std::max<int64_t>(piece.length, part.width);
+	}
+	String text;
+	if (total > 0) {
+		// The length includes the terminator, as String::resize()'s does.
+		if (total >= INT32_MAX || text.resize(total + 1) != OK) {
+			return false;
+		}
+		const char32_t *pattern = internal_pointer<String>(p_format)->ptr();
+		char32_t *out = text.ptrw();
+		values = 0;
+		for (int i = 0; i < p_part_count; i++) {
+			const TextPart &part = p_parts[i];
+			out = std::copy_n(pattern + part.from, part.length, out);
+			if (part.kind == 0) {
+				continue;
+			}
+			const Piece &piece = pieces[values++];
+			const char32_t *from = piece.text;
+			int64_t length = piece.length;
+			const int64_t padding = std::max<int64_t>(part.width - length, 0);
+			if (part.kind == '0' && *from == '-') {
+				*out++ = *from++; // The sign goes before the zeros.
+				length--;
+			}
+			if (part.kind != '-') {
+				out = std::fill_n(out, padding, part.kind == '0' ? U'0' : U' ');
+			}
+			out = std::copy_n(from, length, out);
+			if (part.kind == '-') {
+				out = std::fill_n(out, padding, U' ');
+			}
+		}
+		*out = 0;
+	}
+	assign(r_target, std::move(text));
+	return true;
+}
+
+void format_text(const Variant &p_format, const TextPart *p_parts, int p_part_count, const Variant *const *p_values, int p_count, Variant *r_array, Variant &r_target) {
+	if (format_native(p_format, p_parts, p_part_count, p_values, r_target)) {
+		return;
+	}
+	if (r_array == nullptr) {
+		format_validated(p_format, *p_values[0], r_target);
+		return;
+	}
+	construct_empty(*r_array, Variant::ARRAY);
+	internal_value<Array>(*r_array)->resize(p_count);
+	for (int i = 0; i < p_count; i++) {
+		set_indexed(*r_array, i, *p_values[i]);
+	}
+	format_validated(p_format, *r_array, r_target);
 }
 
 void format_validated(const Variant &p_format, const Variant &p_values, Variant &r_target) {

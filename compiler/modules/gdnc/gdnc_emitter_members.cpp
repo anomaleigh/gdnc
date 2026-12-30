@@ -473,8 +473,10 @@ bool ScriptEmitter::emit_own_accessor(const IROp &p_op, bool p_set) {
 // may hold one), where nothing up to it runs other code: the variable itself
 // serves as well as a copy, which would only count one more reference to the
 // same elements. In `r_checks`, what must hold as it runs: the temporaries it
-// writes are empty (releasing a value may run code), and an untyped variable
-// it reads an element of holds no object, whose script would give it (_get()).
+// writes are empty (releasing a value may run code), or hold what no object is
+// in when written again (`self.a[i] += self.b[i] * c` reads both elements into
+// one: the untyped b must hold a packed array), and an untyped variable it
+// reads an element of holds no object, whose script would give it (_get()).
 // -1 where that is not so.
 int ScriptEmitter::in_place_end(const IRAddress &p_temporary, const GDScriptDataType &p_type, Vector<String> &r_checks) {
 	if (coroutine || p_temporary.mode != Address::TEMPORARY || kind_of(p_temporary.type) != Kind::VARIANT || type_to_text(p_temporary.type) != type_to_text(p_type) ||
@@ -488,7 +490,43 @@ int ScriptEmitter::in_place_end(const IRAddress &p_temporary, const GDScriptData
 		}
 	};
 	is_empty(p_temporary);
-	HashSet<uint32_t> written;
+	// The temporaries written, and what must hold as it runs for the value to
+	// hold no object, if anything can be tested for that.
+	struct Written {
+		bool testable = false;
+		String check;
+	};
+	HashMap<uint32_t, Written> written;
+	const auto value_written = [&](const IROp &p_op) -> Written {
+		if (p_op.op == StringName("unary_operator")) {
+			return { true, String() };
+		}
+		if (p_op.op == StringName("get")) {
+			const IRAddress &base = address(p_op, "source");
+			if (is_it(base) || is_inert_type(base.type)) {
+				return { true, String() }; // emit_in_place() tests an untyped variable.
+			}
+			return base.type.has_type() ? Written() : Written{ true, vformat("gdnc::is_packed_array(gdnc::type_of(gdnc::as_variant(%s)))", read(base)) };
+		}
+		// Of the operators only Array + Array gives a value that may hold an
+		// object: not with an operand that is neither.
+		for (const char *side : { "left", "right" }) {
+			const IRAddress &value = address(p_op, side);
+			if (const Written *before = value.mode == Address::TEMPORARY ? written.getptr(value.slot) : nullptr) {
+				if (before->testable) {
+					return *before;
+				}
+				continue;
+			}
+			GDScriptDataType type; // Without its elements' type: no Array passes.
+			type.kind = GDScriptDataType::BUILTIN;
+			type.builtin_type = value.mode == Address::CONSTANT ? value.constant.get_type() : value.type.kind == GDScriptDataType::BUILTIN ? value.type.builtin_type : Variant::NIL;
+			if (is_inert_type(type)) {
+				return { true, String() };
+			}
+		}
+		return Written();
+	};
 	int last = -1;
 	for (int i = current_op + 1; i < function->ops.size() && function->ops[i].line == op_line; i++) {
 		const IROp &op = function->ops[i];
@@ -509,15 +547,24 @@ int ScriptEmitter::in_place_end(const IRAddress &p_temporary, const GDScriptData
 			return -1;
 		}
 		if (reads) {
-			// Into a temporary that is empty, so nothing is released.
+			// Into a temporary that is empty or holds no object, so nothing
+			// is released that runs code.
 			const IRAddress &target = address(op, "target");
-			if (target.mode != Address::TEMPORARY || is_it(target) || written.has(target.slot)) {
+			if (target.mode != Address::TEMPORARY || is_it(target)) {
 				return -1;
 			}
-			if (kind_of(target.type) == Kind::VARIANT) {
-				is_empty(target);
+			const Written *before = written.getptr(target.slot);
+			if (before == nullptr) {
+				if (kind_of(target.type) == Kind::VARIANT) {
+					is_empty(target);
+				}
+			} else if (!before->testable) {
+				return -1;
+			} else if (!before->check.is_empty() && !r_checks.has(before->check)) {
+				r_checks.push_back(before->check);
 			}
-			written.insert(target.slot);
+			const Written value = value_written(op);
+			written[target.slot] = value;
 			if (name == "binary_operator" && operator_runs_script(op)) {
 				return -1;
 			}
@@ -734,7 +781,7 @@ void ScriptEmitter::emit_named_lookup(const IROp &p_op, bool p_set) {
 			line(vformat("Variant receiver = %s;", read(base)));
 			receiver = "receiver";
 		}
-		line(vformat("gdnc::set_named%s(%s, %s, gdnc::as_variant(%s), valid);", member ? "" : "_not_member", receiver, cached_name(name), read(address(p_op, "source"))));
+		line(vformat("gdnc::set_named%s(%s, %s, %s, valid);", member ? "" : "_not_member", receiver, cached_name(name), variant_operand(address(p_op, "source"))));
 	} else {
 		declare_storage("Variant", "value");
 		line(vformat("valid = gdnc::get_named%s(gdnc::as_variant(%s), %s, value);", member ? "" : "_not_member", read(address(p_op, "source")), cached_name(name)));

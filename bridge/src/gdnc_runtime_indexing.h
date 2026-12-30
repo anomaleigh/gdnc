@@ -345,4 +345,48 @@ inline bool array_has(godot::Variant::Type p_type, const T &p_value, const godot
 	return found;
 }
 
+// Whether `p_size` numbers at `p_data` hold `p_value` (Vector::find(); a NaN
+// equals none). 64 bytes at a time are compared without a branch between
+// them, which the compiler does in a few vector instructions.
+template <typename E>
+inline bool has_number(const uint8_t *p_data, int64_t p_size, E p_value) {
+	static_assert(std::is_arithmetic_v<E>);
+	constexpr int64_t BLOCK = 64 / int64_t(sizeof(E));
+	int64_t i = 0;
+	for (; i + BLOCK <= p_size; i += BLOCK) {
+		E block[BLOCK];
+		std::memcpy(block, p_data + i * int64_t(sizeof(E)), sizeof(block));
+		bool found = false;
+		for (const E element : block) {
+			found |= element == p_value;
+		}
+		if (found) {
+			return true;
+		}
+	}
+	for (; i < p_size; i++) {
+		E element;
+		std::memcpy(&element, p_data + i * int64_t(sizeof(E)), sizeof(E));
+		if (element == p_value) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// `p_value in p_array` (OperatorEvaluatorInArrayFind) for a packed array of
+// numbers and an int or, in floats, a float: converted to the element type
+// first, as Vector::find()'s parameter is. The engine's own evaluator
+// (`p_engine`) where its arrays' memory is not known.
+template <typename A, typename T>
+inline bool packed_has(const T &p_value, const godot::Variant &p_array, GDExtensionPtrOperatorEvaluator p_engine) {
+	if (packed_data_offset >= 0) {
+		const uint8_t *data = packed_elements<A>(p_array);
+		return has_number(data, cow_size(data), static_cast<PackedElement<A>>(p_value));
+	}
+	GDExtensionBool found = false;
+	p_engine(&p_value, internal_value<A>(p_array), &found);
+	return found;
+}
+
 } // namespace gdnc

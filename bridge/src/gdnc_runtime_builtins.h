@@ -26,16 +26,28 @@ inline int64_t signi(int64_t p_x) {
 inline double signf(double p_x) {
 	return p_x > 0 ? 1.0 : (p_x < 0 ? -1.0 : 0.0);
 }
+// clang's arm64 code for "x < 0.0 ? x : 0.0" gives -0.0 for -0.0 (one minimum
+// instruction, whichever zero is second), where the engine's gives 0.0: with a
+// constant zero, equal numbers are told apart from it first.
+inline bool constant_zero(double p_x, double p_y) {
+	return (__builtin_constant_p(p_x) && p_x == 0) || (__builtin_constant_p(p_y) && p_y == 0);
+}
 inline int64_t maxi(int64_t p_x, int64_t p_y) {
 	return p_x > p_y ? p_x : p_y;
 }
 inline double maxf(double p_x, double p_y) {
+	if (constant_zero(p_x, p_y) && p_x == p_y) {
+		return p_y;
+	}
 	return p_x > p_y ? p_x : p_y;
 }
 inline int64_t mini(int64_t p_x, int64_t p_y) {
 	return p_x < p_y ? p_x : p_y;
 }
 inline double minf(double p_x, double p_y) {
+	if (constant_zero(p_x, p_y) && p_x == p_y) {
+		return p_y;
+	}
 	return p_x < p_y ? p_x : p_y;
 }
 inline int64_t clampi(int64_t p_x, int64_t p_min, int64_t p_max) {

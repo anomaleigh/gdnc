@@ -224,6 +224,13 @@ void fn1__process_native(void *p_self, double p0, gdnc::NativeResult<bool> *r_re
 		gdnc::clear(*r_ret);
 		return;
 	}
+#else
+	const gdnc::CallDepth gdnc_depth;
+	if (unlikely(gdnc_depth.too_deep())) {
+		gdnc::stack_overflow(SCRIPT_PATH, 21);
+		gdnc::clear(*r_ret);
+		return;
+	}
 #endif
 	// L22: frames += 1
 	GDNC_LINE(22, gdnc_frame.snapshot("_delta,total", gdnc::debug_value(p0), gdnc::debug_written(l4_w, l4_i)));

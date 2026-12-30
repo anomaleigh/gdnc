@@ -32,9 +32,16 @@ public:
 // thread is in one of the same file already (load_quietly()).
 class ResourceLoad {
 public:
-	const bool again;
-	explicit ResourceLoad(const godot::String &p_path);
+	bool again = false;
+	explicit ResourceLoad(const godot::String &p_path); // Kept by address: it outlives this.
+	explicit ResourceLoad(godot::String &&) = delete;
 	~ResourceLoad();
+	ResourceLoad(const ResourceLoad &) = delete;
+	ResourceLoad &operator=(const ResourceLoad &) = delete;
+
+private:
+	const godot::String &path;
+	const ResourceLoad *const outer; // The load on this thread that this one is inside.
 };
 
 // GDScript's load(): null, with no error, for a resource this thread is loading.

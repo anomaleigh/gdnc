@@ -940,17 +940,19 @@ bool gdnc::loads_script(const Project &p_project, const String &p_path, const St
 namespace {
 
 // The scripts that loading the resource file `p_path` asks for, and the
-// resource files, each after those it uses, itself last.
-static void files_of(const String &p_path, Vector<String> &r_files) {
-	if (r_files.has(p_path)) {
+// resource files, each after those it uses, itself last. `r_seen`: those met,
+// as scenes may use each other in a circle.
+static void files_of(const String &p_path, Vector<String> &r_files, HashSet<String> &r_seen) {
+	if (r_seen.has(p_path)) {
 		return;
 	}
+	r_seen.insert(p_path);
 	const String extension = p_path.get_extension().to_lower();
 	if (extension != "gd" && extension != "gdc") {
 		List<String> used;
 		ResourceLoader::get_dependencies(p_path, &used);
 		for (const String &entry : used) {
-			files_of(ResourceUID::ensure_path(entry.get_slice("::", entry.get_slice_count("::") - 1)), r_files);
+			files_of(ResourceUID::ensure_path(entry.get_slice("::", entry.get_slice_count("::") - 1)), r_files, r_seen);
 		}
 	}
 	r_files.push_back(p_path);
@@ -984,7 +986,8 @@ static void mark_cyclic_preloads(gdnc::Project &r_project, const PackedStringArr
 			String &entry = entries.write[j];
 			if (entry.begins_with("R") && gdnc::loads_script(r_project, entry.substr(1), p_paths[i])) {
 				Vector<String> files, may_be_loading;
-				files_of(entry.substr(1), files);
+				HashSet<String> seen;
+				files_of(entry.substr(1), files, seen);
 				if (!of_nodes && files.has(p_paths[i])) {
 					entries.remove_at(j);
 					continue;

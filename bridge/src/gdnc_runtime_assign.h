@@ -573,24 +573,27 @@ inline Conversion convert(const godot::Variant &p_value, godot::Variant::Type p_
 inline Conversion convert_discarded(godot::Variant &p_value, godot::Variant::Type p_type) {
 	return Conversion{ p_value, p_type, &p_value };
 }
-inline void assign(godot::Variant &r_target, const Conversion &p_conversion) {
-	if (type_of(p_conversion.value) == p_conversion.type) {
-		if (p_conversion.discarded != nullptr) {
-			assign(r_target, std::move(*p_conversion.discarded));
-		} else {
-			assign(r_target, p_conversion.value);
-		}
-		return;
-	}
+// The value of another type. Out of line, so that the assign() below is
+// inlined where it is used (`var item: String = items[i]`).
+[[gnu::noinline]] inline void assign_constructed(godot::Variant &r_target, const godot::Variant &p_value, godot::Variant::Type p_type) {
 	// A release build's unchecked ASSIGN_TYPED_BUILTIN: Variant::construct()
 	// with no constructor taking the value leaves the variable as it was. A
 	// new variable's null, which code after this may not read as its type,
 	// becomes an empty value.
 	LocalVariant converted;
-	if (construct(p_conversion.type, p_conversion.value, converted.get())) {
+	if (construct(p_type, p_value, converted.get())) {
 		assign(r_target, std::move(converted.get()));
-	} else if (type_of(r_target) != p_conversion.type) {
-		construct_empty(r_target, p_conversion.type);
+	} else if (type_of(r_target) != p_type) {
+		construct_empty(r_target, p_type);
+	}
+}
+inline void assign(godot::Variant &r_target, const Conversion &p_conversion) {
+	if (type_of(p_conversion.value) != p_conversion.type) {
+		assign_constructed(r_target, p_conversion.value, p_conversion.type);
+	} else if (p_conversion.discarded != nullptr) {
+		assign(r_target, std::move(*p_conversion.discarded));
+	} else {
+		assign(r_target, p_conversion.value);
 	}
 }
 // assign() into a variable whose type always holds reference counts (an

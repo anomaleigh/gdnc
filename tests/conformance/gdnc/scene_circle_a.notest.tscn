@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://gdnc/scene_circle_door.notest.gd" id="1"]
+[ext_resource type="PackedScene" path="res://gdnc/scene_circle_b.notest.tscn" id="2"]
+
+[node name="LevelA" type="Node"]
+script = ExtResource("1")
+target = ExtResource("2")

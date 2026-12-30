@@ -1024,7 +1024,7 @@ bool ScriptEmitter::emit_cast(const IROp &p_op) {
 	if (type.kind == GDScriptDataType::BUILTIN) {
 		call = vformat("gdnc::cast_builtin(gdnc::as_variant(%s), %s, ret, error)", value, type_enum(type.builtin_type));
 	} else if (type.kind == GDScriptDataType::NATIVE) {
-		call = vformat("gdnc::cast_native(gdnc::as_variant(%s), %s, ret, error)", value, native_class_name(type.native_type));
+		call = vformat("gdnc::cast_native(gdnc::as_variant(%s), %s, ret, error)", value, tested_class(type.native_type));
 	} else if (is_script_type(type)) {
 		const String script = script_class(type);
 		if (script.is_empty()) {
@@ -1232,6 +1232,10 @@ int ScriptEmitter::lazy_default_use(const IRAddress &p_target) const {
 bool ScriptEmitter::emit_construct_container(const IROp &p_op, const String &p_op_name) {
 	const Vector<IRAddress> &args = list(p_op, "args");
 	const bool dictionary = p_op_name.contains("dictionary");
+	if (formats_array(current_op)) {
+		formatted_array = current_op;
+		return true; // Made by gdnc::format_text(), only if a value needs it.
+	}
 	if (args.is_empty() && (p_op_name == "construct_array" || p_op_name == "construct_dictionary") && is_variant_variable(address(p_op, "target"))) {
 		const IRAddress &target = address(p_op, "target");
 		const int get_op = lazy_default_use(target);

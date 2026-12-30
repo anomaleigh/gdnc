@@ -215,8 +215,8 @@ Machine: Apple M4 (macOS). Godot 4.8.stable, measured 2026-12-20 20:16 GMT.
 | grit_self_properties | 29.7 ms | 16.2 ms | 1.83× |
 
 What to expect from a real game (§6.6): typed code doing heavy computation
-gains a lot; untyped code gains a little; code that mostly calls the engine
-runs at about the same speed. `gdnc report` lists the untyped places that
+gains most; untyped logic runs about 3 to 7 times faster; code that mostly
+calls the engine 1.4 to 2.2 times, as most of its time is spent there. `gdnc report` lists the untyped places that
 gain least, with how to type them.
 
 One fix since rc6.8 costs time on purpose. A temporary holding a packed

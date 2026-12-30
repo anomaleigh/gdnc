@@ -103,8 +103,42 @@ static bool packed_string_set(Variant &r_array, int64_t p_index, const Variant &
 	return true;
 }
 
+// VariantIndexedSetGet_String::get(): the character, its index negative
+// from the end, as String::chr() makes it. False, writing nothing, where
+// the engine must: out of bounds, or a character chr() replaces (NUL, a
+// lone surrogate or past U+10FFFF), which string_character() would keep.
+static bool string_get_char(const Variant &p_string, int64_t p_index, Variant &r_ret) {
+	if (!string_size_native) {
+		return false;
+	}
+	const int64_t length = string_length(p_string);
+	const int64_t index = p_index < 0 ? p_index + length : p_index;
+	if (index < 0 || index >= length) {
+		return false;
+	}
+	const char32_t character = reinterpret_cast<const char32_t *>(held_pointer(p_string))[index];
+	if (character == 0 || (character & 0xfffff800) == 0xd800 || character > 0x10ffff) {
+		return false;
+	}
+	if (type_of(r_ret) == Variant::STRING || is_trivial(type_of(r_ret))) {
+		string_character(p_string, index, r_ret);
+		return true;
+	}
+	// The old value's release may run code (an object's predelete), so the
+	// character is in place before it.
+	LocalVariant made;
+	string_character(p_string, index, made.get());
+	assign(r_ret, std::move(made.get()));
+	return true;
+}
+
 bool get_indexed_engine(const Variant &p_base, int64_t p_index, Variant &r_ret) {
 	switch (type_of(p_base)) {
+		case Variant::STRING:
+			if (string_get_char(p_base, p_index, r_ret)) {
+				return true;
+			}
+			break;
 		case Variant::PACKED_STRING_ARRAY:
 			if (packed_data_offset >= 0) {
 				return packed_string_get(p_base, p_index, r_ret);

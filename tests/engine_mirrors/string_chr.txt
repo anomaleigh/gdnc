@@ -1,0 +1,5 @@
+	static String chr(char32_t p_char) {
+		String string;
+		string.append_utf32(Span(&p_char, 1));
+		return string;
+	}

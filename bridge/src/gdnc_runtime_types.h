@@ -24,6 +24,10 @@ bool check_native(const godot::Variant &p_value, const godot::StringName &p_clas
 // GDScript's `is` with an engine class (TYPE_TEST_NATIVE). Returns false,
 // with the interpreter's message, if `p_value` is a freed object.
 bool is_native(const godot::Variant &p_value, const godot::StringName &p_class, bool &r_result, godot::String &r_error);
+// The same for a class of the engine's own whose objects none of GDNC's
+// stand in for (ScriptEmitter::tested_by_tag()), by its tag in ClassDB.
+struct ObjectClass; // gdnc_runtime_calls.h
+bool is_native(const godot::Variant &p_value, ObjectClass &p_cache, const char *p_class, bool &r_result, godot::String &r_error);
 
 // The script checks for a type that is a compiled script (`var x: Helper`,
 // `x is Helper`, `x as Helper`), mirroring the interpreter's *_SCRIPT
@@ -70,6 +74,9 @@ GDScriptUtility gdscript_utility_of(const char *p_name);
 bool gdscript_utility(GDScriptUtility p_function, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, godot::String &r_error);
 // The same call, reporting failure as the original function does (a call
 // error, with the message as the return value where it gives one).
+// GDScript's load() of the String `p_path`, which nothing may change meanwhile
+// (a constant), into `r_ret`, which is nil.
+void load_file(const godot::Variant &p_path, godot::Variant &r_ret);
 void call_gdscript_utility(GDScriptUtility p_function, const godot::Variant **p_args, int p_argc, godot::Variant &r_ret, GDExtensionCallError &r_error);
 
 // `Class.new()` for an engine class (GDScriptNativeClass::_new) into
@@ -101,6 +108,7 @@ bool cast_builtin(const godot::Variant &p_value, godot::Variant::Type p_type, go
 // `value as Class` for an engine class (OPCODE_CAST_TO_NATIVE): the value,
 // or null if it is an object of another class.
 bool cast_native(const godot::Variant &p_value, const godot::StringName &p_class, godot::Variant &r_ret, godot::String &r_error);
+bool cast_native(const godot::Variant &p_value, ObjectClass &p_cache, const char *p_class, godot::Variant &r_ret, godot::String &r_error);
 
 // The element type of a typed container: a builtin type, or OBJECT and an
 // engine class; NIL for untyped (Variant) elements.

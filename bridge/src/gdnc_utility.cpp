@@ -327,6 +327,20 @@ GDExtensionPtrBuiltInMethod string_chr = nullptr;
 static const char *const GDSCRIPT_UTILITY_NAMES[] = { "len", "convert", "type_exists", "char", "ord", "range", "load", "inst_to_dict", "dict_to_inst", "Color8", "print_debug", "print_stack", "get_stack", "is_instance_of" };
 static_assert(std::size(GDSCRIPT_UTILITY_NAMES) == size_t(GDScriptUtility::MAX));
 
+void load_file(const Variant &p_path, Variant &r_ret) {
+	const String &path = *internal_pointer<String>(p_path);
+	const ResourceLoad load(path); // For a constant read meanwhile.
+	// ResourceLoader.load(path, "", CACHE_MODE_REUSE) by its method bind:
+	// godot-cpp's gives the resource a wrapper it does not need.
+	static MethodBindCache cache = { "ResourceLoader", "load", INT64_C(3358495409), nullptr };
+	const LocalString no_hint;
+	const int64_t reuse = ResourceLoader::CACHE_MODE_REUSE;
+	const void *args[] = { &path, &no_hint.get(), &reuse };
+	GDExtensionObjectPtr loaded = nullptr;
+	ptrcall_method_bind(cache, ResourceLoader::get_singleton()->_owner, args, &loaded);
+	object_result(loaded, true, r_ret);
+}
+
 void call_gdscript_utility(GDScriptUtility p_function, const Variant **p_args, int p_argc, Variant &r_ret, GDExtensionCallError &r_error) {
 	r_error = {};
 	switch (p_function) {
@@ -401,8 +415,14 @@ void call_gdscript_utility(GDScriptUtility p_function, const Variant **p_args, i
 		} break;
 		case GDScriptUtility::LOAD: {
 			if (!bad_count(p_argc, 1, 1, r_ret, r_error) && !bad_type(p_args, 0, Variant::STRING, r_ret, r_error)) {
-				const ResourceLoad load{ String(*p_args[0]) }; // For a constant read meanwhile.
-				r_ret = ResourceLoader::get_singleton()->load(String(*p_args[0]));
+				// Its own: code the load runs may change the argument.
+				LocalVariant held;
+				if (type_of(*p_args[0]) == Variant::STRING) {
+					assign(held.get(), *p_args[0]);
+				} else {
+					held = Variant(String(*p_args[0]));
+				}
+				load_file(held.get(), r_ret);
 			}
 		} break;
 		case GDScriptUtility::INST_TO_DICT: {
