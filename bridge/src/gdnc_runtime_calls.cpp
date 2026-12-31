@@ -8,6 +8,8 @@
 #include "gdnc_script.h"
 
 #include <godot_cpp/classes/class_db_singleton.hpp>
+#include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/gd_extension_manager.hpp>
 #include <godot_cpp/classes/script.hpp>
 #include <godot_cpp/core/gdextension_interface_loader.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -18,6 +20,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -369,7 +372,7 @@ Variant object_variant(GDExtensionObjectPtr p_object) {
 // the engine class's getters and setters, so where such a class could be
 // the object's class, only the lookup by name is exact. GDNC's classes
 // (named GDNC*) define no _get/_set.
-static bool no_extension_accessors(const char *p_class) {
+static bool find_no_extension_accessors(const char *p_class) {
 	ClassDBSingleton *class_db = ClassDBSingleton::get_singleton();
 	const StringName class_name(p_class);
 	PackedStringArray classes = class_db->get_inheriters_from_class(class_name);
@@ -381,6 +384,58 @@ static bool no_extension_accessors(const char *p_class) {
 		}
 	}
 	return true;
+}
+
+// Whether every extension the engine loads at its start has registered its
+// classes: the main loop is made after the last initialisation level.
+static bool start_classes_registered() {
+	static MethodBindCache get_main_loop = { "Engine", "get_main_loop", INT64_C(1016888095), nullptr };
+	static std::atomic<bool> registered{ false };
+	if (!registered.load(std::memory_order_relaxed)) {
+		GDExtensionObjectPtr main_loop = nullptr;
+		ptrcall_method_bind(get_main_loop, Engine::get_singleton()->_owner, nullptr, &main_loop);
+		if (main_loop == nullptr) {
+			return false;
+		}
+		registered.store(true, std::memory_order_relaxed);
+	}
+	return true;
+}
+
+// find_no_extension_accessors(), which walks every engine class, once per
+// class instead of once per call site: a frame that runs much code for the
+// first time paid for tens of walks. The answers hold for the extensions
+// that were loaded when they were found. The engine lists an extension only
+// once its classes are registered, so an answer found while one was being
+// loaded is dropped too. Call only once start_classes_registered().
+static bool no_extension_accessors(const char *p_class) {
+	std::string extensions;
+	for (const String &path : GDExtensionManager::get_singleton()->get_loaded_extensions()) {
+		extensions += path.utf8().get_data();
+		extensions += '\n';
+	}
+	// Standard containers, as in is_void_method(). Each name is a literal of
+	// this library.
+	static std::mutex known_mutex;
+	static std::string known_extensions;
+	static std::unordered_map<std::string_view, bool> known;
+	{
+		std::lock_guard<std::mutex> lock(known_mutex);
+		if (known_extensions != extensions) {
+			known_extensions = extensions;
+			known.clear();
+		}
+		if (const auto found = known.find(p_class); found != known.end()) {
+			return found->second;
+		}
+	}
+	// Outside the lock: the engine takes its own.
+	const bool none = find_no_extension_accessors(p_class);
+	std::lock_guard<std::mutex> lock(known_mutex);
+	if (known_extensions == extensions) {
+		known.emplace(p_class, none);
+	}
+	return none;
 }
 
 bool test_class(ObjectClass &p_cache, const char *p_class, GDExtensionObjectPtr p_object) {
@@ -439,6 +494,9 @@ bool resolve_property_access(PropertyCache &p_cache, GDExtensionObjectPtr p_base
 	}
 	int8_t direct = p_cache.direct.load(std::memory_order_acquire);
 	if (direct < 0) {
+		if (!start_classes_registered()) {
+			return false; // By name, which is always exact; the site asks again.
+		}
 		String error;
 		direct = resolve_bind(p_cache.accessor, error) && no_extension_accessors(p_cache.accessor.class_name) ? 1 : 0;
 		p_cache.direct.store(direct, std::memory_order_release);
