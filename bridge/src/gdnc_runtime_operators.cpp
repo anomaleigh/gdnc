@@ -416,6 +416,17 @@ bool evaluate_at_place(Variant::Operator p_op, const Variant &p_a, const Variant
 #endif
 }
 
+bool same_name_text(const StringName &p_name, const String &p_text) {
+	if (name_string_offset < 0 || !string_size_native) {
+		return p_name == p_text;
+	}
+	const uint8_t *name;
+	const uint8_t *text;
+	std::memcpy(&name, p_name._native_ptr(), sizeof(name));
+	std::memcpy(&text, p_text._native_ptr(), sizeof(text));
+	return same_string_data(name == nullptr ? nullptr : pointer_in(name, name_string_offset), text);
+}
+
 // The engine constructs the result in place over its destination without
 // destroying it, which is safe straight into `r_target` when that holds a
 // trivial value (plain bytes, saved for the failure case) and is not also

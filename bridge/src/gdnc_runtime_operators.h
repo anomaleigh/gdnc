@@ -355,6 +355,21 @@ bool evaluate_vector(godot::Variant::Operator p_op, const godot::Variant &p_a, c
 		// the opcode, so it is tested apart). Comparing the types as well
 		// cost three more instructions per operator (untyped_containers).
 		if (r_place.load(std::memory_order_relaxed) != 0 || (type_of(p_a) == godot::Variant::NIL && type_of(p_b) == godot::Variant::NIL)) {
+			// OperatorEvaluatorNeg, Pos and BitNeg of a number (variant_op.h),
+			// their second operand nil, which evaluate() leaves to the engine.
+			// Nothing at the other operators: `p_op` is a constant here.
+			if (p_op == godot::Variant::OP_NEGATE || p_op == godot::Variant::OP_POSITIVE || p_op == godot::Variant::OP_BIT_NEGATE) {
+				if (type_of(p_a) == godot::Variant::INT) {
+					const int64_t a = to_int(p_a);
+					assign(r_target, p_op == godot::Variant::OP_NEGATE ? wrap_sub(0, a) : p_op == godot::Variant::OP_POSITIVE ? a : ~a);
+					return true;
+				}
+				if (type_of(p_a) == godot::Variant::FLOAT && p_op != godot::Variant::OP_BIT_NEGATE) {
+					const double a = to_float(p_a);
+					assign(r_target, p_op == godot::Variant::OP_NEGATE ? -a : a);
+					return true;
+				}
+			}
 			// Forced, as this function is: clang left `==`, just over its
 			// inlining limit, as a call that finds the operator at run time.
 			bool done;
@@ -394,6 +409,31 @@ bool evaluate_vector(godot::Variant::Operator p_op, const godot::Variant &p_a, c
 	if (r_place.load(std::memory_order_relaxed) != 0) {
 		if (type_of(p_a) == godot::Variant::STRING) {
 			const bool same = same_string(*internal_pointer<godot::String>(p_a), *internal_pointer<godot::String>(p_literal));
+			assign(r_target, same == (p_op == godot::Variant::OP_EQUAL));
+			return true;
+		}
+		if (type_of(p_a) == godot::Variant::STRING_NAME) {
+			const bool same = same_name_text(*internal_pointer<godot::StringName>(p_a), *internal_pointer<godot::String>(p_literal));
+			assign(r_target, same == (p_op == godot::Variant::OP_EQUAL));
+			return true;
+		}
+		if (evaluate_engine(p_op, p_a, p_literal, r_target)) {
+			return true;
+		}
+	}
+	return evaluate_at_place(p_op, p_a, p_literal, r_target, r_place);
+}
+
+// The same with a StringName literal.
+[[gnu::always_inline]] inline bool compare_name_literal(godot::Variant::Operator p_op, const godot::Variant &p_a, const godot::Variant &p_literal, godot::Variant &r_target, std::atomic<uint32_t> &r_place) {
+	if (r_place.load(std::memory_order_relaxed) != 0) {
+		if (type_of(p_a) == godot::Variant::STRING_NAME) {
+			const bool same = same_name(*internal_pointer<godot::StringName>(p_a), *internal_pointer<godot::StringName>(p_literal));
+			assign(r_target, same == (p_op == godot::Variant::OP_EQUAL));
+			return true;
+		}
+		if (type_of(p_a) == godot::Variant::STRING) {
+			const bool same = same_name_text(*internal_pointer<godot::StringName>(p_literal), *internal_pointer<godot::String>(p_a));
 			assign(r_target, same == (p_op == godot::Variant::OP_EQUAL));
 			return true;
 		}

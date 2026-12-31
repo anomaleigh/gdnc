@@ -405,6 +405,7 @@ extern const gdnc::ClassInfo class_info = {
 	/* base_script */ nullptr,
 	/* global_name */ "",
 	/* is_abstract */ false,
+	/* is_tool */ false,
 	/* size */ sizeof(Instance),
 	/* create */ [](void *p_self, GDExtensionObjectPtr p_owner) {
 		static_assert(alignof(Instance) <= alignof(std::max_align_t));

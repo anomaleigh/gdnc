@@ -77,6 +77,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import godot_version  # noqa: E402
 import test_targets  # noqa: E402
 import zig_build  # noqa: E402
 from spike1_check import CLI, GDNC, GODOT, CheckFailed, game_lines, import_project, prune_scons_cache  # noqa: E402
@@ -88,6 +89,7 @@ HERE = REPO / "tests" / "conformance"
 # parse or analysis errors and warnings, which compiling cannot change.
 GODOT_TEST_DIRS = ("runtime/features", "runtime/errors", "parser/features", "analyzer/features")
 BASELINE = HERE / "baseline.txt"
+COVERED_CLASSES = ("Object", "RefCounted", "Script", "GDScript", "Callable", "Signal")  # See untested_methods().
 PROJECT = REPO / "build" / "conformance" / "project"
 EMIT_DIR = REPO / "build" / "conformance" / "emit"
 # Interpreted results, reused while Godot and the project's files are unchanged.
@@ -821,6 +823,22 @@ def utility_coverage():
     return sorted(set(registered) - set(re.findall(r'"(\w+)"', block.group(1))))
 
 
+def untested_methods():
+    """Methods of COVERED_CLASSES no conformance test calls or names in a string, as "Class.method".
+
+    GDNC answers these itself for scripts, their objects and their functions.
+    Only a use is seen, not whether every kind of object is asked.
+    """
+    api = json.loads(godot_version.api_file().read_text(encoding="utf-8"))
+    folders = (HERE, REPO / "thirdparty/godot/modules/gdscript/tests/scripts/runtime")
+    text = "\n".join(path.read_text(encoding="utf-8", errors="replace") for folder in folders for path in sorted(folder.rglob("*.gd")))
+    text = re.sub(r"^\s*#.*", "", text, flags=re.MULTILINE)
+    used = set(re.findall(r"(?<!func )\b(\w+)\(", text)) | set(re.findall(r"[\"'](\w+)[\"']", text))
+    classes = {one["name"]: one for one in (*api["classes"], *api["builtin_classes"])}
+    return [f"{name}.{method['name']}" for name in COVERED_CLASSES for method in classes[name]["methods"]
+            if not method.get("is_virtual") and method["name"] not in used]
+
+
 def self_test():
     """Check the parts that need no Godot."""
     assert set_aside_on("web-side") == set_aside_on("web") and set_aside_on("web-threads-side") == set_aside_on("web-threads")
@@ -836,6 +854,8 @@ def self_test():
             return subprocess.CompletedProcess([], self.codes.pop(0), "", "")
 
     assert run_interpreted(Crashing(), "res://a.gd", None).returncode == 0
+    untested = untested_methods()
+    assert not untested, f"no conformance test calls these (add them to tests/conformance/gdnc/object_functions.gd): {untested}"
     missing = utility_coverage()
     assert not missing, f"new GDScript utility functions to port to bridge/src/gdnc_utility.cpp: {missing}"
     # The runtime's GDScriptUtility values and their names in the same order,

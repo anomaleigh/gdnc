@@ -1,0 +1,7 @@
+bool StringName::operator==(const String &p_name) const {
+	if (_data) {
+		return _data->name == p_name;
+	}
+
+	return p_name.is_empty();
+}

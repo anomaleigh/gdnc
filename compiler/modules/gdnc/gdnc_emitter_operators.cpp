@@ -312,6 +312,11 @@ bool ScriptEmitter::emit_value_operator(const IRAddress &p_target, Variant::Oper
 	if (left_heap && right_heap && left_type == right_type && (left_type == Variant::STRING || left_type == Variant::STRING_NAME) && (p_op == Variant::OP_EQUAL || p_op == Variant::OP_NOT_EQUAL)) {
 		inlined = vformat("%sgdnc::%s(%s, %s)", p_op == Variant::OP_NOT_EQUAL ? "!" : "", left_type == Variant::STRING ? "same_string" : "same_name", a, b);
 	}
+	// A StringName and a String, in either order (gdnc::same_name_text()).
+	if (left_heap && right_heap && ((left_type == Variant::STRING_NAME && right_type == Variant::STRING) || (left_type == Variant::STRING && right_type == Variant::STRING_NAME)) && (p_op == Variant::OP_EQUAL || p_op == Variant::OP_NOT_EQUAL)) {
+		const bool name_first = left_type == Variant::STRING_NAME;
+		inlined = vformat("%sgdnc::same_name_text(%s, %s)", p_op == Variant::OP_NOT_EQUAL ? "!" : "", name_first ? a : b, name_first ? b : a);
+	}
 	const bool compared_by_integers = left_type == Variant::INT || left_type == Variant::BOOL || left_type == Variant::VECTOR2I || left_type == Variant::VECTOR3I || left_type == Variant::RECT2I || left_type == Variant::VECTOR4I;
 	if (p_op == Variant::OP_IN && right_heap && right_type == Variant::ARRAY && !left_heap && compared_by_integers) {
 		line(vformat("static const GDExtensionPtrOperatorEvaluator evaluate = gdnc::ptr_operator(Variant::OP_IN, %s, Variant::ARRAY);", type_enum(left_type)));
@@ -1068,9 +1073,15 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 		return true;
 	}
 	const String message = vformat("gdnc::operator_error(Variant::%s, gdnc::as_variant(%s), gdnc::as_variant(%s))", OPERATOR_ENUMS[op], a, b);
-	const bool string_literal = (op == Variant::OP_EQUAL || op == Variant::OP_NOT_EQUAL) && !left.type.has_type() &&
-			right.mode == Address::CONSTANT && right.fold.is_null() && right.constant.get_type() == Variant::STRING;
-	emit_operator_at_place(target, op, message, variant_operand(left), variant_operand(right), string_literal);
+	const char *function = "evaluate_at";
+	if ((op == Variant::OP_EQUAL || op == Variant::OP_NOT_EQUAL) && !left.type.has_type() && right.mode == Address::CONSTANT && right.fold.is_null()) {
+		if (right.constant.get_type() == Variant::STRING) {
+			function = "compare_string_literal";
+		} else if (right.constant.get_type() == Variant::STRING_NAME) {
+			function = "compare_name_literal";
+		}
+	}
+	emit_operator_at_place(target, op, message, variant_operand(left), variant_operand(right), function);
 	return true;
 }
 
@@ -1079,7 +1090,7 @@ bool ScriptEmitter::emit_binary_operator_known(const IROp &p_op, const IRAddress
 // gdnc::evaluate_at() follows the opcode's rules for them. A failure stops
 // the function, in a release build only where the interpreter's does
 // (invalid operands on the first run).
-void ScriptEmitter::emit_operator_at_place(const IRAddress &p_target, Variant::Operator p_op, const String &p_message, const String &p_a, const String &p_b, bool p_string_literal) {
+void ScriptEmitter::emit_operator_at_place(const IRAddress &p_target, Variant::Operator p_op, const String &p_message, const String &p_a, const String &p_b, const char *p_function) {
 	const bool into_target = is_variant_variable(p_target);
 	line("{");
 	depth++;
@@ -1087,7 +1098,7 @@ void ScriptEmitter::emit_operator_at_place(const IRAddress &p_target, Variant::O
 	if (!into_target) {
 		declare_storage("Variant", "result");
 	}
-	line(vformat("if (!gdnc::%s(Variant::%s, %s, %s, %s, place)) {", p_string_literal ? "compare_string_literal" : "evaluate_at", OPERATOR_ENUMS[p_op], p_a, p_b, into_target ? write(p_target) : String("result")));
+	line(vformat("if (!gdnc::%s(Variant::%s, %s, %s, %s, place)) {", p_function, OPERATOR_ENUMS[p_op], p_a, p_b, into_target ? write(p_target) : String("result")));
 	depth++;
 	line(fail_runtime(p_message));
 	depth--;

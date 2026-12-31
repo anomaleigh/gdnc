@@ -129,6 +129,11 @@ PASS res://gdnc/cast_errors.gd
 PASS res://gdnc/cast_results.gd
 PASS res://gdnc/circular_load_order.gd
 PASS res://gdnc/circular_static_init.gd
+PASS res://gdnc/class_constants.gd
+PASS res://gdnc/class_constants_deep.gd
+PASS res://gdnc/class_constants_foreign.gd
+PASS res://gdnc/class_constants_inherited.gd
+PASS res://gdnc/class_constants_key.gd
 PASS res://gdnc/component_constructors.gd
 PASS res://gdnc/conditions.gd
 PASS res://gdnc/constant_identity.gd
@@ -204,6 +209,9 @@ PASS res://gdnc/heap_ptrcall.gd
 PASS res://gdnc/heap_results.gd
 PASS res://gdnc/heap_results_unwritten.gd
 PASS res://gdnc/hook_result_errors.gd
+PASS res://gdnc/hooks_inherited_node.gd
+PASS res://gdnc/hooks_inherited_refcounted.gd
+PASS res://gdnc/hooks_inherited_resource.gd
 PASS res://gdnc/in_freed_object.gd
 PASS res://gdnc/in_literal_lists.gd
 PASS res://gdnc/indexed_access.gd
@@ -261,6 +269,7 @@ PASS res://gdnc/member_lookups_kept.gd
 PASS res://gdnc/method_callable_initializer.gd
 PASS res://gdnc/missing_key_leftovers.gd
 PASS res://gdnc/mixed_dispatch.gd
+PASS res://gdnc/mixed_text_comparisons.gd
 PASS res://gdnc/mod_script.gd
 PASS res://gdnc/moved_temporaries.gd
 PASS res://gdnc/name_comparisons.gd
@@ -286,6 +295,7 @@ PASS res://gdnc/null_comparisons.gd
 PASS res://gdnc/null_object_values.gd
 PASS res://gdnc/numeric_paths.gd
 PASS res://gdnc/object_equality.gd
+PASS res://gdnc/object_functions.gd
 PASS res://gdnc/object_locals.gd
 PASS res://gdnc/object_member_sets.gd
 PASS res://gdnc/object_properties.gd
@@ -304,6 +314,7 @@ PASS res://gdnc/packed_array_results.gd
 PASS res://gdnc/packed_for_loops.gd
 PASS res://gdnc/packed_in.gd
 PASS res://gdnc/packed_loop.gd
+PASS res://gdnc/packed_loop_copies.gd
 PASS res://gdnc/packed_method_results.gd
 PASS res://gdnc/packed_range.gd
 PASS res://gdnc/packed_range_colors.gd
@@ -350,6 +361,7 @@ PASS res://gdnc/script_cache_modes.gd
 PASS res://gdnc/script_constant_map.gd
 PASS res://gdnc/script_extension_case.gd
 PASS res://gdnc/script_hooks_per_level.gd
+PASS res://gdnc/script_is_tool.gd
 PASS res://gdnc/script_member_access.gd
 PASS res://gdnc/script_member_names.gd
 PASS res://gdnc/script_object_names.gd
@@ -357,6 +369,8 @@ PASS res://gdnc/script_object_properties.gd
 PASS res://gdnc/script_object_signals.gd
 PASS res://gdnc/script_path_unicode.gd
 PASS res://gdnc/script_property_defaults.gd
+PASS res://gdnc/script_questions.gd
+PASS res://gdnc/script_questions_object.gd
 PASS res://gdnc/script_reload.gd
 PASS res://gdnc/script_static_assign_errors.gd
 PASS res://gdnc/script_typed_constants.gd
@@ -374,8 +388,10 @@ PASS res://gdnc/self_gone.gd
 PASS res://gdnc/self_member_access.gd
 PASS res://gdnc/self_members.gd
 PASS res://gdnc/self_references.gd
+PASS res://gdnc/self_shared_writes.gd
 PASS res://gdnc/self_values.gd
 PASS res://gdnc/set_script_native_type.gd
+PASS res://gdnc/set_script_swapped.gd
 PASS res://gdnc/setters_getters.gd
 PASS res://gdnc/shared_value_copies.gd
 PASS res://gdnc/signals.gd
@@ -388,6 +404,7 @@ PASS res://gdnc/static_function_callables.gd
 PASS res://gdnc/static_init_threads_cycle.gd
 PASS res://gdnc/static_members.gd
 PASS res://gdnc/static_resource_lists.gd
+PASS res://gdnc/static_unload.gd
 PASS res://gdnc/statics_read_at_exit.gd
 PASS res://gdnc/str_joined.gd
 PASS res://gdnc/str_values.gd
@@ -409,7 +426,12 @@ PASS res://gdnc/threaded_load.gd
 PASS res://gdnc/threads_first_use.gd
 PASS res://gdnc/threads_shared_signals.gd
 PASS res://gdnc/threads_shared_values.gd
+PASS res://gdnc/tree_inherited.gd
 PASS res://gdnc/trivial_assign.gd
+PASS res://gdnc/type_places_arr_own.gd
+PASS res://gdnc/type_places_dict_mixed.gd
+PASS res://gdnc/type_places_enum_inner.gd
+PASS res://gdnc/type_places_foreign_deep.gd
 PASS res://gdnc/typed_array_scalar_reads.gd
 PASS res://gdnc/typed_array_scripts.gd
 PASS res://gdnc/typed_array_value_reads.gd
@@ -450,6 +472,7 @@ PASS res://gdnc/untyped_numbers.gd
 PASS res://gdnc/untyped_packed_access.gd
 PASS res://gdnc/untyped_property_values.gd
 PASS res://gdnc/untyped_shift_negative.gd
+PASS res://gdnc/untyped_unary_numbers.gd
 PASS res://gdnc/untyped_temporary_swaps.gd
 PASS res://gdnc/utilities_without_arguments.gd
 PASS res://gdnc/utility_argument_errors.gd

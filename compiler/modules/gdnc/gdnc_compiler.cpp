@@ -149,6 +149,7 @@ gdnc::IRClass describe_class(const GDScript &p_script, const gdnc::IRSession &p_
 	ir_class.global_name = p_script.get_global_name();
 	ir_class.native_base = p_script.get_instance_base_type();
 	ir_class.is_abstract = p_script.is_abstract();
+	ir_class.is_tool = p_script.is_tool();
 	const ResourceUID::ID uid = p_script.get_path().is_empty() ? ResourceUID::INVALID_ID : ResourceLoader::get_resource_uid(p_script.get_path());
 	if (uid != ResourceUID::INVALID_ID) {
 		ir_class.uid = ResourceUID::get_singleton()->id_to_text(uid);

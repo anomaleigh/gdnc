@@ -328,6 +328,10 @@ the engine's own code imposes and no extension can change:
   interpreted code (a mod) calling `get_method()` on a compiled lambda, or
   on the connection a compiled `await` made, gets an empty name; compiled
   code gets the interpreter's.
+- A static function held as a value (`var make := Enemy.make`) says `true`
+  to `is_custom()` and `false` to `is_standard()`, the other way round than
+  interpreted: the engine calls a standard callable by asking the script
+  object, which cannot answer for a script made by an extension.
 - The backtrace under an error is headed "GDNC backtrace" where the
   interpreter's says "GDScript backtrace", and a `ScriptBacktrace` from
   `Engine.capture_script_backtraces()` says "GDNC" from

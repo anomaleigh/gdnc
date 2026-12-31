@@ -5,6 +5,39 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## 1.0.0-rc7.2 for Godot 4.8 (2026-12-31)
+
+### Fixed
+
+- **Untyped code keeps its speed after an `if` that is not taken**: the
+  statement after it now takes the fast way there too. Untyped packed arrays
+  written through `self.` (`self.positions[i] = x`) cost the same as without
+  it, and a loop counting in an untyped packed array (`if health[i] > 2:`)
+  runs up to 40 times as fast as before. Reported and measured by qpeq
+  (github, [#16](https://github.com/anomaleigh/gdnc/issues/16)).
+- **`script.is_tool()` gives `true` for a `@tool` script**: it always gave
+  `false` in a compiled game, so add-ons that ask it refused their own
+  scripts (Gaea loaded none of its graphs' nodes).
+- **A constant Array or Dictionary of classes compiles everywhere**: with
+  `const ALL = [Sword, Shield]` in an inner class, or another file's inner
+  classes in such a constant, the C++ made from the script did not compile.
+  Reported by William Lehmus (Facebook).
+- **`has_script_method()` tells only of the functions the script itself
+  declares**, as in Godot: it gave `true` for those of its base scripts too.
+
+### Optimisations
+
+- **Untyped `-x`, `+x` and `~x` on numbers** no longer call the engine:
+  `if place < -wall:` in untyped code runs up to 2.5 times as fast as before (5 % on a
+  benchmark that does more than that).
+- **Loops over a packed array fresh from `duplicate()`** (`var px :=
+  points.duplicate()`, then `px[i] *= scale` in a loop) take the fast way from
+  the first pass, about 6 times as fast as before.
+- **Comparing a StringName with a String** (`node.name == "Door"`,
+  `id == &"door"`) no longer calls the engine, and an untyped value compared
+  with a StringName literal takes a shorter way: loops of untyped comparisons
+  take about a quarter less time, typed ones about a tenth.
+
 ## 1.0.0-rc7.1 for Godot 4.8 (2026-12-30)
 
 ### Fixed

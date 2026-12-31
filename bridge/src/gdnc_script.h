@@ -94,6 +94,7 @@ public:
 	bool _is_placeholder_fallback_enabled() const override { return false; }
 
 	// Members.
+	const gdnc::MethodDesc *own_method(const godot::StringName &p_method) const;
 	bool _has_method(const godot::StringName &p_method) const override;
 	bool _has_static_method(const godot::StringName &p_method) const override;
 	godot::Variant _get_script_method_argument_count(const godot::StringName &p_method) const override;
@@ -106,7 +107,7 @@ public:
 
 	// Properties of the script itself.
 	bool _is_valid() const override;
-	bool _is_tool() const override { return false; }
+	bool _is_tool() const override { return compiled != nullptr && compiled->info->is_tool; }
 	bool _is_abstract() const override { return compiled != nullptr && compiled->info->is_abstract; }
 	// The script's text, as GDScript keeps it (Script.source_code): read
 	// from its .gd file where the project has it (Run Compiled); an export

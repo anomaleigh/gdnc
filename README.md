@@ -20,12 +20,12 @@ GDNC 1.0 targets Godot 4.8 stable.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports for desktop and mobile,
-  code runs 6.4× faster than interpreted on average over
-  [93 benchmarks](docs/benchmarks.md), and a real game's
+  code runs 6.6× faster than interpreted on average over
+  [112 benchmarks](docs/benchmarks.md), and a real game's
   computer-against-computer matches 5.8× faster. Typed code doing heavy
-  computation runs up to 16× faster, untyped logic 3.2–7.3× (untyped locals
-  that hold one type, as code often has them, 3.0–250×), and engine-heavy code
-  1.4–2.2×, since most of its time is spent in the engine. Web exports have
+  computation runs up to 16× faster, untyped logic 3.3–7.7× (untyped locals
+  that hold one type, as code often has them, 3.2–260×), and engine-heavy code
+  1.4–2.1×, since most of its time is spent in the engine. Web exports have
   [their own figures](docs/benchmarks.md#web-exports): the same matches run
   5.3× faster there.
 - **Nothing new to learn.** No annotations, no special subset, no changes
@@ -180,11 +180,11 @@ there were then. Each is compared between a compiled and an interpreted
 export made with Godot's official template (in the iOS simulator, with
 Godot's engine built for it from the same source). No test failed; the rest
 are set aside, as explained below. Checked against Godot 4.8 stable on
-2026-12-14 to 2026-12-29.
+2026-12-14 to 2026-12-31.
 
 | Platform | Architecture | Built | Run here | Debug conformance | Release conformance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 676/678 | 666/678 | done |
+| macOS | arm64 | yes | yes | 702/704 | 692/704 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | — | done |
 | Linux | x86-64 | yes | yes (Docker) | 676/678 | 659/678 | done |
@@ -241,8 +241,8 @@ sent a fix: [Barugon](https://github.com/Barugon),
 [dmsmaxim](https://github.com/dmsmaxim),
 [frozenwill](https://github.com/frozenwill),
 [gitshipdone](https://github.com/gitshipdone),
-[obsurveyor](https://github.com/obsurveyor) and
-[qpeq](https://github.com/qpeq). The [changelog](CHANGELOG.md) says who
+[obsurveyor](https://github.com/obsurveyor),
+[qpeq](https://github.com/qpeq) and William Lehmus. The [changelog](CHANGELOG.md) says who
 reported what.
 
 ## Additional Information

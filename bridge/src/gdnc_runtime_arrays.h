@@ -182,6 +182,11 @@ inline bool same_name(const godot::StringName &p_a, const godot::StringName &p_b
 	return std::memcmp(p_a._native_ptr(), p_b._native_ptr(), sizeof(void *)) == 0;
 }
 
+// `p_name == p_text` (and `p_text == p_name`), as StringName::operator==(const
+// String &) compares them: the name's text, an empty name's being empty. Out
+// of line, as a mixed comparison is the rarer one at an untyped place.
+bool same_name_text(const godot::StringName &p_name, const godot::String &p_text);
+
 // `p_base[p_index]` and `p_base[p_index] = p_value` for the packed array of
 // type A (e.g. PackedFloat64Array) `p_base` holds, the element read or
 // written as a plain value, with no Variant per element. A negative index
@@ -251,10 +256,31 @@ inline bool packed_set(godot::Variant &r_base, int64_t p_index, T p_value) {
 // change the array. Both the Variant's packed reference and its data
 // must be private. Otherwise each access uses the normal checked path,
 // including detaching shared data on the first write.
+struct PackedReads {};
 template <typename A>
 class PackedLoop {
 	uint8_t *data = nullptr;
 	int64_t size = 0;
+
+	// The elements of the array `p_base` holds, no other Variant holding it
+	// too (`b = a`, whose writes `a` sees); null otherwise.
+	static uint8_t *own_elements(const godot::Variant &p_base) {
+		if (packed_data_offset < 0 || packed_refcount_offset < 0 || type_of(p_base) != godot::internal::VariantInternalType<A>::type ||
+				reinterpret_cast<const std::atomic<uint32_t> *>(held_pointer(p_base) + packed_refcount_offset)->load(std::memory_order_acquire) != 1) {
+			return nullptr;
+		}
+		return packed_elements<A>(p_base);
+	}
+	static bool is_unshared(const uint8_t *p_elements) {
+		return reinterpret_cast<const std::atomic<uint64_t> *>(p_elements + string_refcount_offset)->load(std::memory_order_acquire) == 1;
+	}
+	// The elements after a copy of them where shared, as a write makes one
+	// (rare, so out of line); null if they are shared still.
+	[[gnu::noinline]] static uint8_t *copied_elements(godot::Variant &r_base) {
+		internal_pointer<A>(r_base)->ptrw();
+		uint8_t *elements = packed_elements<A>(r_base);
+		return elements && is_unshared(elements) ? elements : nullptr;
+	}
 
 #ifdef GDNC_VERIFY
 	// Whether `p_base` still holds the data taken on entry, alone.
@@ -267,15 +293,50 @@ class PackedLoop {
 public:
 	explicit PackedLoop(const godot::Variant &p_base) {
 #ifndef DEBUG_ENABLED
-		if (packed_data_offset < 0 || packed_refcount_offset < 0 || type_of(p_base) != godot::internal::VariantInternalType<A>::type ||
-				reinterpret_cast<const std::atomic<uint32_t> *>(held_pointer(p_base) + packed_refcount_offset)->load(std::memory_order_acquire) != 1) {
-			return;
-		}
-		uint8_t *elements = packed_elements<A>(p_base);
-		if (elements && reinterpret_cast<const std::atomic<uint64_t> *>(elements + string_refcount_offset)->load(std::memory_order_acquire) == 1) {
+		uint8_t *elements = own_elements(p_base);
+		if (elements && is_unshared(elements)) {
 			data = elements;
 			size = cow_size(elements);
 		}
+#endif
+	}
+
+	// For a loop that only reads the array: elements shared with a copy
+	// (`b = a.duplicate()`) do too. Nobody writes shared elements: a write
+	// through either array copies them first (CowData, copy on write).
+	PackedLoop(const godot::Variant &p_base, PackedReads) {
+#ifndef DEBUG_ENABLED
+		uint8_t *elements = own_elements(p_base);
+		if (elements) {
+			data = elements;
+			size = cow_size(elements);
+		}
+#endif
+	}
+
+	// For a loop certain to write an element of the `p_length` from
+	// `p_first` (0: no pass): elements shared with a copy are copied here,
+	// as that write would copy them. Not where the span is out of range:
+	// the ordinary loop then says which write fails.
+	PackedLoop(godot::Variant &r_base, int64_t p_first, uint64_t p_length) {
+#ifndef DEBUG_ENABLED
+		uint8_t *elements = own_elements(r_base);
+		if (!elements) {
+			return;
+		}
+		size = cow_size(elements);
+		if (!is_unshared(elements)) {
+			if (p_length == 0 || !contains(p_first, p_length)) {
+				size = 0;
+				return;
+			}
+			elements = copied_elements(r_base);
+			if (!elements) {
+				size = 0;
+				return;
+			}
+		}
+		data = elements;
 #endif
 	}
 

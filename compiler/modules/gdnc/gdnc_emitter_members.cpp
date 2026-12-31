@@ -473,10 +473,11 @@ bool ScriptEmitter::emit_own_accessor(const IROp &p_op, bool p_set) {
 // may hold one), where nothing up to it runs other code: the variable itself
 // serves as well as a copy, which would only count one more reference to the
 // same elements. In `r_checks`, what must hold as it runs: the temporaries it
-// writes are empty (releasing a value may run code), or hold what no object is
-// in when written again (`self.a[i] += self.b[i] * c` reads both elements into
-// one: the untyped b must hold a packed array), and an untyped variable it
-// reads an element of holds no object, whose script would give it (_get()).
+// writes are empty or hold a plain value (releasing another may run code), or
+// hold what no object is in when written again (`self.a[i] += self.b[i] * c`
+// reads both elements into one: the untyped b must hold a packed array), and
+// an untyped variable it reads an element of holds no object, whose script
+// would give it (_get()).
 // -1 where that is not so.
 int ScriptEmitter::in_place_end(const IRAddress &p_temporary, const GDScriptDataType &p_type, Vector<String> &r_checks) {
 	if (coroutine || p_temporary.mode != Address::TEMPORARY || kind_of(p_temporary.type) != Kind::VARIANT || type_to_text(p_temporary.type) != type_to_text(p_type) ||
@@ -484,12 +485,13 @@ int ScriptEmitter::in_place_end(const IRAddress &p_temporary, const GDScriptData
 		return -1;
 	}
 	const auto is_it = [&](const IRAddress &p_address) { return p_address.mode == Address::TEMPORARY && p_address.slot == p_temporary.slot; };
-	const auto is_empty = [&](const IRAddress &p_address) {
+	// Not only nil: an `if` not taken leaves its condition in its temporary.
+	const auto releases_nothing = [&](const IRAddress &p_address) {
 		if (!nil_temporaries.has(p_address.slot)) {
-			r_checks.push_back(vformat("gdnc::type_of(gdnc::as_variant(%s)) == Variant::NIL", read(p_address)));
+			r_checks.push_back(vformat("gdnc::is_trivial(gdnc::type_of(gdnc::as_variant(%s)))", read(p_address)));
 		}
 	};
-	is_empty(p_temporary);
+	releases_nothing(p_temporary);
 	// The temporaries written, and what must hold as it runs for the value to
 	// hold no object, if anything can be tested for that.
 	struct Written {
@@ -556,7 +558,7 @@ int ScriptEmitter::in_place_end(const IRAddress &p_temporary, const GDScriptData
 			const Written *before = written.getptr(target.slot);
 			if (before == nullptr) {
 				if (kind_of(target.type) == Kind::VARIANT) {
-					is_empty(target);
+					releases_nothing(target);
 				}
 			} else if (!before->testable) {
 				return -1;

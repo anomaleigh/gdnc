@@ -90,9 +90,6 @@
 # game_text_arguments passes String and StringName constants to helper
 # functions, as games name items, states and animations in calls.
 #
-# self_simulation and self_simulation_untyped move entities kept in packed
-# arrays of a script that writes every member as `self.x`, typed and
-# untyped: GDScript compiles most uses of `self.x` to a lookup by name.
 # game_dictionary_names reads and writes a Dictionary's String keys as fields
 # (`item.count += 1`), as games use save data, JSON and table literals.
 # game_property_writes sets an engine object's properties through an untyped
@@ -109,7 +106,19 @@
 # tints a PackedColorArray, as code drawing gradients and vertex colours does.
 # game_packed_search looks for ids in packed arrays, short and long
 # (`if id in owned`), as inventories, unlocks and grids of tiles do.
+# game_counts_after_if counts in an untyped packed array after an untyped
+# `if` that is not taken, as waves and turns checking a limit do.
+# game_untyped_negation bounces something between two walls in untyped code
+# (`if place < -wall: speed = -speed`).
+# game_packed_copies scales a copy of an outline and sums it beside the
+# original (`var px := outline.duplicate()`), as drawing code does.
+# game_mixed_names compares names with texts (`node.name == "Door"`, an id read
+# from a file with `&"door"`), as triggers and dialogue do.
 # game_text_formats makes a clock, a score line and a label with `%`.
+#
+# self_simulation and self_simulation_untyped move entities kept in packed
+# arrays of a script that writes every member as `self.x`, typed and
+# untyped: GDScript compiles most uses of `self.x` to a lookup by name.
 #
 # The grit_* benchmarks are Grit's (grit_compute.gd, grit_simulation.gd),
 # with Grit's inputs: integer and float loops, particles, string building,
@@ -410,8 +419,14 @@ func run_all() -> void:
 	report("game_untyped_vectors", game_untyped_vectors(), start)
 	start = Time.get_ticks_usec()
 	report("game_untyped_packed_loops", game_untyped_packed_loops(N), start)
-	run_self_simulation("self_simulation", SelfSimulation.new())
-	run_self_simulation("self_simulation_untyped", SelfSimulationUntyped.new())
+	start = Time.get_ticks_usec()
+	report("game_counts_after_if", game_counts_after_if(N, N), start)
+	start = Time.get_ticks_usec()
+	report("game_untyped_negation", game_untyped_negation(N, 50.0, 0.75), start)
+	start = Time.get_ticks_usec()
+	report("game_packed_copies", game_packed_copies(N), start)
+	start = Time.get_ticks_usec()
+	report("game_mixed_names", game_mixed_names(N), start)
 	start = Time.get_ticks_usec()
 	report("game_dictionary_names", game_dictionary_names(N), start)
 	start = Time.get_ticks_usec()
@@ -432,6 +447,8 @@ func run_all() -> void:
 	report("game_packed_search", game_packed_search(N), start)
 	start = Time.get_ticks_usec()
 	report("game_text_formats", game_text_formats(N), start)
+	run_self_simulation("self_simulation", SelfSimulation.new())
+	run_self_simulation("self_simulation_untyped", SelfSimulationUntyped.new())
 	run_grit()
 
 
@@ -1953,6 +1970,21 @@ func game_untyped_packed_loops(n):
 	return int(total) + count
 
 
+func game_counts_after_if(n: int, limit) -> int:
+	var health = PackedInt32Array()
+	health.resize(1000)
+	health.fill(3)
+	var total := 0
+	for i in range(n / 2000):
+		var wave = i
+		if wave > limit:
+			total += 1
+		for j in range(1000):
+			if health[j] > 2:
+				total += 1
+	return total
+
+
 # One override can suspend. Calls to the ordinary implementations should
 # still use their native entry points.
 class Score:
@@ -2088,6 +2120,49 @@ func game_characters(n: int) -> int:
 		if letter == "o" or letter == "x":
 			found += 2
 	return found
+
+
+func game_packed_copies(n: int) -> float:
+	var outline := PackedVector2Array()
+	outline.resize(1000)
+	outline.fill(Vector2(1.0, 2.0))
+	var total := 0.0
+	for turn in range(n / 1000):
+		var px := outline.duplicate()
+		for i: int in px.size():
+			px[i] *= 1.5
+		total += px[turn % 1000].x
+	return total
+
+
+func game_mixed_names(n: int) -> int:
+	var names: Array[StringName] = [&"door", &"chest", &"lever", &"lamp"]
+	var ids := ["door", &"chest", "lever", &"lamp"]
+	var total := 0
+	for i in range(n / 16):
+		var name := names[i & 3]
+		if name == "door" or name == "lever":
+			total += 1
+		var id = ids[(i >> 2) & 3]
+		if id == &"door":
+			total += 2
+		elif id != "chest":
+			total += 3
+	return total
+
+
+func game_untyped_negation(n: int, wall, speed):
+	var place = 0.0
+	var bounces = 0
+	for i in range(n):
+		place += speed
+		if place > wall:
+			speed = -speed
+			bounces += 1
+		elif place < -wall:
+			speed = -speed
+			bounces += 1
+	return bounces
 
 
 func game_packed_maths(n: int) -> float:

@@ -2,7 +2,7 @@
 # same_string): typed and untyped, constants and values built at run time
 # (the same text held in different Strings), different lengths, a shared
 # prefix, empty values and characters outside ASCII; and a String against a
-# StringName, which the engine compares.
+# StringName (mixed_text_comparisons.gd has the rest of those).
 func test():
 	var idle := &"idle"
 	var built := StringName("id" + "le")

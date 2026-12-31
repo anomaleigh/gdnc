@@ -117,6 +117,7 @@ struct ClassInfo {
 	const char *base_script;
 	const char *global_name; // The class_name, UTF-8, or "" if it has none.
 	bool is_abstract; // Declared @abstract: new() and set_script() refuse it.
+	bool is_tool; // Its file starts with @tool (Script.is_tool()).
 	// Member storage for one instance: its size, made at `p_self` (allocated
 	// with the instance's other data) with each member's type's default
 	// value, and destroyed there.

@@ -3568,6 +3568,7 @@ Error ScriptEmitter::emit(String &r_cpp, String &r_header, String &r_error) {
 	cpp += base_script(index) >= 0 ? vformat("\t/* base_script */ %s,\n", c_string(class_key(base_script(index)))) : String("\t/* base_script */ nullptr,\n");
 	cpp += vformat("\t/* global_name */ %s,\n", c_string(ir.global_name));
 	cpp += vformat("\t/* is_abstract */ %s,\n", ir.is_abstract ? "true" : "false");
+	cpp += vformat("\t/* is_tool */ %s,\n", ir.is_tool ? "true" : "false");
 	cpp += vformat("\t/* size */ sizeof(%s),\n", struct_name());
 	cpp += vformat("\t/* create */ [](void *p_self, GDExtensionObjectPtr p_owner) {\n\t\tstatic_assert(alignof(%s) <= alignof(std::max_align_t));\n\t\t%s *self = new (p_self) %s;\n\t\tself->owner = p_owner;\n\t\tself->gdnc_class = %d;\n\t},\n", struct_name(), struct_name(), struct_name(), project.ids[index]);
 	// GDScriptInstance's `members` (a Vector) release their values in order,

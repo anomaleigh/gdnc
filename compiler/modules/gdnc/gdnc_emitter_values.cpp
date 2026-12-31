@@ -854,6 +854,11 @@ bool ScriptEmitter::is_own_inner_class(int p_script) const {
 // loaded resource for a script file, and for an inner class, which has
 // no file, one the bridge creates once (gdnc::intern_compiled_script()).
 String ScriptEmitter::inner_script_expr(int p_script) {
+	// Its header, for its class_info: a class named only inside a constant
+	// Array or Dictionary (`const ALL = [Sword]`) is not otherwise included.
+	if (p_script != index && !extra_includes.has(p_script)) {
+		extra_includes.push_back(p_script);
+	}
 	return first_use("inner_script", vformat("inner:%d", p_script), project.classes[p_script].path, vformat("return gdnc::intern_compiled_script(&gdnc_script_%d::class_info);", project.ids[p_script])) + "()";
 }
 

@@ -121,6 +121,8 @@ OPTIMISATIONS = {
     "a range loop over packed colours": r"PackedLoop<PackedColorArray> span",
     "a number searched for in a packed array": r"gdnc::packed_has<",
     "a text formatted from its values": r"gdnc::format_text\([^\n]*&t\d",
+    "a shared packed array copied before a loop": r"PackedLoop<\w+> span\d+\([^\n]*more \? ",
+    "a shared packed array read in a loop": r"PackedLoop<\w+> span\d+\([^\n]*PackedReads",
     "a packed array indexed in a loop": r"PackedLoop<\w+> packed",
     "sums in order": r"gather = ",
     "an index wrapped to the size": r"int64_t period",
@@ -138,6 +140,11 @@ OPTIMISATIONS = {
     "a class tested by its tag": r"(?:is|cast)_native\([^\n]*gdnc::ObjectClass &",
     "a plain value written by name": r"set_named\w*\([^\n]*gdnc::LocalVariant\(",
     "a list of constants made once": r"OP_IN, Variant::Type\(2\)[^\n]*\n[^\n]*array_has\([^\n]*constant_\d+\(\)",
+    "an untyped number negated": r"evaluate_at\(Variant::OP_NEGATE",
+    "an untyped int's bits inverted": r"evaluate_at\(Variant::OP_BIT_NEGATE",
+    "a dynamic value compared with a text": r"gdnc::compare_string_literal\(",
+    "a dynamic value compared with a name": r"gdnc::compare_name_literal\(",
+    "a name compared with a text": r"gdnc::same_name_text\(",
     "a text's character read by index": r"// L\d+: letter = text\[[^\n]*\n(?:(?!\s*// L)[^\n]*\n)*?[^\n]*get_indexed\(",
     "an untyped variable's element changed in place": r"is_running_self\([^\n]*is_packed_array\([^\n]*is_packed_array\(",
 }
@@ -1012,13 +1019,19 @@ class Generator:
                     f"\ttotal += v[{i}] * {rng.choice(['0.7', '1.1'])} + w[{i}] * 0.3 - {rng.choice(['0.1', f'{i} * 0.01'])}", *rng.choice([[], [f"\ttotal += w[{i}] * 0.9"]]), "print(var_to_bytes(total))"]
         elif kind == 9:  # A packed array whose elements another shares until one is written.
             type_ = rng.choice(["PackedByteArray", "PackedInt32Array", "PackedInt64Array", "PackedFloat32Array", "PackedFloat64Array"])
-            body = [f"var v := {type_}()", "v.resize(n + off)", f"v.fill({rng.choice(['1', '7'])})", f"var w := {rng.choice(['v.duplicate()', f'{type_}(v)', 'v.slice(0)'])}", f"for {i} in {rng.choice(['n', 'range(off, n)'])}:", f"\t{rng.choice(['v', 'w'])}[{i}] = {i} * 2", "print(v, w)",
+            body = [f"var v := {type_}()", "v.resize(n + off)", f"v.fill({rng.choice(['1', '7'])})", f"var w := {rng.choice(['v.duplicate()', f'{type_}(v)', 'v.slice(0)'])}", f"for {i} in {rng.choice(['n', 'range(off, n)'])}:", *rng.choice([[f"\t{rng.choice(['v', 'w'])}[{i}] = {i} * 2"], [f"\tw[{i}] = v[{i}] + {i}"], [f"\tv[{i}] = {i}", f"\tw[{i}] = v[{i}] * 2"], [f"\tif v[{i}] > {i}:", f"\t\tw[{i}] = {i}"]]), "print(v, w)", f"var u := w.duplicate()", "var seen := 0.0", f"for {i} in n:", f"\tseen += u[{i}] * 0.5 + v[{i}]", "print(seen, u)",
                     f"var {i}b := off", f"while {i}b < n:", f"\tw[{i}b] = 5", f"\t{i}b += {rng.choice(['1', '2', '3'])}", f"print(v, w, {i}b)"]
         elif kind == 10:  # An argument its function gives another value, or changes: does the caller's change?
             type_ = rng.choice(["PackedInt32Array", "PackedInt64Array", "Array[int]", "Array"])
             change = rng.choice([[f"\tv = {'[7, off]' if type_.startswith('Array') else type_ + '([7, off])'}"], ["\tv.append(n)"], ["\tv[0] = n"], ["\tprint(v.size(), v.has(3))"]])
             body = [f"var v: {type_} = [1, 2, 3]", "for q in off:", f"\t{name}_with(v, n, off)", "\tprint(v)", f"{name}_with(v, n, off)", "print(v)"]
             self.more.append([f"func {name}_with(v: {type_}, n: int, off: int) -> void:", nested([simple(line) for line in ["if n > off:", *change, "print(v, off)"]])])
+        elif kind == 11 and rng.random() < 0.5:  # Texts and names compared, their types known or not.
+            words = ['"door"', '&"door"', '"doors"', '&"doo"', '""', '&""', '"d" + "oor"', 'StringName("do" + "or")', '"ünï"', '&"ünï"']
+            value = lambda: rng.choice(["a", "b", "name", "text", *words[:6], *words[8:]])  # noqa: E731
+            body = [f"var values: Array = [{', '.join(rng.sample(words, 6))}, null]", "for q in n:", "\tvar a = values[(q + off) % values.size()]", "\tvar b = values[q * 3 % values.size()]",
+                    "\tvar name := StringName(str(a))", "\tvar text := str(b)", *[f"\tprint({rng.choice(['a', 'b', 'name', 'text'])} {rng.choice(['==', '!='])} {value()})" for _ in range(5)],
+                    f"\ta = a {rng.choice(['==', '!='])} {rng.choice(words[:6])}", "\tprint(a)"]
         else:  # Engine calls giving an Array, a Dictionary or a NodePath.
             body = ["var node := Node.new()", "for q in n:", "\tnode.add_child(Node.new())", '\tnode.add_to_group("g" + str(q))', "var children := node.get_children()", "print(children.size(), node.get_groups().size())",
                     "for child in children:", "\tprint(child.get_index(), node.get_path_to(child).is_empty())", "children.clear()", "print(node.get_children().size(), node.get_signal_connection_list(\"ready\"))", "node.free()"]

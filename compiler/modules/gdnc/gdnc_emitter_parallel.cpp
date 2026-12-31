@@ -138,7 +138,8 @@ bool ScriptEmitter::emit_packed_range(Loop &p_loop, const String &p_control) {
 				}
 				predicate = i;
 				storage.type.builtin_type = packed_hints[base->slot];
-				scratch_guard = vformat(" && gdnc::type_of(%s) == Variant::NIL && gdnc::type_of(%s) == Variant::NIL", read(value), read(result));
+				// Not only nil: an `if` not taken leaves its condition in its temporary.
+				scratch_guard = vformat(" && gdnc::is_trivial(gdnc::type_of(%s)) && gdnc::is_trivial(gdnc::type_of(%s))", read(value), read(result));
 			} else if (base->type.kind != GDScriptDataType::BUILTIN ||
 					!packed_class(base->type.builtin_type, &numeric) || (!numeric && !packed_vector(kind_of(value.type))) ||
 					kind_of(value.type) != kind_of_builtin(Variant::get_indexed_element_type(base->type.builtin_type))) {
@@ -285,6 +286,23 @@ bool ScriptEmitter::emit_packed_range(Loop &p_loop, const String &p_control) {
 	if (!direct && arrays.is_empty() && !sum) {
 		return true;
 	}
+	// The arrays the loop writes, and those it writes at every pass.
+	HashSet<uint32_t> any_set;
+	HashSet<uint32_t> always_set;
+	for (int i = body, depth_of_if = 0; i < end; i++) {
+		const StringName name = ops[i].op;
+		if (name == StringName("if")) {
+			depth_of_if++;
+		} else if (name == StringName("endif")) {
+			depth_of_if--;
+		} else if (name == StringName("set")) {
+			const uint32_t slot = address(ops[i], "target").slot;
+			any_set.insert(slot);
+			if (depth_of_if == 0) {
+				always_set.insert(slot);
+			}
+		}
+	}
 	const String count = p_control + "count";
 	const String bound = p_loop.batch_bound;
 	const String more = p_control + "more";
@@ -310,7 +328,16 @@ bool ScriptEmitter::emit_packed_range(Loop &p_loop, const String &p_control) {
 		line(vformat("const uint64_t length = uint64_t(%s) - uint64_t(%s);", bound, count));
 	}
 	for (const KeyValue<uint32_t, IRAddress> &entry : arrays) {
-		line(vformat("const gdnc::PackedLoop<%s> span%d(%s);", packed_class(entry.value.type.builtin_type), entry.key, read(entry.value)));
+		// An array this loop writes at every pass is copied here where a copy
+		// shares its elements, as its first write would; one it only reads
+		// may go on sharing them. One written in an `if` must hold them alone.
+		String use;
+		if (always_set.has(entry.key)) {
+			use = vformat(wrapped ? ", 0, %s ? uint64_t(period) : 0" : ", first, %s ? length : 0", more);
+		} else if (!any_set.has(entry.key)) {
+			use = ", gdnc::PackedReads()";
+		}
+		line(vformat("const gdnc::PackedLoop<%s> span%d(%s%s);", packed_class(entry.value.type.builtin_type), entry.key, read(entry.value), use));
 		guard += vformat(wrapped ? " && span%d.contains(0, period)" : " && span%d.contains(first, length)", entry.key);
 	}
 	line("if (" + guard + ") {");

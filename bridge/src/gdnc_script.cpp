@@ -521,18 +521,23 @@ ScriptLanguage *GDNCScript::_get_language() const {
 	return original.is_valid() ? stand_in_language() : GDNCLanguage::get_singleton();
 }
 
-bool GDNCScript::_has_method(const StringName &p_method) const {
-	return compiled && compiled->methods.has(p_method);
-}
-
-// GDScript::has_static_method(): a static function the script itself
-// declares (its own level of the chain).
-bool GDNCScript::_has_static_method(const StringName &p_method) const {
+// GDScript::member_functions: a function the script itself declares (its own
+// level of the chain), or nullptr. Its base scripts' are not among them.
+const gdnc::MethodDesc *GDNCScript::own_method(const StringName &p_method) const {
 	if (compiled == nullptr || compiled->levels.empty()) {
-		return false;
+		return nullptr;
 	}
 	const gdnc::ScriptLevel::Name *found = compiled->levels[0].names.getptr(gdnc::name_id(&p_method));
-	return found != nullptr && found->kind == gdnc::ScriptLevel::METHOD && (static_cast<const gdnc::MethodDesc *>(found->found)->flags & METHOD_FLAG_STATIC) != 0;
+	return found != nullptr && found->kind == gdnc::ScriptLevel::METHOD ? static_cast<const gdnc::MethodDesc *>(found->found) : nullptr;
+}
+
+bool GDNCScript::_has_method(const StringName &p_method) const {
+	return own_method(p_method) != nullptr;
+}
+
+bool GDNCScript::_has_static_method(const StringName &p_method) const {
+	const gdnc::MethodDesc *method = own_method(p_method);
+	return method != nullptr && (method->flags & METHOD_FLAG_STATIC) != 0;
 }
 
 // GDScript::reload() in an exported game: refused while the script has
@@ -555,17 +560,13 @@ Error GDNCScript::_reload(bool p_keep_state) {
 }
 
 Variant GDNCScript::_get_script_method_argument_count(const StringName &p_method) const {
-	if (!_has_method(p_method)) {
-		return Variant();
-	}
-	return compiled->methods[p_method]->argc;
+	const gdnc::MethodDesc *method = own_method(p_method);
+	return method != nullptr ? Variant(method->argc) : Variant();
 }
 
 Dictionary GDNCScript::_get_method_info(const StringName &p_method) const {
-	if (!_has_method(p_method)) {
-		return Dictionary();
-	}
-	return method_to_dict(*compiled->methods[p_method]);
+	const gdnc::MethodDesc *method = own_method(p_method);
+	return method != nullptr ? method_to_dict(*method) : Dictionary();
 }
 
 TypedArray<Dictionary> GDNCScript::_get_script_method_list() const {

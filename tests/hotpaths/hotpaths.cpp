@@ -28,6 +28,7 @@ UNTYPED(equal, OP_EQUAL)
 UNTYPED(divide, OP_DIVIDE)
 UNTYPED(modulo, OP_MODULE)
 UNTYPED(shift_left, OP_SHIFT_LEFT)
+UNTYPED(negate, OP_NEGATE)
 
 // Typed int arithmetic.
 HOT int64_t hot_int_add(int64_t p_a, int64_t p_b) { return gdnc::wrap_add(p_a, p_b); }
@@ -83,4 +84,17 @@ HOT bool hot_ptrcall(gdnc::MethodBindCache &p_cache, const Variant &p_base, doub
 }
 HOT bool hot_compare_literal(const Variant &p_value, const Variant &p_literal, Variant &r_result, std::atomic<uint32_t> &r_place) {
 	return gdnc::compare_string_literal(Variant::OP_EQUAL, p_value, p_literal, r_result, r_place);
+}
+HOT bool hot_compare_name_literal(const Variant &p_value, const Variant &p_literal, Variant &r_result, std::atomic<uint32_t> &r_place) {
+	return gdnc::compare_name_literal(Variant::OP_EQUAL, p_value, p_literal, r_result, r_place);
+}
+
+// A range loop's view of a packed array: written at every pass, or only read.
+HOT double hot_packed_span_write(Variant &r_array, int64_t p_first, uint64_t p_length) {
+	const gdnc::PackedLoop<PackedFloat64Array> span(r_array, p_first, p_length);
+	return span.contains(p_first, p_length) ? span.load(uint64_t(p_first)) : 0.0;
+}
+HOT double hot_packed_span_read(const Variant &p_array, int64_t p_first, uint64_t p_length) {
+	const gdnc::PackedLoop<PackedFloat64Array> span(p_array, gdnc::PackedReads());
+	return span.contains(p_first, p_length) ? span.load(uint64_t(p_first)) : 0.0;
 }

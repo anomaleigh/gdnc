@@ -136,6 +136,7 @@ struct IRClass {
 	Variant rpc_config; // GDScript::get_rpc_config(): the @rpc settings of its functions, base classes' included.
 	HashMap<StringName, MethodInfo> method_info; // Each function's signature as GDScript reports it.
 	bool is_abstract = false; // Declared @abstract: cannot be instantiated.
+	bool is_tool = false; // Its file starts with @tool.
 	bool is_inner = false; // An inner class: `path` is its fully qualified name, it has no file of its own.
 	Vector<String> inner_classes; // Its direct inner classes' fully qualified names, in declaration order.
 	Vector<IRFunction> functions; // In compile order.

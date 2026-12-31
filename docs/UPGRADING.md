@@ -756,7 +756,9 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   elements are read in place and written in place only while the array
   alone holds them. `PackedLoop` (`packed_loop.gd`) reuses the elements
   and size across scalar loops only when both the packed reference and
-  its storage are unique. Check the ownership rules of
+  its storage are unique, the storage copied first where the loop is sure
+  to write it, or shared where the loop only reads (`packed_loop_copies.gd`).
+  Check the ownership rules of
   `Variant::PackedArrayRefBase` and `core/templates/cowdata.h` (the header, and when
   a write copies), `Variant::PackedArrayRef` in `core/variant/variant.h`,
   and the packed arrays' indexed setters in `core/variant/variant_setget.cpp`
@@ -792,7 +794,9 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
 - **String and StringName `==`** (`same_string()`, `same_name()`): a
   String compares its length and then its characters
   (`String::operator==` in `core/string/ustring.cpp`), a StringName its
-  data pointer (`core/string/string_name.h`).
+  data pointer (`core/string/string_name.h`). One of each
+  (`same_name_text()`, `mixed_text_comparisons.gd`) compares the name's text
+  (`StringName::operator==(const String &)` in `core/string/string_name.cpp`).
 - **Dictionary reads** (`dictionary_element()` and its callers in
   `gdnc_runtime_dictionary.h`; `native_dictionary_reads.gd`,
   `native_dictionary_string_keys.gd`): `[]`, `.name`, `get()`, `has()` and

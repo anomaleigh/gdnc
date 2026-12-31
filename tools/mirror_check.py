@@ -75,7 +75,7 @@ MIRRORS = [
       for name in ("SIGN", "MIN", "MAX", "CLAMP")],
     # Operators of ints, floats and bools computed inline (evaluate_numbers(),
     # evaluate() and the emitter's native operators).
-    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"bridge/src/gdnc_runtime_operators.h: evaluate(); {EMITTER}: emit_binary_operator(); bridge/src/gdnc_runtime_operators.cpp: float_math_result() (Div)")
+    *[(f"operator_{name}", "core/variant/variant_op.h", "block", rf"^class OperatorEvaluator{name}\b(?!<)", f"bridge/src/gdnc_runtime_operators.h: evaluate(), evaluate_at() (Neg, Pos, BitNeg); {EMITTER}: emit_binary_operator(); bridge/src/gdnc_runtime_operators.cpp: float_math_result() (Div)")
       for name in ("Add", "Sub", "Mul", "Div", "Mod", "Neg", "Pos", "ShiftLeft", "ShiftRight", "BitOr", "BitAnd", "BitXor", "BitNeg",
                    "Equal", "NotEqual", "Less", "LessEqual", "Greater", "GreaterEqual", "And", "Or", "Xor", "Not")],
     # `in` of a String or StringName in a freed object, as the validated evaluator the interpreter caches gives it.
@@ -155,6 +155,8 @@ MIRRORS = [
     ("span_equal", "core/templates/span.h", "block", r"^bool operator==\(const Span<LHS> &p_lhs, const Span<RHS> &p_rhs\)", "bridge/src/gdnc_runtime_arrays.h: same_string(); bridge/src/gdnc_runtime_operators.cpp: same_packed()"),
     ("string_length", "core/string/ustring.h", "block", r"_FORCE_INLINE_ int length\(\) const", "bridge/src/gdnc_runtime_arrays.h: string_length()"),
     ("string_name_equal", "core/string/string_name.h", "block", r"_FORCE_INLINE_ bool operator==\(const StringName &p_name\) const", "bridge/src/gdnc_runtime_arrays.h: same_name()"),
+    ("string_name_equal_string", "core/string/string_name.cpp", "block", r"^bool StringName::operator==\(const String &p_name\) const", "bridge/src/gdnc_runtime_operators.cpp: same_name_text()"),
+    ("string_equal_string_name", "core/string/string_name.cpp", "block", r"^bool operator==\(const String &p_name, const StringName &p_string_name\)", "bridge/src/gdnc_runtime_operators.cpp: same_name_text()"),
     # A StringName's text read in the engine's memory (name_characters(), find_name_string()): _Data's `name`, what
     # string() returns, and String(StringName) a copy of it (assign_name_text()); `in` with StringNames reading it
     # (evaluate_native_in(); OperatorEvaluatorInStringFind's operand types, InArrayFind<StringName, PackedStringArray>
