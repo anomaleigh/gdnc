@@ -5,6 +5,16 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
+## Unreleased
+
+### Optimisations
+
+- **Code that uses many properties runs faster the first time**: each place in
+  a script that reads or sets a property of an engine class searched all of
+  Godot's classes on its first run. The answer is now kept for the class: the
+  first call of a function that sets properties of a `Resource` in 200 places
+  takes 0.67 ms instead of 10.8 ms.
+
 ## 1.0.0-rc7.2 for Godot 4.8 (2026-12-31)
 
 ### Fixed
