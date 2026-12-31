@@ -20,6 +20,7 @@
 #include "gdnc_language.h"
 #include "gdnc_loader.h"
 #include "gdnc_runtime.h"
+#include "gdnc_runtime_internal.h"
 #include "gdnc_script.h"
 
 #include <gdextension_interface.h>
@@ -49,6 +50,12 @@ static Ref<GDNCLoader> loader;
 // have other sizes, so GDNC registers nothing there. Decided at the first
 // level, before anything else runs.
 static bool precision_matches = false;
+
+// GDExtensionManager.extension_loaded: the extension's classes are registered,
+// but the engine does not list it yet, and the game's own handlers run next.
+static void extension_loaded(const Ref<GDExtension> &p_extension) {
+	gdnc::forget_extension_accessors();
+}
 
 void initialize_gdnc_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
@@ -176,6 +183,10 @@ void initialize_gdnc_module(ModuleInitializationLevel p_level) {
 	// loader for every `.gd` path (see gdnc_loader.h).
 	loader.instantiate();
 	ResourceLoader::get_singleton()->add_resource_format_loader(loader, true);
+
+	if (run_compiled) { // Only an editor build emits it.
+		GDExtensionManager::get_singleton()->connect("extension_loaded", callable_mp_static(&extension_loaded));
+	}
 }
 
 // Frees what godot-cpp attached to the extensions' own objects, which Godot
@@ -214,6 +225,11 @@ void uninitialize_gdnc_module(ModuleInitializationLevel p_level) {
 	release_extension_objects();
 	if (!gdnc_active) {
 		return;
+	}
+
+	const Callable on_extension_loaded = callable_mp_static(&extension_loaded);
+	if (GDExtensionManager::get_singleton()->is_connected("extension_loaded", on_extension_loaded)) {
+		GDExtensionManager::get_singleton()->disconnect("extension_loaded", on_extension_loaded);
 	}
 
 	// First, so the resources compiled code holds as constants (scripts

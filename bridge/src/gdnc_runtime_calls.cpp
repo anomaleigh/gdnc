@@ -5,6 +5,7 @@
 #include "class_info.h"
 #include "gdnc_coroutine.h"
 #include "gdnc_instance.h"
+#include "gdnc_runtime_internal.h"
 #include "gdnc_script.h"
 
 #include <godot_cpp/classes/class_db_singleton.hpp>
@@ -402,30 +403,36 @@ static bool start_classes_registered() {
 	return true;
 }
 
+// Standard containers, as in is_void_method(). Each name is a literal of this
+// library.
+static std::mutex known_mutex;
+static std::string known_extensions;
+static std::unordered_map<std::string_view, bool> known_accessors;
+
+void forget_extension_accessors() {
+	std::lock_guard<std::mutex> lock(known_mutex);
+	known_accessors.clear();
+}
+
 // find_no_extension_accessors(), which walks every engine class, once per
 // class instead of once per call site: a frame that runs much code for the
 // first time paid for tens of walks. The answers hold for the extensions
-// that were loaded when they were found. The engine lists an extension only
-// once its classes are registered, so an answer found while one was being
-// loaded is dropped too. Call only once start_classes_registered().
-static bool no_extension_accessors(const char *p_class) {
+// that were listed when they were found. The engine lists an extension that
+// the running game loads only after its classes are registered and code has
+// run that may use them: see no_extension_accessors().
+static bool known_no_extension_accessors(const char *p_class) {
 	std::string extensions;
 	for (const String &path : GDExtensionManager::get_singleton()->get_loaded_extensions()) {
 		extensions += path.utf8().get_data();
 		extensions += '\n';
 	}
-	// Standard containers, as in is_void_method(). Each name is a literal of
-	// this library.
-	static std::mutex known_mutex;
-	static std::string known_extensions;
-	static std::unordered_map<std::string_view, bool> known;
 	{
 		std::lock_guard<std::mutex> lock(known_mutex);
 		if (known_extensions != extensions) {
 			known_extensions = extensions;
-			known.clear();
+			known_accessors.clear();
 		}
-		if (const auto found = known.find(p_class); found != known.end()) {
+		if (const auto found = known_accessors.find(p_class); found != known_accessors.end()) {
 			return found->second;
 		}
 	}
@@ -433,9 +440,35 @@ static bool no_extension_accessors(const char *p_class) {
 	const bool none = find_no_extension_accessors(p_class);
 	std::lock_guard<std::mutex> lock(known_mutex);
 	if (known_extensions == extensions) {
-		known.emplace(p_class, none);
+		known_accessors.emplace(p_class, none);
 	}
 	return none;
+}
+
+// Whether `p_object` may be of an extension's class: not if its
+// Object::_extension is null, once that is found (InstanceLookup).
+static bool may_be_of_extension(GDExtensionObjectPtr p_object) {
+	if (!instance_lookup.callbacks_native.load(std::memory_order_acquire)) {
+		return true;
+	}
+	const void *extension;
+	std::memcpy(&extension, static_cast<const uint8_t *>(p_object) + instance_lookup.extension_offset, sizeof(extension));
+	return extension != nullptr;
+}
+
+// find_no_extension_accessors() for a call site's first object. The kept
+// answer is not taken before start_classes_registered(), nor for an object
+// it cannot be right for: one of an extension that is still being loaded.
+static bool no_extension_accessors(const char *p_class, GDExtensionObjectPtr p_object) {
+	if (start_classes_registered()) {
+		if (!known_no_extension_accessors(p_class)) {
+			return false;
+		}
+		if (!may_be_of_extension(p_object)) {
+			return true;
+		}
+	}
+	return find_no_extension_accessors(p_class);
 }
 
 bool test_class(ObjectClass &p_cache, const char *p_class, GDExtensionObjectPtr p_object) {
@@ -494,11 +527,8 @@ bool resolve_property_access(PropertyCache &p_cache, GDExtensionObjectPtr p_base
 	}
 	int8_t direct = p_cache.direct.load(std::memory_order_acquire);
 	if (direct < 0) {
-		if (!start_classes_registered()) {
-			return false; // By name, which is always exact; the site asks again.
-		}
 		String error;
-		direct = resolve_bind(p_cache.accessor, error) && no_extension_accessors(p_cache.accessor.class_name) ? 1 : 0;
+		direct = resolve_bind(p_cache.accessor, error) && no_extension_accessors(p_cache.accessor.class_name, p_base) ? 1 : 0;
 		p_cache.direct.store(direct, std::memory_order_release);
 	}
 	if (direct != 1 || !is_of_class(p_cache.accessor.receiver, p_cache.accessor.class_name, p_base)) {

@@ -14,6 +14,10 @@ void destroy_variant_native(GDExtensionVariantPtr p_self);
 void check_dictionary_layout();
 void check_dictionary_writes();
 
+// Drops what is kept about the classes of extensions, for a property access's
+// first run (gdnc_runtime_calls.cpp).
+void forget_extension_accessors();
+
 // The DictionaryPrivate of the Dictionary `p_dictionary` holds.
 inline const uint8_t *dictionary_private(const godot::Variant &p_dictionary) {
 	return pointer_in(reinterpret_cast<const uint8_t *>(internal_pointer<godot::Dictionary>(p_dictionary)), 0);
