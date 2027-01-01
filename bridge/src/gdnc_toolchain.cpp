@@ -2,6 +2,7 @@
 
 #include "gdnc_toolchain.h"
 
+#include "class_info.h"
 #include "gdnc_progress.h"
 
 #include <godot_cpp/classes/config_file.hpp>
@@ -1259,7 +1260,7 @@ static int run_compiler(const String &p_path, const PackedStringArray &p_args, S
 	return OS::get_singleton()->get_process_exit_code(pid);
 }
 
-bool build_library(const String &p_toolchain, const String &p_target, const String &p_config, const PackedByteArray &p_key, const String &p_symbols, const PackedStringArray &p_options, const String &p_library, String &r_error) {
+bool build_library(const String &p_toolchain, const String &p_target, const String &p_config, const PackedByteArray &p_key, const String &p_fingerprint, const String &p_symbols, const PackedStringArray &p_options, const String &p_library, String &r_error) {
 	DirAccess::remove_absolute(build_stop_file()); // One a crashed editor left.
 	if (work_cancelled()) {
 		r_error = "cancelled";
@@ -1276,6 +1277,12 @@ bool build_library(const String &p_toolchain, const String &p_target, const Stri
 			"build", "--toolchain", p_toolchain, "--target", p_target, "--config", p_config });
 	if (!p_key.is_empty()) {
 		args.append_array({ "--key", p_key.hex_encode() });
+	}
+	// Only when the key does not give it (GDNC_BUILD_KEY): a toolchain from
+	// before --fingerprint builds everything else.
+	const bool own_fingerprint = !p_fingerprint.is_empty() && p_fingerprint != key_fingerprint(p_key);
+	if (own_fingerprint) {
+		args.append_array({ "--fingerprint", p_fingerprint });
 	}
 	if (!p_symbols.is_empty()) {
 		args.append_array({ "--symbols", p_symbols });
@@ -1314,6 +1321,12 @@ bool build_library(const String &p_toolchain, const String &p_target, const Stri
 			}
 		}
 		r_error = String("\n").join(lines.is_empty() ? text.split("\n", false) : lines);
+		return false;
+	}
+	// That toolchain takes --fingerprint for a path, and says nothing.
+	if (own_fingerprint && !text.contains(", build key " + p_fingerprint)) {
+		remove_library(temporary);
+		r_error = "GDNC_BUILD_KEY needs a newer GDNC toolchain than the one in " + p_toolchain + ".";
 		return false;
 	}
 	if (DirAccess::rename_absolute(temporary, p_library) != OK) {

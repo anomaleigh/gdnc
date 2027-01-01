@@ -336,7 +336,7 @@ Goal: make recovering the original logic much harder. Native compilation is not 
 - **Optimisation** (inlining, devirtualisation) further removes the original structure.
 - **Unshipped symbol map:** a separate file maps native addresses to original `.gd` file and line. Release error reports can be decoded offline without exposing source to players.
 - **Protect Strings** (`gdnc/protect_strings`): optional constant-string protection as a light additional layer, documented as such.
-- **Per-build key:** each export generates 32 random bytes, compiled into the game's library and never logged (only a fingerprint is). Constant-string protection uses it.
+- **Per-build key:** 32 bytes compiled into the game's library and never logged: random for each export, unless `GDNC_BUILD_KEY` gives them. Constant-string protection uses it. Logs and symbol files name a build by its fingerprint, which is new for each export.
 - **Scope:** GDNC protects code only. Scenes and resources stay as Godot exports them.
 
 ## 7.1 Mods

@@ -1070,6 +1070,7 @@ def check_linux(toolchain):
 def check_build_key(toolchain):
     """Each export compiles in a new key: the game reports the fingerprint its export logged."""
     env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
+    env.pop("GDNC_BUILD_KEY", None)
     fingerprints = []
     for name in ("KeyA.app", "KeyB.app"):
         app = OUT / name

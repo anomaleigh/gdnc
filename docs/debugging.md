@@ -187,7 +187,7 @@ VS Code (CodeLLDB) and Xcode use the same settings.
 A release library keeps no names: no symbol names its functions, and only
 the entry point is exported. Every export instead writes the build's symbol
 files into `.godot/gdnc/symbols/<fingerprint>/`, where `<fingerprint>` is
-the build key fingerprint the export log prints. They are made by `gdnc
+the build's fingerprint, which the export log prints. They are made by `gdnc
 build --symbols <dir>`, which compiles with a line map and debug info,
 keeps both out of the library, and writes:
 

@@ -291,8 +291,10 @@ def export_crash(toolchain, app):
     shutil.rmtree(app, ignore_errors=True)
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / ".gdignore").touch()
+    env = dict(os.environ, GDNC_TOOLCHAIN=str(toolchain))
+    env.pop("GDNC_BUILD_KEY", None)
     result = subprocess.run([GODOT, "--headless", "--path", str(CRASH), "--export-release", "macOS", str(app)],
-                            capture_output=True, text=True, timeout=1200, env=dict(os.environ, GDNC_TOOLCHAIN=str(toolchain)))
+                            capture_output=True, text=True, timeout=1200, env=env)
     fingerprint = re.search(r"build key ([0-9a-f]{8})", result.stdout)
     if result.returncode != 0 or fingerprint is None:
         raise CheckFailed(f"export: failed\n{result.stdout[-3000:]}\n{result.stderr[-3000:]}")

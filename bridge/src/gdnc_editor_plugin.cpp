@@ -199,7 +199,7 @@ void GDNCEditorPlugin::run_compiled() {
 			UtilityFunctions::print("GDNC: compiling the project...");
 			gdnc::set_progress("Compiling scripts...");
 			const uint64_t start = Time::get_singleton()->get_ticks_msec();
-			built = gdnc::build_library(toolchain, target, "template_debug", PackedByteArray(), String(), PackedStringArray(), ProjectSettings::get_singleton()->globalize_path(library), error);
+			built = gdnc::build_library(toolchain, target, "template_debug", PackedByteArray(), String(), String(), PackedStringArray(), ProjectSettings::get_singleton()->globalize_path(library), error);
 			if (built) {
 				UtilityFunctions::print(vformat("GDNC: compiled the project in %.1f s", (Time::get_singleton()->get_ticks_msec() - start) / 1000.0));
 			}

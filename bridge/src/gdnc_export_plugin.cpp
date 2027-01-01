@@ -2,6 +2,7 @@
 
 #include "gdnc_export_plugin.h"
 
+#include "class_info.h"
 #include "gdnc_export_files.h"
 #include "gdnc_export_template.h"
 #include "gdnc_progress.h"
@@ -13,6 +14,7 @@
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/node.hpp>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/script.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -211,6 +213,15 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 	Ref<Crypto> crypto;
 	crypto.instantiate();
 	context.key = crypto->generate_random_bytes(32);
+	context.fingerprint = gdnc::key_fingerprint(context.key);
+	// A key kept between exports (docs/exporting.md): the same constants give
+	// the same code, so only changed scripts compile again. The fingerprint
+	// stays this export's own: it names its symbol files.
+	const String kept_key = OS::get_singleton()->get_environment("GDNC_BUILD_KEY");
+	if (!kept_key.is_empty()) {
+		// Empty if it is no key: compile_scripts() fails.
+		context.key = kept_key.length() == 64 ? kept_key.hex_decode() : PackedByteArray();
+	}
 	for (const auto &build_option : BUILD_OPTIONS) {
 		if (bool(get_option(build_option.option))) {
 			context.build_options.push_back(build_option.flag);

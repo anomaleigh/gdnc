@@ -3,8 +3,8 @@
 // When an export starts, GDNCExportPlugin fills an ExportContext from the
 // preset and calls compile_scripts(), which builds the game's GDNC library
 // and its symbol files; the plugin itself then leaves every .gd file out.
-// The context carries the per-build key (requirements.md §7): 32 random
-// bytes per export, compiled into the library.
+// The context carries the per-build key (requirements.md §7) and the build's
+// fingerprint, both compiled into the library.
 
 #pragma once
 
@@ -24,7 +24,8 @@ struct ExportContext {
 	godot::PackedStringArray features;
 	godot::PackedStringArray archs;
 	godot::String config; // template_debug or template_release.
-	godot::PackedByteArray key;
+	godot::PackedByteArray key; // 32 bytes: random, or GDNC_BUILD_KEY's.
+	godot::String fingerprint; // New for each export (gdnc_build_fingerprint).
 	// `gdnc build` flags from the preset's options (gdnc_export_plugin.cpp).
 	godot::PackedStringArray build_options;
 	// The preset's "Keep Symbols" option: this export is a build that ships,

@@ -10,8 +10,8 @@ Godot's own profiler works on compiled *debug* builds; see
 
 ## Where the symbol files are
 
-Each export writes them into the project, under the build key fingerprint
-the export log prints (`GDNC: compiling scripts for ..., build key 1a2b3c4d`):
+Each export writes them into the project, under the build's fingerprint,
+which the export log prints (`GDNC: compiling scripts for ..., build key 1a2b3c4d`):
 
 ```
 .godot/gdnc/symbols/<fingerprint>/

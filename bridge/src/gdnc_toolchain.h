@@ -119,13 +119,14 @@ bool command_line_export();
 
 // Builds the open project's GDNC library for p_target and p_config
 // (template_debug or template_release) at the absolute path p_library, with
-// `gdnc build`, compiling in the per-build key p_key (empty: none). Its
+// `gdnc build`, compiling in the per-build key p_key and the build's
+// fingerprint p_fingerprint (empty: none). Its
 // symbol files go into the absolute directory p_symbols (empty: none; see
 // `gdnc build --symbols`). `p_options` are more `gdnc build` flags. The new library replaces the old one by rename, so an editor
 // that has the old one loaded keeps its mapping. On failure the old library
 // is gone (so stale code can never ship), and r_error holds the compiler's
 // output.
-bool build_library(const godot::String &p_toolchain, const godot::String &p_target, const godot::String &p_config, const godot::PackedByteArray &p_key, const godot::String &p_symbols, const godot::PackedStringArray &p_options, const godot::String &p_library, godot::String &r_error);
+bool build_library(const godot::String &p_toolchain, const godot::String &p_target, const godot::String &p_config, const godot::PackedByteArray &p_key, const godot::String &p_fingerprint, const godot::String &p_symbols, const godot::PackedStringArray &p_options, const godot::String &p_library, godot::String &r_error);
 
 // Asks the project's running build_library() to stop (the progress
 // window's Cancel): it fails with "cancelled" once the compiler runs
