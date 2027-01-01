@@ -13,6 +13,7 @@
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/node.hpp>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/script.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -208,9 +209,16 @@ void GDNCExportPlugin::_export_begin(const PackedStringArray &p_features, bool p
 		}
 	}
 	context.config = p_is_debug ? "template_debug" : "template_release";
-	Ref<Crypto> crypto;
-	crypto.instantiate();
-	context.key = crypto->generate_random_bytes(32);
+	// A key kept between exports (docs/exporting.md): the same constants give
+	// the same code, so only changed scripts compile again.
+	const String kept_key = OS::get_singleton()->get_environment("GDNC_BUILD_KEY");
+	if (kept_key.is_empty()) {
+		Ref<Crypto> crypto;
+		crypto.instantiate();
+		context.key = crypto->generate_random_bytes(32);
+	} else if (kept_key.length() == 64) {
+		context.key = kept_key.hex_decode(); // Empty if a digit is wrong: compile_scripts() fails.
+	}
 	for (const auto &build_option : BUILD_OPTIONS) {
 		if (bool(get_option(build_option.option))) {
 			context.build_options.push_back(build_option.flag);

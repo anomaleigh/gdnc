@@ -127,6 +127,11 @@ void compile_scripts(ExportContext &p_context) {
 			return;
 		}
 	}
+	// Here, and not where it is read: the libraries of an earlier export are gone.
+	if (p_context.key.size() != 32) {
+		p_context.error = "GDNC_BUILD_KEY must be 64 hex digits (32 bytes).";
+		return;
+	}
 	set_progress("Checking the export template");
 	p_context.error = template_error(p_context.export_template);
 	if (!p_context.error.is_empty()) {

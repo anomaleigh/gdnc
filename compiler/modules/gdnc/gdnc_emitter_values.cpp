@@ -710,12 +710,13 @@ String ScriptEmitter::intern(const char *p_prefix, const char *p_type, const cha
 		const bool name_or_string = String(p_prefix) == "name" || String(p_prefix) == "string";
 		if (name_or_string && project.protect_key.size() == 32) {
 			// Stored XOR-ed, and without the text in the comment. The
-			// nonce is unique per constant within the build.
+			// nonce is unique per constant within the build, and from the
+			// script's ID, so adding a script changes no other's code.
 			const CharString utf8 = p_text.utf8();
 			Vector<uint8_t> bytes;
 			bytes.resize(utf8.length());
 			memcpy(bytes.ptrw(), utf8.get_data(), utf8.length());
-			const uint64_t nonce = (uint64_t(index) << 32) | uint64_t(n);
+			const uint64_t nonce = (uint64_t(project.ids[index]) << 32) | uint64_t(n);
 			protect_bytes(bytes, project.protect_key, nonce);
 			Vector<String> values;
 			for (uint8_t byte : bytes) {

@@ -75,6 +75,14 @@ a fresh 32-byte key, which is compiled into the game library (requirements.md
 shows only its fingerprint (`build key 1a2b3c4d`), which a game run with
 `--verbose` prints too, so you can match a build to its export.
 
+With **Protect Strings** on, a new key changes nearly every script's code, so
+each export compiles nearly all of them again. To compile only what changed,
+keep one key (64 hex digits, private) in the environment variable
+`GDNC_BUILD_KEY`. Exports with the same key also have the same fingerprint, and
+the symbol files of the later one replace the earlier one's: give each platform
+its own key, and copy the symbol files of a build that ships. A constant that
+changes between two such exports is hidden with the same keystream in both.
+
 If a script cannot be compiled, the export fails and its log lists the
 compiler's errors (`res://file.gd:line: ...`). The library from an earlier
 export is deleted first, so a failed export never ships stale code. On the
