@@ -48,7 +48,6 @@ DUMP_DIR = REPO / "build" / "feature_map"
 # Features no test can exercise, and why.
 NOT_TESTABLE = {
     # Tokenizer bookkeeping, not something written in source.
-    "token:Empty": "tokenizer state",
     "token:Annotation": "any annotation; each is its own feature",
     "token:Identifier": "any name",
     "token:Literal": "any literal",

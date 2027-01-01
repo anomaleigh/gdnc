@@ -354,16 +354,30 @@ struct InstanceHead {
 	void *self = nullptr; // Member storage from ClassInfo::create.
 };
 struct InstanceLookup {
-	std::atomic<int32_t> script_instance_offset{ -1 }; // Object::script_instance; set last.
+	std::atomic<int32_t> script_instance_offset{ -1 }; // Object::script_instance; set after all but callbacks_native.
 	int32_t native_info_offset = -1; // ScriptInstanceExtension::native_info.
 	int32_t instance_data_offset = -1; // ScriptInstanceExtension::instance.
 	const void *info = nullptr; // GDNC's GDExtensionScriptInstanceInfo3 (instance_info).
-	int32_t extension_offset = -1; // Object::_extension.
+	int32_t extension_offset = -1; // Object::_extension; set before script_instance_offset.
 	int32_t bindings_offset = -1; // Object::_instance_bindings.
 	// Set last, once the lookup and both offsets above are known (no_refcount_callbacks()).
 	std::atomic<bool> callbacks_native{ false };
 };
 extern InstanceLookup instance_lookup;
+
+// Whether `p_object` is of an engine class, not an extension's, whose own
+// _get/_set Object::get()/set() ask before the engine class's getters and
+// setters. Read from the object: a game can load an extension at any time.
+// False where the field is not known. Call only once script_instance_offset is
+// known: extension_offset is set before it.
+inline bool engine_made(GDExtensionObjectPtr p_object) {
+	if (instance_lookup.extension_offset < 0) {
+		return false;
+	}
+	const void *extension;
+	std::memcpy(&extension, static_cast<const uint8_t *>(p_object) + instance_lookup.extension_offset, sizeof(extension));
+	return extension == nullptr;
+}
 
 // Only the accessor is cached. Check the current receiver on every access
 // because scripts can be attached or replaced between calls.
@@ -373,7 +387,7 @@ inline bool direct_property(PropertyCache &p_cache, GDExtensionObjectPtr p_base,
 		if (offset >= 0) {
 			const void *script;
 			std::memcpy(&script, static_cast<const uint8_t *>(p_base) + offset, sizeof(script));
-			if (script == nullptr && is_of_class(p_cache.accessor.receiver, p_cache.accessor.class_name, p_base)) {
+			if (script == nullptr && engine_made(p_base) && is_of_class(p_cache.accessor.receiver, p_cache.accessor.class_name, p_base)) {
 				return true;
 			}
 		}
@@ -420,7 +434,7 @@ inline bool set_indexed_property(PropertyCache &p_cache, GDExtensionObjectPtr p_
 // caller knows (is_running_self()), with no _get or _set: `p_owner` is null
 // where it is no longer that.
 inline bool own_property(PropertyCache &p_cache, GDExtensionObjectPtr p_owner, bool p_set) {
-	return p_owner != nullptr && (p_cache.direct.load(std::memory_order_acquire) == 1 || resolve_property_access(p_cache, p_owner, p_set));
+	return p_owner != nullptr && ((p_cache.direct.load(std::memory_order_acquire) == 1 && engine_made(p_owner)) || resolve_property_access(p_cache, p_owner, p_set));
 }
 inline bool get_own_native_property(PropertyCache &p_cache, GDExtensionObjectPtr p_owner, void *r_value) {
 	if (!own_property(p_cache, p_owner, false)) {
@@ -501,6 +515,20 @@ inline void *compiled_self(const godot::Variant &p_value) {
 	}
 	const InstanceHead *head = native_instance_head(object, offset);
 	return head != nullptr ? head->self : nullptr;
+}
+
+// Whether the object `p_value` holds, one of a compiled script, has no script
+// instance yet: its variables are being initialised, or its _init() runs.
+// Not compiled_self(), which is null too for a class with _validate_property().
+inline bool being_made(const godot::Variant &p_value) {
+	const GDExtensionObjectPtr object = held_object(p_value);
+	const int32_t offset = instance_lookup.script_instance_offset.load(std::memory_order_acquire);
+	if (object == nullptr || offset < 0) {
+		return object != nullptr && instance_storage(object) == nullptr;
+	}
+	const void *script_instance;
+	std::memcpy(&script_instance, static_cast<const uint8_t *>(object) + offset, sizeof(script_instance));
+	return script_instance == nullptr;
 }
 
 // A variable of a compiled script instance, by name: what Object::get() and

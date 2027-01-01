@@ -64,6 +64,8 @@ bool ScriptEmitter::open_native_property(const StringName &p_class, const String
 			line(vformat("if (!(%s && %s)) {", object_value_argument(p_value, bind), set));
 		} else if (is_native(kind) && kind_of(p_value.type) == Kind::VARIANT && !p_value.type.has_type()) {
 			line(vformat("if (!(property_typed && %s)) {", set));
+		} else if (may_hold_array(p_value)) {
+			line(vformat("if (!(%s && %s)) {", holds_packed(p_value), set));
 		} else {
 			line(vformat("if (!%s) {", set));
 		}
@@ -123,7 +125,7 @@ StringName ScriptEmitter::engine_class_of(const GDScriptDataType &p_type) {
 // object is an instance of that script or a subclass (every subclass's
 // storage begins with its base's), as GDScriptInstance::get()/set() find
 // members before anything else. Anything else (null, freed, another
-// script, a member with a setter or getter) goes by name, as the
+// script, a set with a setter, a read with a getter) goes by name, as the
 // interpreter's GET_NAMED/SET_NAMED: a GDExtension's lookup by name
 // crosses into the engine and back, which made such code slower than
 // interpreted. A set is direct only for a value of the member's exact
@@ -135,7 +137,7 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 	const IRAddress &base = address(p_op, p_set ? "target" : "source");
 	const StringName name = text(p_op, "name");
 	int declared = -1;
-	const IRMember *member = compiled_member(base, name, declared);
+	const IRMember *member = compiled_member(base, name, p_set, declared);
 	if (member == nullptr) {
 		return false;
 	}
@@ -253,9 +255,9 @@ bool ScriptEmitter::emit_compiled_member(const IROp &p_op, bool p_set) {
 }
 
 // The member `p_name` of a project script's type that `p_base` is typed
-// with, read and set in place by emit_compiled_member() (none with a
-// setter or getter), and in `r_declared` the script declaring the type.
-const IRMember *ScriptEmitter::compiled_member(const IRAddress &p_base, const StringName &p_name, int &r_declared) const {
+// with, read and set in place by emit_compiled_member() (none with a getter
+// to read or a setter to set), and in `r_declared` the script declaring the type.
+const IRMember *ScriptEmitter::compiled_member(const IRAddress &p_base, const StringName &p_name, bool p_set, int &r_declared) const {
 	GDScriptDataType type = object_type(p_base);
 	if (!type.has_type() && p_base.mode == Address::LOCAL_VARIABLE && member_hints.has(p_base.slot)) {
 		type = member_hints[p_base.slot];
@@ -273,7 +275,7 @@ const IRMember *ScriptEmitter::compiled_member(const IRAddress &p_base, const St
 			member = &candidate;
 		}
 	}
-	return member != nullptr && !member->has_accessors ? member : nullptr;
+	return member != nullptr && (p_set ? member->setter : member->getter) == StringName() ? member : nullptr;
 }
 
 // Whether the Variant member (or Array element) read into temporary
@@ -313,7 +315,7 @@ bool ScriptEmitter::lends_member(const IRAddress &p_temporary) const {
 	if (source.mode != Address::TEMPORARY || source.slot != p_temporary.slot || !is_native(kind_of(target.type)) || (target.mode == Address::TEMPORARY && target.slot == p_temporary.slot)) {
 		return false;
 	}
-	const IRMember *member = compiled_member(source, text(ops[next], "name"), declared);
+	const IRMember *member = compiled_member(source, text(ops[next], "name"), false, declared);
 	if (member == nullptr || script_index(source) >= 0) {
 		return false;
 	}
@@ -355,6 +357,9 @@ bool ScriptEmitter::sets_member_directly(const IRMember &p_member, const IRAddre
 	const bool untyped = !p_member.type.has_type();
 	const bool exact = p_member.type.kind == GDScriptDataType::BUILTIN && !is_typed_container(p_member.type) && p_value.type.kind == GDScriptDataType::BUILTIN && p_value.type.builtin_type == p_member.type.builtin_type;
 	const bool container = is_typed_container(p_member.type) && same_builtin_type(p_value.type, p_member.type);
+	if (exact && may_hold_array(p_value)) {
+		r_check = holds_packed(p_value);
+	}
 	return untyped || exact || container || (kind_of(p_value.type) == Kind::VARIANT && object_value_check(p_value, p_member.type, r_check));
 }
 
@@ -373,6 +378,27 @@ bool ScriptEmitter::family_has_function(const StringName &p_name) const {
 	}
 	for (int candidate = 0; candidate < project.classes.size(); candidate++) {
 		if (inherits(candidate, index) && find_function(candidate, p_name, function) >= 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Whether a script between the object's own and `p_declared`, which this one
+// is or extends, may have a _get(): GDScriptInstance::get() goes through the
+// scripts one by one, and asks it before the names of the ones extended.
+bool ScriptEmitter::asks_get_first(int p_declared) const {
+	const auto has_get = [&](int p_script) {
+		int function = -1;
+		return find_function(p_script, StringName("_get"), function) == p_script;
+	};
+	for (int level = index; level >= 0 && level != p_declared; level = base_script(level)) {
+		if (has_get(level)) {
+			return true;
+		}
+	}
+	for (int candidate = 0; candidate < project.classes.size(); candidate++) {
+		if (candidate != index && inherits(candidate, index) && has_get(candidate)) {
 			return true;
 		}
 	}
@@ -820,14 +846,20 @@ bool ScriptEmitter::emit_own_signal(const IROp &p_op) {
 		return false;
 	}
 	const StringName name = text(p_op, "name");
-	bool declared = false;
-	for (int level = index; level >= 0 && !declared; level = base_script(level)) {
+	int declared = -1; // The last that lists it: each script lists its base's signals too.
+	for (int level = index; level >= 0; level = base_script(level)) {
 		for (const MethodInfo &signal : project.classes[level].signals) {
-			declared = declared || signal.name == name;
+			if (signal.name == name) {
+				declared = level;
+			}
 		}
 	}
-	if (!declared || ClassDB::has_property(StringName(ir.native_base), name)) {
+	if (declared < 0 || ClassDB::has_property(StringName(ir.native_base), name)) {
 		return false;
+	}
+	if (asks_get_first(declared)) {
+		emit_self_and_name(p_op, "object_signal", name, declared);
+		return true;
 	}
 	// An immediately awaited self signal needs only the owner and name.
 	// Still release the previous temporary at the original write.
@@ -848,7 +880,7 @@ bool ScriptEmitter::emit_own_signal(const IROp &p_op) {
 		own_signal_emits[emit] = current_op;
 		return true;
 	}
-	emit_self_and_name(p_op, "object_signal", name);
+	emit_self_and_name(p_op, "object_signal", name, declared);
 	return true;
 }
 
@@ -979,22 +1011,25 @@ bool ScriptEmitter::emit_own_method_callable(const IROp &p_op) {
 	}
 	const StringName name = text(p_op, "name");
 	int function = -1;
-	if (find_function(index, name, function) < 0) {
+	const int declared = find_function(index, name, function);
+	if (declared < 0) {
 		return false;
 	}
 	note_used(name, "function used as a Callable");
-	emit_self_and_name(p_op, "object_callable", name);
+	emit_self_and_name(p_op, "object_callable", name, declared);
 	return true;
 }
 
 // gdnc::object_signal() or object_callable() (`p_function`) of `self`'s
 // object and `p_name`, built in the op's target where that is a Variant
 // no script code can reach while its old value is destroyed (anything but
-// a member); else built in a Variant of its own, then stored.
-void ScriptEmitter::emit_self_and_name(const IROp &p_op, const char *p_function, const StringName &p_name) {
+// a member); else built in a Variant of its own, then stored. Script
+// `p_declared` declares the name: where a _get() is asked first, only an
+// object still being made, which a lookup by name finds nothing in, takes it.
+void ScriptEmitter::emit_self_and_name(const IROp &p_op, const char *p_function, const StringName &p_name, int p_declared) {
 	const IRAddress &target = address(p_op, "target");
 	const String call = vformat("gdnc::%s(self->owner.object(), %s, ", p_function, cached_name(p_name));
-	line(vformat("if (%s) {", running_self()));
+	line(vformat(asks_get_first(p_declared) ? "if (%s && gdnc::being_made(self_variant.get())) {" : "if (%s) {", running_self()));
 	depth++;
 	if (is_variant_variable(target) && target.mode != Address::MEMBER) {
 		line(call + write(target) + ");");
@@ -1006,7 +1041,7 @@ void ScriptEmitter::emit_self_and_name(const IROp &p_op, const char *p_function,
 	depth--;
 	line("} else {");
 	depth++;
-	emit_named_lookup(p_op, false); // Freed, or with another script.
+	emit_named_lookup(p_op, false); // Freed, with another script, or asking a _get().
 	depth--;
 	line("}");
 }
@@ -1080,6 +1115,17 @@ bool ScriptEmitter::emit_member_direct(const IROp &p_op, bool p_set) {
 		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage, kind)));
 		line("if (property_typed) {");
 		depth++;
+		line("gdnc::ptrcall_cached(cache, self->owner.object(), args, nullptr);");
+		depth--;
+		line("} else {");
+		depth++;
+		emit_member_lookup(p_op, true);
+		depth--;
+		line("}");
+	} else if (p_set && may_hold_array(value)) {
+		line(vformat("if (%s) {", holds_packed(value)));
+		depth++;
+		line(vformat("const void *args[] = { %s%s };", index_argument, property_argument(value, storage, kind)));
 		line("gdnc::ptrcall_cached(cache, self->owner.object(), args, nullptr);");
 		depth--;
 		line("} else {");

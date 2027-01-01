@@ -754,8 +754,11 @@ def web_result(test, lines, timeout):
     """A web page's tagged console lines (WEB_SHELL) as a CompletedProcess:
     stdout from "O", stderr from "E", the exit code from "X"; an uncaught
     exception or a crashed page without an exit code is a crash (SIGABRT,
-    as Emscripten's abort() is), and silence until the timeout times out."""
+    as Emscripten's abort() is), and silence until the timeout times out.
+    Leaves out what Godot's start-up prints in some runs, interpreted or
+    compiled, when the browser's storage does not open (library_godot_os.js)."""
     stdout, stderr, code = [], [], None
+    lines = [line for line in lines if not line.startswith('O"IndexedDB not available: ')]
     for line in lines:
         if line[:1] in "OE" and line[1:2] == '"':
             (stdout if line[0] == "O" else stderr).append(json.loads(line[1:]))
@@ -1153,7 +1156,7 @@ def self_test():
         raise AssertionError("a run missing from the results must fail")
     except CheckFailed:
         pass
-    assert web_result("t", ['O"a"', 'E"ERROR: x"', 'O"b"', "X0"], 1).stdout == "a\nb\n"
+    assert web_result("t", ['O"IndexedDB not available: x"', 'O"a"', 'E"ERROR: x"', 'O"b"', "X0"], 1).stdout == "a\nb\n"
     crashed = web_result("t", ['O"a"', 'F"RuntimeError: null function"'], 1)
     assert crashed.returncode == -6 and "null function" in crashed.stderr, crashed
     try:

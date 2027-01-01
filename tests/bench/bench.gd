@@ -106,6 +106,12 @@
 # tints a PackedColorArray, as code drawing gradients and vertex colours does.
 # game_packed_search looks for ids in packed arrays, short and long
 # (`if id in owned`), as inventories, unlocks and grids of tiles do.
+# game_watched_values reads variables whose setter emits a signal (health),
+# as bars, AI and scores do.
+# game_text_tests asks how names, paths and commands begin and end, and
+# whether a name is set.
+# game_array_reads asks Arrays for their first and last element and whether
+# they hold an id, a name or a node, as queues, tags and target lists do.
 # game_counts_after_if counts in an untyped packed array after an untyped
 # `if` that is not taken, as waves and turns checking a limit do.
 # game_untyped_negation bounces something between two walls in untyped code
@@ -176,6 +182,17 @@ class Piece:
 		other.worth = worth
 		other.def = def
 		return other
+
+
+class Fighter:
+	signal hurt
+	var health := 0:
+		set(value):
+			health = value
+			hurt.emit()
+	var speed := 3.0:
+		set(value):
+			speed = value
 
 
 class Shape:
@@ -445,6 +462,12 @@ func run_all() -> void:
 	report("game_packed_colors", game_packed_colors(N), start)
 	start = Time.get_ticks_usec()
 	report("game_packed_search", game_packed_search(N), start)
+	start = Time.get_ticks_usec()
+	report("game_watched_values", game_watched_values(N), start)
+	start = Time.get_ticks_usec()
+	report("game_array_reads", game_array_reads(N), start)
+	start = Time.get_ticks_usec()
+	report("game_text_tests", game_text_tests(N), start)
 	start = Time.get_ticks_usec()
 	report("game_text_formats", game_text_formats(N), start)
 	run_self_simulation("self_simulation", SelfSimulation.new())
@@ -2198,6 +2221,24 @@ func game_packed_colors(n: int) -> float:
 	return light
 
 
+# Variables whose setter tells the rest of the game (health, a score), read
+# by other scripts far more often than set.
+func game_watched_values(n: int) -> int:
+	var fighters: Array[Fighter] = []
+	for i in 64:
+		var fighter := Fighter.new()
+		fighter.health = i
+		fighters.append(fighter)
+	var total := 0
+	for i in range(n / 32):
+		var fighter: Fighter = fighters[i & 63]
+		if fighter.health > 10 and fighter.speed < 9.0:
+			total += fighter.health
+		if (i & 15) == 0:
+			fighter.health = (i >> 4) & 63
+	return total
+
+
 func game_packed_search(n: int) -> int:
 	var team := PackedInt32Array([3, 14, 15, 92, 65])
 	var owned := PackedInt32Array()
@@ -2213,6 +2254,46 @@ func game_packed_search(n: int) -> int:
 		if id in owned:
 			found += 1
 		if id in visited:
+			found += 1
+	return found
+
+
+func game_text_tests(n: int) -> int:
+	var paths: Array[String] = ["res://items/sword.tres", "res://maps/cave.tscn", "user://save.json", "/give gold 10"]
+	var states: Array[StringName] = [&"attack_light", &"idle", &"", &"attack_heavy"]
+	var found := 0
+	for i in range(n / 32):
+		var path := paths[i & 3]
+		if path.begins_with("res://"):
+			found += 1
+		if path.ends_with(".tscn"):
+			found += 2
+		if path.begins_with("/"):
+			found += 3
+		var state := states[i & 3]
+		if not state.is_empty():
+			found += 1
+		if state.begins_with("attack_"):
+			found += 1
+	return found
+
+
+func game_array_reads(n: int) -> int:
+	var queue: Array[int] = [3, 14, 15, 92, 65, 35, 89, 79]
+	var tags: Array[StringName] = [&"enemy", &"flying", &"boss"]
+	var words := ["sword", "shield", "potion"]
+	var targets := [self, get_tree().root]
+	var found := 0
+	for i in range(n / 32):
+		var first: int = queue.front()
+		var last: int = queue.back()
+		found += first + last
+		if queue.has(i & 63):
+			found += 1
+		if tags.has(&"boss"):
+			found += 1
+		found += words.find("potion")
+		if targets.has(self):
 			found += 1
 	return found
 

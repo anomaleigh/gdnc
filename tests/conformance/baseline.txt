@@ -106,6 +106,7 @@ PASS res://analyzer/features/weak_initializer.gd
 PASS res://gdnc/addon_missing.gd
 PASS res://gdnc/array_in_integers.gd
 PASS res://gdnc/array_literals.gd
+PASS res://gdnc/array_reads.gd
 PASS res://gdnc/array_size_reads.gd
 PASS res://gdnc/assert_left_out.gd
 PASS res://gdnc/autoload_access.gd
@@ -205,6 +206,7 @@ PASS res://gdnc/gdscript_utility_values.gd
 PASS res://gdnc/generic_bounded_loops.gd
 PASS res://gdnc/generic_for_loops.gd
 PASS res://gdnc/generic_packed_equality.gd
+PASS res://gdnc/get_before_inherited.gd
 PASS res://gdnc/heap_ptrcall.gd
 PASS res://gdnc/heap_results.gd
 PASS res://gdnc/heap_results_unwritten.gd
@@ -302,6 +304,7 @@ PASS res://gdnc/object_properties.gd
 PASS res://gdnc/object_results_ptrcall.gd
 PASS res://gdnc/object_typed_constants.gd
 PASS res://gdnc/objects_by_pointer.gd
+PASS res://gdnc/one_accessor_access.gd
 PASS res://gdnc/operator_place_types.gd
 PASS res://gdnc/operators_and_keywords.gd
 PASS res://gdnc/ordered_sum.gd
@@ -311,6 +314,7 @@ PASS res://gdnc/own_script_static.gd
 PASS res://gdnc/own_signal_emit.gd
 PASS res://gdnc/packed_arguments.gd
 PASS res://gdnc/packed_array_results.gd
+PASS res://gdnc/packed_constant_elements.gd
 PASS res://gdnc/packed_for_loops.gd
 PASS res://gdnc/packed_in.gd
 PASS res://gdnc/packed_loop.gd
@@ -353,6 +357,7 @@ PASS res://gdnc/refcount_lifetimes.gd
 PASS res://gdnc/reflection_calls.gd
 PASS res://gdnc/replaced_script_state.gd
 PASS res://gdnc/rpc_config.gd
+PASS res://gdnc/same_line_again.gd
 PASS res://gdnc/scalar_conversions.gd
 PASS res://gdnc/scene_circle.gd
 PASS res://gdnc/script_argument_classes.gd
@@ -421,6 +426,7 @@ PASS res://gdnc/stringname_property_reads.gd
 PASS res://gdnc/super_engine_method.gd
 PASS res://gdnc/temporary_values.gd
 PASS res://gdnc/text_formats.gd
+PASS res://gdnc/text_tests.gd
 PASS res://gdnc/textual_constructors.gd
 PASS res://gdnc/threaded_load.gd
 PASS res://gdnc/threads_first_use.gd

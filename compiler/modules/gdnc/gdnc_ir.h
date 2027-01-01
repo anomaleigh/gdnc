@@ -108,7 +108,6 @@ struct IRMember {
 	GDScriptDataType type;
 	PropertyInfo info; // As the engine sees it: type, hint and usage.
 	bool exported = false;
-	bool has_accessors = false; // A setter or getter is declared.
 	StringName setter; // The setter function's name (e.g. "@x_setter" or "set_x"), or empty.
 	StringName getter;
 };

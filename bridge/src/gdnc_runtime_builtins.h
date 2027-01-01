@@ -74,7 +74,21 @@ inline int64_t ceili(double p_x) {
 	return float_to_int(std::ceil(p_x));
 #endif
 }
+// Except the largest float below a half, and its negative: Godot's 64-bit
+// Windows builds round it to 1 (their C library's round()). Which others do
+// is theirs to say, so on Windows the engine is asked.
+double roundf_engine(double p_x);
+inline bool rounds_by_engine(double p_x) {
+#ifdef _WIN32
+	return std::fabs(p_x) == 0.49999999999999994;
+#else
+	return false;
+#endif
+}
 inline int64_t roundi(double p_x) {
+	if (rounds_by_engine(p_x)) [[unlikely]] {
+		return float_to_int(roundf_engine(p_x));
+	}
 #if defined(__aarch64__)
 	return vcvtad_s64_f64(p_x);
 #else
@@ -155,6 +169,18 @@ inline double move_toward(double p_from, double p_to, double p_delta) {
 // floor are exact, so std::sqrt() and std::floor() give the engine's result.
 inline double sqrt(double p_x) {
 	return std::sqrt(p_x);
+}
+inline double floorf(double p_x) {
+	return std::floor(p_x);
+}
+inline double ceilf(double p_x) {
+	return std::ceil(p_x);
+}
+inline double roundf(double p_x) {
+	if (rounds_by_engine(p_x)) [[unlikely]] {
+		return roundf_engine(p_x);
+	}
+	return std::round(p_x);
 }
 inline double deg_to_rad(double p_y) {
 	return p_y * (3.1415926535897932384626433833 / 180.0); // Math::PI.

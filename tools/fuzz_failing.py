@@ -41,15 +41,15 @@ FAILS = ['any_dict["missing"]', "any_dict[n + 50]", "any_dict.missing", "any_dic
 TYPED = "# Compiled only in release."  # In a script's text: see above.
 # How a value of each declared type is used, by expression; {} is the variable.
 USES = {
-    "Array": ["{}.size()", "{}.is_empty()", "{}.duplicate()", "{} + [1]", "{} == []", "1 in {}", "{}.map(same)", "{}.slice(0, 2)", "{}.front()", "{}[0]", "{}.hash() != 0", "str({})", "PackedInt32Array({})"],
+    "Array": ["{}.size()", "{}.is_empty()", "{}.duplicate()", "{} + [1]", "{} == []", "1 in {}", "{}.map(same)", "{}.slice(0, 2)", "{}.front()", "{}.back()", "{}.has(\"a\")", "{}.find(1)", "{}[0]", "{}.hash() != 0", "str({})", "PackedInt32Array({})"],
     "Dictionary": ["{}.size()", "{}.has(\"a\")", "{}.get(\"a\", 3)", "{}.keys()", "{}.values()", "\"a\" in {}", "{} == {{}}", "{}.duplicate()", "{}.a", "{}[\"a\"]", "{}.merged({{1: 2}})", "str({})"],
-    "Array[int]": ["{}.size()", "{}.duplicate()", "{}[0]", "{} == [1]", "{}.max()"],
+    "Array[int]": ["{}.size()", "{}.duplicate()", "{}.front()", "{}.back()", "{}.has(\"a\")", "{}.find(1)", "{}[0]", "{} == [1]", "{}.max()"],
     "Dictionary[String, int]": ["{}.size()", "{}.has(\"a\")", "{}[\"a\"]", "{}.keys()"],
     "PackedInt32Array": ["{}.size()", "{}[0]", "{} + PackedInt32Array([1])", "{}.has(1)", "{}.duplicate()", "Array({})", "{}.to_byte_array().size()"],
     "PackedStringArray": ["{}.size()", "\",\".join({})", "{}[0]", "{}.has(\"a\")"],
     "PackedVector2Array": ["{}.size()", "{}[0].x", "{} == PackedVector2Array()"],
-    "String": ["{}.length()", "{} + \"b\"", "{} == \"\"", "{}.to_upper()", "{}[0]", "{}.split(\",\")", "\"a\" in {}", "\"%s\" % {}", "{}.hash() != 0"],
-    "StringName": ["{}.length()", "{} == &\"\"", "str({})", "{}.to_upper()"],
+    "String": ["{}.length()", "{}.begins_with(\"a\")", "{}.ends_with(\"b\")", "{} + \"b\"", "{} == \"\"", "{}.to_upper()", "{}[0]", "{}.split(\",\")", "\"a\" in {}", "\"%s\" % {}", "{}.hash() != 0"],
+    "StringName": ["{}.length()", "{}.is_empty()", "{}.begins_with(\"a\")", "{}.ends_with(\"\")", "{} == &\"\"", "str({})", "{}.to_upper()"],
     "NodePath": ["{}.is_empty()", "{}.get_name_count()", "str({})", "{} == ^\"\""],
     "Callable": ["{}.is_valid()", "{}.is_null()", "{}.bind(1).is_valid()", "{}.get_method()", "{}.get_object()"],
     "Signal": ["{}.is_null()", "{}.get_name()", "{}.get_object()"],

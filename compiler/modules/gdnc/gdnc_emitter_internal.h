@@ -533,6 +533,8 @@ private:
 	static String instance_class(const String &p_self);
 	void emit_method_call(const IROp &p_op, int p_owner, int p_function, const String &p_self, const Vector<IRAddress> &p_args, const Vector<String> &p_override_symbols, const Vector<Vector<int>> &p_override_classes);
 	bool same_builtin_type(const GDScriptDataType &p_value, const GDScriptDataType &p_param) const;
+	static bool may_hold_array(const IRAddress &p_value);
+	String holds_packed(const IRAddress &p_value);
 	static bool tested_by_tag(const StringName &p_class);
 	String tested_class(const StringName &p_class);
 	bool object_value_check(const IRAddress &p_value, const GDScriptDataType &p_type, String &r_check);
@@ -551,6 +553,7 @@ private:
 	bool emit_own_accessor(const IROp &p_op, bool p_set);
 	String running_self() const;
 	bool family_has_function(const StringName &p_name) const;
+	bool asks_get_first(int p_declared) const;
 	bool emit_own_engine_call(const IROp &p_op, const String &p_name);
 	bool native_call_possible(int p_owner, int p_function, const Vector<IRAddress> &p_args, String &r_guard);
 	void emit_native_call(const IROp &p_op, int p_owner, int p_function, const String &p_self, const Vector<IRAddress> &p_args);
@@ -579,7 +582,7 @@ private:
 	void close_native_property();
 	static StringName engine_class_of(const GDScriptDataType &p_type);
 	bool emit_compiled_member(const IROp &p_op, bool p_set);
-	const IRMember *compiled_member(const IRAddress &p_base, const StringName &p_name, int &r_declared) const;
+	const IRMember *compiled_member(const IRAddress &p_base, const StringName &p_name, bool p_set, int &r_declared) const;
 	bool lends_member(const IRAddress &p_temporary) const;
 	static String read_self_cache(int p_slot, const String &p_variable);
 	bool emit_named(const IROp &p_op, bool p_set);
@@ -591,7 +594,7 @@ private:
 	int own_signal_emit_call(int p_index);
 	bool emit_own_signal_emit(const IROp &p_op, int p_read);
 	bool emit_own_method_callable(const IROp &p_op);
-	void emit_self_and_name(const IROp &p_op, const char *p_function, const StringName &p_name);
+	void emit_self_and_name(const IROp &p_op, const char *p_function, const StringName &p_name, int p_declared);
 	void write_back(const IRAddress &p_base);
 	bool emit_member(const IROp &p_op, bool p_set);
 	bool emit_member_direct(const IROp &p_op, bool p_set);

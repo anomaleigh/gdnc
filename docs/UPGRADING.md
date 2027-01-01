@@ -235,6 +235,15 @@ have their types' empty values before its dependencies load
 `circular_static_init.gd` compare both with the interpreter, and so do the
 groups of `fuzz.py --scripts`.
 
+## Arrays among packed arrays
+
+Godot converts a constant container's elements to its declared type only
+where they are constants already (`update_const_expression_builtin_type()`),
+so a plain `[...]` in `const T: Array[PackedInt32Array]` stays an Array.
+`ScriptEmitter::may_hold_array()` guards what trusts such a value's type. If
+Godot starts converting them, `packed_constant_elements.gd` prints other
+types and the guards can go.
+
 ## The compiler runs none of the project's code
 
 Engine patch `compiler/patches/0008-gdscript-only-compiling.patch` holds
@@ -347,6 +356,10 @@ so an int past 2^53 is rounded on the way; Godot's release builds for
 Godot's compiler, not its source, so `mirror_check.py` cannot see it
 change: run `conformance.py --target linux-x86_32 --release`
 (`tests/conformance/gdnc/large_int_rounding.gd`).
+Rounding likewise: Godot's 64-bit Windows builds round
+0.49999999999999994, the largest float below a half, to 1.
+`rounds_by_engine()` asks the engine for it there; the Windows run of
+`tests/conformance/gdnc/inline_utilities.gd` covers it.
 
 **Vector, transform and colour maths.** Some operators and methods of
 vectors (float and integer), Transform3D, Basis, Rect2, AABB and Color use
@@ -797,6 +810,12 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   data pointer (`core/string/string_name.h`). One of each
   (`same_name_text()`, `mixed_text_comparisons.gd`) compares the name's text
   (`StringName::operator==(const String &)` in `core/string/string_name.cpp`).
+- **`begins_with()` and `ends_with()`** of a String or StringName
+  (`text_has_edge()`), and a StringName's `length()` and `is_empty()`
+  (`name_length()`; `text_tests.gd`): Godot calls a String's methods on a
+  StringName by converting it (`bind_convert_method`). `mirror_check.py`:
+  `string_begins_with`, `string_ends_with`, `bind_string_method`,
+  `bind_string_methodv`.
 - **Dictionary reads** (`dictionary_element()` and its callers in
   `gdnc_runtime_dictionary.h`; `native_dictionary_reads.gd`,
   `native_dictionary_string_keys.gd`): `[]`, `.name`, `get()`, `has()` and
@@ -892,6 +911,15 @@ change (`native_packed_access.gd` and `name_comparisons.gd` cover them):
   `Array::find()` does through `Variant::hash_compare()`, in an untyped
   Array or one typed with the value's type; anything else goes to the
   engine. `mirror_check.py` lists `array_find` and `operator_InArrayFind`.
+- **`Array.front()`, `back()`, `has()` and `find()`** on a typed Array
+  variable (`array_element()`, `array_find()`; `array_reads.gd`): the first
+  or last element read in place, and the elements compared as
+  `StringLikeVariantComparator` does for null, bool, int, float (a NaN
+  equals a NaN), String, StringName, the integer vectors and Rect2i, and
+  objects in an untyped Array. An empty Array's `front()`, `find()` with a
+  start, a value of another type than a typed Array's and an object in a
+  typed one go to the engine. `mirror_check.py`: `array_front`,
+  `array_back`, `array_has`, `array_find`.
 - **Typed Arrays of script objects** (`inherits_script_virtual()` in
   `gdnc_script.cpp`; `typed_array_scripts.gd`): `_inherits_script` is
   bound by hand with godot-cpp's hash for it (in

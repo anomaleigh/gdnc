@@ -1,0 +1,11 @@
+bool String::ends_with(const String &p_string) const {
+	const int l = p_string.length();
+	if (l > length()) {
+		return false;
+	}
+	if (l == 0) {
+		return true;
+	}
+
+	return memcmp(ptr() + (length() - l), p_string.ptr(), l * sizeof(char32_t)) == 0;
+}

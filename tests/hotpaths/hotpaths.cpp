@@ -98,3 +98,9 @@ HOT double hot_packed_span_read(const Variant &p_array, int64_t p_first, uint64_
 	const gdnc::PackedLoop<PackedFloat64Array> span(p_array, gdnc::PackedReads());
 	return span.contains(p_first, p_length) ? span.load(uint64_t(p_first)) : 0.0;
 }
+
+// Where a value of a known type lies in its Variant: read by every use of a container.
+HOT const void *hot_internal_array(const Variant &p_value) { return gdnc::internal_value<Array>(p_value); }
+HOT const void *hot_internal_packed(const Variant &p_value) { return gdnc::internal_value<PackedInt32Array>(p_value); }
+HOT bool hot_native_property_get(gdnc::PropertyCache &p_cache, GDExtensionObjectPtr p_object, double &r_value) { return gdnc::get_native_property(p_cache, p_object, &r_value); }
+HOT bool hot_own_property_get(gdnc::PropertyCache &p_cache, GDExtensionObjectPtr p_object, double &r_value) { return gdnc::get_own_native_property(p_cache, p_object, &r_value); }

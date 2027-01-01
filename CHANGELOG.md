@@ -5,15 +5,54 @@ Newest release first. To update, download the release's
 replace the project's `addons/gdnc` with the folder in it, and restart the
 editor.
 
-## Unreleased
+## 1.0.0-rc7.3 for Godot 4.8 (2027-01-01)
+
+### Fixed
+
+- **Cancel works while an export or Run Compiled compiles**: on Windows and
+  macOS the button, and Escape, did nothing when a click in the editor had
+  started the work. On Windows, ending a compiler that does not stop now
+  ends the compiles it started too, which could keep the window open.
+  A tap on a touchscreen counts too.
+  Reported by [David Eaton](https://github.com/deaton1337).
+- **`roundi(0.49999999999999994)` on 64-bit Windows** gives 1, as Godot's
+  own Windows build does; it gave 0. Its negative likewise.
+- **A plain `[...]` in a constant Array or Dictionary typed with packed
+  arrays** (`const T: Dictionary[int, PackedInt32Array] = {1: [1, 2]}`)
+  arrived empty when passed to a function, or set on a script's or an engine
+  object's property. Godot keeps it an Array and converts it there, and so
+  does GDNC now. Reported by [easymod0](https://github.com/easymod0).
+- **A class of another GDExtension that answers an engine property itself** is
+  asked for it at every line, also when the game loads the extension while it
+  runs: a line that had read the property before got the engine's own value.
+  Found with [dmsmaxim](https://github.com/dmsmaxim).
+- **A `_get()` of an extending script is asked for the signals and functions
+  of the script it extends**, where that script uses one by its bare name
+  (`changed.emit()`), as Godot asks it.
 
 ### Optimisations
 
+- **`front()`, `back()`, `has()` and `find()` on an Array** read it without
+  calling the engine: about 2.5× as fast as in rc7.2 in our benchmark of short
+  arrays.
+- **`begins_with()` and `ends_with()` on a String or StringName**, and
+  `is_empty()` and `length()` on a StringName, read the text in place.
+- **`floorf()`, `ceilf()` and `roundf()`** are computed without calling the
+  engine.
+- **A variable with only a setter is read directly by other scripts**
+  (`if enemy.health > 0`, where setting `health` emits a signal), and one with
+  only a getter is set directly: 44 % less time in a benchmark that mostly
+  reads such variables. Suggested by [easymod0](https://github.com/easymod0)
+  ([#25](https://github.com/anomaleigh/gdnc/issues/25)).
 - **Code that uses many properties runs faster the first time**: each place in
   a script that reads or sets a property of an engine class searched all of
-  Godot's classes on its first run. The answer is now kept for the class: the
-  first call of a function that sets properties of a `Resource` in 200 places
-  takes 0.67 ms instead of 10.8 ms.
+  Godot's classes on its first run, and no longer does: the first call of a
+  function that sets properties of a `Resource` in 200 places takes under 1 ms
+  instead of 10.8 ms. Found and first solved by
+  [dmsmaxim](https://github.com/dmsmaxim).
+
+The average is now 6.5× over 115 benchmarks (6.6× over 112 in rc7.2): two of
+the three new ones are below the average.
 
 ## 1.0.0-rc7.2 for Godot 4.8 (2026-12-31)
 

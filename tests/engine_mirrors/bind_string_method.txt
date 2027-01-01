@@ -1,0 +1,3 @@
+#define bind_string_method(m_method, m_arg_names, m_default_args) \
+	bind_method(String, m_method, m_arg_names, m_default_args); \
+	bind_convert_method(StringName, String, m_method, m_arg_names, m_default_args);

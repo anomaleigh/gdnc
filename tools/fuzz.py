@@ -120,6 +120,11 @@ OPTIMISATIONS = {
     "a range loop of maths over packed arrays": r"PackedLoop<\w+> span(?:(?!endfor)[^\n]*\n){1,14}?[^\n]*gdnc::utility::(?:abs|max|min|clamp|lerp|sqrt)",
     "a range loop over packed colours": r"PackedLoop<PackedColorArray> span",
     "a number searched for in a packed array": r"gdnc::packed_has<",
+    "a value searched for in an Array": r"gdnc::array_find\(",
+    "an Array's first or last element read": r"const Variant \*element = gdnc::array_element\([^\n]*, (?:0|-1)\)",
+    "a float rounded to a float": r"gdnc::utility::(?:floorf|ceilf|roundf)\(",
+    "a text's beginning or end compared": r"gdnc::text_has_edge\(",
+    "a name's length read": r"gdnc::name_length\(",
     "a text formatted from its values": r"gdnc::format_text\([^\n]*&t\d",
     "a shared packed array copied before a loop": r"PackedLoop<\w+> span\d+\([^\n]*more \? ",
     "a shared packed array read in a loop": r"PackedLoop<\w+> span\d+\([^\n]*PackedReads",
@@ -431,6 +436,10 @@ class Generator:
                     return E("int", "{}.call({})", [E("Callable", rng.choice(lambdas).name, const=False), self.expr(scope, "int", depth)], False)
                 return None
             if choice == 26:
+                if rng.random() < 0.4:
+                    return op("[0, 1, 2].find({} & 3)", "int")  # Found at every place, or not.
+                if rng.random() < 0.3:
+                    return op(rng.choice(["int(({} + [{}]).front())", "int(({} + [{}]).back())"]), "Array[int]", "int")
                 return op(rng.choice(["{}.find({})", "{}.count({})"]), rng.choice(ARRAYS), "int")
             return op(rng.choice(["({} + {})", "({} * {})", "({} - {})"]), "int", "int")
         if type_ == "float":
@@ -469,11 +478,16 @@ class Generator:
             if choice == 6:
                 return op("({} " + rng.choice(["and", "or"]) + " {})", "bool", "bool")
             if choice == 7:
+                if rng.random() < 0.5:
+                    return op("{}.has({})", rng.choice(ARRAYS), "int")
                 return op("({} in {})", "int", rng.choice(ARRAYS))
             if choice == 8:
                 return op(rng.choice(["(" + rng.choice(KEYS) + " in {})", "{}.has(" + rng.choice(KEYS) + ")"]), rng.choice(DICTS))
             if choice == 9:
-                return op("{}.is_empty()", rng.choice(["String", *ARRAYS, *DICTS]))
+                if rng.random() < 0.5:
+                    edge = lambda: E("String", rng.choice(STRING_LITERALS))
+                    return op("{}." + rng.choice(["begins_with", "ends_with"]) + "({})", rng.choice(["String", "StringName"]), rng.choice([edge, "String"]))
+                return op("{}.is_empty()", rng.choice(["String", "StringName", *ARRAYS, *DICTS]))
             if choice == 10:
                 return op(rng.choice(["is_equal_approx({}, {})", "is_nan({} + {})"]), "float", "float")
             if choice == 11:
@@ -647,6 +661,9 @@ class Generator:
                 head = f"{var.name} = {{}}"
             return [simple(head, self.expr(scope, type_)), simple(f"print({var.name})")]
         if choice == 9:
+            var = self.pick(scope, "int")
+            if var and rng.random() < 0.4:  # Exact halves, which random floats never hit: -2.5 or 0.5.
+                return [simple(f"print(roundf(({var.name} & 1) * 3 - 2.5))")]
             return [simple("print({})", self.expr(scope, rng.choice(TYPES)))]
         if choice == 10:
             container = rng.choice(ARRAYS)
@@ -932,7 +949,7 @@ class Generator:
         rng = self.rng
         name, i = self.name("idiom"), self.name("i")
         number = rng.choice([i, f"{i} * 7 - 20", f"({i} * {rng.choice(['9223372036854775807', '-3', '1000003'])}) ^ off", f"{i} & off"])
-        kind = rng.randrange(16)
+        kind = rng.randrange(17)
         # A value's bits, but not a NaN's sign, which is not kept (docs/architecture.md).
         bits = lambda value: f'var_to_bytes({value}).hex_encode().replace("c0ff", "c07f").replace("f8ff", "f87f")'  # noqa: E731
         if kind == 0:  # A store every few elements, as a sieve's.
@@ -975,6 +992,16 @@ class Generator:
                     texts.append("n")
                 text = "".join(rng.choice(["", " ", ": ", "ü", "%%", "/"]) + mark for mark in marks) + rng.choice(["", "", "!", "%%"])
                 body.append(f"\tprint(\"{text}\" % " + (f"({texts[0]}))" if len(texts) == 1 and rng.random() < 0.5 else f"[{', '.join(texts)}])"))
+        elif kind == 16:  # Plain [...] in a constant container typed with packed arrays, which Godot leaves Arrays.
+            type_, element = rng.choice([("PackedInt32Array", "{}"), ("PackedFloat32Array", "{}.5"), ("PackedStringArray", '"s{}"'), ("PackedVector2Array", "Vector2({}, 1)")])
+            row = lambda: "[" + ", ".join(element.format(rng.randint(0, 9)) for _ in range(rng.randint(0, 3))) + "]"  # noqa: E731
+            self.more.append([f"func {name}_takes(p: {type_}, more := 0) -> int:", nested([simple("print(typeof(p), p, p.size())"), simple("return p.size() + more")])])
+            held = rng.random() < 0.5
+            body = [f"const HELD: Dictionary[int, {type_}] = {{0: {row()}, 1: {row()}, 2: {row()}}}" if held else f"const HELD: Array[{type_}] = [{row()}, {row()}, {row()}]"]
+            uses = [f"print({name}_takes(HELD[off % 3]))", f"print({name}_takes(HELD[off % 3], n))", "print(typeof(HELD[off % 3]), HELD[off % 3])", f"var kept = HELD[off % 3]\nprint(typeof(kept), kept.size(), {name}_takes(kept))",
+                    f"for one in HELD{'.values()' if held else ''}:\n\tprint({name}_takes(one), typeof(one))", f"var all := HELD\nprint({name}_takes(all[off % 3]))", f'print(call("{name}_takes", HELD[off % 3]))']
+            for use in rng.sample(uses, rng.randint(2, 5)):
+                body += use.split("\n")
         elif kind == 14:  # A number searched for in a packed array: at each place, and not there.
             type_ = rng.choice(["PackedByteArray", "PackedInt32Array", "PackedInt64Array", "PackedFloat32Array", "PackedFloat64Array"])
             value = rng.choice(["q", "q + 0", "300 - q", "q + 4294967296", *(["q * 0.1", "NAN", "-0.0", "q * 1e300"] if "Float" in type_ else [])])

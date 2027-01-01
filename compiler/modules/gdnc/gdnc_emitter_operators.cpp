@@ -710,9 +710,10 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 	// Array::size() and is_empty() read the size in place
 	// (gdnc::array_size()), as do the packed arrays' (packed_size()),
 	// Dictionary's (dictionary_size()) and String::length() and is_empty()
-	// (string_length()).
+	// (string_length(), and name_length() of a StringName).
+	const bool is_text = type == Variant::STRING || type == Variant::STRING_NAME;
 	const bool is_empty = name == StringName("is_empty");
-	if (target.mode != Address::NIL && (is_empty || name == StringName(type == Variant::STRING ? "length" : "size"))) {
+	if (target.mode != Address::NIL && (is_empty || name == StringName(is_text ? "length" : "size"))) {
 		String size;
 		if (type == Variant::ARRAY) {
 			size = vformat("gdnc::array_size(gdnc::as_variant(%s))", read(base));
@@ -720,6 +721,8 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 			size = vformat("gdnc::packed_size<%s>(gdnc::as_variant(%s))", Variant::get_type_name(type), read(base));
 		} else if (type == Variant::STRING) {
 			size = vformat("gdnc::string_length(gdnc::as_variant(%s))", read(base));
+		} else if (type == Variant::STRING_NAME) {
+			size = vformat("gdnc::name_length(gdnc::as_variant(%s))", read(base));
 		} else if (type == Variant::DICTIONARY) {
 			size = vformat("gdnc::dictionary_size(gdnc::as_variant(%s))", read(base));
 		}
@@ -727,6 +730,18 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 			line(store(target, through_variant(is_empty ? "(" + size + " == 0)" : size, is_empty ? Kind::BOOL : Kind::INT, kind_of(target.type))));
 			return true;
 		}
+	}
+	// begins_with() and ends_with() compare the characters in place
+	// (gdnc::text_has_edge()).
+	const bool ends_with = name == StringName("ends_with");
+	if (is_text && target.mode != Address::NIL && (ends_with || name == StringName("begins_with"))) {
+		line("{");
+		depth++;
+		const String edge = heap_argument(args[0], 0);
+		line(store(target, through_variant(vformat("gdnc::text_has_edge(gdnc::as_variant(%s), *%s, %s)", read(base), edge, ends_with ? "true" : "false"), Kind::BOOL, kind_of(target.type))));
+		depth--;
+		line("}");
+		return true;
 	}
 	// Dictionary.get() and has() read natively where the runtime can
 	// (gdnc::dictionary_get(), dictionary_has()); the engine's call
@@ -783,7 +798,16 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 	}
 	line("{");
 	depth++;
-	line(vformat("static const GDExtensionPtrBuiltInMethod method = gdnc::ptr_builtin_method(%s, %s, INT64_C(%d));", type_enum(type), cached_name(name), (int64_t)Variant::get_builtin_method_hash(type, name)));
+	// Array::front(), back(), has() and find() read the elements in place
+	// (gdnc::array_element(), array_find()); the engine's call for what they
+	// leave to it (an empty Array's error, a value it converts or refuses).
+	const bool array_value = type == Variant::ARRAY && target.mode != Address::NIL;
+	const bool array_end = array_value && args.is_empty() && (name == StringName("front") || name == StringName("back"));
+	const bool array_search = array_value && args.size() == 1 && (name == StringName("has") || name == StringName("find"));
+	const String method = vformat("static const GDExtensionPtrBuiltInMethod method = gdnc::ptr_builtin_method(%s, %s, INT64_C(%d));", type_enum(type), cached_name(name), (int64_t)Variant::get_builtin_method_hash(type, name));
+	if (!array_end && !array_search) {
+		line(method);
+	}
 	String self_variant = variable_receiver(base);
 	if (self_variant.is_empty() && base.mode == Address::CONSTANT && Variant::is_builtin_method_const(type, name)) {
 		// A constant read in place by a method that leaves it alone, as
@@ -858,7 +882,23 @@ bool ScriptEmitter::emit_variant_builtin_method(const IROp &p_op, const String &
 			line(vformat("%s ret = %s();", storage, storage));
 		}
 	}
-	line(vformat("method(gdnc::internal_value<%s>(%s), %s, %s, %d);", Variant::get_type_name(type), self_variant, arguments, result_pointer, count));
+	const String call = vformat("method(gdnc::internal_value<%s>(%s), %s, %s, %d);", Variant::get_type_name(type), self_variant, arguments, result_pointer, count);
+	if (array_end || array_search) {
+		if (array_end) {
+			line(vformat("if (const Variant *element = gdnc::array_element(%s, %d)) {", self_variant, name == StringName("front") ? 0 : -1));
+			line("\tgdnc::assign(ret.get(), *element);");
+		} else {
+			line(vformat("const int64_t found = gdnc::array_find(%s, *%s);", self_variant, pointers[0]));
+			line("if (found != gdnc::ARRAY_FIND_ENGINE) {");
+			line(name == StringName("has") ? "\tret = found >= 0;" : "\tret = found;");
+		}
+		line("} else {");
+		line("\t" + method);
+		line("\t" + call);
+		line("}");
+	} else {
+		line(call);
+	}
 	if (returns && target.mode != Address::NIL && !in_place) {
 		if (variant_result) {
 			// The interpreter makes this call by name (see above), and so checks its result.

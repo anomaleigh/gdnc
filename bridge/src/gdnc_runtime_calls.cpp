@@ -8,8 +8,6 @@
 #include "gdnc_script.h"
 
 #include <godot_cpp/classes/class_db_singleton.hpp>
-#include <godot_cpp/classes/engine.hpp>
-#include <godot_cpp/classes/gd_extension_manager.hpp>
 #include <godot_cpp/classes/script.hpp>
 #include <godot_cpp/core/gdextension_interface_loader.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -20,7 +18,6 @@
 #include <cstring>
 #include <mutex>
 #include <string>
-#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -367,77 +364,6 @@ Variant object_variant(GDExtensionObjectPtr p_object) {
 	return std::move(value.get()); // godot-cpp's move leaves `value` nil (its zeroed bytes).
 }
 
-// Whether no extension class other than GDNC's own is `p_class` or extends
-// it. Object::get()/set() ask an extension instance's own _get/_set before
-// the engine class's getters and setters, so where such a class could be
-// the object's class, only the lookup by name is exact. GDNC's classes
-// (named GDNC*) define no _get/_set.
-static bool find_no_extension_accessors(const char *p_class) {
-	ClassDBSingleton *class_db = ClassDBSingleton::get_singleton();
-	const StringName class_name(p_class);
-	PackedStringArray classes = class_db->get_inheriters_from_class(class_name);
-	classes.push_back(class_name);
-	for (const String &name : classes) {
-		const ClassDBSingleton::APIType api = class_db->class_get_api_type(name);
-		if ((api == ClassDBSingleton::API_EXTENSION || api == ClassDBSingleton::API_EDITOR_EXTENSION) && !name.begins_with("GDNC")) {
-			return false;
-		}
-	}
-	return true;
-}
-
-// Whether every extension the engine loads at its start has registered its
-// classes: the main loop is made after the last initialisation level.
-static bool start_classes_registered() {
-	static MethodBindCache get_main_loop = { "Engine", "get_main_loop", INT64_C(1016888095), nullptr };
-	static std::atomic<bool> registered{ false };
-	if (!registered.load(std::memory_order_relaxed)) {
-		GDExtensionObjectPtr main_loop = nullptr;
-		ptrcall_method_bind(get_main_loop, Engine::get_singleton()->_owner, nullptr, &main_loop);
-		if (main_loop == nullptr) {
-			return false;
-		}
-		registered.store(true, std::memory_order_relaxed);
-	}
-	return true;
-}
-
-// find_no_extension_accessors(), which walks every engine class, once per
-// class instead of once per call site: a frame that runs much code for the
-// first time paid for tens of walks. The answers hold for the extensions
-// that were loaded when they were found. The engine lists an extension only
-// once its classes are registered, so an answer found while one was being
-// loaded is dropped too. Call only once start_classes_registered().
-static bool no_extension_accessors(const char *p_class) {
-	std::string extensions;
-	for (const String &path : GDExtensionManager::get_singleton()->get_loaded_extensions()) {
-		extensions += path.utf8().get_data();
-		extensions += '\n';
-	}
-	// Standard containers, as in is_void_method(). Each name is a literal of
-	// this library.
-	static std::mutex known_mutex;
-	static std::string known_extensions;
-	static std::unordered_map<std::string_view, bool> known;
-	{
-		std::lock_guard<std::mutex> lock(known_mutex);
-		if (known_extensions != extensions) {
-			known_extensions = extensions;
-			known.clear();
-		}
-		if (const auto found = known.find(p_class); found != known.end()) {
-			return found->second;
-		}
-	}
-	// Outside the lock: the engine takes its own.
-	const bool none = find_no_extension_accessors(p_class);
-	std::lock_guard<std::mutex> lock(known_mutex);
-	if (known_extensions == extensions) {
-		known.emplace(p_class, none);
-	}
-	return none;
-}
-
 bool test_class(ObjectClass &p_cache, const char *p_class, GDExtensionObjectPtr p_object) {
 	void *tag = p_cache.tag.load(std::memory_order_relaxed);
 	if (tag == nullptr) {
@@ -483,38 +409,32 @@ bool ptrcall_checked(MethodBindCache &p_cache, const Variant &p_base, const void
 }
 
 // Whether a property access on `p_base` may skip Object::get()/set(): the
-// call site's class allows it (no_extension_accessors()), the object is of
-// that class, and its script, if any, has no corresponding hook (_get or
+// object is of the call site's class, no extension's class answers for it
+// (engine_made()), and its script, if any, has no corresponding hook (_get or
 // _set). Script members cannot share an engine property's name (the analyser
 // rejects that), so the script instance answers such a name only through
 // that hook.
 bool resolve_property_access(PropertyCache &p_cache, GDExtensionObjectPtr p_base, bool p_set) {
-	if (p_base == nullptr) {
-		return false;
+	const int32_t offset = instance_lookup.script_instance_offset.load(std::memory_order_acquire);
+	if (p_base == nullptr || offset < 0 || !engine_made(p_base)) {
+		return false; // By name, which is always exact.
 	}
 	int8_t direct = p_cache.direct.load(std::memory_order_acquire);
 	if (direct < 0) {
-		if (!start_classes_registered()) {
-			return false; // By name, which is always exact; the site asks again.
-		}
 		String error;
-		direct = resolve_bind(p_cache.accessor, error) && no_extension_accessors(p_cache.accessor.class_name) ? 1 : 0;
+		direct = resolve_bind(p_cache.accessor, error) ? 1 : 0;
 		p_cache.direct.store(direct, std::memory_order_release);
 	}
 	if (direct != 1 || !is_of_class(p_cache.accessor.receiver, p_cache.accessor.class_name, p_base)) {
 		return false;
 	}
 	// object_has_script_method() is false without a script instance, which
-	// is read natively where its offset is known (InstanceLookup), and for
-	// a GDNC one is its class's answer (instance_has_method()), found here
-	// without the trip through the engine.
-	const int32_t offset = instance_lookup.script_instance_offset.load(std::memory_order_acquire);
-	if (offset >= 0) {
-		const void *script_instance;
-		std::memcpy(&script_instance, static_cast<const uint8_t *>(p_base) + offset, sizeof(script_instance));
-		if (script_instance == nullptr) {
-			return true;
-		}
+	// is read natively, and for a GDNC one is its class's answer
+	// (instance_has_method()), found here without the trip through the engine.
+	const void *script_instance;
+	std::memcpy(&script_instance, static_cast<const uint8_t *>(p_base) + offset, sizeof(script_instance));
+	if (script_instance == nullptr) {
+		return true;
 	}
 	if (const CompiledClass *compiled = instance_class(p_base)) {
 		return !(p_set ? compiled->has_set_hook : compiled->has_get_hook);

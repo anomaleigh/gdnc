@@ -16,7 +16,9 @@ shows whether a slowdown after an upgrade is Godot's build or GDNC's
 With --ab, both exports are compiled on the pinned template: one by a
 toolchain folder from an earlier commit (before), one by the current
 build (after), for an interleaved A/B measurement of a
-change. Make the earlier toolchain with `package_toolchain.py --link-zig`
+change. Each row says whether the machine code the benchmark runs is the
+same in both: if so, only its address moved, and the change did not slow
+it (docs/benchmarks-history.md, "Code placement"). Make the earlier toolchain with `package_toolchain.py --link-zig`
 on that commit and copy its folder out of build/ first.
 
 With --debugger, both exports are debug builds run with a debugger
@@ -78,6 +80,7 @@ def timings(stdout):
 
 
 RELEASE_WORK = REPO / "build" / "bench-release"
+CODE_DIFF = REPO / "build" / "bench-code"  # --ab's comparison of the two libraries.
 RELEASE_PRESETS = """\
 [preset.0]
 
@@ -181,6 +184,8 @@ def export_apps(project, work, out_name, other_template=None, other_toolchain=No
                                   capture_output=True, text=True, timeout=1800, env=export_env)
         if exported.returncode != 0 or not app.exists():
             raise CheckFailed(f"exporting {preset} failed\n{exported.stdout[-3000:]}\n{exported.stderr[-3000:]}")
+        if other_toolchain:  # The next export deletes these; changed_code() reads them.
+            shutil.copytree(work / ".godot" / "gdnc" / "symbols", out / f"{preset}-symbols", dirs_exist_ok=True)
         apps[preset] = app
     return apps
 
@@ -217,15 +222,42 @@ def table(interpreted, compiled):
     return "\n".join(rows)
 
 
-def changes(before, after):
+def functions_of(case):
+    """The GDScript functions tests/bench/bench.gd times as ``case``."""
+    if case.startswith("self_simulation"):
+        return re.findall(r"^func (\w+)", (PROJECT / f"{case}.gd").read_text(), re.M)
+    return [{"grit_particles": "simulate_particles", "grit_node_properties": "move_nodes", "grit_self_properties": "move_self"}.get(case, case.removeprefix("grit_"))]
+
+
+def changed_code(cases):
+    """The benchmarks whose machine code differs between the two apps of
+    --ab, and the changed functions none of them calls directly
+    (layout_bench.py's cases_with_changed_code())."""
+    import layout_bench  # It imports this module.
+    libraries = {}
+    for preset in ("Interpreted", "Compiled"):  # Before, after.
+        library = EXPORTS / "bench" / f"{preset}.app" / "Contents" / "Frameworks" / layout_bench.LIBRARY
+        uuid = layout_bench.macho(library.read_bytes())["uuid"]
+        dwarf = [path for path in (EXPORTS / "bench" / f"{preset}-symbols").rglob(f"*.dSYM/Contents/Resources/DWARF/{layout_bench.LIBRARY}")
+                 if layout_bench.macho(path.read_bytes())["uuid"] == uuid]
+        if not dwarf:
+            raise CheckFailed(f"no symbols for {library}")
+        record = CODE_DIFF / preset
+        record.mkdir(parents=True)
+        libraries[preset] = layout_bench.code_table(library, dwarf[0], record)
+    return layout_bench.cases_with_changed_code(libraries["Interpreted"], libraries["Compiled"], {case: functions_of(case) for case in cases}, CODE_DIFF / "diff")
+
+
+def changes(before, after, changed=None):
     """Lines: benchmark, median ms on each side, and the change in per cent
-    (none for a time below 0.1 ms, a loop reduced to a formula)."""
+    (none for a time below 0.1 ms, a loop reduced to a formula); with
+    ``changed`` (changed_code()), whether its code differs."""
     lines = []
     for name in after[0]:
         a = statistics.median(run[name][1] for run in before) / 1000
         b = statistics.median(run[name][1] for run in after) / 1000
         change = f"{100 * (b - a) / a:+6.1f}%" if min(a, b) >= 0.1 else "     —"
-        lines.append(f"{name:24} {a:8.1f} ms {b:8.1f} ms {change}")
+        lines.append(f"{name:24} {a:8.1f} ms {b:8.1f} ms {change}" + ("" if changed is None else "  CODE CHANGED" if name in changed else "  same code"))
     return lines
 
 
@@ -276,6 +308,7 @@ def self_test():
     assert replace_table(document, "<!-- m -->", "| new |") == "# T\n\n<!-- m -->\n\n| new |\n\nprose\n\n## Later\n\n<!-- n -->\n"
     assert slower(runs, [{"a": ("1", 3500)}] * 3) == ["a"] and slower(runs, [{"a": ("1", 3000)}] * 3) == []
     assert changes([{"a": ("1", 2000)}], [{"a": ("1", 2200)}]) == ["a                             2.0 ms      2.2 ms  +10.0%"]
+    assert [changes([{"a": ("1", 2000)}], [{"a": ("1", 2200)}], c)[0].split("%  ")[1] for c in ({"a"}, set())] == ["CODE CHANGED", "same code"]
     assert changes([{"a": ("1", 0)}], [{"a": ("1", 10)}])[0].endswith("—")
     calls = []
     assert alternate(2, lambda: calls.append("i") or "i", lambda: calls.append("c") or "c") == (["i", "i"], ["c", "c"]) and calls == ["i", "c", "i", "c"], calls
@@ -300,6 +333,9 @@ def main():
     try:
         try:
             interpreted, compiled = release_runs(args.runs, args.template_ab and args.template_ab.resolve(), args.ab and args.ab.resolve(), args.debugger)
+            if args.ab:
+                shutil.rmtree(CODE_DIFF, ignore_errors=True)
+                changed, others = changed_code(interpreted[0])
         finally:
             # Hundreds of MB, and nothing reuses them.
             shutil.rmtree(EXPORTS / "bench", ignore_errors=True)
@@ -315,7 +351,10 @@ def main():
                                         for name in interpreted[0]}, indent=1))
     if args.ab:
         print(f"{'':24} {'before':>11} {'after':>11}")
-        print("\n".join(changes(interpreted, compiled)))
+        print("\n".join(changes(interpreted, compiled, changed)))
+        print(f"differences in {CODE_DIFF / 'diff'}")
+        if others:
+            print("changed, but called directly by no benchmark (perhaps through a callable or the engine):\n  " + "\n  ".join(others))
         return 0
     if args.template_ab:
         print(f"{'':24} {args.template_ab.parent.name:>11} {godot_version.full_version():>11}")

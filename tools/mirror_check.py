@@ -51,7 +51,7 @@ MIRRORS = [
     ("engine_call_get_meshes", "scene/3d/voxel_gi.cpp", "block", r"^void VoxelGI::_find_meshes\(", "compiler/modules/gdnc/gdnc_names.cpp: ENGINE_CALLS"),
     # Utility functions computed inline (namespace utility).
     *[(f"utility_{name}", "core/variant/variant_utility.cpp", "block", rf"^\S.* VariantUtilityFunctions::{name}\(", f"bridge/src/gdnc_runtime_builtins.h: utility::{name}()")
-      for name in ("absi", "absf", "signi", "signf", "maxi", "maxf", "mini", "minf", "clampi", "clampf", "floori", "ceili", "roundi",
+      for name in ("absi", "absf", "signi", "signf", "maxi", "maxf", "mini", "minf", "clampi", "clampf", "floori", "ceili", "roundi", "floorf", "ceilf", "roundf",
                    "posmod", "fposmod", "wrapi", "lerpf", "inverse_lerp", "remap", "move_toward", "str", "join_string",
                    "sqrt", "deg_to_rad", "rad_to_deg", "is_zero_approx", "is_equal_approx", "smoothstep", "wrapf", "snappedf")],
     *[(f"math_{name}_{argument}", "core/math/math_funcs.h", "block", rf"\b{name}\({argument} p_", "bridge/src/gdnc_runtime_builtins.h: namespace utility")
@@ -154,6 +154,10 @@ MIRRORS = [
     ("string_equal", "core/string/ustring.cpp", "block", r"^bool String::operator==\(const String &p_str\) const", "bridge/src/gdnc_runtime_arrays.h: same_string()"),
     ("span_equal", "core/templates/span.h", "block", r"^bool operator==\(const Span<LHS> &p_lhs, const Span<RHS> &p_rhs\)", "bridge/src/gdnc_runtime_arrays.h: same_string(); bridge/src/gdnc_runtime_operators.cpp: same_packed()"),
     ("string_length", "core/string/ustring.h", "block", r"_FORCE_INLINE_ int length\(\) const", "bridge/src/gdnc_runtime_arrays.h: string_length()"),
+    ("string_begins_with", "core/string/ustring.cpp", "block", r"^bool String::begins_with\(const String &p_string\) const", "bridge/src/gdnc_runtime_arrays.h: text_has_edge()"),
+    ("string_ends_with", "core/string/ustring.cpp", "block", r"^bool String::ends_with\(const String &p_string\) const", "bridge/src/gdnc_runtime_arrays.h: text_has_edge()"),
+    ("bind_string_method", "core/variant/variant_call.cpp", "define", r"^#define bind_string_method\(", "bridge/src/gdnc_runtime_arrays.h: name_length()"),
+    ("bind_string_methodv", "core/variant/variant_call.cpp", "define", r"^#define bind_string_methodv\(", "bridge/src/gdnc_runtime_arrays.h: text_has_edge()"),
     ("string_name_equal", "core/string/string_name.h", "block", r"_FORCE_INLINE_ bool operator==\(const StringName &p_name\) const", "bridge/src/gdnc_runtime_arrays.h: same_name()"),
     ("string_name_equal_string", "core/string/string_name.cpp", "block", r"^bool StringName::operator==\(const String &p_name\) const", "bridge/src/gdnc_runtime_operators.cpp: same_name_text()"),
     ("string_equal_string_name", "core/string/string_name.cpp", "block", r"^bool operator==\(const String &p_name, const StringName &p_string_name\)", "bridge/src/gdnc_runtime_operators.cpp: same_name_text()"),
@@ -238,7 +242,10 @@ MIRRORS = [
     ("engine_dictionary__ref", "core/variant/dictionary.cpp", "block", r"^void Dictionary::_ref\(", "bridge/src/gdnc_runtime_assign.h: ResultSlot"),
     ("engine_nodepath_assign", "core/string/node_path.cpp", "block", r"^void NodePath::operator=\(const NodePath &p_path\)", "bridge/src/gdnc_runtime_assign.h: ResultSlot"),
     # `x in array` scanned natively (array_has(); hash_compare and the comparator are the dictionary_ entries above).
-    ("array_find", "core/variant/array.cpp", "block", r"^int Array::find\(const Variant &p_value", "bridge/src/gdnc_runtime_indexing.h: array_has()"),
+    ("array_find", "core/variant/array.cpp", "block", r"^int Array::find\(const Variant &p_value", "bridge/src/gdnc_runtime_indexing.h: array_has(); bridge/src/gdnc_runtime_containers.cpp: array_find()"),
+    ("array_has", "core/variant/array.cpp", "block", r"^bool Array::has\(const Variant &p_value\) const", "bridge/src/gdnc_runtime_containers.cpp: array_find()"),
+    ("array_front", "core/variant/array.cpp", "block", r"^Variant Array::front\(\) const", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_variant_builtin_method()"),
+    ("array_back", "core/variant/array.cpp", "block", r"^Variant Array::back\(\) const", "compiler/modules/gdnc/gdnc_emitter_operators.cpp: emit_variant_builtin_method()"),
     ("operator_InArrayFind", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInArrayFind\b(?!Nil)", f"bridge/src/gdnc_runtime_indexing.h: array_has(); {EMITTER}: emit_value_operator(); bridge/src/gdnc_runtime_indexing.h: packed_has(); bridge/src/gdnc_runtime_operators.cpp: packed_find(), evaluate_at_place()"),
     ("operator_InDictionaryHas", "core/variant/variant_op.h", "block", r"^class OperatorEvaluatorInDictionaryHas\b(?!Nil)", "bridge/src/gdnc_runtime_operators.cpp: evaluate_at_place()"),
     # `in` a packed array, untyped (evaluate_native_in()): the operand types registered, and Vector::find() comparing
@@ -277,6 +284,7 @@ MIRRORS = [
         ("to_dictionary", r"^PropertyInfo::operator Dictionary\(\) const"), ("from_dict", r"^PropertyInfo PropertyInfo::from_dict\("))],
     # Engine code that compiled code and the runtime reproduce, named where they do ("as GDScript::_new()",
     # "OPCODE_AWAIT"): every such name in GDNC's sources is watched here (cited(), below) or listed in NOT_COPIES.
+    ("analyzer_update_array_literal_element_type", "modules/gdscript/gdscript_analyzer.cpp", "block", r"^\S.* GDScriptAnalyzer::update_array_literal_element_type\(", "compiler/modules/gdnc/gdnc_emitter_calls.cpp"),
     ("engine_callable_get_method", "core/variant/callable.cpp", "block", r"^\S[^;]*\bCallable::get_method\(", "bridge/src/gdnc_callable.cpp; bridge/src/gdnc_runtime_calls.h"),
     ("engine_hashmap__lookup_idx", "core/templates/hash_map.h", "lines:3", r"\tbool _lookup_idx\(const TKey &p_key, uint32_t &r_idx\) const \{", "bridge/src/gdnc_runtime_dictionary.h"),
     ("engine_containertypevalidate_validate_object", "core/variant/container_type_validate.h", "block", r"_FORCE_INLINE_ bool validate_object\(", "bridge/src/gdnc_script.cpp"),

@@ -370,12 +370,15 @@ String ScriptEmitter::built_constant(const Variant &p_value) {
 			return String();
 		}
 		body.push_back(array.is_typed() ? vformat("Array value(Array(), %d, StringName(%s), %s);", array.get_typed_builtin(), c_string(container_class(array.get_typed_class_name())), script) : String("Array value;"));
-		for (const Variant &element : array) {
-			const String expr = constant_expr(element);
+		for (int i = 0; i < array.size(); i++) {
+			const String expr = constant_expr(array[i]);
 			if (expr.is_empty()) {
 				return String();
 			}
-			body.push_back(vformat("value.push_back(%s);", expr));
+			// An Array Godot left among packed arrays (may_hold_array()) stays
+			// one: push_back() would convert it.
+			const bool as_is = array[i].get_type() == Variant::ARRAY && array.is_typed() && array.get_typed_builtin() != Variant::ARRAY;
+			body.push_back(as_is ? vformat("value.resize(%d); value[%d] = %s;", i + 1, i, expr) : vformat("value.push_back(%s);", expr));
 		}
 		if (array.is_read_only()) {
 			body.push_back("value.make_read_only();");
@@ -1139,7 +1142,7 @@ bool ScriptEmitter::emit_script_member(const IROp &p_op, int p_script, bool p_se
 	const IRAddress &source = address(p_op, "source");
 	const Kind kind = kind_of(variable->type);
 	// A setter always runs through set_static_<n>(), which calls it.
-	const bool exact = variable->setter == StringName() && (variable->type.kind == GDScriptDataType::VARIANT || (kind != Kind::VARIANT && kind == kind_of(source.type)) || (variable->type.kind == GDScriptDataType::BUILTIN && !is_typed_container(variable->type) && source.type.kind == GDScriptDataType::BUILTIN && source.type.builtin_type == variable->type.builtin_type));
+	const bool exact = variable->setter == StringName() && (variable->type.kind == GDScriptDataType::VARIANT || (kind != Kind::VARIANT && kind == kind_of(source.type)) || (variable->type.kind == GDScriptDataType::BUILTIN && !is_typed_container(variable->type) && source.type.kind == GDScriptDataType::BUILTIN && source.type.builtin_type == variable->type.builtin_type && !may_hold_array(source)));
 	if (exact) {
 		line(store_static(owner, variable->index, read(source), kind_of(source.type)));
 		return true;

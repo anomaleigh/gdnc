@@ -1,0 +1,7 @@
+bool Array::has(const Variant &p_value) const {
+	Variant tmp;
+	const Variant *value = _p->typed.validate(p_value, tmp, "use 'has' with");
+	ERR_FAIL_NULL_V(value, false);
+
+	return find(*value) != -1;
+}

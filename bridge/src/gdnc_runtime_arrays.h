@@ -187,6 +187,34 @@ inline bool same_name(const godot::StringName &p_a, const godot::StringName &p_b
 // of line, as a mixed comparison is the rarer one at an untyped place.
 bool same_name_text(const godot::StringName &p_name, const godot::String &p_text);
 
+// The length of the text of the StringName `p_name` holds: Godot calls a
+// String's methods on a StringName by converting it.
+inline int64_t name_length(const godot::Variant &p_name) {
+	if (name_string_offset < 0 || !string_size_native) {
+		return godot::String(*internal_pointer<godot::StringName>(p_name)).length();
+	}
+	const int64_t size = cow_size(name_characters(p_name));
+	return size > 0 ? size - 1 : 0;
+}
+
+// String::begins_with(p_edge), or ends_with() with `p_end`, of the String or
+// StringName `p_text` holds.
+inline bool text_has_edge(const godot::Variant &p_text, const godot::String &p_edge, bool p_end) {
+	if (name_string_offset < 0 || !string_size_native) {
+		const godot::String text = p_text;
+		return p_end ? text.ends_with(p_edge) : text.begins_with(p_edge);
+	}
+	const uint8_t *text = type_of(p_text) == godot::Variant::STRING_NAME ? name_characters(p_text) : held_pointer(p_text);
+	const uint8_t *edge;
+	std::memcpy(&edge, p_edge._native_ptr(), sizeof(edge));
+	const int64_t skipped = cow_size(text) - cow_size(edge); // Both sizes count the terminating zero.
+	const int64_t length = cow_size(edge) - 1;
+	if (length <= 0) {
+		return true;
+	}
+	return skipped >= 0 && std::memcmp(text + (p_end ? size_t(skipped) * sizeof(char32_t) : 0), edge, size_t(length) * sizeof(char32_t)) == 0;
+}
+
 // `p_base[p_index]` and `p_base[p_index] = p_value` for the packed array of
 // type A (e.g. PackedFloat64Array) `p_base` holds, the element read or
 // written as a plain value, with no Variant per element. A negative index

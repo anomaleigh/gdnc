@@ -2994,6 +2994,196 @@ L7:
 	ldp	x2, x1, [sp]
 	b	L1
 
+== hot_internal_array (38 instructions)
+	sub	sp, sp, #0x40
+	stp	x20, x19, [sp, #0x20]
+	stp	x29, x30, [sp, #0x30]
+	add	x29, sp, #0x30
+	ldr	w1, [x0]
+	cmp	w1, #0x1c
+	b.ne	L3
+L1:
+	adrp	x8, gdnc::internal_inline_native@PAGE21
+	ldrb	w8, [x8] ; gdnc::internal_inline_native@PAGEOFF12
+	cmp	w8, #0x1
+	b.ne	L4
+	add	x0, x0, #0x8
+L2:
+	ldp	x29, x30, [sp, #0x30]
+	ldp	x20, x19, [sp, #0x20]
+	add	sp, sp, #0x40
+	ret
+L3:
+	mov	x19, x0
+	mov	w0, #0x1c
+	bl	gdnc::report_mistyped_variable(godot::Variant::Type, godot::Variant::Type)@BRANCH26
+	mov	x0, sp
+	bl	godot::Array::Array()@BRANCH26
+	add	x0, sp, #0x8
+	mov	x1, sp
+	bl	godot::Variant::Variant(godot::Array const&)@BRANCH26
+	add	x1, sp, #0x8
+	mov	x0, x19
+	bl	godot::Variant::operator=(godot::Variant&&)@BRANCH26
+	add	x0, sp, #0x8
+	bl	godot::Variant::~Variant()@BRANCH26
+	mov	x0, sp
+	bl	godot::Array::~Array()@BRANCH26
+	mov	x0, x19
+	b	L1
+L4:
+	adrp	x8, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
+	ldr	x8, [x8] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
+	ldr	x8, [x8, #0xe0]
+	blr	x8
+	b	L2
+
+== hot_internal_packed (38 instructions)
+	sub	sp, sp, #0x50
+	stp	x20, x19, [sp, #0x30]
+	stp	x29, x30, [sp, #0x40]
+	add	x29, sp, #0x40
+	ldr	w1, [x0]
+	cmp	w1, #0x1e
+	b.ne	L3
+L1:
+	adrp	x8, gdnc::packed_array_offset@PAGE21
+	ldr	w8, [x8] ; gdnc::packed_array_offset@PAGEOFF12
+	tbnz	w8, #0x1f, L4
+	ldr	x9, [x0, #0x8]
+	add	x0, x9, x8
+L2:
+	ldp	x29, x30, [sp, #0x40]
+	ldp	x20, x19, [sp, #0x30]
+	add	sp, sp, #0x50
+	ret
+L3:
+	mov	x19, x0
+	mov	w0, #0x1e
+	bl	gdnc::report_mistyped_variable(godot::Variant::Type, godot::Variant::Type)@BRANCH26
+	add	x0, sp, #0x8
+	bl	godot::PackedInt32Array::PackedInt32Array()@BRANCH26
+	add	x0, sp, #0x18
+	add	x1, sp, #0x8
+	bl	godot::Variant::Variant(godot::PackedInt32Array const&)@BRANCH26
+	add	x1, sp, #0x18
+	mov	x0, x19
+	bl	godot::Variant::operator=(godot::Variant&&)@BRANCH26
+	add	x0, sp, #0x18
+	bl	godot::Variant::~Variant()@BRANCH26
+	add	x0, sp, #0x8
+	bl	godot::PackedInt32Array::~PackedInt32Array()@BRANCH26
+	mov	x0, x19
+	b	L1
+L4:
+	adrp	x8, godot::VariantInternal::get_internal_func@GOT_LOAD_PAGE21
+	ldr	x8, [x8] ; godot::VariantInternal::get_internal_func@GOT_LOAD_PAGEOFF12
+	ldr	x8, [x8, #0xf0]
+	blr	x8
+	b	L2
+
+== hot_native_property_get (52 instructions)
+	stp	x22, x21, [sp, #-0x30]!
+	stp	x20, x19, [sp, #0x10]
+	stp	x29, x30, [sp, #0x20]
+	add	x29, sp, #0x20
+	mov	x19, x2
+	mov	x20, x1
+	mov	x21, x0
+	cbz	x1, L1
+	add	x8, x21, #0x38
+	ldaprb	w8, [x8]
+	cmp	w8, #0x1
+	b.ne	L1
+	adrp	x8, gdnc::instance_lookup@GOT_LOAD_PAGE21
+	ldr	x8, [x8] ; gdnc::instance_lookup@GOT_LOAD_PAGEOFF12
+	ldapr	w9, [x8]
+	tbnz	w9, #0x1f, L1
+	ldr	x9, [x20, w9, uxtw]
+	cbz	x9, L4
+L1:
+	mov	x0, x21
+	mov	x1, x20
+	mov	w2, #0x0
+	bl	gdnc::resolve_property_access(gdnc::PropertyCache&, void*, bool)@BRANCH26
+	mov	x8, x0
+	mov	w0, #0x0
+	cbz	w8, L3
+L2:
+	adrp	x8, _object_method_bind_ptrcall@GOT_LOAD_PAGE21
+	ldr	x8, [x8] ; _object_method_bind_ptrcall@GOT_LOAD_PAGEOFF12
+	ldr	x8, [x8]
+	ldr	x0, [x21, #0x18]
+	mov	x1, x20
+	mov	x2, #0x0
+	mov	x3, x19
+	blr	x8
+	mov	w0, #0x1
+L3:
+	ldp	x29, x30, [sp, #0x20]
+	ldp	x20, x19, [sp, #0x10]
+	ldp	x22, x21, [sp], #0x30
+	ret
+L4:
+	ldr	w8, [x8, #0x18]
+	tbnz	w8, #0x1f, L1
+	ldr	x8, [x20, x8]
+	cbnz	x8, L1
+	mov	x0, x21
+	ldr	x1, [x0], #0x28
+	ldr	x8, [x20]
+	ldr	x9, [x0]
+	cmp	x8, x9
+	b.eq	L2
+	mov	x2, x20
+	bl	gdnc::test_class(gdnc::ObjectClass&, char const*, void*)@BRANCH26
+	tbz	w0, #0x0, L1
+	b	L2
+
+== hot_own_property_get (38 instructions)
+	cbz	x1, L4
+	stp	x22, x21, [sp, #-0x30]!
+	stp	x20, x19, [sp, #0x10]
+	stp	x29, x30, [sp, #0x20]
+	add	x29, sp, #0x20
+	mov	x19, x2
+	mov	x20, x1
+	mov	x21, x0
+	add	x8, x0, #0x38
+	ldaprb	w8, [x8]
+	cmp	w8, #0x1
+	b.ne	L1
+	adrp	x8, gdnc::instance_lookup@GOT_LOAD_PAGE21
+	ldr	x8, [x8] ; gdnc::instance_lookup@GOT_LOAD_PAGEOFF12
+	ldr	w8, [x8, #0x18]
+	tbnz	w8, #0x1f, L1
+	ldr	x8, [x20, x8]
+	cbz	x8, L2
+L1:
+	mov	x0, x21
+	mov	x1, x20
+	mov	w2, #0x0
+	bl	gdnc::resolve_property_access(gdnc::PropertyCache&, void*, bool)@BRANCH26
+	cbz	w0, L3
+L2:
+	adrp	x8, _object_method_bind_ptrcall@GOT_LOAD_PAGE21
+	ldr	x8, [x8] ; _object_method_bind_ptrcall@GOT_LOAD_PAGEOFF12
+	ldr	x8, [x8]
+	ldr	x0, [x21, #0x18]
+	mov	x1, x20
+	mov	x2, #0x0
+	mov	x3, x19
+	blr	x8
+	mov	w0, #0x1
+L3:
+	ldp	x29, x30, [sp, #0x20]
+	ldp	x20, x19, [sp, #0x10]
+	ldp	x22, x21, [sp], #0x30
+	ret
+L4:
+	mov	w0, #0x0
+	ret
+
 == gdnc::DictionaryFind gdnc::dictionary_element<false>(godot::Variant const&, godot::Variant::Type, long long, unsigned char const*, unsigned char const*&) (234 instructions)
 	sub	sp, sp, #0x80
 	stp	x28, x27, [sp, #0x20]

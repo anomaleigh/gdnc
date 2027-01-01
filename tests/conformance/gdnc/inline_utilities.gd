@@ -58,6 +58,16 @@ func test() -> void:
 	floats.append(floats[0] * floats[3])
 	for x in floats:
 		print(var_to_bytes([minf(x, 0.0), minf(0.0, x), maxf(x, 0.0), maxf(0.0, x), clampf(x, 0.0, 1.0), clampf(x, -1.0, 0.0)]).hex_encode())
+
+	# floorf(), ceilf() and roundf(), bits compared: signed zeros, halves, the
+	# float below a half (which Godot's 64-bit Windows builds round to 1), NaN
+	# and floats too large for a fraction.
+	var rounded: Array[float] = [0.5, -0.5, -0.2, 0.49999999999999994, -0.49999999999999994, 1.5, 2.5, -2.5, 4503599627370496.5, 1e300, 5e-324, -5e-324]
+	for x in floats + rounded:
+		print(var_to_bytes([floorf(x), ceilf(x), roundf(x)]).hex_encode())
+	for x: float in rounded.slice(0, 8):
+		print(roundi(x))
+	print(floorf(whole), " ", ceilf(untyped), " ", var_to_str(roundf(big)), " ", floorf(-2.5), " ", 7.0 + roundf(floats[2]))
 	negative_zero(floats)
 
 

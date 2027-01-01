@@ -8,13 +8,13 @@ measured on what players run: release exports (requirements.md §6.6).
 Written by `python3 tools/bench.py --write docs/benchmarks.md`.
 Times are of later calls, once settled ([method](#method)).
 
-**6.6× faster on average** (geometric mean of every benchmark but
+**6.5× faster on average** (geometric mean of every benchmark but
 grit_sum_to, which takes no measurable time compiled). By category (§6.6):
 
 - **Typed maths** (typed_int, typed_float, typed_calls, vector_math,
   indexing, typed_builtin): 2.1–16× faster than the interpreter.
 - **Untyped logic** (untyped_logic, dynamic_calls, untyped_containers):
-  3.3–7.7× faster. In release builds a call by name on an object with a
+  3.3–7.8× faster. In release builds a call by name on an object with a
   compiled script calls its method directly (dynamic_calls).
 - **Signals into script methods** (signal_dispatch): 2.1× faster.
 - **Engine-heavy code** (node_properties, engine_calls): 1.4–2.1× faster.
@@ -37,17 +37,17 @@ grit_sum_to, which takes no measurable time compiled). By category (§6.6):
   packed array kept from a function's result, a typed Array of a script
   class taken from an untyped value): 1.7–58× faster. The least gain is
   where most of the time is the engine's own work: user-interface text and
-  names passed to and from the engine (game_ui, 1.73×) and Strings copied
-  around (game_strings, 1.98×).
+  names passed to and from the engine (game_ui, 1.70×) and Strings copied
+  around (game_strings, 2.00×).
 - **Calls between scripts** (cross_script_calls: small integer functions
   of another script; mixed_overrides: overridden methods; member_leaf:
   members read around a call to a small helper; packed_argument: a packed
   array passed to a function that only reads it; coroutine_buffer: arrays
-  held across an `await`): 4.0–58× faster (cross_script_calls 17×,
-  mixed_overrides 12×, member_leaf 58×, packed_argument 37×,
-  coroutine_buffer 4.0×).
+  held across an `await`): 3.9–58× faster (cross_script_calls 16×,
+  mixed_overrides 12×, member_leaf 58×, packed_argument 38×,
+  coroutine_buffer 3.9×).
 - **Dictionaries** (the `dict_*` benchmarks: String, StringName and typed
-  keys, iteration): 2.6–3.6× faster. Reads with int, StringName and
+  keys, iteration): 2.6–3.7× faster. Reads with int, StringName and
   String keys find the entry in the engine's memory, and so do writes to
   a key that is already there; new keys are added by the engine. `get()`
   with a default that is a new Array or Dictionary (dict_get_default) is
@@ -55,8 +55,8 @@ grit_sum_to, which takes no measurable time compiled). By category (§6.6):
 - **Common patterns** (engine methods returning objects, autoloads, a
   scripted scene instantiated, typed literals, typed loops, utility
   functions, a lambda called, casts, coroutines, a node duplicated):
-  1.18–9.4× faster. The least gain is a scripted node duplicated
-  (game_duplicate, 1.18×), mostly the engine's own copying.
+  1.20–9.7× faster. The least gain is a scripted node duplicated
+  (game_duplicate, 1.20×), mostly the engine's own copying.
 - **Patterns a second look at the compiled output found** (lambdas made
   and passed to filter() and others, lambdas reading their object's
   members, utility functions taking Variants, engine methods taking or
@@ -64,11 +64,17 @@ grit_sum_to, which takes no measurable time compiled). By category (§6.6):
   used as values, members read over several lines, untyped values,
   members set directly and by name, objects made and dropped, a class held
   in a variable, engine methods given their defaults, Arrays and Dictionaries the engine
-  returns): 1.13–11× faster.
+  returns): 1.12–11× faster.
   The least gain is a coroutine suspended and resumed by a signal
-  (game_await, 1.13×), mostly the engine's signal and Callable work, and
-  engine methods given their defaults (engine_defaults, 1.31×), mostly the
+  (game_await, 1.12×), mostly the engine's signal and Callable work, and
+  engine methods given their defaults (engine_defaults, 1.30×), mostly the
   engine's own work.
+- **Built-in calls that no longer enter the engine**: `front()`, `back()`,
+  `has()` and `find()` of Arrays (game_array_reads) are 5.7× faster, and
+  `begins_with()` and `ends_with()` of Strings and StringNames, with
+  `length()` and `is_empty()` of StringNames (game_text_tests), 3.3×.
+- **Variables whose setter emits a signal**, read by other scripts
+  (game_watched_values): 7.6× faster.
 - **Constants Godot folds** (game_folded_constants, game_folded_divisors:
   math functions and `**` of constants): 22–40× faster. Their value can
   depend on the machine, so compiled code computes them once on the
@@ -94,9 +100,9 @@ grit_sum_to, which takes no measurable time compiled). By category (§6.6):
   float utility functions given untyped values, movement with vector
   locals; `len()` of untyped values; untyped loops over packed
   arrays and a String; a local holding an int or a float on every path
-  through an `if`): 3.2–260× faster (game_untyped_filter 15×,
-  game_untyped_counts 260×, game_untyped_clamps 43×,
-  game_untyped_int_utilities 8.6×, game_untyped_vectors 6.5×,
+  through an `if`): 3.2–260× faster (game_untyped_filter 14×,
+  game_untyped_counts 260×, game_untyped_clamps 49×,
+  game_untyped_int_utilities 8.6×, game_untyped_vectors 6.3×,
   untyped_len 3.2×, game_untyped_packed_loops 5.9×,
   game_local_branches 11×). In loops over Strings and PackedStringArrays
   each element is still a String copied as the interpreter copies it.
@@ -108,12 +114,12 @@ grit_sum_to, which takes no measurable time compiled). By category (§6.6):
 - **More patterns of games** (maths, colours and searches over packed
   arrays, a copy of one scaled in a loop, counting after an `if`, numbers
   negated, names compared with texts, text made with `%`, characters of a
-  String, recursion, `match` and types tested): 2.0–138× faster. Two leave nearly all the work to the
-  engine: `load()` of a scene already loaded (game_loads) is 1.12× faster,
+  String, recursion, `match` and types tested): 2.0–141× faster. Two leave nearly all the work to the
+  engine: `load()` of a scene already loaded (game_loads) is 1.13× faster,
   and properties set by name on an untyped node (game_property_writes) are
-  1.05×.
+  1.03×.
 - **Grit's benchmarks** (the `grit_*` benchmarks, ported unchanged from
-  [Grit](https://github.com/DasDarki/grit) with its inputs): 1.48–67×
+  [Grit](https://github.com/DasDarki/grit) with its inputs): 1.53–66×
   faster; `grit_sum_to` is reduced to a formula by the C++ compiler. See
   [the history](benchmarks-history.md#grits-benchmarks-and-what-they-led-to-2026-11-30)
   for a comparison with Grit's published times.
@@ -122,125 +128,128 @@ grit_sum_to, which takes no measurable time compiled). By category (§6.6):
   compiled (the board AI 5.79×, the fight AI 6.55×, the fight simulation
   7.18×).
 
-Machine: Apple M4 (macOS). Godot 4.8.stable, measured 2026-12-30 11:48 GMT.
+Machine: Apple M4 (macOS). Godot 4.8.stable, measured 2026-12-31 20:56 GMT.
 
 <!-- release results -->
 
 | Benchmark | Interpreted | Compiled | Speed-up |
 | --- | ---: | ---: | ---: |
-| typed_int | 63.0 ms | 4.0 ms | 15.59× |
-| typed_float | 41.6 ms | 4.9 ms | 8.50× |
-| untyped_logic | 78.8 ms | 19.5 ms | 4.04× |
-| vector_math | 17.5 ms | 8.3 ms | 2.10× |
+| typed_int | 65.4 ms | 4.0 ms | 16.17× |
+| typed_float | 42.7 ms | 4.9 ms | 8.75× |
+| untyped_logic | 79.2 ms | 19.4 ms | 4.08× |
+| vector_math | 17.6 ms | 8.4 ms | 2.11× |
 | node_properties | 15.9 ms | 7.6 ms | 2.09× |
-| engine_calls | 9.2 ms | 6.6 ms | 1.40× |
-| typed_builtin | 9.2 ms | 2.6 ms | 3.50× |
-| indexing | 29.9 ms | 1.9 ms | 15.88× |
-| dynamic_calls | 14.4 ms | 1.9 ms | 7.65× |
-| signal_dispatch | 35.5 ms | 16.6 ms | 2.13× |
-| typed_calls | 44.2 ms | 2.7 ms | 16.21× |
-| cross_script_calls | 42.8 ms | 2.6 ms | 16.65× |
-| mixed_overrides | 32.8 ms | 2.8 ms | 11.75× |
-| member_leaf | 36.6 ms | 0.6 ms | 58.18× |
-| packed_argument | 23.3 ms | 0.6 ms | 37.47× |
-| coroutine_buffer | 15.2 ms | 3.8 ms | 3.96× |
-| game_members | 8.7 ms | 0.5 ms | 16.31× |
-| game_copies | 4.4 ms | 1.4 ms | 3.16× |
-| game_typed_arrays | 20.3 ms | 0.4 ms | 54.21× |
-| game_typed_paths | 7.2 ms | 1.6 ms | 4.45× |
-| game_object_calls | 31.7 ms | 2.8 ms | 11.52× |
-| game_conversions | 25.3 ms | 7.0 ms | 3.63× |
-| game_loops | 24.9 ms | 6.1 ms | 4.11× |
-| game_match | 55.6 ms | 2.0 ms | 27.24× |
+| engine_calls | 9.2 ms | 6.7 ms | 1.37× |
+| typed_builtin | 9.0 ms | 2.6 ms | 3.42× |
+| indexing | 30.9 ms | 1.9 ms | 16.39× |
+| dynamic_calls | 14.5 ms | 1.9 ms | 7.72× |
+| signal_dispatch | 35.3 ms | 16.5 ms | 2.15× |
+| typed_calls | 45.4 ms | 2.7 ms | 16.59× |
+| cross_script_calls | 43.7 ms | 2.7 ms | 16.47× |
+| mixed_overrides | 32.9 ms | 2.8 ms | 11.89× |
+| member_leaf | 36.7 ms | 0.6 ms | 58.07× |
+| packed_argument | 23.5 ms | 0.6 ms | 37.75× |
+| coroutine_buffer | 15.2 ms | 3.8 ms | 3.98× |
+| game_members | 8.7 ms | 0.5 ms | 16.30× |
+| game_copies | 4.4 ms | 1.4 ms | 3.17× |
+| game_typed_arrays | 21.2 ms | 0.4 ms | 56.62× |
+| game_typed_paths | 7.2 ms | 1.6 ms | 4.43× |
+| game_object_calls | 31.9 ms | 2.7 ms | 11.73× |
+| game_conversions | 23.5 ms | 7.1 ms | 3.30× |
+| game_loops | 24.9 ms | 6.1 ms | 4.08× |
+| game_match | 55.4 ms | 2.1 ms | 26.53× |
 | game_values | 22.3 ms | 5.1 ms | 4.40× |
-| game_helpers | 130.9 ms | 13.0 ms | 10.07× |
-| game_untyped_members | 27.1 ms | 5.5 ms | 4.91× |
-| game_strings | 26.1 ms | 13.2 ms | 1.98× |
-| game_grid | 19.5 ms | 0.4 ms | 52.19× |
-| game_packed | 20.1 ms | 0.6 ms | 34.42× |
-| game_self_members | 12.4 ms | 1.0 ms | 12.37× |
-| game_self_untyped | 5.2 ms | 1.9 ms | 2.70× |
-| game_recursion | 7.7 ms | 0.3 ms | 25.45× |
-| game_names | 26.6 ms | 7.4 ms | 3.62× |
-| game_text_arguments | 45.0 ms | 5.6 ms | 8.00× |
-| game_vectors | 11.8 ms | 1.1 ms | 10.62× |
-| game_shape_methods | 17.6 ms | 1.3 ms | 13.48× |
+| game_helpers | 130.2 ms | 12.7 ms | 10.21× |
+| game_untyped_members | 26.9 ms | 5.5 ms | 4.90× |
+| game_strings | 26.1 ms | 13.0 ms | 2.01× |
+| game_grid | 19.4 ms | 0.4 ms | 51.85× |
+| game_packed | 20.1 ms | 0.6 ms | 34.54× |
+| game_self_members | 12.5 ms | 1.0 ms | 12.68× |
+| game_self_untyped | 5.2 ms | 1.9 ms | 2.72× |
+| game_recursion | 7.8 ms | 0.3 ms | 25.61× |
+| game_names | 26.5 ms | 7.4 ms | 3.57× |
+| game_text_arguments | 45.4 ms | 5.6 ms | 8.04× |
+| game_vectors | 11.9 ms | 1.1 ms | 10.74× |
+| game_shape_methods | 17.5 ms | 1.3 ms | 13.28× |
 | game_ui | 10.0 ms | 5.8 ms | 1.73× |
-| game_validity | 59.2 ms | 16.3 ms | 3.63× |
-| game_object_compare | 31.7 ms | 8.7 ms | 3.65× |
-| game_hierarchy | 37.1 ms | 7.4 ms | 5.00× |
-| dict_string_keys | 13.6 ms | 3.7 ms | 3.63× |
-| dict_name_keys | 7.4 ms | 2.1 ms | 3.54× |
+| game_validity | 59.7 ms | 16.5 ms | 3.62× |
+| game_object_compare | 32.3 ms | 8.8 ms | 3.69× |
+| game_hierarchy | 37.5 ms | 7.5 ms | 5.01× |
+| dict_string_keys | 13.6 ms | 3.8 ms | 3.62× |
+| dict_name_keys | 7.3 ms | 2.1 ms | 3.54× |
 | dict_typed | 12.6 ms | 3.5 ms | 3.56× |
-| dict_iterate | 6.8 ms | 2.6 ms | 2.64× |
-| dict_get_default | 46.2 ms | 11.4 ms | 4.06× |
-| untyped_containers | 35.6 ms | 10.7 ms | 3.32× |
-| script_engine_props | 18.3 ms | 7.7 ms | 2.39× |
-| engine_object_calls | 10.7 ms | 4.1 ms | 2.60× |
-| game_autoloads | 14.3 ms | 3.6 ms | 3.98× |
-| game_spawn | 12.3 ms | 2.9 ms | 4.24× |
-| game_typed_literals | 18.3 ms | 6.6 ms | 2.78× |
-| game_typed_loops | 10.9 ms | 1.1 ms | 9.84× |
-| game_utilities | 28.6 ms | 3.8 ms | 7.50× |
-| game_callables | 9.3 ms | 4.1 ms | 2.28× |
-| game_casts | 9.6 ms | 1.9 ms | 4.98× |
-| game_coroutines | 14.4 ms | 3.0 ms | 4.80× |
-| game_duplicate | 9.8 ms | 8.3 ms | 1.18× |
-| game_lambdas | 14.1 ms | 7.3 ms | 1.93× |
-| game_self_lambdas | 10.8 ms | 4.5 ms | 2.41× |
-| game_variant_utilities | 20.3 ms | 2.6 ms | 7.69× |
-| engine_variant_args | 14.7 ms | 9.2 ms | 1.59× |
-| game_await | 9.4 ms | 8.3 ms | 1.13× |
-| game_self_args | 10.8 ms | 2.7 ms | 4.00× |
-| game_member_lines | 18.3 ms | 1.7 ms | 10.95× |
-| game_untyped_values | 25.1 ms | 4.7 ms | 5.32× |
-| game_setters | 15.4 ms | 2.2 ms | 6.86× |
-| game_instances | 20.9 ms | 11.8 ms | 1.78× |
-| game_script_values | 12.8 ms | 4.8 ms | 2.69× |
-| engine_defaults | 12.4 ms | 9.5 ms | 1.31× |
-| engine_heap_results | 52.1 ms | 29.3 ms | 1.78× |
-| game_folded_constants | 107.8 ms | 2.7 ms | 39.86× |
-| game_folded_divisors | 44.0 ms | 2.0 ms | 22.01× |
-| game_packed_temporaries | 10.5 ms | 2.2 ms | 4.77× |
-| game_typed_checks | 9.9 ms | 1.8 ms | 5.43× |
-| game_scripted_props | 33.2 ms | 13.1 ms | 2.53× |
-| game_sieve | 723.4 ms | 15.1 ms | 48.00× |
-| game_sieve_untyped | 1129.3 ms | 14.6 ms | 77.31× |
-| game_sieve_array | 912.5 ms | 45.2 ms | 20.19× |
-| untyped_len | 45.1 ms | 14.1 ms | 3.19× |
-| game_untyped_filter | 60.0 ms | 4.1 ms | 14.58× |
-| game_untyped_counts | 35.4 ms | 0.1 ms | 262.07× |
+| dict_iterate | 6.8 ms | 2.5 ms | 2.66× |
+| dict_get_default | 46.2 ms | 11.3 ms | 4.08× |
+| untyped_containers | 35.9 ms | 10.9 ms | 3.29× |
+| script_engine_props | 18.6 ms | 7.8 ms | 2.38× |
+| engine_object_calls | 11.0 ms | 4.1 ms | 2.67× |
+| game_autoloads | 14.4 ms | 3.7 ms | 3.88× |
+| game_spawn | 12.3 ms | 3.0 ms | 4.14× |
+| game_typed_literals | 18.4 ms | 6.6 ms | 2.78× |
+| game_typed_loops | 11.1 ms | 1.1 ms | 9.75× |
+| game_utilities | 28.6 ms | 3.9 ms | 7.27× |
+| game_callables | 9.3 ms | 4.3 ms | 2.15× |
+| game_casts | 9.7 ms | 2.0 ms | 4.97× |
+| game_coroutines | 14.7 ms | 3.0 ms | 4.90× |
+| game_duplicate | 9.9 ms | 8.3 ms | 1.19× |
+| game_lambdas | 14.2 ms | 7.4 ms | 1.92× |
+| game_self_lambdas | 10.6 ms | 4.5 ms | 2.36× |
+| game_variant_utilities | 20.5 ms | 2.6 ms | 7.76× |
+| engine_variant_args | 14.8 ms | 9.2 ms | 1.60× |
+| game_await | 9.5 ms | 8.3 ms | 1.14× |
+| game_self_args | 10.7 ms | 2.7 ms | 3.96× |
+| game_member_lines | 18.5 ms | 1.7 ms | 10.86× |
+| game_untyped_values | 25.0 ms | 4.8 ms | 5.24× |
+| game_setters | 15.5 ms | 2.3 ms | 6.87× |
+| game_instances | 20.9 ms | 12.0 ms | 1.75× |
+| game_script_values | 13.1 ms | 4.8 ms | 2.75× |
+| engine_defaults | 12.4 ms | 9.6 ms | 1.29× |
+| engine_heap_results | 52.9 ms | 29.7 ms | 1.78× |
+| game_folded_constants | 107.8 ms | 2.7 ms | 39.82× |
+| game_folded_divisors | 44.0 ms | 2.0 ms | 22.03× |
+| game_packed_temporaries | 10.5 ms | 2.2 ms | 4.69× |
+| game_typed_checks | 9.9 ms | 1.8 ms | 5.54× |
+| game_scripted_props | 33.2 ms | 13.5 ms | 2.46× |
+| game_sieve | 724.7 ms | 15.1 ms | 47.94× |
+| game_sieve_untyped | 1131.6 ms | 14.7 ms | 76.78× |
+| game_sieve_array | 913.6 ms | 45.9 ms | 19.88× |
+| untyped_len | 45.2 ms | 14.1 ms | 3.21× |
+| game_untyped_filter | 60.7 ms | 4.2 ms | 14.53× |
+| game_untyped_counts | 35.4 ms | 0.1 ms | 258.68× |
 | game_local_branches | 7.4 ms | 0.7 ms | 10.92× |
-| game_untyped_clamps | 34.9 ms | 0.8 ms | 43.09× |
-| game_untyped_int_utilities | 18.4 ms | 2.1 ms | 8.62× |
-| game_untyped_vectors | 20.4 ms | 3.2 ms | 6.45× |
-| game_untyped_packed_loops | 51.4 ms | 8.7 ms | 5.91× |
-| game_counts_after_if | 31.8 ms | 0.2 ms | 138.09× |
-| game_untyped_negation | 79.7 ms | 36.3 ms | 2.19× |
-| game_packed_copies | 32.2 ms | 0.9 ms | 36.96× |
-| game_mixed_names | 20.9 ms | 5.3 ms | 3.91× |
-| game_dictionary_names | 27.8 ms | 13.6 ms | 2.04× |
-| game_property_writes | 6.8 ms | 6.5 ms | 1.05× |
-| game_type_tests | 5.7 ms | 2.8 ms | 2.02× |
-| game_loads | 4.4 ms | 3.9 ms | 1.12× |
-| game_choices | 28.2 ms | 4.9 ms | 5.76× |
+| game_untyped_clamps | 35.1 ms | 0.7 ms | 50.07× |
+| game_untyped_int_utilities | 18.5 ms | 2.2 ms | 8.42× |
+| game_untyped_vectors | 20.4 ms | 3.2 ms | 6.40× |
+| game_untyped_packed_loops | 51.6 ms | 8.7 ms | 5.92× |
+| game_counts_after_if | 32.0 ms | 0.2 ms | 140.47× |
+| game_untyped_negation | 79.8 ms | 36.0 ms | 2.22× |
+| game_packed_copies | 32.1 ms | 0.9 ms | 36.84× |
+| game_mixed_names | 20.9 ms | 5.3 ms | 3.94× |
+| game_dictionary_names | 27.6 ms | 13.7 ms | 2.02× |
+| game_property_writes | 6.8 ms | 6.6 ms | 1.03× |
+| game_type_tests | 5.7 ms | 2.9 ms | 1.96× |
+| game_loads | 4.4 ms | 3.9 ms | 1.13× |
+| game_choices | 28.9 ms | 4.9 ms | 5.96× |
 | game_characters | 8.4 ms | 2.1 ms | 3.97× |
-| game_packed_maths | 13.2 ms | 0.3 ms | 49.15× |
-| game_packed_colors | 16.1 ms | 0.4 ms | 40.07× |
-| game_packed_search | 33.4 ms | 6.8 ms | 4.89× |
-| game_text_formats | 36.6 ms | 6.4 ms | 5.73× |
-| self_simulation | 66.9 ms | 3.3 ms | 20.10× |
-| self_simulation_untyped | 93.0 ms | 22.3 ms | 4.18× |
+| game_packed_maths | 13.3 ms | 0.3 ms | 49.88× |
+| game_packed_colors | 16.2 ms | 0.4 ms | 40.22× |
+| game_packed_search | 33.5 ms | 7.1 ms | 4.75× |
+| game_watched_values | 11.0 ms | 1.4 ms | 7.64× |
+| game_array_reads | 19.0 ms | 3.4 ms | 5.66× |
+| game_text_tests | 9.1 ms | 2.8 ms | 3.26× |
+| game_text_formats | 36.9 ms | 6.4 ms | 5.76× |
+| self_simulation | 67.4 ms | 3.3 ms | 20.33× |
+| self_simulation_untyped | 93.3 ms | 22.3 ms | 4.18× |
 | grit_sum_to | 97.7 ms | < 0.1 ms | > 977× |
-| grit_collatz_steps | 760.0 ms | 16.6 ms | 45.82× |
-| grit_count_primes | 109.3 ms | 4.9 ms | 22.19× |
-| grit_mandelbrot | 189.4 ms | 2.8 ms | 68.33× |
-| grit_particles | 19.1 ms | 2.5 ms | 7.57× |
-| grit_build_text | 12.4 ms | 4.2 ms | 2.93× |
-| grit_count_keys | 48.3 ms | 6.7 ms | 7.27× |
-| grit_spawn_nodes | 14.2 ms | 9.5 ms | 1.49× |
-| grit_node_properties | 44.3 ms | 20.7 ms | 2.14× |
-| grit_self_properties | 30.3 ms | 16.2 ms | 1.87× |
+| grit_collatz_steps | 762.5 ms | 16.8 ms | 45.34× |
+| grit_count_primes | 110.0 ms | 4.8 ms | 22.77× |
+| grit_mandelbrot | 189.1 ms | 2.8 ms | 67.46× |
+| grit_particles | 19.0 ms | 2.5 ms | 7.54× |
+| grit_build_text | 12.3 ms | 4.1 ms | 2.96× |
+| grit_count_keys | 48.5 ms | 6.6 ms | 7.38× |
+| grit_spawn_nodes | 14.2 ms | 9.3 ms | 1.52× |
+| grit_node_properties | 45.1 ms | 21.2 ms | 2.13× |
+| grit_self_properties | 30.6 ms | 16.4 ms | 1.87× |
 
 What to expect from a real game (§6.6): typed code doing heavy computation
 gains most; untyped logic runs about 3 to 7 times faster; code that mostly

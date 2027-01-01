@@ -20,10 +20,10 @@ GDNC 1.0 targets Godot 4.8 stable.
   the same order of execution. Every GDScript feature compiles. Godot's own
   GDScript tests run both ways and must match word for word.
 - **Faster, and never slower.** In release exports for desktop and mobile,
-  code runs 6.6× faster than interpreted on average over
-  [112 benchmarks](docs/benchmarks.md), and a real game's
+  code runs more than 6× faster than interpreted on average over
+  [115 benchmarks](docs/benchmarks.md), and a real game's
   computer-against-computer matches 5.8× faster. Typed code doing heavy
-  computation runs up to 16× faster, untyped logic 3.3–7.7× (untyped locals
+  computation runs up to 16× faster, untyped logic 3.3–7.8× (untyped locals
   that hold one type, as code often has them, 3.2–260×), and engine-heavy code
   1.4–2.1×, since most of its time is spent in the engine. Web exports have
   [their own figures](docs/benchmarks.md#web-exports): the same matches run
@@ -180,26 +180,26 @@ there were then. Each is compared between a compiled and an interpreted
 export made with Godot's official template (in the iOS simulator, with
 Godot's engine built for it from the same source). No test failed; the rest
 are set aside, as explained below. Checked against Godot 4.8 stable on
-2026-12-14 to 2026-12-31.
+2026-12-14 to 2027-01-01.
 
 | Platform | Architecture | Built | Run here | Debug conformance | Release conformance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| macOS | arm64 | yes | yes | 702/704 | 692/704 | done |
+| macOS | arm64 | yes | yes | 708/710 | 698/710 | done |
 | macOS | x86-64 | yes | no (needs Rosetta 2) | — | — | built only |
 | macOS | universal | yes | yes (arm64 slice) | — | — | done |
-| Linux | x86-64 | yes | yes (Docker) | 676/678 | 659/678 | done |
-| Linux | arm64 | yes | yes (Docker) | 667/669 | 657/669 | done |
-| Linux | x86-32 | yes | yes (Docker, emulated) | 676/678 | 650/669 | done |
-| Linux | arm32 | yes | yes (Docker, emulated) | 667/669 | 657/669 | done |
-| Windows | x86-64 | yes | yes (Windows 11) | 676/678 | 659/678 | done |
+| Linux | x86-64 | yes | yes (Docker) | 676/678 | 691/710 | done |
+| Linux | arm64 | yes | yes (Docker) | 667/669 | 698/710 | done |
+| Linux | x86-32 | yes | yes (Docker, emulated) | 676/678 | 691/710 | done |
+| Linux | arm32 | yes | yes (Docker, emulated) | 667/669 | 698/710 | done |
+| Windows | x86-64 | yes | yes (Windows 11) | 708/710 | 691/710 | done |
 | Windows | arm64 | yes | not yet | — | — | built only |
-| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 676/678 | 659/678 | done |
+| Windows | x86-32 | yes | yes (Windows 11, 32-bit) | 676/678 | 691/710 | done |
 | Android | arm64 | yes | yes (emulator, Android 15) | 572/573 | 499/573 | done |
 | Android | arm32, x86-64, x86 | yes | no | — | — | built only |
 | iOS | arm64 | device and simulator | yes (simulator) | 667/669 | 658/670 | done |
 | visionOS | arm64 | device | no (no simulator installed) | — | — | built only |
 | Web | single-threaded | yes | yes (headless Chrome, macOS) | 601/608 | 650/678 | done |
-| Web | multi-threaded | yes | yes (headless Chrome, macOS) | 606/608 | 650/670 | done |
+| Web | multi-threaded | yes | yes (headless Chrome, macOS) | 606/608 | 688/710 | done |
 
 "Built only" means the GDNC library is checked for its format,
 architecture and dependencies (`tools/phase5_check.py`,
@@ -238,7 +238,9 @@ and feedback during the development of GDNC.
 Thank you to everyone who has reported a problem, suggested an improvement or
 sent a fix: [Barugon](https://github.com/Barugon),
 [Captain7seven](https://github.com/Captain7seven),
+[David Eaton](https://github.com/deaton1337),
 [dmsmaxim](https://github.com/dmsmaxim),
+[easymod0](https://github.com/easymod0),
 [frozenwill](https://github.com/frozenwill),
 [gitshipdone](https://github.com/gitshipdone),
 [obsurveyor](https://github.com/obsurveyor),

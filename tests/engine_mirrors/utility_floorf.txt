@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::floorf(double p_x) {
+	return Math::floor(p_x);
+}

@@ -1,0 +1,4 @@
+Variant Array::front() const {
+	ERR_FAIL_COND_V_MSG(_p->array.is_empty(), Variant(), "Can't take value from empty array.");
+	return operator[](0);
+}

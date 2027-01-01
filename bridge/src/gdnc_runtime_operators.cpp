@@ -716,6 +716,10 @@ int64_t utility::posmod_engine(int64_t p_x, int64_t p_y) {
 	return UtilityFunctions::posmod(p_x, p_y);
 }
 
+double utility::roundf_engine(double p_x) {
+	return UtilityFunctions::roundf(p_x);
+}
+
 // `a == b` for two packed arrays of one type: OperatorEvaluatorEqual
 // (variant_op.h), Vector::operator== (vector.h), are_spans_equal()
 // (span.h): equal sizes, then every element equal, integers by memcmp(),

@@ -1240,7 +1240,10 @@ static int run_compiler(const String &p_path, const PackedStringArray &p_args, S
 		if (r_cancelled && !ended && now - cancelled_at >= BUILD_KILL_MSEC) {
 			ended = true;
 #ifdef _WIN32
-			OS::get_singleton()->kill(pid);
+			// With the compiles it started, which hold the pipes too.
+			if (OS::get_singleton()->execute("taskkill", { "/PID", String::num_int64(pid), "/T", "/F" }) != 0) {
+				OS::get_singleton()->kill(pid);
+			}
 #else
 			// Its process group (execute_with_pipe() calls setsid()): the
 			// compiles it started hold the pipes too.

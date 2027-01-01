@@ -482,7 +482,7 @@ void ScriptEmitter::emit_utility_argument_check(const IROp &p_op, const String &
 // int64_t or double), without the engine's call.
 bool ScriptEmitter::emit_inline_utility(const IROp &p_op, const String &p_name, bool p_untyped) {
 	static const char *const INLINE[] = { "absi", "absf", "signi", "signf", "maxi", "maxf", "mini", "minf", "clampi", "clampf",
-		"floori", "ceili", "roundi", "posmod", "fposmod", "wrapi", "lerpf", "inverse_lerp", "remap", "move_toward",
+		"floori", "ceili", "roundi", "floorf", "ceilf", "roundf", "posmod", "fposmod", "wrapi", "lerpf", "inverse_lerp", "remap", "move_toward",
 		"sqrt", "deg_to_rad", "rad_to_deg", "is_zero_approx", "is_equal_approx", "smoothstep", "wrapf", "snappedf" };
 	bool listed = false;
 	for (const char *name : INLINE) {
@@ -1485,6 +1485,21 @@ void ScriptEmitter::emit_method_call(const IROp &p_op, int p_owner, int p_functi
 	line("}");
 }
 
+// Whether `p_value`, of a packed array's static type, may hold an Array: Godot
+// leaves a plain [...] one in a constant Array or Dictionary typed with
+// packed arrays (GDScriptAnalyzer::update_array_literal_element_type() converts
+// constants only), and what reads such a container has the declared type.
+bool ScriptEmitter::may_hold_array(const IRAddress &p_value) {
+	const Variant::Type type = p_value.type.builtin_type;
+	return p_value.type.kind == GDScriptDataType::BUILTIN && type >= Variant::PACKED_BYTE_ARRAY && type <= Variant::PACKED_VECTOR4_ARRAY &&
+			(p_value.mode != Address::CONSTANT || p_value.constant.get_type() != type);
+}
+
+// The run-time test that `p_value`, which may_hold_array(), does not.
+String ScriptEmitter::holds_packed(const IRAddress &p_value) {
+	return vformat("gdnc::type_of(gdnc::as_variant(%s)) == %s", read(p_value), type_enum(p_value.type.builtin_type));
+}
+
 // Whether a value of static type `p_value` always passes the check of a
 // parameter of builtin type `p_param` unchanged (no conversion): the same
 // builtin type, with the same element types for a typed container.
@@ -1602,6 +1617,9 @@ bool ScriptEmitter::native_call_possible(int p_owner, int p_function, const Vect
 		} else if (param.kind == GDScriptDataType::BUILTIN) {
 			if (!same_builtin_type(p_args[i].type, param)) {
 				return false;
+			}
+			if (may_hold_array(p_args[i])) {
+				guards.push_back(holds_packed(p_args[i]));
 			}
 		} else if (from != Kind::VARIANT) {
 			return false;

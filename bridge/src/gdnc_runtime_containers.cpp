@@ -25,6 +25,79 @@ static bool packed_get_value(const Variant &p_base, int64_t p_index, Variant &r_
 	return true;
 }
 
+int64_t array_find(const Variant &p_array, const Variant &p_value) {
+	if (array_read_only_offset < 0) {
+		return ARRAY_FIND_ENGINE;
+	}
+	const Variant::Type type = type_of(p_value);
+	int32_t typed;
+	std::memcpy(&typed, reinterpret_cast<const uint8_t *>(&container_refcount(p_array)) + array_typed_offset, sizeof(typed));
+	if (typed != Variant::NIL && (typed != type || type == Variant::OBJECT)) {
+		return ARRAY_FIND_ENGINE;
+	}
+	const Variant *elements = array_data(p_array);
+	const int64_t size = array_size(p_array);
+	const auto search = [&](const auto &p_equals) {
+		for (int64_t i = 0; i < size; i++) {
+			if (p_equals(elements[i])) {
+				return i;
+			}
+		}
+		return int64_t(-1);
+	};
+	const auto search_bytes = [&](size_t p_bytes) {
+		const uint8_t *value = reinterpret_cast<const uint8_t *>(p_value._native_ptr()) + 8;
+		return search([=](const Variant &p_element) {
+			return type_of(p_element) == type && std::memcmp(reinterpret_cast<const uint8_t *>(p_element._native_ptr()) + 8, value, p_bytes) == 0;
+		});
+	};
+	switch (type) {
+		case Variant::NIL:
+			return search([](const Variant &p_element) { return type_of(p_element) == Variant::NIL; });
+		case Variant::BOOL:
+			return search_bytes(sizeof(bool));
+		case Variant::INT:
+			return search_bytes(sizeof(int64_t));
+		case Variant::VECTOR2I:
+			return search_bytes(sizeof(Vector2i));
+		case Variant::VECTOR3I:
+			return search_bytes(sizeof(Vector3i));
+		case Variant::VECTOR4I:
+			return search_bytes(sizeof(Vector4i));
+		case Variant::RECT2I:
+			return search_bytes(sizeof(Rect2i));
+		case Variant::FLOAT: {
+			// hash_compare() finds a NaN equal to a NaN.
+			const double value = number_of(p_value);
+			return search([=](const Variant &p_element) {
+				if (type_of(p_element) != Variant::FLOAT) {
+					return false;
+				}
+				const double element = number_of(p_element);
+				return element == value || (element != element && value != value);
+			});
+		}
+		case Variant::STRING: {
+			const String &value = *internal_pointer<String>(p_value);
+			return search([&](const Variant &p_element) {
+				return type_of(p_element) == Variant::STRING ? same_string(*internal_pointer<String>(p_element), value) :
+															   type_of(p_element) == Variant::STRING_NAME && same_name_text(*internal_pointer<StringName>(p_element), value);
+			});
+		}
+		case Variant::STRING_NAME: {
+			const StringName &value = *internal_pointer<StringName>(p_value);
+			return search([&](const Variant &p_element) {
+				return type_of(p_element) == Variant::STRING_NAME ? same_name(*internal_pointer<StringName>(p_element), value) :
+																	type_of(p_element) == Variant::STRING && same_name_text(value, *internal_pointer<String>(p_element));
+			});
+		}
+		case Variant::OBJECT:
+			return search([&](const Variant &p_element) { return type_of(p_element) == Variant::OBJECT && objects_equal(true, p_element, p_value); });
+		default:
+			return ARRAY_FIND_ENGINE;
+	}
+}
+
 bool packed_string_get(const Variant &p_array, int64_t p_index, Variant &r_ret) {
 	if (packed_data_offset < 0) {
 		return get_indexed_engine(p_array, p_index, r_ret);

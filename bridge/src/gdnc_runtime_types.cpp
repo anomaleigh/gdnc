@@ -386,6 +386,9 @@ void proof_failed(const char *p_what) {
 
 void report_mistyped_variable(Variant::Type p_expected, Variant::Type p_actual) {
 #ifdef DEBUG_ENABLED
+	if (is_packed_array(p_expected) && p_actual == Variant::ARRAY) {
+		return; // Godot's own (ScriptEmitter::may_hold_array()): what the interpreter reads here is no value either.
+	}
 	ERR_PRINT(vformat("GDNC: a variable typed %s held %s; this is a GDNC bug, please report it.", Variant::get_type_name(p_expected), Variant::get_type_name(p_actual)));
 #endif
 }

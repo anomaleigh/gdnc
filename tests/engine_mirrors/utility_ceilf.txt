@@ -1,0 +1,3 @@
+double VariantUtilityFunctions::ceilf(double p_x) {
+	return Math::ceil(p_x);
+}

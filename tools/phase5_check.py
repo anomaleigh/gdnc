@@ -30,6 +30,8 @@ export presets, and the development toolchain bundle
   (It cannot be run here.)
 - stop-file: a build stopped mid-compile (the editor's Cancel) leaves no
   library, lock or broken object behind.
+- cancel-by-key (--window only): Escape in the progress window cancels a Run
+  Compiled that a click started;
 - cancel: a compiler that does not stop after Cancel is ended, and the
   export fails as cancelled; the editor names itself as the compiler's
   --parent-pid.
@@ -147,9 +149,9 @@ binary_format/architecture="{arch}"
 """
 
 
-def setup(with_linux):
+def setup(with_linux, targets=zig_build.TARGETS):
     """The bundle, and the project copy with its presets and an editor library carrying the plugin."""
-    toolchain = package(link_zig=True, targets=list(zig_build.TARGETS))
+    toolchain = package(link_zig=True, targets=list(targets))
     shutil.rmtree(WORK, ignore_errors=True)
     shutil.copytree(PHASE3, PROJECT, ignore=shutil.ignore_patterns("build", ".godot", "*.dylib", "*.dSYM", "export_presets.cfg"))
     linux = ""
@@ -815,6 +817,93 @@ def check_run_compiled_button(toolchain, main_scene=True):
     print("PASS run-compiled-button")
 
 
+CANCEL_BY_KEY = """@tool
+extends EditorPlugin
+# For tools/phase5_check.py --window: clicks GDNC's Run Compiled button with
+# an input event, as a person does, and presses Escape while it compiles.
+
+var thread := Thread.new()
+
+
+func _enter_tree() -> void:
+	_click.call_deferred()
+
+
+func _click() -> void:
+	await get_tree().create_timer(2.0).timeout
+	var button := _find(EditorInterface.get_base_control())
+	thread.start(_escape)
+	for down: bool in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.position = button.get_global_rect().get_center()
+		click.global_position = click.position
+		click.pressed = down
+		click.window_id = DisplayServer.MAIN_WINDOW_ID
+		Input.parse_input_event(click)
+	Input.flush_buffered_events()
+	thread.wait_to_finish()
+	await get_tree().create_timer(0.5).timeout
+	get_tree().quit()
+
+
+# The main thread is inside the click until the compile ends.
+func _escape() -> void:
+	OS.delay_msec(3000)
+	print("cancel-by-key: Escape")
+	for down: bool in [true, false]:
+		var key := InputEventKey.new()
+		key.keycode = KEY_ESCAPE
+		key.pressed = down
+		key.window_id = DisplayServer.MAIN_WINDOW_ID
+		Input.parse_input_event(key)
+
+
+func _find(node: Node) -> Button:
+	if node is Button and node.tooltip_text.begins_with("Run Compiled (GDNC)"):
+		return node
+	for child in node.get_children():
+		var found := _find(child)
+		if found != null:
+			return found
+	return null
+"""
+
+
+def check_cancel_by_key(toolchain):
+    """Escape in the progress window cancels a Run Compiled that a click
+    started: Godot delivers no input event while it delivers another, so
+    nothing pressed reached the window. It opens an editor window (--window):
+    headless, the work has no window and nothing to cancel it. The button is
+    read the same way, but from where the mouse is: try it by hand. `gdnc`
+    is a stand-in that ends only when asked to."""
+    waiting = WORK / "waiting"
+    waiting.mkdir()
+    for entry in toolchain.iterdir():
+        if entry.name != "gdnc":
+            (waiting / entry.name).symlink_to(entry)
+    gdnc = waiting / "gdnc"
+    gdnc.write_text(f"#!/bin/sh\nfor i in $(seq 300); do [ -e '{PROJECT}/.godot/gdnc/build.stop' ] && exit 1; sleep 0.1; done\nexit 2\n")
+    gdnc.chmod(0o755)
+    plugin = PROJECT / "addons" / "cancel_by_key"
+    settings = PROJECT / "project.godot"
+    original = settings.read_text()
+    plugin.mkdir(parents=True, exist_ok=True)
+    (plugin / "plugin.cfg").write_text('[plugin]\n\nname="Cancel by key"\ndescription="For tools/phase5_check.py."\nauthor="GDNC"\nversion="1"\nscript="plugin.gd"\n')
+    (plugin / "plugin.gd").write_text(CANCEL_BY_KEY)
+    settings.write_text(original.replace('enabled=PackedStringArray("res://addons/export_witness/plugin.cfg")',
+                                         'enabled=PackedStringArray("res://addons/export_witness/plugin.cfg", "res://addons/cancel_by_key/plugin.cfg")'))
+    try:
+        result = subprocess.run([GODOT, "--editor", "--path", str(PROJECT)], capture_output=True, text=True, timeout=120, env=dict(os.environ, GDNC_TOOLCHAIN=str(waiting)))
+    finally:
+        settings.write_text(original)
+        shutil.rmtree(plugin)
+    output = result.stdout + result.stderr
+    if "cancel-by-key: Escape" not in output or "GDNC: Run Compiled cancelled." not in output:
+        raise CheckFailed(f"cancel-by-key: Escape did not cancel Run Compiled (exit code {result.returncode})\n{output[-3000:]}")
+    print("PASS cancel-by-key")
+
+
 def check_stop_file(toolchain):
     """`gdnc build --stop-file`, which the progress window's Cancel uses:
     the file made once compiling has begun stops the build, failing, with no
@@ -1059,8 +1148,12 @@ def check_windows(toolchain):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--skip-linux", action="store_true", help="skip the Docker runs")
+    parser.add_argument("--window", action="store_true", help="only cancel-by-key, which opens an editor window for a few seconds")
     args = parser.parse_args()
     try:
+        if args.window:
+            check_cancel_by_key(setup(with_linux=False, targets=["macos-arm64"]))
+            return 0
         toolchain = setup(with_linux=not args.skip_linux)
         check_download(toolchain)
         check_missing_runtime(toolchain)

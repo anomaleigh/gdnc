@@ -8,8 +8,10 @@
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/font.hpp>
 #include <godot_cpp/classes/gd_extension_manager.hpp>
+#include <godot_cpp/classes/input.hpp>
 #include <godot_cpp/classes/input_event_key.hpp>
 #include <godot_cpp/classes/input_event_mouse_button.hpp>
+#include <godot_cpp/classes/input_map.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
@@ -64,17 +66,27 @@ static void cancel() {
 	}
 }
 
-// The window's input (Window's window_input signal, emitted as the events
-// arrive: DisplayServer::process_events()).
-static void window_input(const Ref<InputEvent> &p_event) {
-	const Ref<InputEventMouseButton> click = p_event;
-	if (click.is_valid() && click->is_pressed() && click->get_button_index() == MOUSE_BUTTON_LEFT && cancel_button.has_point(click->get_position())) {
-		cancel();
+// Whether p_event was pressed since the last call with this p_action, which
+// it is made the InputMap action of. Not by the window's own input signals:
+// an export or Run Compiled runs inside the click that started it, and on
+// Windows and macOS Godot delivers no event while it delivers another
+// (_dispatch_input_event()); Input notes each before that. An action counts
+// as just pressed for the rest of the frame, which lasts as long as the work
+// does, so each press takes a new action.
+static bool pressed(StringName &p_action, const Ref<InputEvent> &p_event) {
+	static int64_t made = 0;
+	InputMap *map = InputMap::get_singleton();
+	const bool first = p_action.is_empty();
+	if (!first && !Input::get_singleton()->is_action_just_pressed(p_action)) {
+		return false;
 	}
-	const Ref<InputEventKey> key = p_event;
-	if (key.is_valid() && key->is_pressed() && key->get_keycode() == KEY_ESCAPE) {
-		cancel();
+	if (!first) {
+		map->erase_action(p_action);
 	}
+	p_action = vformat("gdnc_progress_%d", ++made);
+	map->add_action(p_action);
+	map->action_add_event(p_action, p_event);
+	return !first;
 }
 
 void set_background_progress() {
@@ -236,7 +248,6 @@ bool run_with_progress(const String &p_title, const std::function<void()> &p_wor
 	window->set_title("GDNC");
 	window->set_flag(Window::FLAG_RESIZE_DISABLED, true);
 	window->set_flag(Window::FLAG_BORDERLESS, true); // As ProgressDialog: no close or minimise button.
-	window->connect("window_input", callable_mp_static(&window_input));
 	window->set_transient(true);
 	window->set_exclusive(true);
 	// The export dialog or its file picker may already be exclusive. Make
@@ -264,12 +275,33 @@ bool run_with_progress(const String &p_title, const std::function<void()> &p_wor
 	thread.instantiate();
 	const uint64_t start = time->get_ticks_msec();
 	thread->start(callable_mp_static(&run_work));
+	Ref<InputEventMouseButton> left;
+	left.instantiate();
+	left->set_button_index(MOUSE_BUTTON_LEFT);
+	left->set_device(-1); // Any: the click of a tap is not the mouse's.
+	Ref<InputEventKey> escape;
+	escape.instantiate();
+	escape->set_keycode(KEY_ESCAPE);
+	StringName click;
+	StringName key;
+	pressed(click, left);
+	pressed(key, escape);
 	while (!work_done) {
-		DisplayServer::get_singleton()->process_events();
 		draw(item, Vector2(window->get_size()), base, p_title, time->get_ticks_msec() - start);
 		rs->force_draw();
-		os->delay_msec(50);
+		for (int i = 0; i < 5 && !work_done; i++) { // Often, so that the mouse is still where it clicked.
+			DisplayServer::get_singleton()->process_events();
+			if (pressed(click, left) && cancel_button.has_point(window->get_mouse_position())) {
+				cancel();
+			}
+			if (pressed(key, escape)) {
+				cancel();
+			}
+			os->delay_msec(10);
+		}
 	}
+	InputMap::get_singleton()->erase_action(click);
+	InputMap::get_singleton()->erase_action(key);
 	thread->wait_to_finish();
 	work = nullptr;
 	on_cancel = nullptr;

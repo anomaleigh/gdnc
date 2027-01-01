@@ -879,10 +879,8 @@ void find_lookup_layout(GDExtensionObjectPtr p_object, const void *p_script_inst
 		found = instance_head_at(p_object, script_instance_offset) == engine_instance_data(p_object) && pointer_at(plain->_owner, script_instance_offset) == nullptr && engine_instance_data(plain->_owner) == nullptr;
 	}
 	if (found) {
-		instance_lookup.script_instance_offset.store(script_instance_offset, std::memory_order_release);
-	}
-	if (found) {
 		find_callback_layout(refcount_offset);
+		instance_lookup.script_instance_offset.store(script_instance_offset, std::memory_order_release);
 	}
 	lookup_layout.store(found ? LAYOUT_NATIVE : LAYOUT_ENGINE, std::memory_order_release);
 	instance_lookup.callbacks_native.store(found && instance_lookup.bindings_offset >= 0, std::memory_order_release);

@@ -345,6 +345,16 @@ inline bool array_has(godot::Variant::Type p_type, const T &p_value, const godot
 	return found;
 }
 
+// Array::find(p_value) and, where that is not -1, Array::has(p_value): the
+// index of the first element equal to `p_value`, or -1. Read natively where
+// typed.validate() passes the value through (an untyped Array, or one typed
+// with the value's type, not a class) and hash_compare() is simple for its
+// type: null, bool, int, float, String, StringName, the integer vectors and
+// Rect2i, and an object in an untyped Array. ARRAY_FIND_ENGINE for anything
+// else, which the engine must search (it may convert the value or refuse it).
+inline constexpr int64_t ARRAY_FIND_ENGINE = -2;
+int64_t array_find(const godot::Variant &p_array, const godot::Variant &p_value);
+
 // Whether `p_size` numbers at `p_data` hold `p_value` (Vector::find(); a NaN
 // equals none). 64 bytes at a time are compared without a branch between
 // them, which the compiler does in a few vector instructions.

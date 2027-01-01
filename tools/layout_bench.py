@@ -433,6 +433,26 @@ def branch_target(operands):
     return int(found[-1], 16) if found else None
 
 
+PRINT_ERROR = "godot::_err_print_error(char const*, char const*, int, char const*, bool, bool)"
+
+
+def found_name(operands):
+    """The function a normalised branch reaches outside its own, or None."""
+    match = re.search(r"<(.+)\+0x[0-9a-f]+>$", operands)
+    return match.group(1) if match else None
+
+
+def mask_line_number(lines):
+    """Masks the source line (w2) passed to the _err_print_error() call that
+    follows ``lines``: it moves with any edit above it in the file."""
+    for i in range(len(lines) - 1, -1, -1):
+        if BRANCH.match(lines[i].split(" ")[0]):
+            return
+        if re.match(r"mov w2, #", lines[i]):
+            lines[i] = "mov w2, @line"
+            return
+
+
 def normalise(function, owner):
     """Instructions of ``function`` with addresses made symbolic: a branch
     within the function becomes the index of its target instruction, one
@@ -461,8 +481,14 @@ def normalise(function, owner):
                 if found is None:
                     raise Invalid(f"unresolved branch target {target:#x} at {address:#x}: {mnemonic} {operands}")
                 operands = re.sub(r"0x[0-9a-f]+$", f"<{found[0]}+{found[1]:#x}>", operands)
+            if found_name(operands) == PRINT_ERROR:
+                mask_line_number(lines)
         elif mnemonic == "adrp":
             operands = re.sub(r"0x[0-9a-f]+$", "@page", operands)
+        elif mnemonic == "adr":  # A jump table's base, or data nearby.
+            target = branch_target(operands)
+            found = None if target in index else owner(target)
+            operands = re.sub(r"0x[0-9a-f]+$", f"L{index[target]}" if target in index else f"<{found[0]}+{found[1]:#x}>" if found else "@data", operands)
         if written:
             paged.discard(written)
             if mnemonic == "adrp":
@@ -504,6 +530,55 @@ def compare_code(before, after, out_dir):
         safe = re.sub(r"[^\w.-]", "_", name)[:120]
         (out_dir / f"{safe}.diff").write_text("\n".join(difflib.unified_diff(code_a, code_b, "before", "after", lineterm="")) + "\n")
     return result
+
+
+def canonical(text):
+    """``text`` without the numbers of a script's constants (name_12(), string_3()):
+    one constant more or fewer renumbers the rest."""
+    return re.sub(r"(::\(anonymous namespace\)::[a-z_]+?)_\d+", r"\1", text)
+
+
+def shapes(functions):
+    """{canonical name: {instructions}} of a build's functions, without what
+    moves when only data does: offsets into memory and constants' numbers."""
+    owner = owner_lookup(functions)
+    result = {}
+    for name, function in functions.items():
+        lines = tuple(re.sub(r"\[(\w+)(?:, (?:#-?0x[0-9a-f]+|@pageoff))?\]", r"[\1]", canonical(line)) for line in normalise(function, owner))
+        result.setdefault(canonical(name), set()).add(lines)
+    return result
+
+
+def cases_with_changed_code(before, after, cases, out_dir):
+    """(changed cases, other changed functions) of two builds' code tables.
+    ``cases`` gives each case's GDScript functions, {case: [name]}. A
+    case is changed when its generated functions, or any function they reach
+    by direct calls, differ (shapes()), or none is found. Functions reached only
+    through a pointer (a callable, a method the engine calls) cannot be
+    followed: the changed ones no case reaches are returned to be shown.
+    Writes each changed function's diff in ``out_dir``."""
+    import difflib
+    before, after = shapes(before), shapes(after)
+    changed = {name for name in {*before, *after} if before.get(name) != after.get(name)}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name in changed:
+        a, b = ([line for lines in sorted(side.get(name, ())) for line in lines] for side in (before, after))
+        (out_dir / f"{re.sub(r'[^\w.-]', '_', name)[:120]}.diff").write_text("\n".join(difflib.unified_diff(a, b, "before", "after", lineterm="")) + "\n")
+    calls = {name: {found_name(line) for lines in bodies for line in lines} - {None} for name, bodies in after.items()}
+    cases_changed, reached = set(), set()
+    for case, names in cases.items():
+        wanted = re.compile(rf"fn\d+_({'|'.join(map(re.escape, names))})(_native|_body)?")
+        seen = {name for name in after if wanted.fullmatch(script_of(name)[1])}
+        todo = list(seen)
+        while todo:
+            for callee in calls.get(todo.pop(), ()):
+                if callee not in seen:
+                    seen.add(callee)
+                    todo.append(callee)
+        reached |= seen
+        if not seen or seen & changed:
+            cases_changed.add(case)
+    return cases_changed, sorted(changed - reached)
 
 
 def placement(functions, cases):
@@ -988,6 +1063,24 @@ def self_test():
         return normalise(function(0x4000, lines + [("ret", "")]), owners())
     assert paged(0x10) == paged(0x5c0), "page offsets of moved data must compare equal"
     assert paged(0x10, True) != paged(0x18, True), "an offset from a register no longer holding a page must differ"
+    # A jump table's base inside the function moves with it, and so does the
+    # line number of an error message; another constant is a change.
+    def table(start, line, other=1):
+        f = function(start, [("adr", f"x9, {start + 8:#x}"), ("mov", f"w3, #{other:#x}"), ("mov", f"w2, #{line:#x}"), ("bl", "0x1000"), ("ret", "")])
+        return normalise(f, owners((PRINT_ERROR, callee_a), ("f", f)))
+    assert table(0x4000, 10) == table(0x5000, 11) and table(0x4000, 10) != table(0x4000, 10, 2)
+    # A case is changed by its own code or a function it reaches, not by
+    # others, moved data or renumbered constants.
+    def build(helper, stray, number=1, offset=0x10):
+        script = "gdnc_script_1::"
+        return {"help": function(0x1000, [("mov", f"w0, #{helper}"), ("ret", "")]), "stray": function(0x2000, [("mov", f"w0, #{stray}"), ("ret", "")]),
+                f"{script}(anonymous namespace)::name_{number}()": function(0x2800, [("ret", "")]),
+                f"{script}fn1_one_native(int)": function(0x3000, [("bl", "0x1000"), ("ret", "")]),
+                f"{script}fn2_two(int)": function(0x4000, [("bl", "0x2800"), ("ldr", f"x0, [x20, #{offset:#x}]"), ("ret", "")])}
+    with tempfile.TemporaryDirectory() as folder:
+        cases = {name: [name] for name in ("one", "two", "none")}
+        assert cases_with_changed_code(build(1, 1), build(2, 2), cases, Path(folder)) == ({"one", "none"}, ["stray"])
+        assert cases_with_changed_code(build(1, 1), build(1, 1, 7, 0x20), cases, Path(folder)) == ({"none"}, [])
     loops = loop_heads(a["insns"], a["start"], a["start"] + a["size"])
     assert loops == [(0x4004, 0x4010)], loops
     print("PASS self-test")

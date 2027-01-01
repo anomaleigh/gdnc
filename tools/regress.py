@@ -99,7 +99,9 @@ def run_captured(command, timeout):
 
 
 def check(name, *args):
-    return [PYTHON, str(REPO / "tools" / f"{name}.py"), *args]
+    # A failure seen once may not come again, so its log must say what differed.
+    diff = ["--diff"] if name == "conformance" else []
+    return [PYTHON, str(REPO / "tools" / f"{name}.py"), *args, *diff]
 
 
 def testbed_steps(project):
@@ -197,6 +199,7 @@ STEPS = [
     ("debug", "full", check("debug_check")),
     ("debugger", "full", check("debugger_check")),
     ("tour", "full", check("tour_check")),
+    ("property_sites", "full", check("property_sites_check")),
     ("linux", "full", check("linux_check")),
     ("feature_map", "full", check("feature_map")),
     ("conformance_strip", "full", check("conformance", "--strip-names")),
