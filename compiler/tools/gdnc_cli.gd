@@ -695,7 +695,7 @@ func _build_in_cache(compiler: Object, cache: String, target: String, config: St
 		return 1
 	var texts := {}
 	for file: String in DirAccess.get_files_at(emit_dir):
-		texts[file] = FileAccess.get_file_as_string(emit_dir.path_join(file))
+		texts[file] = _digest(FileAccess.get_file_as_string(emit_dir.path_join(file)))
 
 	DirAccess.make_dir_recursive_absolute(out.get_base_dir())
 	# zig keeps a copy of everything it compiles and links in its cache (by
@@ -763,7 +763,7 @@ func _build_config(config: String) -> String:
 	return config if _web_template.is_empty() else "linked"
 
 
-## Compiles the generated code in `emit_dir` (`texts`: its files' contents)
+## Compiles the generated code in `emit_dir` (`texts`: its files' _digest()s)
 ## for the single target `slice` with its manifest entry `flags`, and links
 ## it with the slice's runtime into `out`, with symbol files in `symbols` if
 ## not "". Returns [files compiled, files], or [] after printing the error.
@@ -1332,8 +1332,19 @@ func _run_parallel(program: String, jobs: Array[PackedStringArray]) -> String:
 	return str(state["failure"])
 
 
+## What stands for a generated file's `text` while it is built: its SHA-256 and
+## its includes of generated headers. The texts of a large project are gigabytes.
+func _digest(text: String) -> String:
+	var digest := text.sha256_text()
+	var at := text.find(GENERATED_INCLUDE)
+	while at != -1:
+		digest += "\n" + text.substr(at, text.find("\n", at) - at)
+		at = text.find(GENERATED_INCLUDE, at + 1)
+	return digest
+
+
 ## The generated headers `file` includes, directly or through other generated
-## headers, sorted: `texts` holds every generated file's text by name.
+## headers, sorted: `texts` holds every generated file's _digest() by name.
 func _generated_includes(file: String, texts: Dictionary) -> PackedStringArray:
 	var found := PackedStringArray()
 	var pending := [file]
