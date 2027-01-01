@@ -80,7 +80,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import godot_version  # noqa: E402
 import test_targets  # noqa: E402
 import zig_build  # noqa: E402
-from spike1_check import CLI, GDNC, GODOT, CheckFailed, game_lines, import_project, prune_scons_cache  # noqa: E402
+from spike1_check import CLI, GDNC, CheckFailed, game_lines, import_project, prune_scons_cache  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 TESTS = REPO / "thirdparty" / "godot" / "modules" / "gdscript" / "tests" / "scripts"
