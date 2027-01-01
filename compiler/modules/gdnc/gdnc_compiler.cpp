@@ -14,6 +14,7 @@
 #include "core/config/project_settings.h"
 #include "core/core_globals.h"
 #include "core/extension/gdextension.h"
+#include "core/io/compression.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/pck_packer.h"
@@ -1251,6 +1252,31 @@ String write_builtin_overlay(const PackedStringArray &p_paths) {
 	return String();
 }
 
+// The text of a generated file, as emit_cpp() keeps it until all are written:
+// in UTF-8 and compressed, about a twentieth of the String.
+struct GeneratedText {
+	Vector<uint8_t> packed;
+	int64_t size = 0; // Unpacked.
+
+	explicit GeneratedText(const String &p_text) {
+		const CharString text = p_text.utf8();
+		size = text.length();
+		// Not Zstandard: a project's settings can make it very slow.
+		packed.resize(Compression::get_max_compressed_buffer_size(size, Compression::MODE_FASTLZ));
+		packed.resize(Compression::compress(packed.ptrw(), (const uint8_t *)text.get_data(), size, Compression::MODE_FASTLZ));
+	}
+
+	// Empty if it cannot be unpacked.
+	Vector<uint8_t> unpack() const {
+		Vector<uint8_t> text;
+		text.resize(size);
+		if (Compression::decompress(text.ptrw(), size, packed.ptr(), packed.size(), Compression::MODE_FASTLZ) != size) {
+			text.clear();
+		}
+		return text;
+	}
+};
+
 } // namespace
 
 // Whether the project turns on always_track_call_stacks, on its own or with
@@ -1329,9 +1355,10 @@ String GDNCCompiler::emit_cpp(const PackedStringArray &p_paths, const String &p_
 	}
 
 	// Pass 2: emit everything in memory first, so a failure writes nothing.
-	// Each class gives a .cpp and a .h (what other scripts may use of it).
+	// Each class gives a .cpp and a .h (what other scripts may use of it),
+	// kept compressed: a large project's are gigabytes.
 	Vector<String> files;
-	Vector<String> contents;
+	Vector<GeneratedText> contents;
 	for (int i = 0; i < project.classes.size(); i++) {
 		if (i < paths.size() && !errors[i].is_empty()) {
 			continue;
@@ -1349,9 +1376,9 @@ String GDNCCompiler::emit_cpp(const PackedStringArray &p_paths, const String &p_
 			continue;
 		}
 		files.push_back(vformat("script_%d.cpp", project.ids[i]));
-		contents.push_back(cpp);
+		contents.push_back(GeneratedText(cpp));
 		files.push_back(vformat("script_%d.h", project.ids[i]));
-		contents.push_back(header);
+		contents.push_back(GeneratedText(header));
 	}
 	PackedStringArray reported;
 	for (const String &error : errors) {
@@ -1363,7 +1390,7 @@ String GDNCCompiler::emit_cpp(const PackedStringArray &p_paths, const String &p_
 		return String("\n").join(reported);
 	}
 	files.push_back("register.cpp");
-	contents.push_back(gdnc::Emitter::emit_register(project));
+	contents.push_back(GeneratedText(gdnc::Emitter::emit_register(project)));
 
 	if (DirAccess::make_dir_recursive_absolute(p_out_dir) != OK) {
 		return vformat("gdnc: cannot create %s", p_out_dir);
@@ -1392,12 +1419,12 @@ String GDNCCompiler::emit_cpp(const PackedStringArray &p_paths, const String &p_
 		if (out.is_null()) {
 			return vformat("gdnc: cannot write %s", file);
 		}
-		const CharString text = contents[i].utf8();
-		out->store_buffer((const uint8_t *)text.get_data(), text.length());
+		const Vector<uint8_t> text = contents[i].unpack();
+		out->store_buffer(text.ptr(), text.size());
 		out.unref();
 		// Written out at the close, which reports nothing: a full disk leaves
 		// the file short, and code cut short may still compile.
-		if (FileAccess::get_file_as_bytes(file).size() != text.length()) {
+		if (FileAccess::get_file_as_bytes(file).size() != contents[i].size) {
 			return vformat("gdnc: cannot write %s", file);
 		}
 	}
