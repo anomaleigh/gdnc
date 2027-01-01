@@ -698,15 +698,22 @@ bool is_preloaded_resource(const Ref<Resource> &p_resource) {
 
 // Forgets every analysis of `p_paths` still held: scripts that name
 // themselves, or each other in a circle, hold each other's for good
-// (GDScriptParserRef). The next one is made afresh.
+// (GDScriptParserRef). The next one is made afresh. All are taken first:
+// remove_parser() also removes those of the scripts that use it, which
+// has_parser() then no longer finds, and only clear() frees a circle.
 void drop_analyses(const PackedStringArray &p_paths) {
+	Vector<Ref<GDScriptParserRef>> held;
 	for (const String &path : p_paths) {
 		if (GDScriptCache::has_parser(path)) {
 			Error err;
-			const Ref<GDScriptParserRef> held = GDScriptCache::get_parser(path, GDScriptParserRef::EMPTY, err);
-			GDScriptCache::remove_parser(path);
-			held->clear();
+			held.push_back(GDScriptCache::get_parser(path, GDScriptParserRef::EMPTY, err));
 		}
+	}
+	for (const Ref<GDScriptParserRef> &analysis : held) {
+		GDScriptCache::remove_parser(analysis->get_path());
+	}
+	for (const Ref<GDScriptParserRef> &analysis : held) {
+		analysis->clear();
 	}
 }
 

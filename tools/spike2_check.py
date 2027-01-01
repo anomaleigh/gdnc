@@ -39,6 +39,7 @@ ERRORS = IR_GOLDEN / "errors"
 FEATURES = IR_GOLDEN / "features"
 AUTOLOAD = IR_GOLDEN / "autoload"
 CACHE = IR_GOLDEN / "cache"
+ANALYSES = IR_GOLDEN / "analyses"
 
 # Ops that tests/ir/features/features.gd must exercise, so the recorder is
 # proven on the wider language, not only on the Spike 1 scripts.
@@ -253,6 +254,15 @@ def check_autoload_dependency():
     print("PASS autoload-dependency")
 
 
+def check_analyses_freed(temp):
+    """The analyses of scripts that name each other are freed: as many objects are left each time."""
+    result = run([str(GDNC), "--headless", "--path", str(ANALYSES), "--script", "res://count.gd", "--", str(Path(temp) / "out" / "analyses")])
+    left = re.findall(r"^objects left: (.*)$", result.stdout, re.M)
+    if len(left) != 3 or not left[0].isdigit() or len(set(left)) != 1:
+        raise CheckFailed(f"analyses: objects left after each emit: {left}\n{result.stderr}")
+    print("PASS analyses-freed")
+
+
 def check_memory(temp):
     """Whole projects compile with the system's memory checks on."""
     tour = shutil.copytree(REPO / "tests" / "projects" / "tour", Path(temp) / "tour", ignore=shutil.ignore_patterns("bin", ".godot", "build"))
@@ -288,6 +298,7 @@ def main():
             check_format()
             check_features()
             check_autoload_dependency()
+            check_analyses_freed(temp)
             if sys.platform in memory_check.CHECKS:
                 check_memory(temp)
     except CheckFailed as failure:
