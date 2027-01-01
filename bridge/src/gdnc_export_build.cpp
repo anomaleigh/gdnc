@@ -137,13 +137,12 @@ void compile_scripts(ExportContext &p_context) {
 	if (!p_context.error.is_empty()) {
 		return;
 	}
-	const String fingerprint = key_fingerprint(p_context.key);
 	// Symbol files, keyed by the build's fingerprint, stay in the project
 	// (.godot/ is never exported): `gdnc symbolize` reads them to turn this
 	// build's crash backtraces into .gd lines (docs/debugging.md). An export
 	// of several architectures keeps a folder per target in it.
 	const String root = ProjectSettings::get_singleton()->globalize_path("res://.godot/gdnc/symbols");
-	const String symbols = root.path_join(fingerprint);
+	const String symbols = root.path_join(p_context.fingerprint);
 	// Until the builds are done: no other editor changes the toolchain meanwhile.
 	const ToolchainLock lock;
 	set_progress("Getting the GDNC toolchain");
@@ -153,11 +152,11 @@ void compile_scripts(ExportContext &p_context) {
 	}
 	for (int64_t i = 0; i < p_context.targets.size(); i++) {
 		const String &target = p_context.targets[i];
-		UtilityFunctions::print("GDNC: compiling scripts for ", target, " (", p_context.config, "), build key ", fingerprint);
+		UtilityFunctions::print("GDNC: compiling scripts for ", target, " (", p_context.config, "), build key ", p_context.fingerprint);
 		set_progress("Compiling scripts...");
 		const String target_symbols = p_context.targets.size() == 1 ? symbols : symbols.path_join(target);
 		const uint64_t start = Time::get_singleton()->get_ticks_msec();
-		if (!build_library(toolchain, target, p_context.config, p_context.key, target_symbols, p_context.build_options, libraries[i], p_context.error)) {
+		if (!build_library(toolchain, target, p_context.config, p_context.key, p_context.fingerprint, target_symbols, p_context.build_options, libraries[i], p_context.error)) {
 			return;
 		}
 		UtilityFunctions::print(vformat("GDNC: compiled scripts for %s in %.1f s", target, (Time::get_singleton()->get_ticks_msec() - start) / 1000.0));

@@ -70,18 +70,21 @@ default; the others are below. With it on, the export:
 Internally the export builds the library when it starts
 (`bridge/src/gdnc_export_build.h`) and leaves the `.gd` files out as it
 goes. Each export also generates
-a fresh 32-byte key, which is compiled into the game library (requirements.md
-§7). **Protect Strings** (below) uses it. The export log
-shows only its fingerprint (`build key 1a2b3c4d`), which a game run with
-`--verbose` prints too, so you can match a build to its export.
+a fresh 32-byte key, unless `GDNC_BUILD_KEY` gives one (below), which is
+compiled into the game library (requirements.md §7). **Protect Strings**
+(below) uses it. The export log never shows the key, only the build's
+fingerprint (`build key 1a2b3c4d`): it is new for each export, and a game run
+with `--verbose` prints it too, so you can match a build to its export.
 
 With **Protect Strings** on, a new key changes nearly every script's code, so
-each export compiles nearly all of them again. To compile only what changed,
-keep one key (64 hex digits, private) in the environment variable
-`GDNC_BUILD_KEY`. Exports with the same key also have the same fingerprint, and
-the symbol files of the later one replace the earlier one's: give each platform
-its own key, and copy the symbol files of a build that ships. A constant that
-changes between two such exports is hidden with the same keystream in both.
+each export compiles nearly all of them again. To compile only the scripts that
+changed, and those whose code depends on them, keep one key (64 hex digits) in
+the environment variable `GDNC_BUILD_KEY`. Empty, it means a new random key;
+any other value that is no such key fails the export. With **Compile Scripts**
+off it is not read. Keep the key private: it also stands in `.godot/gdnc` and
+on the compiler's command line. Two exports with the same key hide a script's
+constants with the same keystreams, so whoever has both can learn about the
+constants that changed, or that an added one moved, without the key.
 
 If a script cannot be compiled, the export fails and its log lists the
 compiler's errors (`res://file.gd:line: ...`). The library from an earlier

@@ -47,7 +47,9 @@
 #                        devices and simulators; <config> is
 #                        template_debug or template_release. --key is the
 #                        export's per-build key, 32 bytes as 64 hex digits
-#                        (requirements.md §7). The toolchain defaults to the
+#                        (requirements.md §7), --fingerprint the 8 hex
+#                        digits that name the build in logs and symbol files
+#                        (default: from the key). The toolchain defaults to the
 #                        directory of this script. The export plugin runs
 #                        this command (build_library() in
 #                        bridge/src/gdnc_toolchain.cpp).
@@ -82,13 +84,14 @@
 #                        each frame in the GDNC library resolved to
 #                        `res://file.gd:line in function`, from the symbol
 #                        files `build --symbols` wrote. The files are found
-#                        by --symbols, else by the build key fingerprint in
+#                        by --symbols, else by the build's fingerprint in
 #                        the log (`--verbose` prints it), else by the ID of
 #                        the shipped library given as --library, else the
 #                        newest in res://.godot/gdnc/symbols/ is used.
 #
 #   Every emit also writes build_key.cpp, which defines the module's
-#   per-build key (bridge/src/class_info.h): the --key of build, or zeros.
+#   per-build key and fingerprint (bridge/src/class_info.h): the --key and
+#   --fingerprint of build, or zeros and theirs.
 #
 #   --strict makes the report's findings compile errors.
 #   --strip-names leaves out every name nothing looks up at run time, as
@@ -247,7 +250,7 @@ func _run(args: PackedStringArray) -> int:
 			if not error.is_empty():
 				printerr(error)
 				return 1
-			return _write_build_key(rest[0], "")
+			return _write_build_key(rest[0], "", _key_fingerprint(""))
 		"report":
 			if args.has("--names"):
 				var options := {}
@@ -363,6 +366,7 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 	var target := ""
 	var config := ""
 	var key := ""
+	var fingerprint := ""
 	var symbols := ""
 	var leave_out := ""
 	var emscripten := ""
@@ -374,7 +378,7 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 			i += 1
 			continue
 		match args[i]:
-			"--toolchain", "--target", "--config", "--key", "--symbols", "--leave-out", "--stop-file", "--parent-pid", "--emscripten", "--web-template":
+			"--toolchain", "--target", "--config", "--key", "--fingerprint", "--symbols", "--leave-out", "--stop-file", "--parent-pid", "--emscripten", "--web-template":
 				if i + 1 >= args.size():
 					printerr("gdnc: %s needs a value" % args[i])
 					return 1
@@ -385,6 +389,8 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 					target = value
 				elif args[i] == "--key":
 					key = value.to_lower()
+				elif args[i] == "--fingerprint":
+					fingerprint = value.to_lower()
 				elif args[i] == "--symbols":
 					symbols = value
 				elif args[i] == "--leave-out":
@@ -407,10 +413,15 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 				out = args[i]
 				i += 1
 	if target.is_empty() or config.is_empty() or out.is_empty():
-		printerr("gdnc: usage: build [--toolchain <dir>] --target <target> --config <config> [--key <hex>] [--symbols <dir>] [--keep-public-names] [--strip-names-aggressively] [--protect-strings] [--leave-out <file>] [--stop-file <file>] [--parent-pid <pid>] [--emscripten <dir>] [--web-template <zip>] <out>")
+		printerr("gdnc: usage: build [--toolchain <dir>] --target <target> --config <config> [--key <hex>] [--fingerprint <hex>] [--symbols <dir>] [--keep-public-names] [--strip-names-aggressively] [--protect-strings] [--leave-out <file>] [--stop-file <file>] [--parent-pid <pid>] [--emscripten <dir>] [--web-template <zip>] <out>")
 		return 1
 	if not key.is_empty() and (key.length() != 64 or not key.is_valid_hex_number()):
 		printerr("gdnc: --key must be 64 hex digits (32 bytes)")
+		return 1
+	if fingerprint.is_empty():
+		fingerprint = _key_fingerprint(key)
+	elif fingerprint.length() != 8 or fingerprint.hex_decode().size() != 4:
+		printerr("gdnc: --fingerprint must be 8 hex digits")
 		return 1
 	if not _web_template.is_empty() and (not target.begins_with("web-") or config != "template_release"):
 		printerr("gdnc: --web-template is for release builds for the web")
@@ -475,7 +486,7 @@ func _build(compiler: Object, args: PackedStringArray) -> int:
 	var cache := ProjectSettings.globalize_path("res://.godot/gdnc")
 	if not _lock_build(cache):
 		return 1
-	var result := _build_in_cache(compiler, cache, target, config, key, symbols, name_options, toolchain, zig, slices, targets, out, left_out)
+	var result := _build_in_cache(compiler, cache, target, config, key, fingerprint, symbols, name_options, toolchain, zig, slices, targets, out, left_out)
 	_unlock_build(cache)
 	return result
 
@@ -663,7 +674,7 @@ func _unlock_build(cache: String) -> void:
 
 ## _build() with the project's build lock held: generates the code into
 ## `cache` and builds `out`. Returns the exit code.
-func _build_in_cache(compiler: Object, cache: String, target: String, config: String, key: String, symbols: String, name_options: Dictionary, toolchain: String, zig: String, slices: Array, targets: Dictionary, out: String, left_out: PackedStringArray) -> int:
+func _build_in_cache(compiler: Object, cache: String, target: String, config: String, key: String, fingerprint: String, symbols: String, name_options: Dictionary, toolchain: String, zig: String, slices: Array, targets: Dictionary, out: String, left_out: PackedStringArray) -> int:
 	# Generated code: a fresh directory, so a deleted script leaves nothing behind.
 	var emit_dir := cache.path_join("emit")
 	_remove_files(emit_dir)
@@ -691,7 +702,7 @@ func _build_in_cache(compiler: Object, cache: String, target: String, config: St
 		if not left_out.is_empty():
 			printerr("gdnc: the export preset leaves out %d of the project's files, which the exported game cannot load, compiled or interpreted (docs/exporting.md)" % left_out.size())
 		return 1
-	if _stopped() or _write_build_key(emit_dir, key) != 0:
+	if _stopped() or _write_build_key(emit_dir, key, fingerprint) != 0:
 		return 1
 	var texts := {}
 	for file: String in DirAccess.get_files_at(emit_dir):
@@ -713,7 +724,7 @@ func _build_in_cache(compiler: Object, cache: String, target: String, config: St
 		stamp.close()
 	OS.set_environment("ZIG_GLOBAL_CACHE_DIR", zig_cache)
 	OS.set_environment("ZIG_LOCAL_CACHE_DIR", zig_cache)
-	var result := _build_slices(slices, target, config, targets, toolchain, zig, cache, emit_dir, texts, key, symbols, out)
+	var result := _build_slices(slices, target, config, targets, toolchain, zig, cache, emit_dir, texts, fingerprint, symbols, out)
 	OS.unset_environment("ZIG_GLOBAL_CACHE_DIR")
 	OS.unset_environment("ZIG_LOCAL_CACHE_DIR")
 	_prune_zig_cache(zig_cache, cache)
@@ -722,7 +733,7 @@ func _build_in_cache(compiler: Object, cache: String, target: String, config: St
 
 ## Builds every slice of `target` into `out` (several are combined into a
 ## universal file or an .xcframework). Returns the exit code.
-func _build_slices(slices: Array, target: String, config: String, targets: Dictionary, toolchain: String, zig: String, cache: String, emit_dir: String, texts: Dictionary, key: String, symbols: String, out: String) -> int:
+func _build_slices(slices: Array, target: String, config: String, targets: Dictionary, toolchain: String, zig: String, cache: String, emit_dir: String, texts: Dictionary, fingerprint: String, symbols: String, out: String) -> int:
 	var built := PackedStringArray()
 	var compiled := 0
 	var total := 0
@@ -737,7 +748,7 @@ func _build_slices(slices: Array, target: String, config: String, targets: Dicti
 		var target_flags: Dictionary = targets[slice]
 		var build_config := _build_config(config)
 		var config_flags: Dictionary = target_flags[build_config]
-		var counts := _build_slice(slice, build_config, config_flags, toolchain, zig, cache, emit_dir, texts, key, slice_symbols, slice_out)
+		var counts := _build_slice(slice, build_config, config_flags, toolchain, zig, cache, emit_dir, texts, fingerprint, slice_symbols, slice_out)
 		OS.unset_environment("ZIG_LIBC")
 		if counts.is_empty():
 			for file in built:
@@ -754,7 +765,7 @@ func _build_slices(slices: Array, target: String, config: String, targets: Dicti
 		if not failure.is_empty():
 			printerr("gdnc: writing %s failed: %s" % [out, failure])
 			return 1
-	print("gdnc: built %s (%d of %d files compiled)" % [out, compiled, total])
+	print("gdnc: built %s (%d of %d files compiled), build key %s" % [out, compiled, total, fingerprint])
 	return 0
 
 
@@ -767,7 +778,7 @@ func _build_config(config: String) -> String:
 ## for the single target `slice` with its manifest entry `flags`, and links
 ## it with the slice's runtime into `out`, with symbol files in `symbols` if
 ## not "". Returns [files compiled, files], or [] after printing the error.
-func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: String, zig: String, cache: String, emit_dir: String, texts: Dictionary, key: String, symbols: String, out: String) -> Array:
+func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: String, zig: String, cache: String, emit_dir: String, texts: Dictionary, fingerprint: String, symbols: String, out: String) -> Array:
 	# Apple's mobile SDKs build with Xcode's clang, the web with Emscripten,
 	# everything else with zig.
 	var cc := zig
@@ -907,7 +918,7 @@ func _build_slice(slice: String, config: String, flags: Dictionary, toolchain: S
 		link.append_array(["-o", out])
 		failure = _link(cc, link, obj_dir)
 	else:
-		failure = _link_with_symbols(cc, link, slice, config, key, out, symbols, emit_dir, obj_dir)
+		failure = _link_with_symbols(cc, link, slice, config, fingerprint, out, symbols, emit_dir, obj_dir)
 	OS.unset_environment("_LINK_")
 	if not failure.is_empty():
 		printerr("gdnc: linking %s failed:\n%s" % [out, failure])
@@ -1205,7 +1216,7 @@ func _has_apple_tools() -> bool:
 ## Every platform also gets functions.json, which `gdnc symbolize` reads:
 ## the address range of each compiled function, with its .gd file, name and
 ## first line. Returns the error output of a failed step, or "".
-func _link_with_symbols(cc: String, link: PackedStringArray, target: String, config: String, key: String, out: String, symbols: String, emit_dir: String, obj_dir: String) -> String:
+func _link_with_symbols(cc: String, link: PackedStringArray, target: String, config: String, fingerprint: String, out: String, symbols: String, emit_dir: String, obj_dir: String) -> String:
 	DirAccess.make_dir_recursive_absolute(symbols)
 	# build_library() (bridge/src/gdnc_toolchain.cpp) builds into <library>.new.
 	var name := out.get_file().trim_suffix(".new")
@@ -1278,7 +1289,7 @@ func _link_with_symbols(cc: String, link: PackedStringArray, target: String, con
 		"library": name,
 		"target": target,
 		"config": config,
-		"fingerprint": (key if not key.is_empty() else "00".repeat(32)).sha256_text().substr(0, 8),
+		"fingerprint": fingerprint,
 		"id": _library_id(out),
 		"debug_file": debug_file,
 	})
@@ -1358,9 +1369,16 @@ func _remove_files(dir: String) -> void:
 		DirAccess.remove_absolute(dir.path_join(file))
 
 
-## Writes build_key.cpp into `dir`: the module's per-build key from `hex`
-## (64 hex digits), or zeros if `hex` is empty.
-func _write_build_key(dir: String, hex: String) -> int:
+## The fingerprint of a build given none: from its key `hex`, or from zeros
+## if `hex` is empty (key_fingerprint() in bridge/src/class_info.h).
+func _key_fingerprint(hex: String) -> String:
+	return (hex if not hex.is_empty() else "00".repeat(32)).sha256_text().substr(0, 8)
+
+
+## Writes build_key.cpp into `dir`: the build's `fingerprint` and the
+## module's per-build key from `hex` (64 hex digits), or zeros if `hex` is
+## empty.
+func _write_build_key(dir: String, hex: String, fingerprint: String) -> int:
 	var key := hex.hex_decode() if not hex.is_empty() else PackedByteArray()
 	key.resize(32)
 	var bytes := PackedStringArray()
@@ -1373,7 +1391,9 @@ func _write_build_key(dir: String, hex: String) -> int:
 	file.store_string("// Generated by gdnc: this build's key (requirements.md section 7.1,\n"
 			+ "// bridge/src/class_info.h). Do not edit.\n\n"
 			+ "extern const unsigned char gdnc_build_key[32];\n"
-			+ "const unsigned char gdnc_build_key[32] = { %s };\n" % ", ".join(bytes))
+			+ "const unsigned char gdnc_build_key[32] = { %s };\n" % ", ".join(bytes)
+			+ "extern const char gdnc_build_fingerprint[9];\n"
+			+ "const char gdnc_build_fingerprint[9] = \"%s\";\n" % fingerprint)
 	return 0
 
 
@@ -1639,7 +1659,7 @@ func _function_key(symbol: String) -> String:
 
 
 ## Writes functions.json into `symbols`: `info` (the library, its target,
-## config, build key fingerprint, SHA-256 and debug file), and the address
+## config, build fingerprint, SHA-256 and debug file), and the address
 ## range of every symbol of compiled code in `table` (_symbol_table()) with
 ## the function it belongs to. Returns an error, or "".
 func _write_functions(symbols: String, table: Array, emit_dir: String, info: Dictionary) -> String:
@@ -1773,7 +1793,7 @@ func _library_names(symbols: String, library: String) -> PackedStringArray:
 	return names
 
 
-## The symbol directory for a crash log `text`: by the build key fingerprint
+## The symbol directory for a crash log `text`: by the build's fingerprint
 ## it prints, by the _library_id() of `library`, or the newest one, with a
 ## warning.
 ## Prints an error and returns "" if there is none.

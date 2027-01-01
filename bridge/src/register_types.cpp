@@ -145,7 +145,7 @@ void initialize_gdnc_module(ModuleInitializationLevel p_level) {
 	UtilityFunctions::print_verbose(gdnc::dictionary_layout.typed_value >= 0 ? vformat("GDNC: native Dictionary overwrites (read-only at %d, typed value at %d)", gdnc::dictionary_layout.read_only, gdnc::dictionary_layout.typed_value) : String("GDNC: native Dictionary overwrites off (layout not as expected)"));
 	// The export prints the same fingerprint (gdnc_export_build.cpp), so
 	// a check can tell which build this is without the key being revealed.
-	UtilityFunctions::print_verbose("GDNC: build key ", gdnc::key_fingerprint(gdnc::build_key()));
+	UtilityFunctions::print_verbose("GDNC: build key ", gdnc_build_fingerprint);
 
 #ifdef DEBUG_ENABLED
 	// Compiled code checks this at every line (GDNC_LINE, gdnc_debugger.h).

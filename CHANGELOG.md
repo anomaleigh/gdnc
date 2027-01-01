@@ -12,7 +12,8 @@ editor.
 - **`GDNC_BUILD_KEY`**: an export with this environment variable (64 hex
   digits) uses it as its build key instead of a new random one. With
   **Protect Strings** on, later exports then compile only the scripts that
-  changed; a new key changes nearly all of them.
+  changed and those whose code depends on them; a new key changes nearly all
+  of them.
 
 ## 1.0.0-rc7.3 for Godot 4.8 (2027-01-01)
 
