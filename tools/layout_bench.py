@@ -64,7 +64,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bench import PROJECT, RELEASE_PRESETS, timings  # noqa: E402
 PROJECT_IGNORE = shutil.ignore_patterns(".godot", "*.dylib", "*.dSYM", "export_presets.cfg")
-from spike1_check import EXPORTS, GODOT, CheckFailed, app_binary, import_project  # noqa: E402
+from spike1_check import EXPORTS, GODOT, app_binary, import_project  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 ROOT = REPO / "build" / "layout-bench"
