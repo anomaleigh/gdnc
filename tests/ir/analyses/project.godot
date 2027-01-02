@@ -1,0 +1,8 @@
+; Fixture for tools/spike2_check.py: left.gd and right.gd name each other and
+; both extend base.gd, so dropping its analysis also removes theirs.
+
+config_version=5
+
+[application]
+
+config/name="GDNC analyses fixture"
